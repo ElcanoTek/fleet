@@ -1,42 +1,39 @@
 import { t as tr } from "@/app/lib/i18n";
-import { createContext, useCallback, useContext, useState } from "react";
+import { createContext, useCallback, useContext, useMemo } from "react";
 import { CloseButton } from "./CloseButton";
+import { ToastLayer, useToastQueue } from "./toastQueue";
 
 // Toast notifications for the orchestrator view. Replaces moc's imperative
-// toast.js (document.body manipulation) with a React context + portal-free
-// container. showToast(message, type) is exposed via useToast().
+// toast.js (document.body manipulation) with a React context and a
+// container portalled to the page body (ToastLayer). showToast(message, type)
+// is exposed via useToast().
+//
+// A toast waits behind a dialog opened after it and comes back when the
+// dialog closes (toastQueue.ts). An error or a warning keeps its time while
+// it waits; a success or an info message keeps counting.
 
 export type ToastType = "success" | "error" | "warning" | "info";
-type ToastItem = { id: number; message: string; type: ToastType };
 
 type ToastContextValue = {
+  // durationMs 0 keeps the toast until it is dismissed.
   showToast: (message: string, type?: ToastType, durationMs?: number) => void;
 };
 
 const ToastContext = createContext<ToastContextValue | null>(null);
 
-let nextId = 1;
-
 export function ToastProvider({ children }: { children: React.ReactNode }) {
-  const [toasts, setToasts] = useState<ToastItem[]>([]);
-
-  const dismiss = useCallback((id: number) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  }, []);
+  const { shown: toasts, show, dismiss } = useToastQueue<{ message: string; type: ToastType }>();
 
   const showToast = useCallback(
     (message: string, type: ToastType = "info", durationMs = 4000) => {
-      const id = nextId++;
-      setToasts((prev) => [...prev, { id, message, type }]);
-      if (durationMs > 0) {
-        setTimeout(() => dismiss(id), durationMs);
-      }
+      show({ message, type }, durationMs, { holdWhileHidden: type === "error" || type === "warning" });
     },
-    [dismiss],
+    [show],
   );
+  const value = useMemo(() => ({ showToast }), [showToast]);
 
   return (
-    <ToastContext.Provider value={{ showToast }}>
+    <ToastContext.Provider value={value}>
       {children}
       {/* The toast itself stays a non-interactive live region (role="alert"):
           dismissal lives on a real <button> inside it, not on the container.
@@ -46,22 +43,24 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           putting an auto-expiring element into the tab order and re-labelling a
           status message as a widget; a dedicated close button is the standard
           accessible toast shape and keeps the announcement semantics intact. */}
-      <div className="toast-container" aria-live="polite" aria-atomic="true">
-        {toasts.map((t) => (
-          <div
-            key={t.id}
-            className={`toast toast--${t.type} flex items-start gap-2`}
-            role="alert"
-          >
-            <span className="min-w-0 flex-1">{t.message}</span>
-            <CloseButton
-              className="-my-1.5 -mr-2"
-              label={tr("Dismiss notification")}
-              onClick={() => dismiss(t.id)}
-            />
-          </div>
-        ))}
-      </div>
+      <ToastLayer>
+        <div className="toast-container" aria-live="polite" aria-atomic="true">
+          {toasts.map((t) => (
+            <div
+              key={t.id}
+              className={`toast toast--${t.type} flex items-start gap-2`}
+              role="alert"
+            >
+              <span className="min-w-0 flex-1">{t.message}</span>
+              <CloseButton
+                className="-my-1.5 -mr-2"
+                label={tr("Dismiss notification")}
+                onClick={() => dismiss(t.id)}
+              />
+            </div>
+          ))}
+        </div>
+      </ToastLayer>
     </ToastContext.Provider>
   );
 }

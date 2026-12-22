@@ -567,6 +567,7 @@ describe("Create shared project from the share dialog (A1b)", () => {
         "Created Desk, but couldn’t move the chat into it. Move it from the chat’s menu.",
       ),
     ).toBeInTheDocument();
+    expect(screen.getByTestId("chat-toast")).toHaveAttribute("data-tone", "warning");
     expect(screen.queryByText(/moved the chat in/)).toBeNull();
     // The project is kept (never deleted behind the user's back)…
     expect(

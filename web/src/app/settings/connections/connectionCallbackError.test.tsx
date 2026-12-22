@@ -152,8 +152,9 @@ describe("connectionCallbackErrorText", () => {
     const shown = await screen.findAllByRole("alert");
     expect(shown.map((toast) => toast.textContent)).toEqual([FAILED, FAILED]);
     expect(document.querySelector("img, b")).toBeNull();
-    // The page shows a callback's message until it is dismissed (duration
-    // 0): each such toast has a button that dismisses it.
+    // A toast that stays until it is dismissed (duration 0) has a button
+    // that dismisses it. (The page itself shows the callback's message as a
+    // notice at the top of the section: ConnectionsPage tests.)
     fireEvent.click(within(shown[0]).getByRole("button", { name: "Dismiss notification" }));
     await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(1));
   });

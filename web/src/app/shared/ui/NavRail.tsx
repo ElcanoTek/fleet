@@ -41,6 +41,7 @@ import { CloseButton } from "./CloseButton";
 import { Icon } from "./Icon";
 import { AccountMenu } from "./AccountMenu";
 import { AgentCapacityIndicator } from "./AgentCapacityIndicator";
+import { pushCoverLayer } from "./dialogStack";
 import { isInteractiveTarget } from "./interactiveTarget";
 import { readPref, writePref } from "@/app/shared/lib/storage";
 
@@ -329,6 +330,35 @@ export function NavRail({
       window.removeEventListener("keydown", onKey);
     };
   }, [sidebarOpen, setSidebarOpen]);
+
+  // While the phone drawer or the narrow overlay is up, a toast already up
+  // waits behind it (dialogStack.ts, toastQueue.ts). Over the drawer it lay
+  // across the drawer's top row, and Tab, kept inside the drawer, could not
+  // reach its close button. Keyed on the open state alone, so the layer
+  // keeps its place under a dialog opened from the sidebar. The drawer is a
+  // drawer only below sm, and a phone turned on its side or a window made
+  // wider leaves it open: the layer follows the width, or the toasts would
+  // wait behind a drawer no longer on screen.
+  useEffect(() => {
+    if (!sidebarOpen || typeof window.matchMedia !== "function") return;
+    const phone = window.matchMedia("(width < 40rem)");
+    let popLayer: (() => void) | null = null;
+    const follow = () => {
+      if (phone.matches && !popLayer) {
+        popLayer = pushCoverLayer(asideRef);
+      } else if (!phone.matches && popLayer) {
+        popLayer();
+        popLayer = null;
+      }
+    };
+    follow();
+    phone.addEventListener("change", follow);
+    return () => {
+      phone.removeEventListener("change", follow);
+      popLayer?.();
+    };
+  }, [sidebarOpen]);
+  useEffect(() => (overlay ? pushCoverLayer(asideRef) : undefined), [overlay]);
 
   // Modal-drawer keyboard behavior while the narrow overlay is up, on ONE
   // window listener:

@@ -248,8 +248,9 @@ private window, or complete the new user's first sign-in at
 myaccount.microsoft.com first).
 
 When a sign-in fails after the vendor's page, the browser comes back to
-**Settings → Connections** with a code in `?error=`, and the toast says what
-happened in the interface language. fleet's own codes:
+**Settings → Connections** with a code in `?error=`, and a notice at the top
+of the page says what happened in the interface language. It stays until it
+is dismissed. fleet's own codes:
 `missing_code_or_state` (the vendor sent the browser back with neither a code
 nor an error), `backend_unreachable` (no chat backend behind the web gateway
 to finish the exchange), `remote_mcp_disabled` (hosted connections are not

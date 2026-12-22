@@ -21,9 +21,17 @@
 // left alone. Only the top dialog acts, so a confirm over another dialog keeps
 // the focus in the confirm.
 //
+// A dialog above that closes can leave the focus nowhere too: its opener, the
+// control it gives the focus back to, went away while it was open (the task
+// log viewer drawn again as the live view under a Delete confirm). This
+// dialog, on top again, then takes the focus the same way, a frame later, so
+// a closing dialog that does find its opener keeps that choice.
+//
 // The window losing the focus is not a loss: the control stays the page's
 // active element. Nor is a move to another element, inside the dialog or not
 // (a menu portalled to the page body).
+
+import { subscribeDialogLayers } from "./dialogStack";
 
 const DIALOG = '[role="dialog"], [role="alertdialog"]';
 
@@ -70,9 +78,15 @@ export function installFocusRescue(container: HTMLElement, isTop: () => boolean)
   const observer = new MutationObserver((records) => {
     if (nowhere() && records.some((r) => r.removedNodes.length > 0)) schedule();
   });
+  // A layer above that closes and leaves the focus nowhere (its opener went
+  // away with an earlier drawing of this dialog) leaves it to this dialog.
+  const stopLayers = subscribeDialogLayers(() => {
+    if (nowhere() && isTop()) schedule();
+  });
   container.addEventListener("focusout", onFocusOut);
   observer.observe(container, { childList: true, subtree: true });
   return () => {
+    stopLayers();
     container.removeEventListener("focusout", onFocusOut);
     observer.disconnect();
     cancel?.();

@@ -222,6 +222,8 @@ describe("new-chat link with ?group=", () => {
       "The account group in this link isn't available here, so this chat opened without it.",
     );
     expect(screen.getByTestId("chat-toast")).not.toHaveTextContent("script");
+    // Not what the link asked for: it keeps its time behind a dialog.
+    expect(screen.getByTestId("chat-toast")).toHaveAttribute("data-tone", "warning");
     // The boot read and the new chat's: an invalid id is not waited for.
     expect(previews).toBe(2);
     await openTools();

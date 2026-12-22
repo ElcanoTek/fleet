@@ -494,6 +494,7 @@ export function ShareDialog({
     // rather than letting the click do nothing.
     const failed = () =>
       toast.notify({
+        tone: "error",
         message: tr("Couldn’t copy the link. Copy it from here: {0}", [url]),
       });
     void copyText(url).then((ok) => (ok ? done() : failed()));

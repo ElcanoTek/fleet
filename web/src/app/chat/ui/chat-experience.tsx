@@ -222,6 +222,8 @@ import {
 import { NewProjectDialog, type NewProjectInput } from "./NewProjectDialog";
 import { ProjectSettingsDialog } from "./ProjectSettingsDialog";
 import { useChatToast } from "./ChatToasts";
+import { RailErrorNotice, type RailErrorNoticeHandle } from "./RailErrorNotice";
+import { pushCoverLayer } from "@/app/shared/ui/dialogStack";
 import { useChatModelCatalog } from "./useChatModelCatalog";
 import {
   afterDeleteAllUnpinned,
@@ -2597,6 +2599,7 @@ export function ChatExperience({
         return rows;
       case "unusable":
         notify({
+          tone: "warning",
           message: tr(
             "{0} has nothing that can be switched on here, so this chat opened without it.",
             [outcome.group.name],
@@ -2605,6 +2608,7 @@ export function ChatExperience({
         return rows;
       case "missing":
         notify({
+          tone: "warning",
           message: tr(
             "The account group in this link isn't available here, so this chat opened without it.",
           ),
@@ -4278,6 +4282,7 @@ export function ChatExperience({
         // Say so: the row is about to go back where it was, and a click
         // that seems to do nothing teaches nobody to unpin something first.
         notify({
+          tone: full ? "warning" : "error",
           message: full
             ? tr("Your pinned chats are full. Unpin one to pin “{0}”.", [conversation.title])
             : nextPinned
@@ -4744,6 +4749,10 @@ export function ChatExperience({
       });
     };
   }, [dashboardRailOpen]);
+  // It holds the keyboard like a dialog, so a toast already up when it
+  // opens waits behind it, as behind NavRail's floating sidebar
+  // (dialogStack.ts).
+  useEffect(() => (dashboardRailOpen ? pushCoverLayer(dashboardRailRef) : undefined), [dashboardRailOpen]);
 
   // A teammate's branch (B20): the banner, and the outputs its transcript
   // names that were NOT shared at branch time — those render as locked names,
@@ -4866,26 +4875,10 @@ export function ChatExperience({
     void loadMyTeam(true);
   };
 
-  // Rail-action error toast: the rail's project/move mutations are
-  // optimistic, so a failed request used to snap the UI back with only a
-  // console.error — which reads as "the feature silently doesn't work"
-  // (e.g. dragging a chat onto a project against a backend that predates
-  // the endpoint). One brief visible line makes the failure diagnosable.
-  const [railError, setRailError] = useState<string | null>(null);
-  const railErrorTimer = useRef<number | null>(null);
-  const showRailError = (message: string) => {
-    setRailError(message);
-    if (railErrorTimer.current) window.clearTimeout(railErrorTimer.current);
-    railErrorTimer.current = window.setTimeout(() => setRailError(null), 5000);
-  };
-  // The auto-dismiss timer outlives an unmount otherwise (a failed rail
-  // action just before navigating away fires setState on a gone component).
-  useEffect(
-    () => () => {
-      if (railErrorTimer.current) window.clearTimeout(railErrorTimer.current);
-    },
-    [],
-  );
+  // Rail-action error toast (RailErrorNotice.tsx): one brief visible line
+  // when an optimistic rail mutation fails.
+  const railErrorNotice = useRef<RailErrorNoticeHandle | null>(null);
+  const showRailError = (message: string) => railErrorNotice.current?.show(message);
 
   // The Share dialog's own failure line. Share/unshare/team-share failures
   // used to go through the rail toast AND be passed into the dialog as its
@@ -5140,6 +5133,7 @@ export function ChatExperience({
       // could fail too, and it throws away what they just typed). The user
       // stays on the chat, one click from the project they created.
       notify({
+        tone: "warning",
         message: tr("Created {0}, but couldn’t move the chat into it. Move it from the chat’s menu.", [created.name]),
         action: {
           label: tr("Open {0}", [created.name]),
@@ -5161,6 +5155,7 @@ export function ChatExperience({
     if (!conv) {
       // The dialog promised the share too; never let it go silently missing.
       notify({
+        tone: "warning",
         message: tr("Created {0} and moved the chat in, but couldn’t share it with {1}. Share it from the chat’s Share button.", [created.name, team]),
       });
       return null;
@@ -5170,6 +5165,7 @@ export function ChatExperience({
       true,
     );
     notify({
+      tone: shared?.team_visible ? undefined : "warning",
       message: shared?.team_visible
         ? tr("Created {0}, moved the chat in, and shared it with {1}.", [created.name, team])
         : tr("Created {0} and moved the chat in, but couldn’t share it with {1}. Share it from the chat’s Share button.", [created.name, team]),
@@ -8914,18 +8910,7 @@ export function ChatExperience({
           />
         ) : null}
 
-        {/* Rail-action error toast — fixed to the viewport (rail mutations can
-            fire from anywhere), auto-dismissed by showRailError's timer. On
-            the toast layer, so a failure is readable over the dialog or the
-            sidebar it came from. */}
-        {railError ? (
-          <div
-            role="alert"
-            className="fixed bottom-6 left-1/2 z-(--layer-toast) -translate-x-1/2 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface-2)] px-3 py-1.5 text-[0.8rem] text-[var(--color-text-primary)] shadow-[var(--shadow-md)]"
-          >
-            {railError}
-          </div>
-        ) : null}
+        <RailErrorNotice ref={railErrorNotice} />
 
         {memories.promoteMemoryId ? (
           <MemoryPromoteDialog

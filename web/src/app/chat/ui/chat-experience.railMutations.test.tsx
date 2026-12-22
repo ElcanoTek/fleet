@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ChatExperience, type ConversationSummary } from "./chat-experience";
 import { clearChatSession } from "./chatSessionStore";
+import { resetPrefsMemory } from "./dashboard/prefs";
 import { RECENT_SORT_ITEM } from "./conversationOrganization";
 import { withoutHistoryWindow } from "./historyWindow.testing";
 
@@ -163,6 +164,61 @@ describe("deleting a chat against a failing backend", () => {
       screen.queryByRole("button", { name: "Conversation options for Beta chat" }),
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+// FU-85 (QA #2102): the error notice is on the toast layer, above every
+// dialog. One raised by a dialog shows over that dialog; one already up when
+// another dialog opens waits behind it, and comes back when it closes.
+describe("the rail's error notice and dialogs", () => {
+  it("waits behind a dialog opened after it", async () => {
+    mockBackend(() => new Response("db locked", { status: 500 }));
+    await mountChat();
+
+    await pickRowAction("Beta chat", "Delete…");
+    await screen.findByRole("dialog", { name: "Delete chat?" });
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't delete the chat (HTTP 500).");
+
+    // It outlives the dialog it was raised in.
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Delete chat?" })).toBeNull());
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't delete the chat (HTTP 500).");
+
+    await pickRowAction("Alpha chat", "Delete…");
+    await screen.findByRole("dialog", { name: "Delete chat?" });
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't delete the chat (HTTP 500).");
+  });
+
+  // FU-85 review: the sidebar slid in over a dashboard holds the keyboard
+  // like a dialog (focus moves in, Tab stays inside), so a notice already up
+  // waits behind it as it does behind the phone drawer.
+  it("waits behind the sidebar slid in over a dashboard", async () => {
+    // The browser remembers which chats open as a dashboard; the next test's
+    // chat must not.
+    onTestFinished(() => {
+      window.localStorage.clear();
+      resetPrefsMemory();
+    });
+    mockBackend(() => new TypeError("Failed to fetch"));
+    await mountChat();
+
+    fireEvent.click(headerTitle());
+    const input = await screen.findByRole("textbox", { name: "Rename chat" });
+    fireEvent.change(input, { target: { value: "Renamed chat" } });
+    fireEvent.blur(input);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't rename the chat — network error.");
+
+    fireEvent.click(screen.getByTestId("dashboard-enter"));
+    fireEvent.click(await screen.findByTestId("rail-expand"));
+    await screen.findByTestId("dashboard-rail-scrim");
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("dashboard-rail-scrim"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't rename the chat — network error.");
   });
 });
 

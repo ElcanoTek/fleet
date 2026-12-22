@@ -1166,7 +1166,13 @@ lists a different address for a connection (it is marked **Directory
 changed**), the connection keeps its own name until you remove it and add it
 again from the directory.
 A connection that needs you to sign in has an amber outline and shows **Sign in**
-(**Sign in again** while it is connected, to refresh the sign-in). **Show all**
+(**Sign in again** while it is connected, to refresh the sign-in). If a
+sign-in fails, a message at the top of the page says why, and it stays until
+you close it with **×**. A short message that was showing when a popup, or
+the sidebar on a narrow screen, opened over the page waits behind it: an
+error or a warning comes back when you close the popup, and a confirmation
+comes back only if its few seconds are not up.
+**Show all**
 opens a popup with every workspace connector and the same availability,
 new-chat, and default-account controls. A link to a connector outside the
 preview opens that popup automatically. **Credential accounts** lists the named
