@@ -302,7 +302,10 @@ func TestSessionExpiryMetadata(t *testing.T) {
 			t.Fatalf("missing bootstrap script in %q", html)
 		}
 		raw := html[start+len(marker):]
-		raw = raw[:strings.Index(raw, `</script>`)]
+		raw, _, ok := strings.Cut(raw, `</script>`)
+		if !ok {
+			t.Fatalf("unterminated bootstrap script in %q", html)
+		}
 		var boot Bootstrap
 		if err := json.Unmarshal([]byte(raw), &boot); err != nil {
 			t.Fatalf("unmarshal boot: %v", err)
