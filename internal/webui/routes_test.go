@@ -527,6 +527,39 @@ func TestSSEStreamsAndFlushesFrameByFrame(t *testing.T) {
 	close(release)
 }
 
+// POST /chat is polymorphic: a turn that starts now streams SSE, but an input
+// queued behind a running turn is a JSON acknowledgement, 202 when accepted
+// or 200 when an input_id is replayed. The client tells the two apart by the
+// Content-Type alone (classifyQueueSubmitResponse), so the gateway must not
+// relabel the ack as an event stream: it reaches the browser with its own
+// status, Content-Type and body, and without the streaming headers.
+func TestChatForwardsQueueAckAsJSON(t *testing.T) {
+	const ack = `{"conversation_id":"c-9","input":{"id":"q1","mode":"queue","state":"queued"},"queued":true}`
+	for _, status := range []int{http.StatusAccepted, http.StatusOK} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			e := newTestEnv(t)
+			e.chat.respond = func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				w.WriteHeader(status)
+				_, _ = io.WriteString(w, ack)
+			}
+			res := e.do(signedIn(t, req("POST", "/api/chat", `{"message":"hi","mode":"queue"}`, "Origin", "http://fleet.example.com", "Content-Type", "application/json")))
+			if res.StatusCode != status {
+				t.Fatalf("status %d, want %d", res.StatusCode, status)
+			}
+			if ct := res.Header.Get("Content-Type"); ct != "application/json; charset=utf-8" {
+				t.Fatalf("Content-Type %q", ct)
+			}
+			if res.Header.Get("X-Accel-Buffering") != "" || res.Header.Get("X-Content-Type-Options") != "nosniff" {
+				t.Fatalf("headers %v", res.Header)
+			}
+			if got := readBody(t, res); got != ack {
+				t.Fatalf("body %q", got)
+			}
+		})
+	}
+}
+
 func TestUploadStreamsUntruncated(t *testing.T) {
 	e := newTestEnv(t)
 	var n int64

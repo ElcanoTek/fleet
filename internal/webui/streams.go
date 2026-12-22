@@ -23,10 +23,13 @@ var ssePassthroughHeaders = []string{
 }
 
 // sseOut re-emits a chat SSE stream: the fixed streaming header set plus the
-// pass-through list, status 200; a non-2xx is forwarded as its plain body.
+// pass-through list, status 200; a non-2xx is forwarded as its plain body,
+// and a 2xx that is not an event stream (POST /chat's JSON queue
+// acknowledgement) with its own status and Content-Type (out.streamOnly).
 var sseOut = out{
 	plainErrors: true,
 	status200:   true,
+	streamOnly:  true,
 	onSuccess: func(dst, src http.Header) {
 		dst.Set("Content-Type", "text/event-stream; charset=utf-8")
 		dst.Set("Cache-Control", "no-cache, no-transform")
@@ -40,9 +43,17 @@ var sseOut = out{
 	},
 }
 
+// isEventStream reports whether upstream answered with a Server-Sent Events
+// body (media type text/event-stream, any parameters).
+func isEventStream(h http.Header) bool {
+	mt, _, _ := strings.Cut(h.Get("Content-Type"), ";")
+	return strings.EqualFold(strings.TrimSpace(mt), "text/event-stream")
+}
+
 func (g *Gateway) registerStreams(mux *http.ServeMux) {
 	// POST /api/chat — one chat turn, streamed back as SSE. The body is
-	// chat-server's /chat contract, forwarded verbatim.
+	// chat-server's /chat contract, forwarded verbatim. An input queued behind
+	// a running turn is answered as JSON (202, or 200 on a replay), not SSE.
 	mux.HandleFunc("POST /api/chat", func(w http.ResponseWriter, r *http.Request) {
 		if !g.verifyOrigin(w, r) {
 			return

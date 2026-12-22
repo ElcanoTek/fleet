@@ -536,6 +536,32 @@ describe("a direct submission the server queued instead of running", () => {
     expect(msgs.some((m) => m.state === "thinking" || m.state === "streaming")).toBe(false);
   }, 20_000);
 
+  // The idle-tab twin of "reloads the transcript when the acked turn finished
+  // before any queue read" below: the ack is the only evidence of the turn,
+  // so an empty first snapshot must reload rather than read as "nothing ran".
+  it("reloads the transcript when the queued turn finished before any queue read", async () => {
+    vi.useFakeTimers();
+    const h = makeHarness({
+      initial: answeredTranscript(),
+      persisted: drainedHistory(),
+      queue: [[]],
+      inflight: [{ inflight: false }],
+    });
+
+    const { result } = renderHook(() => useTurnStream(h.deps));
+    await act(async () => {
+      await result.current.submitPrompt("keep it clear and concise");
+      await vi.advanceTimersByTimeAsync(50);
+    });
+
+    expect(h.loadConversationCalls).toEqual([CONV]);
+    expect(convSlot(h, CONV).map((m) => m.content)).toEqual([
+      "run the analysis",
+      "Here is the analysis.",
+      "keep it clear and concise",
+      "Rewritten for the client.",
+    ]);
+  });
 });
 
 // The edge the user hit: a follow-up submitted in the instant a turn ends. The
@@ -784,6 +810,63 @@ describe("a card answer queued behind a running turn", () => {
   it("still gives typed text back to the composer when refused", async () => {
     const setPromptForKey = await refusedQueue("keep it short");
     expect(setPromptForKey).toHaveBeenLastCalledWith(CONV, "keep it short");
+  });
+});
+
+// The server vaults a card's password fields before it queues the answer
+// (vaultUISubmissionSecrets): the stored copy reads "$secret:<field>" and its
+// JSON is re-encoded. When the queue row is gone before the drained turn is on
+// screen, the watch asks the history whether the answer landed, and that copy
+// must count as this answer, or the card would say "Not sent" over a
+// submission the server already ran.
+describe("a queued card answer with a password field, drained before it is on screen", () => {
+  it("is not reported unsent when the stored copy has its password vaulted", async () => {
+    const sentText = buildSubmissionMessage("c1", "go", { user: "ann", password: "hunter2" });
+    const storedText = buildSubmissionMessage("c1", "go", { password: "$secret:password", user: "ann" });
+    let ours = "";
+    let queueReads = 0;
+    let historyReads = 0;
+    const h = makeHarness({
+      initial: answeredTranscript(),
+      persisted: [
+        ...answeredTranscript().map((m): HistoryEntry => ({ role: m.role, type: "text", content: { text: m.content } })),
+        { role: "user", type: "text", content: { text: storedText } },
+        { role: "assistant", type: "text", content: { text: "Connected." } },
+      ],
+      queue: [[]],
+      inflight: [{ inflight: false }],
+    });
+    const harnessFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/chat") {
+          ours = (JSON.parse(String(init?.body)) as { submission_id: string }).submission_id;
+        }
+        if (url.includes("/queue")) {
+          // The ack's own read lists the row; by the next one it has drained.
+          queueReads += 1;
+          const items = queueReads === 1 ? [{ ...queuedRow("q1"), submission_id: ours }] : [];
+          return new Response(JSON.stringify({ items }), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        if (url.includes("/api/conversations/") && !url.includes("/inflight") && !url.includes("/stream")) historyReads += 1;
+        return harnessFetch(input, init);
+      }),
+    );
+    const onUnsent = vi.fn();
+    // The transcript has not caught up yet (the race the watch exists for):
+    // a reload that has not landed leaves the local messages as they were.
+    const deps = { ...h.deps, loadConversation: async () => {}, streamingConvsRef: { current: new Set([CONV]) } };
+    const { result } = renderHook(() => useTurnStream(deps));
+    await act(async () => {
+      expect(await result.current.submitPrompt(sentText, { fromCard: true, onUnsent, onHeld: () => {}, stillHeld: () => true })).toBe(true);
+    });
+    await vi.waitFor(() => expect(historyReads).toBeGreaterThan(0), { timeout: 5000, interval: 10 });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(onUnsent).not.toHaveBeenCalled();
   });
 });
 
