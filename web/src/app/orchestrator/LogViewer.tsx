@@ -117,6 +117,14 @@ export type LogViewerProps = {
   liveRun?: number;
 };
 
+// The live view and the finished record are one dialog to the reader: when
+// a run ends the one replaces the other, and the dialog keeps its place on
+// the layer stack, so a toast it raised stays on screen (dialogStack.ts).
+// One key for every log viewer (only one is open at a time): switching to
+// another task (the History panel, keyed on the task id) draws the dialog
+// again in the same way, and it keeps its number then too.
+const LOG_VIEWER_LAYER = { layerKey: Symbol("task log viewer") };
+
 export function LogViewer({ task, onClose, canStop, readOnly, onResubmitted, onEdit, onSelectTask, onDelete, onRunEnded, liveRun = 0 }: LogViewerProps) {
   if (!task) return null;
   // Key the inner body on the task id so switching tasks remounts the fetch
@@ -521,7 +529,7 @@ function LiveTaskView({
   // Escape closes, Tab is trapped, focus returns to the row that opened it —
   // the overlay was aria-modal in name only.
   const overlayRef = useRef<HTMLDivElement | null>(null);
-  useDialogA11y(true, overlayRef, onClose);
+  useDialogA11y(true, overlayRef, onClose, LOG_VIEWER_LAYER);
   const lastEventID = useRef<string | undefined>(undefined);
   // The body scrolls: the task's summary and prompt, then the steps. It
   // follows the newest step while the reader is at its end, and leaves a
@@ -910,7 +918,7 @@ function LogViewerBody({
 }) {
   // Same keyboard contract as LiveTaskView (Escape / Tab trap / focus return).
   const overlayRef = useRef<HTMLDivElement | null>(null);
-  useDialogA11y(true, overlayRef, onClose);
+  useDialogA11y(true, overlayRef, onClose, LOG_VIEWER_LAYER);
   // The shared hook owns the cancelled-ref guard and the lone setState after
   // the await, so this component no longer needs its own one-shot load-flag
   // setState-in-effect disable.

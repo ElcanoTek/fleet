@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { NavRail, keepFocusForDrawerShortcut, type RailCollapse } from "./NavRail";
+import { ToastProvider, useToast } from "./Toast";
 
 afterEach(() => cleanup());
 
@@ -291,5 +292,194 @@ describe("NavRail phone drawer", () => {
     screen.getByLabelText("Message").focus();
     rerender(rail(false));
     expect(screen.getByLabelText("Message")).toHaveFocus();
+  });
+});
+
+// FU-85 (QA #2102): a toast is drawn above the sidebar. One still up when the
+// phone drawer or the 640–900px overlay opened lay across the sidebar's top
+// row, and Tab, kept inside the sidebar, could not reach its close button. It
+// now waits behind the sidebar while it floats over the page.
+describe("NavRail and toasts", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function Page({ open, narrowOverlay = false }: { open: boolean; narrowOverlay?: boolean }) {
+    const { showToast } = useToast();
+    return (
+      <>
+        <button type="button" onClick={() => showToast("Sign-in failed", "error", 0)}>
+          page toast
+        </button>
+        <NavRail
+          activeView="orchestrator"
+          brandName="Acme"
+          sidebarOpen={open}
+          setSidebarOpen={() => {}}
+          collapse={{ ...collapse, isNarrow: narrowOverlay }}
+          account={{ email: "someone@example.com", onSignOut: () => {} }}
+        />
+      </>
+    );
+  }
+  const stubWidth = (phone: boolean) =>
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: phone,
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+
+  it("waits behind the phone drawer while it is open", () => {
+    stubWidth(true);
+    const { rerender } = render(
+      <ToastProvider>
+        <Page open={false} />
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "page toast" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Sign-in failed");
+
+    rerender(
+      <ToastProvider>
+        <Page open />
+      </ToastProvider>,
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    rerender(
+      <ToastProvider>
+        <Page open={false} />
+      </ToastProvider>,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Sign-in failed");
+  });
+
+  it("stays over the sidebar where it does not float (a wide screen)", () => {
+    stubWidth(false);
+    const { rerender } = render(
+      <ToastProvider>
+        <Page open={false} />
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "page toast" }));
+    rerender(
+      <ToastProvider>
+        <Page open />
+      </ToastProvider>,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Sign-in failed");
+  });
+
+  it("waits behind the 640–900px overlay while it is expanded", () => {
+    stubWidth(false);
+    const { rerender } = render(
+      <ToastProvider>
+        <Page open={false} />
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "page toast" }));
+    rerender(
+      <ToastProvider>
+        <Page open={false} narrowOverlay />
+      </ToastProvider>,
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    rerender(
+      <ToastProvider>
+        <Page open={false} />
+      </ToastProvider>,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Sign-in failed");
+  });
+
+  // A window whose width crosses sm (40rem) when `resize` says so.
+  function stubResizableWidth(startOnPhone: boolean) {
+    const listeners = new Set<() => void>();
+    let phone = startOnPhone;
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      get matches() {
+        return query === "(width < 40rem)" ? phone : false;
+      },
+      media: query,
+      addEventListener(_type: string, listener: () => void) {
+        listeners.add(listener);
+      },
+      removeEventListener(_type: string, listener: () => void) {
+        listeners.delete(listener);
+      },
+    }));
+    return (toPhone: boolean) =>
+      act(() => {
+        phone = toPhone;
+        for (const listener of [...listeners]) listener();
+      });
+  }
+
+  // FU-85 review: the drawer stays open when the window is made wider (a
+  // phone turned on its side, a desktop window resized), where it is no
+  // longer a drawer. The toast waited behind it for good.
+  it("follows the width: back when the drawer stops being one, waiting again when it is", () => {
+    const resize = stubResizableWidth(true);
+    const { rerender } = render(
+      <ToastProvider>
+        <Page open={false} />
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "page toast" }));
+    rerender(
+      <ToastProvider>
+        <Page open />
+      </ToastProvider>,
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    resize(false);
+    expect(screen.getByRole("alert")).toHaveTextContent("Sign-in failed");
+    resize(true);
+    expect(screen.queryByRole("alert")).toBeNull();
+    resize(false);
+    expect(screen.getByRole("alert")).toHaveTextContent("Sign-in failed");
+
+    // Closed at the wide width, the drawer leaves nothing behind.
+    rerender(
+      <ToastProvider>
+        <Page open={false} />
+      </ToastProvider>,
+    );
+    resize(true);
+    expect(screen.getByRole("alert")).toHaveTextContent("Sign-in failed");
+  });
+
+  // FU-85, Codex: the 640–900px overlay stays expanded when the window is
+  // made narrower than sm, where it is not shown (the phone drawer, closed
+  // here, is what is on screen). The toast waited behind it for good.
+  it("follows the width: back when the overlay is gone below sm, waiting again above it", () => {
+    const resize = stubResizableWidth(false);
+    const { rerender } = render(
+      <ToastProvider>
+        <Page open={false} />
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "page toast" }));
+    rerender(
+      <ToastProvider>
+        <Page open={false} narrowOverlay />
+      </ToastProvider>,
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    resize(true);
+    expect(screen.getByRole("alert")).toHaveTextContent("Sign-in failed");
+    resize(false);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // Collapsed at the phone width, the overlay leaves nothing behind.
+    resize(true);
+    rerender(
+      <ToastProvider>
+        <Page open={false} />
+      </ToastProvider>,
+    );
+    resize(false);
+    expect(screen.getByRole("alert")).toHaveTextContent("Sign-in failed");
   });
 });

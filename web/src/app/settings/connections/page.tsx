@@ -74,6 +74,7 @@ import { useMcpServers } from "@/app/shared/hooks/useMcpServers";
 import { ToastProvider, useToast } from "@/app/shared/ui/Toast";
 import { DialogShell } from "@/app/shared/ui/DialogShell";
 import { CloseButton } from "@/app/shared/ui/CloseButton";
+import { NoticeBanner } from "@/app/shared/ui/NoticeBanner";
 import { responseErrorText } from "@/app/lib/responseError";
 import { copyText } from "@/app/shared/lib/clipboard";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
@@ -1564,7 +1565,7 @@ function ConnectionsPageInner() {
   const [errorBanner, setErrorBanner] = useState<{
     text: string | null;
     seq: number;
-  }>(() => ({ text: initialBanner.error, seq: 0 }));
+  }>({ text: null, seq: 0 });
   const [noticeBanner, setNoticeBanner] = useState<{
     text: string | null;
     seq: number;
@@ -1584,27 +1585,46 @@ function ConnectionsPageInner() {
   // Set when an OAuth sign-in was opened in a new tab; on return to this tab
   // the server list refreshes so the new connection shows without a reload.
   const awaitingAuthReturn = useRef(false);
-  // Every action outcome (including the OAuth callback's one-shot
-  // ?connected / ?error result) surfaces as a toast — visible from anywhere
-  // on this long page; there is no inline banner copy.
-  // The callback's error (seq 0, read once from ?error=) stays until it is
-  // dismissed: it can name a code to pass on to an administrator, and the
-  // address no longer carries it, so a toast gone after 6 s left nothing to
-  // read it from again.
+  // The OAuth callback's error (read once from ?error=) is the page's
+  // status, not an event: it can name a code to pass on to an administrator,
+  // and the address no longer carries it. So it is a notice at the top of the
+  // section that stays until it is dismissed, in the reading and tab order
+  // like the rest of the page. As a toast that stayed until dismissed (#2483)
+  // it lay over the top bar on a phone ("Open sidebar" could not be pressed),
+  // and over or under a dialog opened after it (FU-85, QA #2102).
+  const [callbackError, setCallbackError] = useState(initialBanner.error);
+  const callbackErrorRef = useRef<HTMLDivElement | null>(null);
+  // "Show all" shows a failure raised while it is open on its own, above its
+  // cards (#1925), and no toast repeats it: two alerts read the same sentence
+  // twice, and on a phone the toast lay over the dialog's title. It shows
+  // nothing raised before it opened. The dialog opens from its button, a
+  // #connector- link or a hash change, so the error count it opened at is
+  // taken while rendering, not in one of those handlers.
+  const [bundledOpenedAt, setBundledOpenedAt] = useState<number | null>(null);
+  if (showBundledDialog !== (bundledOpenedAt !== null)) {
+    setBundledOpenedAt(showBundledDialog ? errorBanner.seq : null);
+  }
+  const bundledError =
+    showBundledDialog && bundledOpenedAt !== null && errorBanner.seq > bundledOpenedAt
+      ? errorBanner.text
+      : null;
+  // Every other action outcome (including the callback's one-shot
+  // ?connected) surfaces as a toast — visible from anywhere on this long
+  // page; there is no inline banner copy.
   //
   // Each banner record is toasted once: React's development StrictMode runs
-  // these effects twice on mount, which showed the callback's toast twice,
-  // and one that stays until dismissed then had to be dismissed twice. The
+  // these effects twice on mount, which showed a mount-time toast twice. The
   // ref keeps the last record toasted across that replay; a new
   // setError/setNotice call makes a new record, so a repeated message still
-  // toasts again.
+  // toasts again. A record "Show all" shows counts as delivered.
   const toastedError = useRef<typeof errorBanner | null>(null);
   const toastedNotice = useRef<typeof noticeBanner | null>(null);
   useEffect(() => {
     if (!errorBanner.text || toastedError.current === errorBanner) return;
     toastedError.current = errorBanner;
-    showToast(errorBanner.text, "error", errorBanner.seq === 0 ? 0 : 6000);
-  }, [errorBanner, showToast]);
+    if (bundledError) return;
+    showToast(errorBanner.text, "error", 6000);
+  }, [errorBanner, bundledError, showToast]);
   useEffect(() => {
     if (!noticeBanner.text || toastedNotice.current === noticeBanner) return;
     toastedNotice.current = noticeBanner;
@@ -2394,6 +2414,32 @@ function ConnectionsPageInner() {
       title={tr("Connections")}
       intro={tr("Choose the apps and data your chats and tasks can use. You sign in with your own account; your credentials are encrypted and never shared.")}
     >
+      {callbackError ? (
+        <div ref={callbackErrorRef} className="mb-4">
+          <NoticeBanner tone="danger" data-testid="connections-callback-error">
+            <span className="flex items-start gap-2">
+              <span className="min-w-0 flex-1">{callbackError}</span>
+              <CloseButton
+                className="-my-1.5 -me-2"
+                label={tr("Dismiss notification")}
+                onClick={() => {
+                  // The button leaves with the notice: a keyboard user goes
+                  // on from what follows it, not from the top of the page.
+                  const box = callbackErrorRef.current;
+                  if (box?.contains(document.activeElement)) {
+                    box.nextElementSibling
+                      ?.querySelector<HTMLElement>(
+                        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+                      )
+                      ?.focus();
+                  }
+                  setCallbackError(null);
+                }}
+              />
+            </span>
+          </NoticeBanner>
+        </div>
+      ) : null}
       {/* ── Group 1 — Your connections ── */}
       <ConnGroup>
         <ConnGroupHead title={tr("Your connections")}>
@@ -3499,9 +3545,9 @@ function ConnectionsPageInner() {
             </div>
             <CloseButton label={tr("Close")} onClick={() => setBundledDialogOpen(false)} />
           </div>
-          {errorBanner.text ? (
+          {bundledError ? (
             <p role="alert" className="mb-3 mt-0 text-[0.78rem] text-[var(--color-danger-text)]">
-              {errorBanner.text}
+              {bundledError}
             </p>
           ) : null}
           <div className="min-h-0 overflow-y-auto p-1">

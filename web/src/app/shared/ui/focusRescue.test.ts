@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
+import { isTopDialogLayer, pushDialogLayer } from "./dialogStack";
 import { installFocusRescue } from "./focusRescue";
 
 // The dialog focus rescue (focusRescue.ts). jsdom does not move the focus
@@ -100,6 +101,38 @@ describe("installFocusRescue", () => {
     del.remove();
     await frames();
     expect(document.activeElement).toBe(document.body);
+  });
+
+  it("takes the focus when a dialog above closes and leaves it nowhere (its opener went away)", async () => {
+    const { panel, get } = dialog('<button id="opener-inside">Delete</button>');
+    const below = Symbol("below");
+    const above = Symbol("above");
+    const popBelow = pushDialogLayer(below);
+    stops.push(popBelow);
+    install(panel, () => isTopDialogLayer(below));
+    const popAbove = pushDialogLayer(above);
+    // The confirm above had the focus; its opener, inside this dialog, is gone.
+    get("opener-inside").remove();
+    (document.activeElement as HTMLElement | null)?.blur();
+    await frames();
+    expect(document.activeElement, "a dialog below does not take the focus from the one on top").toBe(document.body);
+    popAbove();
+    await frames();
+    expect(document.activeElement).toBe(panel);
+  });
+
+  it("leaves the focus where a dialog above that closes puts it", async () => {
+    const { panel, get } = dialog();
+    const below = Symbol("below");
+    const popBelow = pushDialogLayer(below);
+    stops.push(popBelow);
+    install(panel, () => isTopDialogLayer(below));
+    const popAbove = pushDialogLayer(Symbol("above"));
+    (document.activeElement as HTMLElement | null)?.blur();
+    popAbove();
+    get("cancel").focus();
+    await frames();
+    expect(document.activeElement).toBe(get("cancel"));
   });
 
   it("does nothing once uninstalled (a closing dialog returns the focus itself)", async () => {

@@ -443,6 +443,7 @@ export function ProjectHome({
         return true;
       } catch (err) {
         notify({
+          tone: "error",
           message: tr("Couldn’t share “{0}” with {1}. {2}", [title || tr("Untitled"), team, errorMessage(err, "")]).trim(),
         });
         return false;
@@ -485,6 +486,7 @@ export function ProjectHome({
       patchChatShared(chat.id, false);
     } catch (err) {
       notify({
+        tone: "error",
         message: tr("Couldn’t stop sharing “{0}”. {1}", [title, errorMessage(err, "")]).trim(),
       });
     }
@@ -508,6 +510,7 @@ export function ProjectHome({
         });
       } catch (err) {
         notify({
+          tone: "error",
           message: tr("Couldn’t share the new chat with {0}. {1}", [team, errorMessage(err, "")]).trim(),
         });
       }
@@ -542,7 +545,7 @@ export function ProjectHome({
       message: tr("Got it. {0} stays personal, and the card won’t come back.", [project.name]),
     });
     void updateProjectMyState(project.id, { kept_personal: true }).catch(() => {
-      notify({ message: tr("Couldn’t save that choice. The card may come back next time.") });
+      notify({ tone: "error", message: tr("Couldn’t save that choice. The card may come back next time.") });
     });
   };
 

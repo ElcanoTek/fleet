@@ -124,3 +124,116 @@ describe("useDialogA11y puts a lost focus back on the dialog", () => {
     expect(dialog).toHaveAttribute("tabindex", "-1");
   });
 });
+
+// FU-85 review: a dialog that another component draws again while it stays
+// open (the task log viewer, when a run starts under its delete confirm)
+// keeps its place under the confirm (dialogStack.ts). Drawn again, it took
+// the focus out of the confirm, so Enter pressed a control of the dialog
+// underneath; and in a browser, where the confirm has closed by the time the
+// dialog's later listener hears the key, one Escape closed both.
+describe("useDialogA11y and a dialog drawn again under a confirm", () => {
+  const LAYER = { layerKey: Symbol("viewer") };
+  function View({ name, onClose, onDelete }: { name: string; onClose: () => void; onDelete: () => void }) {
+    const ref = useRef<HTMLDivElement | null>(null);
+    useDialogA11y(true, ref, onClose, LAYER);
+    return (
+      <div role="dialog" aria-label={name} ref={ref} tabIndex={-1}>
+        <button type="button">{name} action</button>
+        <button type="button" onClick={onDelete}>
+          {name} delete
+        </button>
+      </div>
+    );
+  }
+  function Board() {
+    const [viewer, setViewer] = useState<"record" | "live" | null>(null);
+    const [confirm, setConfirm] = useState(false);
+    const close = () => setViewer(null);
+    const del = () => setConfirm(true);
+    return (
+      <>
+        <button type="button" onClick={() => setViewer("record")}>
+          open viewer
+        </button>
+        <button type="button" onClick={() => setViewer("live")}>
+          run starts
+        </button>
+        <button type="button" onClick={close}>
+          viewer closed elsewhere
+        </button>
+        {viewer === "record" ? <View key="record" name="record" onClose={close} onDelete={del} /> : null}
+        {viewer === "live" ? <View key="live" name="live" onClose={close} onDelete={del} /> : null}
+        {confirm ? <Dialog name="confirm" onClose={() => setConfirm(false)} /> : null}
+      </>
+    );
+  }
+  const press = (name: string) => {
+    const button = screen.getByRole("button", { name });
+    button.focus();
+    fireEvent.click(button);
+  };
+  const escape = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+
+  // jsdom lays nothing out, so the hook focuses each dialog itself.
+  const focusIn = (name: string) =>
+    expect(screen.getByRole("dialog", { name }).contains(document.activeElement)).toBe(true);
+
+  it("leaves the focus in the confirm, and gives the dialog's own trigger back when it closes", () => {
+    render(<Board />);
+    press("open viewer");
+    focusIn("record");
+    press("record delete");
+    focusIn("confirm");
+
+    // The run starts: the live view replaces the record, under the confirm.
+    fireEvent.click(screen.getByRole("button", { name: "run starts" }));
+    expect(screen.getByRole("dialog", { name: "live" })).toBeInTheDocument();
+    focusIn("confirm");
+
+    escape();
+    expect(screen.queryByRole("dialog", { name: "confirm" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "live" })).toBeInTheDocument();
+    escape();
+    expect(screen.queryByRole("dialog", { name: "live" })).toBeNull();
+    // Back where the viewer was opened from, as if it had never been redrawn.
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "open viewer" }));
+  });
+
+  it("hands a closed dialog's trigger on only within the commit it closed in", async () => {
+    render(<Board />);
+    press("open viewer");
+    press("record delete");
+    focusIn("confirm");
+
+    // The viewer closes from elsewhere (no focus move) while the confirm has
+    // the focus: its trigger waits for a drawing in the same commit.
+    fireEvent.click(screen.getByRole("button", { name: "viewer closed elsewhere" }));
+    expect(screen.queryByRole("dialog", { name: "record" })).toBeNull();
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Later, the viewer opened from another control is a new opening.
+    press("run starts");
+    focusIn("live");
+    escape();
+    expect(screen.queryByRole("dialog", { name: "live" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "run starts" }));
+  });
+
+  it("leaves an Escape a layer above has used", () => {
+    const close = vi.fn();
+    render(<Dialog name="solo" onClose={close} />);
+    // Something above the dialog, hearing the key first, used it.
+    const used = (event: KeyboardEvent) => event.preventDefault();
+    window.addEventListener("keydown", used, true);
+    try {
+      fireEvent.keyDown(document.body, { key: "Escape" });
+    } finally {
+      window.removeEventListener("keydown", used, true);
+    }
+    expect(close).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+});

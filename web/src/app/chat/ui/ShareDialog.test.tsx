@@ -432,9 +432,10 @@ describe("ShareDialog — A5: shared", () => {
     expect(writeText).toHaveBeenCalledWith(
       `${window.location.origin}/chat?team=c1`,
     );
-    expect(await screen.findByTestId("chat-toast")).toHaveTextContent(
-      "Link copied. Only members of your team can open it.",
-    );
+    const toast = await screen.findByTestId("chat-toast");
+    expect(toast).toHaveTextContent("Link copied. Only members of your team can open it.");
+    // A confirmation: its time runs on behind a dialog.
+    expect(toast).not.toHaveAttribute("data-tone");
   });
 
   it("Copy link for your team says so when the clipboard refuses, with the link", async () => {
@@ -446,9 +447,13 @@ describe("ShareDialog — A5: shared", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Copy link for your team" }));
     });
-    expect(await screen.findByTestId("chat-toast")).toHaveTextContent(
+    const toast = await screen.findByTestId("chat-toast");
+    expect(toast).toHaveTextContent(
       `Couldn’t copy the link. Copy it from here: ${window.location.origin}/chat?team=c1`,
     );
+    // It carries the link to copy by hand, so it keeps its time while a
+    // dialog hides it (ChatToasts.tsx).
+    expect(toast).toHaveAttribute("data-tone", "error");
   });
 
   it("A5b: Stop sharing confirms inline with the shared-file count", async () => {

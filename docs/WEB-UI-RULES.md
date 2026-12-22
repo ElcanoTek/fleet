@@ -439,6 +439,8 @@ they see).
     button would take that press. A screen reader reads the dialog's name
     again. A dialog that moves the focus somewhere better itself (the
     Launchpad's step heading) keeps that choice; only the top dialog acts.
+    The dialog left on top when a layer above closes does the same if that
+    layer found nothing to give the focus back to.
     A dialog element the rescue makes focusable (a full-screen backdrop)
     draws no focus ring. Every hand-built modal is on one of the two. Flag's
     Radix dialogs (Dialog, AlertDialog, Sheet: the sidebar customizer, the
@@ -493,6 +495,9 @@ them), lowest to highest:
    use to clear the Patrol Launchpad or any other dialog they open over.
 6. **Toast** (`--layer-toast`): the chat's notices, the sidebar's error
    notice and the Operations Center's toasts, readable over all of the above.
+   A toast raised while a dialog is open is that dialog's, and shows over it.
+   A toast already up when a dialog, or the floating sidebar, opens waits
+   behind it (below).
 
 So nothing opened from the sidebar, or while it is open, has to ask for a
 layer to be above it, and `DialogShell` no longer has a `"rail"` layer. A
@@ -504,6 +509,69 @@ own scrims are the allowed exception), or a stylesheet rule with
 and the shared page's background are named there as known). It does not
 see a class list built over several lines or an inline style;
 `DialogShell.test.tsx` pins `DialogShell`'s own layers.
+
+**A toast waits behind a dialog opened after it** (FU-85, after #2102). A
+toast up when a dialog opened was drawn over it, on a phone over the dialog's
+close button, and its own close button was out of the keyboard's reach,
+behind the dialog's Tab trap. The Connections page's failed sign-in was a
+toast that stayed until it was dismissed (#2483), so it lay there for as
+long as the dialog was open, and on a phone over the top bar's **Open
+sidebar**. Where a toast landed also depended on things nobody chose: toasts
+were drawn inside the page, and the settings section's entrance animation
+makes a stacking context, so with motion on a toast went under a dialog
+portalled to the page body (even one that dialog raised itself: a failed save
+in the Microsoft 365 setup dialog said nothing on screen) and over one that
+was not, and with reduced motion over both. Now:
+
+- A message that stays until it is dismissed is the page's status, not a
+  toast. The failed sign-in is a notice at the top of the Connections section
+  (`NoticeBanner`, with a close button), in the reading and tab order like
+  the rest of the page.
+- Every toast is drawn on the page body (`ToastLayer`), so `--layer-toast`
+  holds everywhere. While a dialog opened after a toast is open, the toast is
+  not drawn (nothing over the dialog, nothing in the tab order or the
+  accessibility tree beside it). It comes back when the dialog closes: an
+  error or a warning with the time it had left, a success or an info message
+  only if its time is not up (it keeps counting while it waits). The
+  shared `Toast` goes by its type; a chat toast (`ChatToasts.tsx`) that says
+  something failed or was only partly done sets `tone`, and one without is a
+  confirmation. A toast raised while a dialog is open shows over it, and
+  waits in turn behind a confirm opened over that dialog.
+- A dialog that shows its own failures does not toast them as well.
+  Connections' **Show all** shows a failed save above its cards (#1925), and
+  a toast repeated it: a screen reader read it twice, and on a phone the
+  toast lay over the dialog's title. It shows only what was raised while it
+  was open, so not the page's failed sign-in.
+- The two toast providers, `shared/ui/Toast.tsx` and the chat's
+  `ChatToasts.tsx`, and the chat sidebar's error notice
+  (`RailErrorNotice.tsx`) take their toasts from `useToastQueue` and draw
+  them in `ToastLayer` (`shared/ui/toastQueue.ts`); the queue reads the order
+  dialogs opened in from `dialogStack.ts`, where every `DialogShell` and every
+  `useDialogA11y` dialog is. The sidebar, while it floats over the page (the
+  phone drawer while the window is phone-width, the 640–900px overlay while
+  the window is that wide, the sidebar slid in over a chat dashboard), keeps
+  Tab inside itself too, so it goes on the stack as a cover layer
+  (`pushCoverLayer`): a toast up before it opened waits behind it as well,
+  while the dialogs' "am I on top?" test (Escape, Tab) looks past it.
+- A dialog that one component replaces with another while it stays open (the
+  task log viewer's live view and its finished record) names one
+  `layerKey`, and keeps its place on the stack; a layer closed and opened
+  again in the same commit (development StrictMode does this to every
+  dialog) keeps its number the same way. Drawn again under a layer above it
+  (the run starts while the viewer's delete confirm is open), a
+  `useDialogA11y` dialog leaves the focus in that layer, gives it back to
+  its first drawing's trigger when it closes, and skips an Escape that layer
+  has used (`escapeUsed`): its key listener now comes after the confirm's,
+  and in a browser the confirm has closed by the time it runs. When the
+  confirm closes, the control it gives the focus back to (the record's
+  Delete) went away with the record, and the dialog, on top again, takes
+  the focus (the focus rescue, above) instead of the page behind it.
+
+A new toast uses `useToastQueue` and `ToastLayer`; a new modal goes on that
+stack (it does, through either primitive). Not covered: Flag's Radix
+`Dialog` and `AlertDialog` are not on the stack, and are not used as modals
+here (the sidebar customizer's `Sheet` is `modal={false}`); one used as a
+modal would need to be.
 
 ### Landmarks and headings
 

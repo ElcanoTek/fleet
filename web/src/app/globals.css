@@ -558,7 +558,11 @@
        popover   menus, popovers, selects and tooltips: Menu.tsx and Flag's
                  Popover, Select, DropdownMenu and Tooltip (z-[1300]), and
                  DialogShell's "topmost".
-       toast     notices that must stay readable over all of the above.
+       toast     notices that must stay readable over all of the above,
+                 drawn on the page body (ToastLayer) so no stacking context
+                 holds them lower. A toast up before a dialog (or the
+                 floating sidebar) opened waits behind it until it closes
+                 (shared/ui/toastQueue.ts).
      So a dialog or menu is above the sidebar wherever it was opened from,
      with nothing to opt into. layers.test.ts checks the order of these
      tokens and of the values it can read (see the test for what it scans);

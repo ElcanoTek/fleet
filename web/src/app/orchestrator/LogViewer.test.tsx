@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor, within, cleanup, fireEvent } from "@testing-library/react";
 import { LogViewer } from "./LogViewer";
 import { TaskStatusBadge } from "./taskDisplay";
+import { ToastProvider } from "@/app/shared/ui/Toast";
 import { OrchestratorError } from "@/app/shared/lib/orchestratorApi";
 import type { LogSession, Task, TaskStreamFrame } from "@/app/shared/lib/orchestratorApi";
 
@@ -727,6 +728,35 @@ describe("LogViewer task-detail modal", () => {
     fireEvent.click(button);
     await waitFor(() => expect(rerunTask).toHaveBeenCalledWith(TASK_ID));
     await waitFor(() => expect(onResubmitted).toHaveBeenCalled());
+  });
+
+  // FU-85 review: once the run starts, the live view replaces the finished
+  // record in the same dialog. As two components, it took a new place on the
+  // dialog stack, and the toast the Run now had just raised waited behind
+  // it, to come back only when the dialog closed.
+  it("keeps the Run now toast on screen when the live view takes over", async () => {
+    mockSession(RICH_SESSION);
+    rerunTask.mockReset();
+    rerunTask.mockResolvedValue({ id: TASK_ID });
+    streamTaskActivity.mockReset();
+    streamTaskActivity.mockImplementation(() => new Promise(() => {}));
+    const scheduled: Task = { ...DONE_TASK, status: "scheduled" };
+    const { rerender } = render(
+      <ToastProvider>
+        <LogViewer task={scheduled} onClose={() => {}} />
+      </ToastProvider>,
+    );
+    fireEvent.click(await screen.findByTestId("resubmit-task-button"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^Started run 11111111…/);
+
+    rerender(
+      <ToastProvider>
+        <LogViewer task={{ ...scheduled, status: "running" }} onClose={() => {}} />
+      </ToastProvider>,
+    );
+    await waitFor(() => expect(streamTaskActivity).toHaveBeenCalled());
+    expect(screen.getByRole("alert")).toHaveTextContent(/^Started run 11111111…/);
+    streamTaskActivity.mockReset();
   });
 
   it("hides the kick-off button for an in-flight task and downloads the session JSON", async () => {

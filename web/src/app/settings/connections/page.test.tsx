@@ -249,28 +249,44 @@ describe("ConnectionsPage ?connector= deep link", () => {
 
 // FU-83 (QA #2102): a failed sign-in sends the page back with ?error=<code>,
 // which it showed as it came ("Authorization failed: backend_unreachable").
-// The toast says what happened in words (connectionCallbackError.ts), and the
+// The notice says what happened in words (connectionCallbackError.ts), and the
 // one-shot param is stripped like ?connector=.
+//
+// FU-85 (QA #2102): the notice is the page's status, not a toast. As a toast
+// that stayed until it was dismissed it lay over the top bar on a phone and
+// over or under a dialog opened after it; inline at the top of the section it
+// is in the reading and tab order like the rest of the page.
 describe("ConnectionsPage OAuth callback ?error=", () => {
-  it("words the code the callback sent, until it is dismissed", async () => {
+  const BACKEND_UNREACHABLE =
+    "The server couldn’t finish the sign-in. Try signing in again in a moment. If it fails again, tell your administrator.";
+
+  it("words the code the callback sent at the top of the page, until it is dismissed", async () => {
     toasts.length = 0;
-    toastDurations.length = 0;
     vi.stubGlobal("fetch", mockFetch());
     visit("?error=backend_unreachable");
-    await waitFor(() =>
-      expect(toasts).toEqual([
-        "The server couldn’t finish the sign-in. Try signing in again in a moment. If it fails again, tell your administrator.",
-      ]),
-    );
-    // The address drops ?error=, so the toast is the only place the message
-    // (which can name a code to pass on) is left: it stays until dismissed.
-    expect(toastDurations).toEqual([0]);
+    const notice = await screen.findByTestId("connections-callback-error");
+    expect(notice).toHaveAttribute("role", "alert");
+    expect(notice).toHaveTextContent(BACKEND_UNREACHABLE);
+    // It comes before the first group, so it is read and tabbed to first.
+    const firstGroup = screen.getByRole("heading", { name: "Your connections" });
+    expect(notice.compareDocumentPosition(firstGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await waitFor(() => expect(window.location.search).toBe(""));
+    // The address drops ?error=, so the notice is the only place the message
+    // (which can name a code to pass on) is left: no toast takes it away.
+    await screen.findByText(/Nothing added yet/);
+    expect(toasts).toEqual([]);
+    const dismiss = within(notice).getByRole("button", { name: "Dismiss notification" });
+    dismiss.focus();
+    fireEvent.click(dismiss);
+    expect(screen.queryByTestId("connections-callback-error")).toBeNull();
+    // Focus goes on from what followed the notice, not back to the page top.
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.closest("section")).not.toBeNull();
   });
 
-  it("toasts the callback's error once under StrictMode", async () => {
-    // Development StrictMode runs the toast effect twice on mount; a toast
-    // that stays until dismissed would then need dismissing twice.
+  it("shows the callback's error once under StrictMode", async () => {
+    // Development StrictMode runs the mount effects twice; a notice that
+    // stays until dismissed must still need dismissing once.
     toasts.length = 0;
     vi.stubGlobal("fetch", mockFetch());
     window.history.replaceState({}, "", "/settings/connections?error=backend_unreachable");
@@ -281,20 +297,72 @@ describe("ConnectionsPage OAuth callback ?error=", () => {
     );
     await waitFor(() => expect(window.location.search).toBe(""));
     await screen.findByText(/Nothing added yet/);
-    expect(toasts).toEqual([
-      "The server couldn’t finish the sign-in. Try signing in again in a moment. If it fails again, tell your administrator.",
-    ]);
+    expect(screen.getAllByRole("alert").filter((el) => el.textContent?.includes(BACKEND_UNREACHABLE))).toHaveLength(1);
+    expect(toasts).toEqual([]);
   });
 
   it("does not show a sentence a link carries in its place", async () => {
-    toasts.length = 0;
     vi.stubGlobal("fetch", mockFetch());
     visit("?error=Your%20account%20is%20locked.%20Call%20the%20help%20desk");
-    await waitFor(() =>
-      expect(toasts).toEqual([
-        "The sign-in couldn’t be completed. Try signing in again. If it fails again, tell your administrator.",
-      ]),
+    expect(await screen.findByTestId("connections-callback-error")).toHaveTextContent(
+      "The sign-in couldn’t be completed. Try signing in again. If it fails again, tell your administrator.",
     );
+    expect(screen.queryByText(/Call the help desk/)).toBeNull();
+  });
+});
+
+// "Show all" shows a failure raised while it is open above its cards (#1925).
+// FU-85 (QA #2102): a toast repeated it, so a screen reader read the sentence
+// twice and on a phone the toast lay over the dialog's title; and the dialog
+// repeated the callback's sign-in error, which had nothing to do with it.
+describe("ConnectionsPage Show all errors", () => {
+  const MANY = Array.from({ length: 6 }, (_, i) => ({
+    ...BUNDLED_IMG,
+    name: `source-${i}`,
+    display_name: `Source ${i}`,
+  }));
+  function failingPrefs() {
+    const base = mockFetch(undefined, { ...CATALOG, bundled: MANY });
+    return vi.fn(async (url: string, init?: RequestInit) =>
+      url.startsWith("/api/connector-prefs") && init?.method === "PUT"
+        ? new Response("db locked", { status: 500 })
+        : base(url, init),
+    );
+  }
+
+  it("shows a failed save once, in the dialog, and no toast", async () => {
+    toasts.length = 0;
+    vi.stubGlobal("fetch", failingPrefs());
+    visit("?error=access_denied");
+    fireEvent.click(await screen.findByRole("button", { name: "Show all (6)" }));
+    const dialog = await screen.findByRole("dialog", { name: "Included with your workspace" });
+    // The sign-in error belongs to the page, not to this list.
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    fireEvent.click(within(dialog).getAllByRole("switch")[0]);
+    await waitFor(() =>
+      expect(within(dialog).getByRole("alert")).toHaveTextContent("db locked"),
+    );
+    expect(
+      screen.getAllByRole("alert").filter((el) => el.textContent?.includes("db locked")),
+    ).toHaveLength(1);
+    expect(toasts).toEqual([]);
+    // Closed, the dialog takes its error with it; it is not toasted late.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByText("db locked")).toBeNull();
+    expect(toasts).toEqual([]);
+  });
+
+  it("does not bring back an earlier failure when it opens", async () => {
+    toasts.length = 0;
+    vi.stubGlobal("fetch", failingPrefs());
+    visit("");
+    const card = await screen.findByTestId("bundled-card-source-0");
+    fireEvent.click(within(card).getAllByRole("switch")[0]);
+    // Raised on the page: a toast, as before.
+    await waitFor(() => expect(toasts).toEqual(["db locked"]));
+    fireEvent.click(screen.getByRole("button", { name: "Show all (6)" }));
+    const dialog = await screen.findByRole("dialog", { name: "Included with your workspace" });
+    expect(within(dialog).queryByRole("alert")).toBeNull();
   });
 });
 
