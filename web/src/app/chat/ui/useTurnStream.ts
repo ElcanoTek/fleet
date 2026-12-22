@@ -4205,11 +4205,21 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     await retryLastUserMessage();
   };
 
+  // The send gate, in one place: no turn goes out before the viewer's email
+  // has loaded, and none on the selected model while it is unavailable
+  // (modelError). modelError is about the SELECTED model, so a send that
+  // names its own model (a retry on the advanced model) is not blocked by
+  // it. submitPrompt refuses when it is closed; Edit and Retry check it
+  // BEFORE they delete the turn they re-send, locally and with
+  // /truncate?mode=edit_last, because a re-send it then refused would lose
+  // that turn for good.
+  const sendBlocked = (model?: string) => !userEmail || (modelError !== null && !model);
+
   const resendUserMessage = async (
     userMessageId: number,
     editedContent: string,
   ) => {
-    if (isStreaming) return;
+    if (isStreaming || sendBlocked()) return;
     const trimmedContent = editedContent.trim();
     if (!trimmedContent) return;
     const targetKey = activeConversationIdRef.current ?? PENDING_CONV_KEY;
@@ -4244,11 +4254,9 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   };
 
   const retryLastUserMessage = async (retryOpts?: { model?: string }) => {
-    if (isStreaming) return;
-    // Check the send gate BEFORE deleting anything: the retry truncates the
-    // last turn locally and server-side, and a submit that then refused would
-    // lose it. An explicit model bypasses the selected model's error.
-    if (modelError && !retryOpts?.model) return;
+    // Check the send gate BEFORE deleting anything (sendBlocked). An
+    // explicit model bypasses the selected model's error.
+    if (isStreaming || sendBlocked(retryOpts?.model)) return;
     const targetKey = activeConversationIdRef.current ?? PENDING_CONV_KEY;
     const history = getConvMessages(targetKey);
     let lastUser: Message | undefined;
@@ -4500,10 +4508,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // Submit.
     const convId = activeConversationIdRef.current;
     const composerKey = convId ?? PENDING_CONV_KEY;
-    if (!value || !userEmail) return false;
-    // modelError is about the SELECTED model; a send that names its own
-    // model (a retry on the advanced model) is not blocked by it.
-    if (modelError && !opts?.model) return false;
+    if (!value || sendBlocked(opts?.model)) return false;
     // A generative-UI card's answer is not composer text: it neither clears
     // nor restores what the user is typing, and never takes the composer's
     // pending attachments with it.

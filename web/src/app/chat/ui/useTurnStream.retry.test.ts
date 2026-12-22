@@ -162,3 +162,67 @@ describe("retrying a teammate's turn in a Multiplayer chat", () => {
     expect(resends(calls)).toEqual([`/api/conversations/${CONV}/truncate?mode=edit_last`, "/api/chat"]);
   });
 });
+
+// submitPrompt refuses to send while the selected model is unavailable
+// (modelError, e.g. a lockdown allow-list that no longer lists it) or before
+// the viewer's email has loaded. Retry and Edit delete the last turn first,
+// locally and with /truncate?mode=edit_last, so they check the same gate
+// before deleting anything: a refused re-send would otherwise lose the turn,
+// and the edit, for good.
+describe("retrying or editing while the send gate is closed", () => {
+  const mine: Message[] = [{ id: 1, role: "user", content: "Summarize the report", state: "done" }, reply];
+
+  const closedGates = [
+    ["the selected model is unavailable", { modelError: { message: "This model is not allowed.", modelsUrl: "/settings" } }],
+    ["the viewer's email has not loaded", { userEmail: "" }],
+  ] as const;
+  const actions = [
+    ["Edit", (r: ReturnType<typeof useTurnStream>) => r.resendUserMessage(1, "Summarize the report in French")],
+    ["Retry", (r: ReturnType<typeof useTurnStream>) => r.retryLastUserMessage()],
+    ["Regenerate", (r: ReturnType<typeof useTurnStream>) => r.regenerateLastAssistant()],
+  ] as const;
+
+  it.each(actions.flatMap(([name, run]) => closedGates.map(([why, overrides]) => [name, why, run, overrides] as const)))(
+    "%s keeps the last turn and sends nothing when %s",
+    async (_name, _why, run, overrides) => {
+      const h = createTurnStreamHarness({ conversationId: CONV, initial: mine, overrides });
+      const calls = recordFetches();
+      const { result } = renderHook(() => useTurnStream(h.deps));
+
+      await act(async () => {
+        await run(result.current);
+      });
+
+      expect(resends(calls)).toEqual([]);
+      expect(h.store.get(CONV)).toEqual(mine);
+    },
+  );
+
+  it("still retries on an explicitly named model while the selected one is unavailable", async () => {
+    const h = createTurnStreamHarness({
+      conversationId: CONV,
+      initial: mine,
+      overrides: { modelError: { message: "This model is not allowed.", modelsUrl: "/settings" } },
+    });
+    const calls = recordFetches();
+    const { result } = renderHook(() => useTurnStream(h.deps));
+
+    await act(async () => {
+      await result.current.retryLastUserMessage({ model: "advanced/model" });
+    });
+
+    expect(resends(calls)).toEqual([`/api/conversations/${CONV}/truncate?mode=edit_last`, "/api/chat"]);
+  });
+
+  it("still edits and re-sends the owner's prompt when the gate is open", async () => {
+    const h = createTurnStreamHarness({ conversationId: CONV, initial: mine });
+    const calls = recordFetches();
+    const { result } = renderHook(() => useTurnStream(h.deps));
+
+    await act(async () => {
+      await result.current.resendUserMessage(1, "Summarize the report in French");
+    });
+
+    expect(resends(calls)).toEqual([`/api/conversations/${CONV}/truncate?mode=edit_last`, "/api/chat"]);
+  });
+});

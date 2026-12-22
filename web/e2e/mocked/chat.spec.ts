@@ -351,6 +351,62 @@ test("only the latest turn offers Retry; an older stopped turn keeps its label",
   await expect(page.getByText("The assistant finished without a written reply.")).toHaveCount(0);
 });
 
+// Edit deletes the last turn (locally and with /truncate?mode=edit_last) and
+// sends the edited text as a new one. While the chat's selected model is
+// unavailable (here /api/model-check rejects it, as a Lockdown allow-list that
+// no longer lists it does) the send is refused, so Edit must refuse before it
+// deletes anything: otherwise the turn is gone from Postgres and nothing
+// replaces it.
+test("Edit while the selected model is unavailable keeps the turn and deletes nothing", async ({ page }) => {
+  const conversation = { id: "conv-edit-gate", title: "Model blocked" };
+  await mockChatBoot(page, { conversations: [conversation] });
+  await page.route("**/api/model-check**", (r: Route) =>
+    r.fulfill({
+      json: { allowed: false, message: "This model is not allowed in this workspace.", models_url: "/settings" },
+    }),
+  );
+  await page.route(/\/api\/conversations\/conv-edit-gate(?:\?|$)/, (r: Route) => {
+    if (r.request().method() !== "GET") return r.fulfill({ json: {} });
+    return r.fulfill({
+      json: {
+        conversation: { ...conversation, persona: "default", model: "test-model", pinned: false },
+        history: [
+          { id: 1, role: "user", type: "text", content: { text: "Summarize the report" } },
+          { id: 2, role: "assistant", type: "text", content: { text: "Here is the summary." } },
+          { id: 3, role: "assistant", type: "turn_summary", content: { cost_usd: 0.001 } },
+        ],
+        pending_approvals: [],
+        resolved_approvals: [],
+        pending_memory_proposals: [],
+      },
+    });
+  });
+  const deletesAndSends: string[] = [];
+  page.on("request", (req) => {
+    const url = new URL(req.url());
+    if (req.method() === "POST" && (url.pathname.endsWith("/truncate") || url.pathname === "/api/chat")) {
+      deletesAndSends.push(`${url.pathname}${url.search}`);
+    }
+  });
+
+  await page.goto("/chat");
+  await expect(page.getByText("Here is the summary.")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("This model is not allowed in this workspace.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  // The edit box is the transcript's textarea, ahead of the composer's.
+  const editBox = page.locator("textarea").first();
+  await expect(editBox).toHaveValue("Summarize the report");
+  await editBox.fill("Summarize the report in French");
+  await page.getByRole("button", { name: "Resend" }).click();
+
+  // Both messages stay on screen, and nothing was deleted or sent.
+  await expect(page.getByText("Summarize the report", { exact: true })).toBeVisible();
+  await expect(page.getByText("Here is the summary.")).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(deletesAndSends).toEqual([]);
+});
+
 // Every retry re-sends the last user turn as the owner's own prompt. When
 // that turn is fleet's (an automatic continue, a patrol run) or an
 // administrator's message, the re-send would post fleet's wrapper text as the
