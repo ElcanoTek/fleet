@@ -257,6 +257,34 @@ test.describe("the phone drawer and a window made wider", () => {
   });
 });
 
+test.describe("the 640–900px overlay and a window made narrower", () => {
+  test.use({ viewport: { width: 768, height: 900 }, reducedMotion: "reduce" });
+
+  // FU-85, Codex: the overlay stays expanded when the window gets narrower
+  // than sm, where it is not shown (the phone drawer, closed, is what is on
+  // screen instead). A toast waited behind it for good.
+  test("a toast waits behind the overlay only while it is shown", async ({ page, context }) => {
+    await loginViaCookie(context);
+    await mockConnections(page);
+    await page.goto("/settings/connections");
+    await failASaveOnThePage(page);
+
+    await page.getByRole("button", { name: "Expand sidebar" }).click();
+    await expect(page.getByRole("button", { name: "Close navigation" })).toBeVisible();
+    await expect(pageToast(page)).toHaveCount(0, HIDDEN_AT_ONCE);
+
+    await page.setViewportSize({ width: 390, height: 760 });
+    await expect(pageToast(page)).toBeVisible();
+
+    // Wider again, the overlay is back, and the toast waits again.
+    await page.setViewportSize({ width: 768, height: 900 });
+    await expect(page.getByRole("button", { name: "Close navigation" })).toBeVisible();
+    await expect(pageToast(page)).toHaveCount(0, HIDDEN_AT_ONCE);
+    await page.keyboard.press("Escape");
+    await expect(pageToast(page)).toBeVisible();
+  });
+});
+
 // FU-85 review: the task log viewer's finished record and its live view are
 // two components drawing one dialog, which keeps its place on the dialog
 // stack when one replaces the other. Here the run starts while the record's

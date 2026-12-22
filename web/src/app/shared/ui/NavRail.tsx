@@ -85,6 +85,33 @@ function readStoredWidth(): number | null {
   return Number.isFinite(raw) && raw > 0 ? clampRailWidth(raw) : null;
 }
 
+// Puts the sidebar on the dialog stack as a cover layer (dialogStack.ts)
+// while `active` and the window is on the given side of sm: below it
+// (`phone`) for the drawer, from it up for the 640–900px overlay. It follows
+// the width as the window changes, while `active` stays as it is.
+function useSidebarCoverLayer(active: boolean, phone: boolean, token: unknown) {
+  useEffect(() => {
+    if (!active || typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia("(width < 40rem)");
+    let popLayer: (() => void) | null = null;
+    const follow = () => {
+      const covers = query.matches === phone;
+      if (covers && !popLayer) {
+        popLayer = pushCoverLayer(token);
+      } else if (!covers && popLayer) {
+        popLayer();
+        popLayer = null;
+      }
+    };
+    follow();
+    query.addEventListener("change", follow);
+    return () => {
+      query.removeEventListener("change", follow);
+      popLayer?.();
+    };
+  }, [active, phone, token]);
+}
+
 // useRailCollapse owns the collapse state and the width for a shell. All
 // reads happen in the mount effect (never in the initializer): the state
 // starts expanded at the default width and reconciles to the persisted
@@ -335,30 +362,15 @@ export function NavRail({
   // waits behind it (dialogStack.ts, toastQueue.ts). Over the drawer it lay
   // across the drawer's top row, and Tab, kept inside the drawer, could not
   // reach its close button. Keyed on the open state alone, so the layer
-  // keeps its place under a dialog opened from the sidebar. The drawer is a
-  // drawer only below sm, and a phone turned on its side or a window made
-  // wider leaves it open: the layer follows the width, or the toasts would
-  // wait behind a drawer no longer on screen.
-  useEffect(() => {
-    if (!sidebarOpen || typeof window.matchMedia !== "function") return;
-    const phone = window.matchMedia("(width < 40rem)");
-    let popLayer: (() => void) | null = null;
-    const follow = () => {
-      if (phone.matches && !popLayer) {
-        popLayer = pushCoverLayer(asideRef);
-      } else if (!phone.matches && popLayer) {
-        popLayer();
-        popLayer = null;
-      }
-    };
-    follow();
-    phone.addEventListener("change", follow);
-    return () => {
-      phone.removeEventListener("change", follow);
-      popLayer?.();
-    };
-  }, [sidebarOpen]);
-  useEffect(() => (overlay ? pushCoverLayer(asideRef) : undefined), [overlay]);
+  // keeps its place under a dialog opened from the sidebar. Each one floats
+  // over the page only on its side of sm, and stays open when the window
+  // crosses it (a phone turned on its side, a window made wider or
+  // narrower): the drawer is a drawer only below sm, and the overlay, still
+  // expanded below sm, is then not shown at all (the drawer's own open state
+  // decides). The layer follows the width, or the toasts would wait behind a
+  // sidebar no longer on screen.
+  useSidebarCoverLayer(sidebarOpen, true, asideRef);
+  useSidebarCoverLayer(overlay, false, asideRef);
 
   // Modal-drawer keyboard behavior while the narrow overlay is up, on ONE
   // window listener:

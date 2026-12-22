@@ -548,11 +548,11 @@ was not, and with reduced motion over both. Now:
   them in `ToastLayer` (`shared/ui/toastQueue.ts`); the queue reads the order
   dialogs opened in from `dialogStack.ts`, where every `DialogShell` and every
   `useDialogA11y` dialog is. The sidebar, while it floats over the page (the
-  phone drawer while the window is phone-width, the 640–900px overlay, the
-  sidebar slid in over a chat dashboard), keeps Tab inside itself too, so it
-  goes on the stack as a cover layer (`pushCoverLayer`): a toast up before
-  it opened waits behind it as well, while the dialogs' "am I on top?" test
-  (Escape, Tab) looks past it.
+  phone drawer while the window is phone-width, the 640–900px overlay while
+  the window is that wide, the sidebar slid in over a chat dashboard), keeps
+  Tab inside itself too, so it goes on the stack as a cover layer
+  (`pushCoverLayer`): a toast up before it opened waits behind it as well,
+  while the dialogs' "am I on top?" test (Escape, Tab) looks past it.
 - A dialog that one component replaces with another while it stays open (the
   task log viewer's live view and its finished record) names one
   `layerKey`, and keeps its place on the stack; a layer closed and opened

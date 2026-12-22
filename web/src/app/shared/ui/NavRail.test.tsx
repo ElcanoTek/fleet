@@ -391,12 +391,10 @@ describe("NavRail and toasts", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Sign-in failed");
   });
 
-  // FU-85 review: the drawer stays open when the window is made wider (a
-  // phone turned on its side, a desktop window resized), where it is no
-  // longer a drawer. The toast waited behind it for good.
-  it("follows the width: back when the drawer stops being one, waiting again when it is", () => {
+  // A window whose width crosses sm (40rem) when `resize` says so.
+  function stubResizableWidth(startOnPhone: boolean) {
     const listeners = new Set<() => void>();
-    let phone = true;
+    let phone = startOnPhone;
     vi.stubGlobal("matchMedia", (query: string) => ({
       get matches() {
         return query === "(width < 40rem)" ? phone : false;
@@ -409,11 +407,18 @@ describe("NavRail and toasts", () => {
         listeners.delete(listener);
       },
     }));
-    const resize = (toPhone: boolean) =>
+    return (toPhone: boolean) =>
       act(() => {
         phone = toPhone;
         for (const listener of [...listeners]) listener();
       });
+  }
+
+  // FU-85 review: the drawer stays open when the window is made wider (a
+  // phone turned on its side, a desktop window resized), where it is no
+  // longer a drawer. The toast waited behind it for good.
+  it("follows the width: back when the drawer stops being one, waiting again when it is", () => {
+    const resize = stubResizableWidth(true);
     const { rerender } = render(
       <ToastProvider>
         <Page open={false} />
@@ -441,6 +446,40 @@ describe("NavRail and toasts", () => {
       </ToastProvider>,
     );
     resize(true);
+    expect(screen.getByRole("alert")).toHaveTextContent("Sign-in failed");
+  });
+
+  // FU-85, Codex: the 640–900px overlay stays expanded when the window is
+  // made narrower than sm, where it is not shown (the phone drawer, closed
+  // here, is what is on screen). The toast waited behind it for good.
+  it("follows the width: back when the overlay is gone below sm, waiting again above it", () => {
+    const resize = stubResizableWidth(false);
+    const { rerender } = render(
+      <ToastProvider>
+        <Page open={false} />
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "page toast" }));
+    rerender(
+      <ToastProvider>
+        <Page open={false} narrowOverlay />
+      </ToastProvider>,
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    resize(true);
+    expect(screen.getByRole("alert")).toHaveTextContent("Sign-in failed");
+    resize(false);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // Collapsed at the phone width, the overlay leaves nothing behind.
+    resize(true);
+    rerender(
+      <ToastProvider>
+        <Page open={false} />
+      </ToastProvider>,
+    );
+    resize(false);
     expect(screen.getByRole("alert")).toHaveTextContent("Sign-in failed");
   });
 });
