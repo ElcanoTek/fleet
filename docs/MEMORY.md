@@ -256,6 +256,64 @@ retired source can be restored.
 **What it does not check:** that a merged sentence keeps every detail. That is
 what the review is for.
 
+## Admin CLI
+
+`fleet memory` lets an operator on the host look after everyone's personal
+memories ([ADR-0130](adr/0130-operators-look-after-memories-from-the-host.md)).
+There is no web page or HTTP route for it. It works on the database, with the
+server running or stopped; a change counts from a person's next turn.
+
+```
+fleet memory summary [--user EMAIL]
+fleet memory list [--user EMAIL] [--status active|proposed|expired|retired|all] [--origin auto|tool|manual] [--kind KIND] [--search TEXT] [--limit 50]
+fleet memory common [--min-users 2] [--kind KIND] [--markdown]
+fleet memory purge-proposals [--user EMAIL] [--origin auto|tool|all] [--older-than 30d] [--record-dismissals]
+fleet memory retire (--id ID... | --expired [--user EMAIL])
+fleet memory restore --id ID...
+fleet memory delete --id ID...
+fleet memory edit --id ID [--content TEXT] [--kind KIND] [--pin=true|false] [--team-chats=true|false] [--clear-expiry]
+fleet memory promote-to-project --id ID --project-id PID [--retire-source]
+fleet memory allow-team-chats (--user EMAIL | --all-users)
+```
+
+Everything takes `--json`. **The commands from `purge-proposals` down only show
+what they would do, until `--apply`.** The preview is the same change, rolled
+back. One command is one transaction: an unknown or ambiguous id changes nothing.
+An id may be shortened to its first 8 characters.
+
+- **`list`** shows active memories unless `--status` says otherwise. Every
+  memory has one status: retired, else proposed, else expired, else active.
+  The summary's pinned and team-chat counts are of active memories, and
+  `over_cap` marks a person with more active memories than a turn is given (50).
+- **`common`** groups what several people have saved: the same words first, then
+  wordings that share at least 60% of their topic words, name the same numbers
+  and are both, or neither, negated. It compares words, not meaning, so a group
+  that is not `exact` lists each wording: read them before you act on them. `--markdown` prints
+  one bullet per group for a persona or system prompt, and nothing else. It is
+  people's own text: review it before it becomes everyone's instructions.
+- **`purge-proposals`** deletes suggestions nobody has answered (`auto` ones by
+  default), not those a person has declined. A purged fact may be suggested again
+  when its user says it again. `--record-dismissals` prevents that by recording
+  each as if they had pressed **Don't save**; those also count towards the three
+  that end suggestions in a chat.
+- **`retire`** keeps a record and can be undone with **`restore`**; **`delete`**
+  is for good. Deleting a suggestion does not record a dismissal.
+- **`edit --team-chats=true`** and **`allow-team-chats`** allow memories in the
+  chats of the team their owner is in now. Someone in no team is refused, or
+  skipped with `--all-users`. In a chat their team can read, a reply may repeat them.
+- **`promote-to-project`** copies an active memory into a project's Team
+  learnings under its author's name. If the project already has that exact
+  text, none is added. `--retire-source` retires the original as replaced by it.
+
+To move a rule everyone keeps saving into the client bundle: `common --markdown`,
+review and add the bullets to the persona, deploy the bundle, then `retire` the
+ids `common` listed.
+
+Each applied change is recorded in `chat.admin_actions` (`fleet chats actions`)
+under `--as` (default `<unix user>@<host>`), with `--reason` when given: whose
+memories and which ids (the first 20), never their text. **The people are not
+told.** Team learnings are not listed or changed here, beyond adding one.
+
 ## Contradiction candidates (stage 2)
 
 The post-turn extractor can flag that a new fact *supersedes* an existing
@@ -273,6 +331,7 @@ Nothing is ever retired silently.
 - **Deterministic auto-conflict rules are deferred**: conflict handling remains
   the stage-2 human-confirmed supersession, until pin/retire/supersede
   acceptance rates in the field show what the right policy is.
-- No automatic (non-human-confirmed) retirement policy. An expired memory stops
+- No automatic (non-human-confirmed) retirement policy: a memory is retired by its
+  user, or by an operator with `fleet memory`. An expired memory stops
   being injected on the date its owner set; it is not retired.
 - PII classification belongs to the PII redaction pass (#450), not to memory.

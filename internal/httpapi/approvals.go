@@ -33,6 +33,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/cron"
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/mcp"
+	"github.com/ElcanoTek/fleet/internal/memtext"
 	"github.com/ElcanoTek/fleet/internal/metrics"
 	"github.com/ElcanoTek/fleet/internal/pgtext"
 	"github.com/ElcanoTek/fleet/internal/plural"
@@ -1649,7 +1650,7 @@ const maxToolMemoryProposals = 2
 // Past dismissals are deliberately not consulted: a user who asks for a fact
 // to be remembered has changed their mind.
 func (m *memoryProposer) Propose(content, kind string) (string, error) {
-	if key := normalizeFact(content); key != "" {
+	if key := memtext.Normalize(content); key != "" {
 		existing, err := m.store.ListMemories(m.ctx, m.userEmail)
 		if err != nil {
 			// The duplicate check is a courtesy; an explicit request still
@@ -1661,7 +1662,7 @@ func (m *memoryProposer) Propose(content, kind string) (string, error) {
 			mem := &existing[i]
 			// An expired memory is no longer given to the assistant, so a fact
 			// that is true again needs a new one.
-			if mem.Retired() || mem.Expired(now) || normalizeFact(mem.Content) != key {
+			if mem.Retired() || mem.Expired(now) || memtext.Normalize(mem.Content) != key {
 				continue
 			}
 			if mem.Source != "proposed" {

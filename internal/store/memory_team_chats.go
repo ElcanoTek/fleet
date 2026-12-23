@@ -55,11 +55,21 @@ func (s *Store) ensureTeamID(ctx context.Context, userEmail string) (string, err
 		return "", err
 	}
 	defer func() { _ = tx.Rollback() }()
+	id, err := ensureTeamIDTx(ctx, tx, email)
+	if err != nil {
+		return "", err
+	}
+	return id, tx.Commit()
+}
+
+// ensureTeamIDTx is ensureTeamID in the caller's transaction, which must not
+// have locked an account row yet.
+func ensureTeamIDTx(ctx context.Context, tx *sql.Tx, email string) (string, error) {
 	if err := lockUserTeamChangeTx(ctx, tx, email, ""); err != nil {
 		return "", err
 	}
 	var id string
-	err = tx.QueryRowContext(ctx,
+	err := tx.QueryRowContext(ctx,
 		`INSERT INTO chat.teams (name, created_at)
 		 SELECT u.team_id, EXTRACT(EPOCH FROM now())::bigint FROM core.users u
 		  WHERE u.email = $1 AND u.team_id <> ''
@@ -68,10 +78,7 @@ func (s *Store) ensureTeamID(ctx context.Context, userEmail string) (string, err
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", errInput("you are not in a team, so there are no team chats to use this memory in")
 	}
-	if err != nil {
-		return "", err
-	}
-	return id, tx.Commit()
+	return id, err
 }
 
 // SetMemoriesTeamChats allows the user's saved personal memories among ids in

@@ -3,12 +3,11 @@ package httpapi
 import (
 	"context"
 	"slices"
-	"strings"
 	"time"
-	"unicode"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/logging"
+	"github.com/ElcanoTek/fleet/internal/memtext"
 	"github.com/ElcanoTek/fleet/internal/safe"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
@@ -30,14 +29,6 @@ const (
 	// maxConversationDismissals is how many "Don't save" answers in one
 	// conversation end automatic suggestions there.
 	maxConversationDismissals = 3
-	// factOverlapThreshold is the share of their distinct words two facts must
-	// have in common to count as the same one (sameFact).
-	factOverlapThreshold = 0.75
-	// autoSaveConflictThreshold is the share of non-numeric, non-negation topic
-	// words two facts must share to treat a new preference/constraint as a
-	// possible correction to an existing saved memory and keep it on the
-	// human-review proposal path instead of auto-saving.
-	autoSaveConflictThreshold = 0.5
 )
 
 // autoIndexMemories mines the user's message of a completed turn for durable
@@ -56,7 +47,7 @@ const (
 // project's team learnings; none of them numbered, so a `replaces` claim can
 // never name one). Then, whatever it answers, a fact that matches ANY of the
 // user's memories exactly is dropped, and so is one that merely rewords an
-// undecided or dismissed proposal (sameFact). Active memories get the exact
+// undecided or dismissed proposal (memtext.Same). Active memories get the exact
 // check only: "office is in Austin" overlaps "office is in Boston" and is
 // exactly the correction #515's supersede claim exists for.
 //
@@ -117,7 +108,7 @@ func (s *Server) autoIndexMemories(ctx context.Context, sink agent.EventSink, co
 	var teamLearnings []string
 	proj, projectMemories := s.projectForTurn(ctx, user, conv)
 	for _, m := range projectMemories {
-		st.seen[normalizeFact(m.Content)] = true
+		st.seen[memtext.Normalize(m.Content)] = true
 		if !m.Retired() && !m.Expired(now) && len(teamLearnings) < memoryDecidedCap {
 			teamLearnings = append(teamLearnings, m.Content)
 		}
@@ -146,7 +137,7 @@ func (s *Server) autoIndexMemories(ctx context.Context, sink agent.EventSink, co
 		if room <= 0 {
 			return
 		}
-		key := normalizeFact(f.Content)
+		key := memtext.Normalize(f.Content)
 		if key == "" || st.seen[key] || decided.has(f.Content) {
 			continue
 		}
@@ -196,7 +187,7 @@ type memoryStanding struct {
 	// undecidedHere counts the extractor's own undecided proposals in the
 	// conversation.
 	undecidedHere int
-	seen          map[string]bool // normalizeFact of every memory that counts
+	seen          map[string]bool // memtext.Normalize of every memory that counts
 }
 
 func standingOf(memories []store.Memory, convID string, now time.Time) memoryStanding {
@@ -208,7 +199,7 @@ func standingOf(memories []store.Memory, convID string, now time.Time) memorySta
 			// says it again may save it again.
 			continue
 		}
-		st.seen[normalizeFact(m.Content)] = true
+		st.seen[memtext.Normalize(m.Content)] = true
 		switch {
 		case m.Source == "proposed" && m.Retired():
 			// Retired in the memory manager without being saved: an answer too.
@@ -231,91 +222,10 @@ func standingOf(memories []store.Memory, convID string, now time.Time) memorySta
 
 func firstN(items []string, n int) []string { return items[:min(n, len(items))] }
 
-// normalizeFact is the case/whitespace-insensitive key used to dedup a fact
-// against existing memories + pending proposals.
-func normalizeFact(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
-
-// factWords is a fact reduced to what sameFact compares.
-type factWords struct {
-	words map[string]bool
-	// exact holds the words that change what a fact says all by themselves:
-	// those with a digit, and negations.
-	exact map[string]bool
-}
-
-// factFillerWords say nothing about which fact a sentence states. English
-// only: in another language they simply count as words, which makes the match
-// stricter, never looser.
-var factFillerWords = wordSet("a an the and or of to in on at for from by with as is are was were be been it its that this their his her they user users")
-
-var factNegations = wordSet("no not never without don doesn isn aren won cannot dont doesnt nicht kein keine non pas nunca")
-
-func wordSet(s string) map[string]bool {
-	out := map[string]bool{}
-	for _, w := range strings.Fields(s) {
-		out[w] = true
-	}
-	return out
-}
-
-// splitFact breaks a fact into its distinct words. A Han, kana or Thai
-// character is a word of its own: those scripts put no spaces between words.
-func splitFact(s string) factWords {
-	f := factWords{words: map[string]bool{}, exact: map[string]bool{}}
-	var word strings.Builder
-	flush := func() {
-		w := word.String()
-		word.Reset()
-		if w == "" || factFillerWords[w] {
-			return
-		}
-		f.words[w] = true
-		if factNegations[w] || strings.ContainsFunc(w, unicode.IsDigit) {
-			f.exact[w] = true
-		}
-	}
-	for _, r := range strings.ToLower(s) {
-		switch {
-		case unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai):
-			flush()
-			word.WriteRune(r)
-			flush()
-		case unicode.IsLetter(r), unicode.IsMark(r), unicode.IsDigit(r):
-			word.WriteRune(r)
-		default:
-			flush()
-		}
-	}
-	flush()
-	return f
-}
-
-// sameFact reports whether two facts are rewordings of one another: they share
-// at least factOverlapThreshold of their distinct words, and agree on every
-// number and negation. It is a backstop behind the extractor's own lists and
-// catches reordered or lightly edited sentences, not paraphrases.
-func sameFact(a, b factWords) bool {
-	if len(a.words) == 0 || len(b.words) == 0 || len(a.exact) != len(b.exact) {
-		return false
-	}
-	for w := range a.exact {
-		if !b.exact[w] {
-			return false
-		}
-	}
-	shared := 0
-	for w := range a.words {
-		if b.words[w] {
-			shared++
-		}
-	}
-	return float64(shared) >= factOverlapThreshold*float64(len(a.words)+len(b.words)-shared)
-}
-
 // factIndex is the set of facts already asked about.
 type factIndex struct {
 	keys  map[string]bool
-	facts []factWords
+	facts []memtext.Fact
 }
 
 func newFactIndex(lists ...[]string) *factIndex {
@@ -329,45 +239,17 @@ func newFactIndex(lists ...[]string) *factIndex {
 }
 
 func (ix *factIndex) add(content string) {
-	ix.keys[normalizeFact(content)] = true
-	ix.facts = append(ix.facts, splitFact(content))
-}
-
-// overlapsTopic reports whether two facts talk about the same topic even if
-// their numbers or negations disagree (e.g. "prefers reports before 9am" vs
-// "prefers reports before 10am", or "never send alerts" vs "send alerts").
-// Auto-save uses this so potential corrections stay on the proposal path
-// instead of creating conflicting standing preferences.
-func overlapsTopic(a, b factWords) bool {
-	var aCount, bCount, shared int
-	for w := range a.words {
-		if a.exact[w] {
-			continue
-		}
-		aCount++
-		if b.words[w] && !b.exact[w] {
-			shared++
-		}
-	}
-	for w := range b.words {
-		if b.exact[w] {
-			continue
-		}
-		bCount++
-	}
-	if aCount == 0 || bCount == 0 {
-		return false
-	}
-	return float64(shared) >= autoSaveConflictThreshold*float64(aCount+bCount-shared)
+	ix.keys[memtext.Normalize(content)] = true
+	ix.facts = append(ix.facts, memtext.Split(content))
 }
 
 func (ix *factIndex) has(content string) bool {
-	if ix.keys[normalizeFact(content)] {
+	if ix.keys[memtext.Normalize(content)] {
 		return true
 	}
-	f := splitFact(content)
+	f := memtext.Split(content)
 	for _, other := range ix.facts {
-		if sameFact(f, other) {
+		if memtext.Same(f, other) {
 			return true
 		}
 	}
@@ -378,12 +260,12 @@ func (ix *factIndex) has(content string) bool {
 // enough non-exact topic words that it could be a numeric or negation
 // correction of an existing saved memory.
 func (ix *factIndex) overlaps(content string) bool {
-	if ix.keys[normalizeFact(content)] {
+	if ix.keys[memtext.Normalize(content)] {
 		return true
 	}
-	f := splitFact(content)
+	f := memtext.Split(content)
 	for _, other := range ix.facts {
-		if sameFact(f, other) || overlapsTopic(f, other) {
+		if memtext.Same(f, other) || memtext.SameTopic(f, other) {
 			return true
 		}
 	}

@@ -17,6 +17,10 @@ import (
 
 const maxMemoryContentRunes = 4000
 
+// MemoryInjectionCap is how many personal memories one turn is given
+// (docs/MEMORY.md, "Which memories a turn gets").
+const MemoryInjectionCap = 50
+
 // Memory is a user-scoped typed memory record injected into future turns
 // (#515 MVP). Beyond the flat content string it carries:
 //
@@ -176,6 +180,10 @@ var memoryKinds = map[string]bool{
 	"constraint": true,
 	"context":    true,
 }
+
+// ValidMemoryKind reports whether kind is one of the memory types as written,
+// for a caller that should refuse an unknown one rather than store "fact".
+func ValidMemoryKind(kind string) bool { return memoryKinds[kind] }
 
 // NormalizeMemoryKind maps any input onto the closed kind set ("" and unknown
 // values become "fact"). Exported so the HTTP layer and the proposal gates
@@ -355,6 +363,15 @@ func (s *Store) UpdateMemory(ctx context.Context, userEmail, id string, patch Me
 		}
 		teamID = &id
 	}
+	return updateMemoryRow(ctx, s.db, userEmail, id, patch, teamID)
+}
+
+// updateMemoryRow writes a patch to a personal memory of userEmail's, on db or
+// in the caller's transaction. teamID, when not nil, is what patch.TeamChats
+// was resolved to.
+func updateMemoryRow(ctx context.Context, db interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}, userEmail, id string, patch MemoryPatch, teamID *string) (*Memory, error) {
 	// Allowing a memory in team chats does not make it a more recent one.
 	touched := patch.Content != nil || patch.Kind != nil || patch.Pinned != nil ||
 		patch.Retired != nil || patch.ValidFrom != nil || patch.ValidTo != nil
@@ -376,7 +393,7 @@ func (s *Store) UpdateMemory(ctx context.Context, userEmail, id string, patch Me
 	// Sentinel-guarded single UPDATE (the ListFiltered pattern): each clause
 	// applies only when its parameter is non-NULL, so a partial patch is one
 	// statement with no SQL assembly. valid_from/valid_to use 0-as-clear.
-	row := s.db.QueryRowContext(ctx,
+	row := db.QueryRowContext(ctx,
 		`UPDATE memories SET
 			content    = COALESCE($1::text, content),
 			kind       = COALESCE($2::text, kind),
@@ -479,7 +496,7 @@ func (s *Store) deleteMemories(ctx context.Context, userEmail string, ids []stri
 	}
 	defer rows.Close()
 	deleted := 0
-	var dismissalIDs, conversationIDs, contents []string
+	var conversationIDs, contents []string
 	for rows.Next() {
 		var rowSource, content, conversationID string
 		if err := rows.Scan(&rowSource, &content, &conversationID); err != nil {
@@ -487,7 +504,6 @@ func (s *Store) deleteMemories(ctx context.Context, userEmail string, ids []stri
 		}
 		deleted++
 		if (rowSource == memorySourceProposed || origin != "") && conversationID != "" {
-			dismissalIDs = append(dismissalIDs, uuid.NewString())
 			conversationIDs = append(conversationIDs, conversationID)
 			contents = append(contents, content)
 		}
@@ -495,22 +511,39 @@ func (s *Store) deleteMemories(ctx context.Context, userEmail string, ids []stri
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
-	if len(dismissalIDs) > 0 && accountErr == nil {
-		// Selecting the chats FOR KEY SHARE writes nothing for one that no
-		// longer exists, and waits out a deletion in flight, so the foreign
-		// key can never fail the dismissal.
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO chat.memory_dismissals (id, user_email, conversation_id, content, created_at)
-			 SELECT d.id, $1, c.id, d.content, $2
-			 FROM unnest($3::text[], $4::text[], $5::text[]) AS d(id, conversation_id, content)
-			 JOIN chat.conversations c ON c.id = d.conversation_id
-			 ORDER BY c.id FOR KEY SHARE OF c`,
-			email, time.Now().Unix(), dismissalIDs, conversationIDs, contents,
-		); err != nil {
-			return 0, fmt.Errorf("record memory dismissals: %w", err)
+	if accountErr == nil {
+		if err := recordDismissalsTx(ctx, tx, email, conversationIDs, contents); err != nil {
+			return 0, err
 		}
 	}
 	return deleted, tx.Commit()
+}
+
+// recordDismissalsTx remembers that the user does not want each of contents,
+// suggested in the conversation at the same index. The account row must be
+// locked.
+func recordDismissalsTx(ctx context.Context, tx *sql.Tx, email string, conversationIDs, contents []string) error {
+	if len(contents) == 0 {
+		return nil
+	}
+	ids := make([]string, len(contents))
+	for i := range ids {
+		ids[i] = uuid.NewString()
+	}
+	// Selecting the chats FOR KEY SHARE writes nothing for one that no
+	// longer exists, and waits out a deletion in flight, so the foreign
+	// key can never fail the dismissal.
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO chat.memory_dismissals (id, user_email, conversation_id, content, created_at)
+		 SELECT d.id, $1, c.id, d.content, $2
+		 FROM unnest($3::text[], $4::text[], $5::text[]) AS d(id, conversation_id, content)
+		 JOIN chat.conversations c ON c.id = d.conversation_id
+		 ORDER BY c.id FOR KEY SHARE OF c`,
+		email, time.Now().Unix(), ids, conversationIDs, contents,
+	); err != nil {
+		return fmt.Errorf("record memory dismissals: %w", err)
+	}
+	return nil
 }
 
 // ListMemoryDismissals returns the text of the proposals the user most

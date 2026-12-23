@@ -89,6 +89,7 @@ var runDispatch = map[string]func([]string) int{
 	"patrols":        cmdPatrol,
 	"sweep":          cmdSweep,
 	"chats":          cmdChats,
+	"memory":         cmdMemory,
 	"admin":          cmdAdmin,
 	"account-events": cmdAccountEvents,
 	"config":         cmdConfig,
@@ -250,6 +251,9 @@ Users and credentials:
   fleet sched apikey rotate <key-id> [--grace-hours 24]   (fresh secret, same type/scope; old key valid through the grace window)
   fleet sched apikey delete <key-id>
   fleet chats list|people|show|history|note|send|stop|transfer|delete|restore|notice|set|actions|request   (administer any chat: ADR-0115; fleet chats --help)
+  fleet memory summary|list|common|purge-proposals|retire|restore|delete|edit|promote-to-project|allow-team-chats
+                                                      (everyone's personal memories: count, clean up, find what people share.
+                                                       Changes are a dry run until --apply: ADR-0130; fleet memory --help)
   fleet patrol list [--user EMAIL] [--conversation ID] [--timers] [--all] [--json]   (chat patrols across every user)
   fleet sweep [scan|pause] [--days N] [--kind patrol|task] [--all] [--json]   (dead-task & patrol sweep / cost-overrun protector; fleet sweep --help)
   fleet patrol show <schedule_id> [--json | --prompt-only]   (one patrol: owner, schedule, prompt + its sha256)
@@ -340,7 +344,7 @@ passed. (chats delete --permanent never asks: it needs --yes every time.)
   fleet version                                       (print build version + VCS revision; a.k.a. --version)
 
 Exit codes: 0 ok · 1 usage error, refused preflight, or a refused write (ambiguous
-  delete, status collision) · 2 not found (user, task, trigger, budget)
+  delete, status collision) · 2 not found (user, task, trigger, budget, memory)
   — and usage error on the in-binary verbs (validate-config, mcp test) and
   cleanup/timers · 3 already exists (sched user) · 4 wrong state (task
   not editable / not dead-lettered) · 5 operational failure (DB, filesystem,

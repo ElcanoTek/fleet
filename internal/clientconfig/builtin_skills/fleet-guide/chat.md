@@ -1688,7 +1688,8 @@ conversation inside it.
 A memory is a short fact the assistant is given at the start of every one of your
 conversations: a preference, a standing rule, a piece of context about your work.
 Your memories are personal: nobody else's messages use them. In a chat you share,
-see [Memories in shared chats](#memories-in-shared-chats). A project adds a
+see [Memories in shared chats](#memories-in-shared-chats). Whoever runs your
+fleet server can read, change and remove them. A project adds a
 second, shared kind, covered below.
 
 The assistant is given at most 50 of them at a time. If you have more, your

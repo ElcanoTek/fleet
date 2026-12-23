@@ -374,7 +374,7 @@ above fails otherwise.
 - [`MCP-OAUTH-DISCOVERY.md`](MCP-OAUTH-DISCOVERY.md) — MCP OAuth discovery — the chain, proxied issuers, tenant scoping, registration, refresh scopes
 - [`MCP-RELOAD.md`](MCP-RELOAD.md) — MCP server hot-reload (#218)
 - [`MCP-TESTING.md`](MCP-TESTING.md) — Testing MCP servers
-- [`MEMORY.md`](MEMORY.md) — User memory: typed, provenanced, reviewable
+- [`MEMORY.md`](MEMORY.md) — User memory: typed, provenanced, reviewable; the `fleet memory` admin CLI
 - [`MIGRATIONS.md`](MIGRATIONS.md) — Database migrations
 - [`MODEL-COST-INDICATORS.md`](MODEL-COST-INDICATORS.md) — Model credit-usage meter (four colour-coded pips) in both model pickers
 - [`CREDITS.md`](CREDITS.md) — Credits: how the UI, emails and run messages label money (no `$`, no USD), and what stays in USD
