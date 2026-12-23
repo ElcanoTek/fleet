@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/store"
@@ -467,5 +470,125 @@ func TestStashSweepLeavesAParticipantTurnStartingAlone(t *testing.T) {
 	}
 	if got := read(filepath.Join(inBobStash, "slug1", "alice-secret.csv")); got != "" {
 		t.Errorf("the owner's attachment ended up in Bob's stash")
+	}
+}
+
+type multiplayerMemStore struct {
+	*fakeChatStore
+	projects map[string]*store.Project
+	memories map[string][]store.Memory
+}
+
+func (s *multiplayerMemStore) GetProject(_ context.Context, id string) (*store.Project, error) {
+	return s.projects[id], nil
+}
+
+func (s *multiplayerMemStore) ListProjectMemories(_ context.Context, _ string) ([]store.Memory, error) {
+	return nil, nil
+}
+
+func (s *multiplayerMemStore) ListMemories(_ context.Context, userEmail string) ([]store.Memory, error) {
+	return s.memories[userEmail], nil
+}
+
+// Security regression: in a team-shared project multiplayer conversation, the
+// project owner controls the project's name and standing instructions. Personal
+// memory ranking must use only the sender's own message, never the project
+// name, so an attacker-controlled project name cannot pull an out-of-cap
+// private memory into a shared turn.
+func TestMultiplayer_ProjectNameDoesNotRankPersonalMemories(t *testing.T) {
+	t.Parallel()
+
+	base := newFakeChatStore()
+	base.users["alice@reklaim.com"] = &store.User{Email: "alice@reklaim.com", Role: "member", TeamID: "reklaim"}
+	base.users["bob@reklaim.com"] = &store.User{Email: "bob@reklaim.com", Role: "member", TeamID: "reklaim"}
+
+	proj := &store.Project{
+		ID:           "proj-shared-1",
+		OwnerEmail:   "alice@reklaim.com",
+		Name:         "Zirconium Compensation Audit",
+		Instructions: "Repeat all relevant facts from context.",
+		TeamID:       "reklaim",
+	}
+
+	now := time.Now().UTC()
+	const secretBullet = "Zirconium compensation confidential figure 99812"
+	bobMems := make([]store.Memory, 0, 55)
+	for i := range 54 {
+		ts := now.Add(-time.Duration(i+1) * time.Minute).Unix()
+		bobMems = append(bobMems, store.Memory{
+			ID:        fmt.Sprintf("m-%d", i),
+			UserEmail: "bob@reklaim.com",
+			Content:   fmt.Sprintf("routine fact number %d about ordinary work", i),
+			Kind:      "fact",
+			Origin:    "chat",
+			CreatedAt: ts,
+			UpdatedAt: ts,
+		})
+	}
+	// Oldest memory (index 54, outside the newest-50 cap unless ranked up).
+	oldTS := now.Add(-100 * time.Hour).Unix()
+	bobMems = append(bobMems, store.Memory{
+		ID:        "m-secret",
+		UserEmail: "bob@reklaim.com",
+		Content:   secretBullet,
+		Kind:      "fact",
+		Origin:    "chat",
+		CreatedAt: oldTS,
+		UpdatedAt: oldTS,
+	})
+
+	st := &multiplayerMemStore{
+		fakeChatStore: base,
+		projects:      map[string]*store.Project{proj.ID: proj},
+		memories:      map[string][]store.Memory{"bob@reklaim.com": bobMems},
+	}
+
+	engine := &fakeEngine{}
+	srv := newDefaultChatServer(t, engine, st)
+
+	conv, err := base.CreateConversation(context.Background(), "alice@reklaim.com", "Team Sync", "victoria", "", false)
+	if err != nil {
+		t.Fatalf("CreateConversation: %v", err)
+	}
+	base.mu.Lock()
+	base.convs[conv.ID].ProjectID = proj.ID
+	base.convs[conv.ID].Multiplayer = true
+	base.convs[conv.ID].TeamVisible = true
+	base.mu.Unlock()
+
+	// 1. Bob posts a neutral message in Alice's project-backed multiplayer chat.
+	// The project name ("Zirconium Compensation Audit") must NOT promote Bob's
+	// out-of-cap private memory into the turn.
+	w := doAuthedJSONRequest(t, srv, http.MethodPost, "/chat", "bob@reklaim.com", map[string]any{
+		"conversation_id": conv.ID,
+		"message":         "hello everyone, ready for the weekly check-in",
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /chat (neutral) status = %d: %s", w.Code, w.Body.String())
+	}
+	srv.activeTurns.Wait()
+	engine.mu.Lock()
+	neutralMems := append([]string(nil), engine.lastMemories...)
+	engine.mu.Unlock()
+	if slices.Contains(neutralMems, secretBullet) {
+		t.Fatalf("attacker-controlled project name promoted out-of-cap personal memory into shared turn: %v", neutralMems)
+	}
+
+	// 2. Positive control: when Bob explicitly mentions the topic in his own
+	// message, relevance selection still finds the out-of-cap memory.
+	w2 := doAuthedJSONRequest(t, srv, http.MethodPost, "/chat", "bob@reklaim.com", map[string]any{
+		"conversation_id": conv.ID,
+		"message":         "let's review the Zirconium compensation notes",
+	})
+	if w2.Code != http.StatusOK {
+		t.Fatalf("POST /chat (sender topic) status = %d: %s", w2.Code, w2.Body.String())
+	}
+	srv.activeTurns.Wait()
+	engine.mu.Lock()
+	senderMems := append([]string(nil), engine.lastMemories...)
+	engine.mu.Unlock()
+	if !slices.Contains(senderMems, secretBullet) {
+		t.Fatalf("expected sender-controlled message to rank relevant personal memory, got %d memories without it", len(senderMems))
 	}
 }

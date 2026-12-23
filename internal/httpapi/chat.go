@@ -770,7 +770,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, user string, 
 	// Project context (#509): a conversation in a project injects the
 	// project's standing instructions plus its SHARED memories (tagged
 	// "[project] ") alongside personal memory.
-	projectName, projectInstructions, projectMemoryBullets := s.projectTurnContext(reqCtx, user, conv)
+	projectInstructions, projectMemoryBullets := s.projectTurnContext(reqCtx, user, conv)
 	// The sender's memories and, for an in-chat patrol turn, the approval
 	// cards waiting on them.
 	memories, waitingApprovals, err := s.memoriesAndWaitingApprovals(reqCtx, user, conv.ID, req.inputKind)
@@ -1083,7 +1083,10 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, user string, 
 		// and sent this turn, so their identity reaches the turn's MCP scope
 		// for ${FLEET_USER_EMAIL} (ADR-0087). Conversations have exactly one
 		// owner and store.Get is owner-scoped, so this is also the owner.
-		s.runTurnAsync(turnCtx, turnCancel, buf, turnToken, convSnapshot, user, req.Message, injected, req.inputKind, req.typedByUser(), history, append(memoryContents(memories, projectName+"\n"+req.Message), projectMemoryBullets...), projectInstructions, toAgentImageAttachments(imageAttachments), steer, agentcore.NewMCPUserIdentity(user))
+		// Rank personal memories only against the sender's own message — never
+		// against project metadata such as project name, which another member
+		// controls in a team-shared multiplayer conversation.
+		s.runTurnAsync(turnCtx, turnCancel, buf, turnToken, convSnapshot, user, req.Message, injected, req.inputKind, req.typedByUser(), history, append(memoryContents(memories, req.Message), projectMemoryBullets...), projectInstructions, toAgentImageAttachments(imageAttachments), steer, agentcore.NewMCPUserIdentity(user))
 		// The turn (and its deferred finishTurn) is done: settle this turn's
 		// queue rows against the durable #798 record — the drained row
 		// completes only if its user entry committed (a pre-commit failure

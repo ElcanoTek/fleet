@@ -45,6 +45,7 @@ type fakeEngine struct {
 	lastPersona     string
 	lastUserEmail   string
 	lastSenderEmail string
+	lastMemories    []string
 	lastMCPUser     agentcore.MCPUserIdentity
 	// lastLockdown is the turn's Lockdown flag: sealed sandbox, no host
 	// web tools or external connectors, allow-listed model only.
@@ -67,6 +68,7 @@ func (f *fakeEngine) RunTurn(ctx context.Context, in TurnInput, sink agent.Event
 	f.lastPersona = in.Persona
 	f.lastUserEmail = in.UserEmail
 	f.lastSenderEmail = in.SenderEmail
+	f.lastMemories = append([]string(nil), in.Memories...)
 	f.lastMCPUser = in.MCPUser
 	f.lastLockdown = in.Lockdown
 	f.lastCorrelation = [2]string{logging.Value(ctx, logging.KeyConvID), logging.Value(ctx, logging.KeyTurnID)}
