@@ -321,23 +321,23 @@ func exactMemoryKey(content string) string {
 	return strings.TrimRight(strings.Join(strings.Fields(memtext.Normalize(content)), " "), ".!。 ")
 }
 
-// AdminMemoryRefusal is an operator's request that cannot be carried out as
+// AdminMemoryRefusalError is an operator's request that cannot be carried out as
 // asked, in words for them. It is not an InputError: those reach the browser,
 // and are translated for it; these are only ever printed by the CLI.
-type AdminMemoryRefusal struct {
+type AdminMemoryRefusalError struct {
 	text  string
 	cause error // ErrMemoryNotFound, or nil
 }
 
-func (r *AdminMemoryRefusal) Error() string { return r.text }
-func (r *AdminMemoryRefusal) Unwrap() error { return r.cause }
+func (r *AdminMemoryRefusalError) Error() string { return r.text }
+func (r *AdminMemoryRefusalError) Unwrap() error { return r.cause }
 
 func refuseMemory(format string, args ...any) error {
-	return &AdminMemoryRefusal{text: fmt.Sprintf(format, args...)}
+	return &AdminMemoryRefusalError{text: fmt.Sprintf(format, args...)}
 }
 
 func memoryMissing(format string, args ...any) error {
-	return &AdminMemoryRefusal{text: fmt.Sprintf(format, args...), cause: ErrMemoryNotFound}
+	return &AdminMemoryRefusalError{text: fmt.Sprintf(format, args...), cause: ErrMemoryNotFound}
 }
 
 // adminMemoryTx runs one operator change, and undoes it unless apply is set.
@@ -494,10 +494,9 @@ func (s *Store) AdminRetireExpired(ctx context.Context, a AdminActor, user, reas
 	out := []AdminMemoryChange{}
 	err := s.adminMemoryTx(ctx, a, apply, func(tx *sql.Tx) error {
 		found, err := queryMemories(ctx, tx,
-			`SELECT `+memoryColumns+` FROM chat.memories WHERE id IN (
-				SELECT m.id FROM chat.memories m
-				 WHERE m.project_id IS NULL AND ($2 = '' OR m.user_email = $2) AND `+memoryStatusSQL+` = 'expired')
-			 ORDER BY id FOR UPDATE`, time.Now().Unix(), pgtext.EmailKey(user))
+			`SELECT `+memoryColumns+` FROM chat.memories m
+			 WHERE m.project_id IS NULL AND ($2 = '' OR m.user_email = $2) AND `+memoryStatusSQL+` = 'expired'
+			 ORDER BY m.id FOR UPDATE`, time.Now().Unix(), pgtext.EmailKey(user))
 		if err != nil || len(found) == 0 {
 			return err
 		}
@@ -730,10 +729,11 @@ func (s *Store) AdminPromoteMemory(ctx context.Context, a AdminActor, id, projec
 		if out.Source.Status != MemoryStatusActive {
 			return refuseMemory("memory %s is %s: only an active memory can be promoted", m.ID, out.Source.Status)
 		}
-		// Shared, so the project cannot be deleted before the copy is in it.
+		// Exclusive, so the project cannot be deleted and concurrent
+		// promotions into the same project serialize their duplicate check.
 		out.ProjectID = strings.TrimSpace(projectID)
 		if err := tx.QueryRowContext(ctx,
-			`SELECT name, COALESCE(team_id, '') FROM chat.projects WHERE id = $1 FOR SHARE`, out.ProjectID,
+			`SELECT name, COALESCE(team_id, '') FROM chat.projects WHERE id = $1 FOR UPDATE`, out.ProjectID,
 		).Scan(&out.ProjectName, &out.ProjectTeam); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return fmt.Errorf("%w: %s", ErrProjectNotFound, out.ProjectID)
@@ -776,7 +776,7 @@ func addLearningTx(ctx context.Context, tx *sql.Tx, projectID string, m *Memory,
 		return "", false, err
 	}
 	for _, l := range learnings {
-		if !l.Expired(now) && exactMemoryKey(l.Content) == exactMemoryKey(m.Content) {
+		if !l.Expired(now) && exactMemoryKey(l.Content) == exactMemoryKey(m.Content) && l.SameValidity(m) {
 			return l.ID, true, nil
 		}
 	}
@@ -811,10 +811,9 @@ func (s *Store) AdminAllowTeamChats(ctx context.Context, a AdminActor, user, rea
 			return err
 		}
 		found, err := queryMemories(ctx, tx,
-			`SELECT `+memoryColumns+` FROM chat.memories WHERE id IN (
-				SELECT m.id FROM chat.memories m
-				 WHERE m.project_id IS NULL AND ($2 = '' OR m.user_email = $2) AND `+memoryStatusSQL+` = 'active')
-			 ORDER BY id FOR UPDATE`, now.Unix(), email)
+			`SELECT `+memoryColumns+` FROM chat.memories m
+			 WHERE m.project_id IS NULL AND ($2 = '' OR m.user_email = $2) AND `+memoryStatusSQL+` = 'active'
+			 ORDER BY m.id FOR UPDATE`, now.Unix(), email)
 		if err != nil {
 			return err
 		}

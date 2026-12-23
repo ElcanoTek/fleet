@@ -213,7 +213,7 @@ func (f memoryFlags) open(user string) (memoryStore, func(), int) {
 }
 
 func memoryErr(err error) int {
-	var refusal *store.AdminMemoryRefusal
+	var refusal *store.AdminMemoryRefusalError
 	switch {
 	case errors.Is(err, store.ErrMemoryNotFound), errors.Is(err, store.ErrProjectNotFound):
 		return errf(2, "%v", err)

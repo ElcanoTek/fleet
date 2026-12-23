@@ -12,7 +12,7 @@ import (
 var memoryAdmin = AdminActor{Email: "root@box", Via: AdminViaCLI}
 
 func refused(err error) bool {
-	var r *AdminMemoryRefusal
+	var r *AdminMemoryRefusalError
 	return errors.As(err, &r) && !errors.Is(err, ErrMemoryNotFound)
 }
 
@@ -224,7 +224,7 @@ func TestAdminPurgeMemoryProposals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		texts := []string{}
+		texts := make([]string, 0, len(got))
 		for _, m := range got {
 			texts = append(texts, m.Content)
 		}
@@ -484,6 +484,14 @@ func TestAdminPromoteMemory(t *testing.T) {
 	q, err := f.s.AdminPromoteMemory(f.ctx, memoryAdmin, b.ID, f.project.ID, true, "", true)
 	if err != nil || !q.Existing || q.LearningID != p.LearningID || len(learnings()) != 1 || f.one(t, b.ID).Status != MemoryStatusRetired {
 		t.Errorf("second promotion = %+v, %v", q, err)
+	}
+	// A matching text with a different validity window does not reuse an expiring learning.
+	tomorrow := time.Now().Add(24 * time.Hour).Unix()
+	f.exec(t, `UPDATE chat.memories SET valid_to = $1 WHERE id = $2`, tomorrow, p.LearningID)
+	c := f.memory(t, "alice@x.com", "Report in EST")
+	r, err := f.s.AdminPromoteMemory(f.ctx, memoryAdmin, c.ID, f.project.ID, true, "", true)
+	if err != nil || r.Existing || r.LearningID == p.LearningID || len(learnings()) != 2 || f.one(t, c.ID).Status != MemoryStatusRetired {
+		t.Errorf("different-validity promotion = %+v, %v", r, err)
 	}
 	if _, err := f.s.AdminPromoteMemory(f.ctx, memoryAdmin, b.ID, f.project.ID, false, "", true); !refused(err) {
 		t.Errorf("a retired memory: %v", err)
