@@ -679,3 +679,32 @@ func TestAutoSavedEventIsPrivate(t *testing.T) {
 		t.Errorf("its user got %s, %t", got, ok)
 	}
 }
+
+func TestFactIndexOverlaps_ConflictAwareForAutoSave(t *testing.T) {
+	t.Parallel()
+	ix := newFactIndex([]string{
+		"prefers reports before 9am",
+		"never send Slack alerts",
+		"prefers metric units",
+	})
+	for _, tc := range []struct {
+		name        string
+		candidate   string
+		wantHas     bool
+		wantOverlap bool
+	}{
+		{"numeric correction stays on proposal path", "prefers reports before 10am", false, true},
+		{"negation flip stays on proposal path", "send Slack alerts", false, true},
+		{"unrelated preference may auto-save", "prefers concise bullet lists", false, false},
+		{"exact match blocked by both", "prefers metric units", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ix.has(tc.candidate); got != tc.wantHas {
+				t.Errorf("has(%q) = %v, want %v", tc.candidate, got, tc.wantHas)
+			}
+			if got := ix.overlaps(tc.candidate); got != tc.wantOverlap {
+				t.Errorf("overlaps(%q) = %v, want %v", tc.candidate, got, tc.wantOverlap)
+			}
+		})
+	}
+}

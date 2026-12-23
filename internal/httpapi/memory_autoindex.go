@@ -33,6 +33,11 @@ const (
 	// factOverlapThreshold is the share of their distinct words two facts must
 	// have in common to count as the same one (sameFact).
 	factOverlapThreshold = 0.75
+	// autoSaveConflictThreshold is the share of non-numeric, non-negation topic
+	// words two facts must share to treat a new preference/constraint as a
+	// possible correction to an existing saved memory and keep it on the
+	// human-review proposal path instead of auto-saving.
+	autoSaveConflictThreshold = 0.5
 )
 
 // autoIndexMemories mines the user's message of a completed turn for durable
@@ -149,7 +154,7 @@ func (s *Server) autoIndexMemories(ctx context.Context, sink agent.EventSink, co
 		// replaces nothing, and does not read like a memory they already have:
 		// that is a rewording or a correction, and theirs to judge (ADR-0128).
 		// The extractor has already checked its quote (factGrounded).
-		if autoSave && !f.ReplaceClaimed && f.Replaces == 0 && standingRule(store.NormalizeMemoryKind(f.Kind)) && !saved.has(f.Content) {
+		if autoSave && !f.ReplaceClaimed && f.Replaces == 0 && standingRule(store.NormalizeMemoryKind(f.Kind)) && !saved.overlaps(f.Content) {
 			if err := proposer.autoSave(f.Content, f.Kind); err != nil {
 				logging.From(ctx).Error("autoIndexMemories: auto-save failed", "user", safe.LogSafe(user), "conv_id", safe.LogSafe(conv.ID), "err", err)
 			}
@@ -324,6 +329,34 @@ func (ix *factIndex) add(content string) {
 	ix.facts = append(ix.facts, splitFact(content))
 }
 
+// overlapsTopic reports whether two facts talk about the same topic even if
+// their numbers or negations disagree (e.g. "prefers reports before 9am" vs
+// "prefers reports before 10am", or "never send alerts" vs "send alerts").
+// Auto-save uses this so potential corrections stay on the proposal path
+// instead of creating conflicting standing preferences.
+func overlapsTopic(a, b factWords) bool {
+	var aCount, bCount, shared int
+	for w := range a.words {
+		if a.exact[w] {
+			continue
+		}
+		aCount++
+		if b.words[w] && !b.exact[w] {
+			shared++
+		}
+	}
+	for w := range b.words {
+		if b.exact[w] {
+			continue
+		}
+		bCount++
+	}
+	if aCount == 0 || bCount == 0 {
+		return false
+	}
+	return float64(shared) >= autoSaveConflictThreshold*float64(aCount+bCount-shared)
+}
+
 func (ix *factIndex) has(content string) bool {
 	if ix.keys[normalizeFact(content)] {
 		return true
@@ -331,6 +364,22 @@ func (ix *factIndex) has(content string) bool {
 	f := splitFact(content)
 	for _, other := range ix.facts {
 		if sameFact(f, other) {
+			return true
+		}
+	}
+	return false
+}
+
+// overlaps reports whether content either matches an indexed fact or shares
+// enough non-exact topic words that it could be a numeric or negation
+// correction of an existing saved memory.
+func (ix *factIndex) overlaps(content string) bool {
+	if ix.keys[normalizeFact(content)] {
+		return true
+	}
+	f := splitFact(content)
+	for _, other := range ix.facts {
+		if sameFact(f, other) || overlapsTopic(f, other) {
 			return true
 		}
 	}
