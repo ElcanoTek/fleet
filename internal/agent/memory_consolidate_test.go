@@ -107,3 +107,12 @@ func TestMemoryConsolidationUserPrompt(t *testing.T) {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }
+
+func TestCheckConsolidationRejectsOversizedMerge(t *testing.T) {
+	t.Parallel()
+	memories := []ConsolidationMemory{{Content: "likes tea", Kind: "preference"}, {Content: "prefers tea", Kind: "preference"}}
+	oversized := strings.Repeat("a", memoryConsolidateMaxMergedRunes+1)
+	if got := checkConsolidation([]ConsolidationAction{{Type: "merge", Memories: []int{0, 1}, MergedContent: oversized, Reason: "dup"}}, memories); len(got) != 0 {
+		t.Errorf("expected oversized merge to be dropped, got %+v", got)
+	}
+}

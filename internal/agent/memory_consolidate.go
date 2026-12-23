@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"charm.land/fantasy"
 
@@ -27,6 +28,9 @@ const (
 	// memoryConsolidateMaxTokens leaves room for 30 actions with their text.
 	memoryConsolidateMaxTokens = 6000
 	memoryConsolidateReason    = 240 // bytes of a reason shown to the user
+	// memoryConsolidateMaxMergedRunes matches store's maxMemoryContentRunes so
+	// a merge is rejected rather than silently truncated while retiring sources.
+	memoryConsolidateMaxMergedRunes = 4000
 )
 
 // memoryConsolidationSchema constrains the clean-up model. Memories are named
@@ -46,7 +50,7 @@ const memoryConsolidationSchema = `{
         "properties": {
           "type": { "type": "string", "enum": ["retire", "merge", "pin"] },
           "memories": { "type": "array", "minItems": 1, "items": { "type": "integer", "minimum": 1 } },
-          "merged_content": { "type": "string" },
+          "merged_content": { "type": "string", "maxLength": 4000 },
           "merged_kind": {
             "type": "string",
             "enum": ["fact", "preference", "identity", "constraint", "context"]
@@ -229,7 +233,7 @@ func checkConsolidation(actions []ConsolidationAction, memories []ConsolidationM
 // model read in full, true for the same time, and a text whose numbers all
 // come from them.
 func mergeHolds(a ConsolidationAction, memories []ConsolidationMemory) bool {
-	if len(a.Memories) < 2 || a.MergedContent == "" {
+	if len(a.Memories) < 2 || a.MergedContent == "" || utf8.RuneCountInString(a.MergedContent) > memoryConsolidateMaxMergedRunes {
 		return false
 	}
 	first := memories[a.Memories[0]]

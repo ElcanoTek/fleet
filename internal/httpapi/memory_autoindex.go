@@ -149,7 +149,7 @@ func (s *Server) autoIndexMemories(ctx context.Context, sink agent.EventSink, co
 		// replaces nothing, and does not read like a memory they already have:
 		// that is a rewording or a correction, and theirs to judge (ADR-0128).
 		// The extractor has already checked its quote (factGrounded).
-		if autoSave && f.Replaces == 0 && standingRule(store.NormalizeMemoryKind(f.Kind)) && !saved.has(f.Content) {
+		if autoSave && !f.ReplaceClaimed && f.Replaces == 0 && standingRule(store.NormalizeMemoryKind(f.Kind)) && !saved.has(f.Content) {
 			if err := proposer.autoSave(f.Content, f.Kind); err != nil {
 				logging.From(ctx).Error("autoIndexMemories: auto-save failed", "user", safe.LogSafe(user), "conv_id", safe.LogSafe(conv.ID), "err", err)
 			}

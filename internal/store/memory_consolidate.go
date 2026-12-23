@@ -2,12 +2,36 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"fmt"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
+
+	"github.com/ElcanoTek/fleet/internal/pgtext"
 )
+
+// MemoryConsolidationSnapshotHash hashes the reviewed state of a memory
+// (content, kind, and validity window) for consolidation preview/apply. If a
+// user edits the text, kind, or validity window (e.g. extending valid_to on an
+// expired memory) between preview and apply, the snapshot hash changes and the
+// stale action is skipped.
+func MemoryConsolidationSnapshotHash(m *Memory) string {
+	var vf, vt string
+	if m.ValidFrom != nil {
+		vf = fmt.Sprintf("%d", *m.ValidFrom)
+	}
+	if m.ValidTo != nil {
+		vt = fmt.Sprintf("%d", *m.ValidTo)
+	}
+	sum := sha256.Sum256([]byte(m.Content + "\x00" + m.Kind + "\x00" + vf + "\x00" + vt))
+	return hex.EncodeToString(sum[:])
+}
 
 // The three things a memory clean-up can do.
 const (
@@ -119,7 +143,8 @@ func consolidationTargets(a MemoryConsolidationAction, available map[string]*Mem
 			return nil
 		}
 	case ConsolidateMerge:
-		if len(ids) < 2 || normalizeMemoryContent(a.MergedContent) == "" {
+		trimmed := strings.TrimSpace(pgtext.Content(a.MergedContent))
+		if len(ids) < 2 || trimmed == "" || utf8.RuneCountInString(trimmed) > maxMemoryContentRunes {
 			return nil
 		}
 	default:
@@ -130,7 +155,7 @@ func consolidationTargets(a MemoryConsolidationAction, available map[string]*Mem
 		m := available[id]
 		// A pinned memory is the user's to change by hand, and pinning one
 		// again would report a change that did not happen.
-		if m == nil || m.Pinned || a.Hashes[id] != MemoryContentHash(m.Content) {
+		if m == nil || m.Pinned || a.Hashes[id] != MemoryConsolidationSnapshotHash(m) {
 			return nil
 		}
 		// One memory has one validity window, so memories with different ones

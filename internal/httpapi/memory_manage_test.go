@@ -192,7 +192,7 @@ func TestMemoryConsolidatePreviewAndApply(t *testing.T) {
 	if got.Reviewed != 4 || got.Total != 4 || len(got.Actions) != 3 {
 		t.Fatalf("preview = %+v", got)
 	}
-	if m := got.Actions[0]; len(m.SourceIDs) != 2 || m.TargetID != "" || m.Previews[a.ID] != a.Content || m.ContentHashes[b.ID] != store.MemoryContentHash(b.Content) {
+	if m := got.Actions[0]; len(m.SourceIDs) != 2 || m.TargetID != "" || m.Previews[a.ID] != a.Content || m.ContentHashes[b.ID] != store.MemoryConsolidationSnapshotHash(b) {
 		t.Errorf("merge = %+v", m)
 	}
 	if r := got.Actions[1]; r.TargetID != deal.ID || r.Reason != "a deal" || r.Previews[deal.ID] != deal.Content {

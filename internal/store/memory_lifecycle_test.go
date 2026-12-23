@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -227,7 +228,7 @@ func TestDismissMemoryProposalsConcurrently(t *testing.T) {
 func hashes(memories ...*Memory) map[string]string {
 	out := map[string]string{}
 	for _, m := range memories {
-		out[m.ID] = MemoryContentHash(m.Content)
+		out[m.ID] = MemoryConsolidationSnapshotHash(m)
 	}
 	return out
 }
@@ -271,6 +272,10 @@ func TestApplyMemoryConsolidation(t *testing.T) {
 	reviewed := hashes(edited)
 	later := "edited later"
 	f.patch(t, edited.ID, MemoryPatch{Content: &later})
+	expired := f.patch(t, f.save(t, "expired", "fact").ID, MemoryPatch{ValidTo: &until})
+	expiredReviewed := hashes(expired)
+	clearValidTo := int64(0)
+	f.patch(t, expired.ID, MemoryPatch{ValidTo: &clearValidTo})
 	theirs, err := f.CreateMemory(ctx, memOther, "theirs", "manual", "")
 	if err != nil {
 		t.Fatal(err)
@@ -289,6 +294,7 @@ func TestApplyMemoryConsolidation(t *testing.T) {
 		retire(pinned, hashes(pinned)),
 		{Type: ConsolidatePin, IDs: []string{pinned.ID}, Hashes: hashes(pinned)},
 		retire(edited, reviewed),
+		retire(expired, expiredReviewed),
 		retire(c, nil),
 		retire(proposed, hashes(proposed)),
 		retire(theirs, hashes(theirs)),
@@ -296,6 +302,7 @@ func TestApplyMemoryConsolidation(t *testing.T) {
 		merge("m", c),
 		merge("m", c, c),
 		merge(" ", c, d),
+		merge(strings.Repeat("a", maxMemoryContentRunes+1), c, d),
 		merge("m", c, pinned),
 		merge("m", c, dated),
 		{Type: "delete", IDs: []string{c.ID}, Hashes: hashes(c)},

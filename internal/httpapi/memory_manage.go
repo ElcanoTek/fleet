@@ -180,7 +180,7 @@ func newConsolidationAction(a agent.ConsolidationAction, memories []store.Memory
 	}
 	for _, i := range a.Memories {
 		m := &memories[i]
-		out.ContentHashes[m.ID] = store.MemoryContentHash(m.Content)
+		out.ContentHashes[m.ID] = store.MemoryConsolidationSnapshotHash(m)
 		out.Previews[m.ID] = excerpt(m.Content, memoryPreviewRunes)
 		if a.Type == store.ConsolidateMerge {
 			out.SourceIDs = append(out.SourceIDs, m.ID)

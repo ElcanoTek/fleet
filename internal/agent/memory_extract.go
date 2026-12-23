@@ -81,9 +81,10 @@ type MemoryExtractionInput struct {
 // id immediately (a positional index must never outlive the snapshot it
 // indexes into).
 type ExtractedFact struct {
-	Content  string
-	Kind     string
-	Replaces int
+	Content        string
+	Kind           string
+	Replaces       int
+	ReplaceClaimed bool
 }
 
 const memoryExtractionPrompt = "You read ONE message a user sent to an assistant and extract what the user said that is worth remembering in FUTURE, UNRELATED conversations. " +
@@ -206,13 +207,15 @@ func extractMemories(ctx context.Context, model fantasy.LanguageModel, in Memory
 		if content == "" || !factGrounded(content, f.Evidence, message) {
 			continue
 		}
+		replaceClaimed := f.Replaces > 0
 		replaces := f.Replaces
 		if replaces < 0 || replaces > len(in.Known) {
 			// A number pointing outside the snapshot is a hallucinated claim:
-			// keep the fact, drop the supersede candidate.
+			// keep the fact, drop the supersede candidate, but remember that
+			// a replacement was claimed so auto-save still asks the user.
 			replaces = 0
 		}
-		facts = append(facts, ExtractedFact{Content: content, Kind: f.Kind, Replaces: replaces})
+		facts = append(facts, ExtractedFact{Content: content, Kind: f.Kind, Replaces: replaces, ReplaceClaimed: replaceClaimed})
 		if len(facts) >= memoryExtractMaxFacts {
 			break
 		}
