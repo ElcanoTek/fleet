@@ -1677,6 +1677,10 @@ conversations: a preference, a standing rule, a piece of context about your work
 Your memories are personal; nobody else's chats see them. A project adds a
 second, shared kind, covered below.
 
+The assistant is given at most 50 of them at a time. If you have more, your
+pinned memories and standing rules (preferences, constraints and who you are)
+come first, up to 30, and the rest are the ones that best match your message.
+
 Memories arrive four ways. You can type one into the manager. You can tell the
 assistant to remember something in a conversation, and it will propose the memory
 as a card for you to **Save** or **Don't save**. You can press **Save to memory** in the
@@ -1696,7 +1700,7 @@ from chat**) and offers these actions:
 
 | Action | What it does |
 | --- | --- |
-| **Pin** | Always given to the assistant first, and protected from being replaced by a newer memory. Use it for the rules that must never lapse. |
+| **Pin** | Given to the assistant before any other memory, and protected from being replaced by a newer memory. Use it for the rules that must never lapse. |
 | **Retire** | Keep it for the record, stop giving it to the assistant. Retiring does not claim the fact stopped being true; it stops it being cited. The right move for anything stale. |
 | **Restore** | Bring a retired memory back into use. |
 | **Move to team learnings** | Move a personal memory into a project's team learnings so every member's chats in that project get it. It moves rather than copies: the memory stops applying to your conversations outside the project, and it is not given to the assistant twice inside it. If a rule should follow you everywhere and also serve the team, keep the personal memory and add a team learning separately. If you are in several projects, you pick which one. |
@@ -1715,8 +1719,11 @@ add to. Any conversation in the project, whether started there or moved in later
 has both in place, so a team working on the same thing does not re-explain itself
 chat by chat. Conversations inside a project are exempt from the expiry rule.
 
-Every conversation in a project is fed three layers of context, in this order:
-the project's instructions, its team learnings, then your own memory.
+Every private conversation in a project is fed three layers of context, in this
+order: the project's instructions, its team learnings, then your own memory.
+Shared conversations (team-shared or Multiplayer chats) receive the project's
+instructions and its team learnings only — your private personal memories are
+kept out so they cannot surface in a transcript teammates can read.
 Instructions are set by the owner alone; team learnings are written by any
 member.
 

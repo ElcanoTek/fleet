@@ -165,6 +165,8 @@ var accountColumns = map[string]accountColumnRule{
 		       INSERT INTO chat.memories (id, user_email, project_id, content, created_at, updated_at) VALUES ('guard-learning', $1, 'guard-mate-learn-proj', 'l', 1, 1)`},
 	"chat.memory_dismissals.user_email": {kind: "deleted",
 		seed: `INSERT INTO chat.memory_dismissals (id, user_email, conversation_id, content, created_at) VALUES ('guard-dismissal', $1, 'guard-mate', 'c', 1)`},
+	"chat.user_memory_prefs.user_email": {kind: "deleted",
+		seed: `INSERT INTO chat.user_memory_prefs (user_email, auto_save_preferences, updated_at) VALUES ($1, TRUE, 1)`},
 	"chat.memory_entities.user_email": {kind: "deleted",
 		seed: `INSERT INTO chat.memory_entities (id, user_email, name, name_norm, created_at) VALUES ('guard-ent', $1, 'n', 'n', 1)`},
 	"chat.memory_relations.user_email": {kind: "deleted",
@@ -988,7 +990,7 @@ var accountLockCalls = map[string]bool{
 
 // accountWriteHelpers insert into such a table against their caller's
 // transaction: each caller is checked as if it held the INSERT.
-var accountWriteHelpers = map[string]bool{"insertConversation": true, "insertInputTx": true}
+var accountWriteHelpers = map[string]bool{"insertConversation": true, "insertInputTx": true, "applyConsolidationTx": true}
 
 // accountWriterExempt are the functions that insert into a table DeleteUser
 // clears by the account's address (or call an accountWriteHelpers helper)
@@ -997,6 +999,7 @@ var accountWriteHelpers = map[string]bool{"insertConversation": true, "insertInp
 var accountWriterExempt = map[string]string{
 	"internal/store/store.go:insertConversation":                     "a helper (accountWriteHelpers): its callers are checked",
 	"internal/store/input_queue.go:insertInputTx":                    "a helper (accountWriteHelpers): its callers are checked",
+	"internal/store/memory_consolidate.go:applyConsolidationTx":      "a helper (accountWriteHelpers): its callers are checked",
 	"internal/store/webhook_deliveries.go:CreateWebhookConversation": "a webhook's chat may belong to an address with no account",
 	"internal/store/admin_chats.go:QueueAdminMessage":                "the message is the chat owner's and is written under the chat's row lock: deleting the owner deletes the chat",
 	"internal/store/approval_resume.go:ClaimApprovalResume":          "writes under the chat's row lock, which DeleteUser takes first for every chat the account has approvals in (lockParticipantChatsTx)",
@@ -1196,6 +1199,14 @@ func TestAccountWritesRacingDeletionLeaveNoRow(t *testing.T) {
 			_, err := s.CreateProjectMemory(ctx, mateProject.ID, gone, "a late fact", "")
 			return err
 		},
+		"auto-saved memory": func() error {
+			_, err := s.CreateAutoMemory(ctx, gone, mateConv.ID, "a late fact", "preference")
+			return err
+		},
+		"memory preferences": func() error {
+			_, err := s.SetUserMemoryPrefs(ctx, gone, UserMemoryPrefsPatch{})
+			return err
+		},
 		"skill": func() error { _, err := s.CreateUserSkill(ctx, gone, "late-skill", "d", "b"); return err },
 		"persona": func() error {
 			_, err := s.CreateUserPersona(ctx, gone, UserPersonaInput{Name: "late-persona", DisplayName: "Late", Instructions: "i"})
@@ -1241,7 +1252,7 @@ func TestAccountWritesRacingDeletionLeaveNoRow(t *testing.T) {
 		}
 	}
 	for _, table := range []string{"chat.autonomous_acceptances", "chat.push_subscriptions", "chat.conversations", "chat.memories",
-		"chat.user_skills", "chat.user_personas", "chat.user_connector_prefs", "chat.sidebar_layouts", "chat.user_approval_alert_prefs", "chat.remote_mcp_servers",
+		"chat.user_skills", "chat.user_personas", "chat.user_connector_prefs", "chat.sidebar_layouts", "chat.user_approval_alert_prefs", "chat.user_memory_prefs", "chat.remote_mcp_servers",
 		"chat.remote_mcp_oauth_flow", "chat.ui_autosubmits"} {
 		var n int
 		if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM `+table+` WHERE user_email = $1`, gone).Scan(&n); err != nil {

@@ -7593,5 +7593,8 @@
   "🔗 Read-only shared conversation — anyone with this link can view it.": "🔗 শুধুমাত্র-পঠনযোগ্য শেয়ার করা কথোপকথন — এই লিঙ্ক থাকা যে কেউ এটি দেখতে পারবেন।",
   "Prefer to just ask?": "সরাসরি জিজ্ঞাসা করতে চান?",
   "The easiest way to use this guide is to ask the assistant directly in {0} — it can look through the guides for you instead of you reading through them yourself.": "এই নির্দেশিকাটি ব্যবহার করার সবচেয়ে সহজ উপায় হলো {0}-এ সরাসরি অ্যাসিস্ট্যান্টকে জিজ্ঞাসা করা — আপনি নিজে পড়ার বদলে সে আপনার হয়ে নির্দেশিকাগুলো খুঁজে দেখে উত্তর দিতে পারবে।",
-  "This guide is in English. The best way to use it is to talk to the assistant directly in {0} in your own language — it will look through the guides and translate the answer for you.": "এই নির্দেশিকাটি ইংরেজিতে লেখা। এটি ব্যবহার করার সবচেয়ে ভালো উপায় হলো {0}-এ সরাসরি আপনার নিজের ভাষায় অ্যাসিস্ট্যান্টের সাথে কথা বলা — সে নির্দেশিকাগুলো খুঁজে আপনার জন্য উত্তরটি অনুবাদ করে দেবে।"
+  "This guide is in English. The best way to use it is to talk to the assistant directly in {0} in your own language — it will look through the guides and translate the answer for you.": "এই নির্দেশিকাটি ইংরেজিতে লেখা। এটি ব্যবহার করার সবচেয়ে ভালো উপায় হলো {0}-এ সরাসরি আপনার নিজের ভাষায় অ্যাসিস্ট্যান্টের সাথে কথা বলা — সে নির্দেশিকাগুলো খুঁজে আপনার জন্য উত্তরটি অনুবাদ করে দেবে।",
+  "a memory clean-up is already being prepared; wait for it to finish": "মেমোরি পরিষ্কারের প্রস্তুতি ইতিমধ্যেই চলছে; শেষ হওয়া পর্যন্ত অপেক্ষা করুন",
+  "the assistant could not review your memories; try again": "সহকারী আপনার মেমোরিগুলি পর্যালোচনা করতে পারেনি; আবার চেষ্টা করুন",
+  "unknown memory clean-up action": "অজানা মেমোরি পরিষ্কারের ক্রিয়া"
 }

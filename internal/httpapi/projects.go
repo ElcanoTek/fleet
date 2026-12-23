@@ -1339,10 +1339,10 @@ func (s *Server) projectExport(w http.ResponseWriter, r *http.Request, user, pro
 // projectMemoryContents renders a project's ACTIVE shared memories as
 // injectable bullets, each tagged so the model (and the user reading the
 // prompt) can tell shared context from personal memory.
-func projectMemoryContents(memories []store.Memory) []string {
+func projectMemoryContents(memories []store.Memory, now time.Time) []string {
 	out := make([]string, 0, len(memories))
 	for _, m := range memories {
-		if m.Source == "proposed" || m.Retired() {
+		if m.Source == "proposed" || m.Retired() || m.Expired(now) {
 			continue
 		}
 		if len(out) >= 50 {
@@ -1361,17 +1361,17 @@ func projectMemoryContents(memories []store.Memory) []string {
 }
 
 // projectTurnContext resolves the turn-time project injection (#509): the
-// standing instructions plus the shared memories as tagged bullets. Empty for
-// non-project conversations; best-effort (a load failure degrades to no
-// project context rather than failing the turn). For a non-owner multiplayer
+// standing instructions and the shared memories as tagged bullets. Empty for
+// non-project conversations; best-effort (a load failure degrades to no project
+// context rather than failing the turn). For a non-owner multiplayer
 // participant, only injects project context when the project is accessible to
 // the participant.
-func (s *Server) projectTurnContext(ctx context.Context, user string, conv *store.Conversation) (string, []string) {
+func (s *Server) projectTurnContext(ctx context.Context, user string, conv *store.Conversation) (instructions string, memoryBullets []string) {
 	proj, memories := s.projectForTurn(ctx, user, conv)
 	if proj == nil {
 		return "", nil
 	}
-	return proj.Instructions, projectMemoryContents(memories)
+	return proj.Instructions, projectMemoryContents(memories, time.Now())
 }
 
 // projectForTurn is the access check behind projectTurnContext: the

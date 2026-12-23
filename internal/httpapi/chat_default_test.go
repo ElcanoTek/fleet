@@ -45,6 +45,7 @@ type fakeEngine struct {
 	lastPersona     string
 	lastUserEmail   string
 	lastSenderEmail string
+	lastMemories    []string
 	lastMCPUser     agentcore.MCPUserIdentity
 	// lastLockdown is the turn's Lockdown flag: sealed sandbox, no host
 	// web tools or external connectors, allow-listed model only.
@@ -67,6 +68,7 @@ func (f *fakeEngine) RunTurn(ctx context.Context, in TurnInput, sink agent.Event
 	f.lastPersona = in.Persona
 	f.lastUserEmail = in.UserEmail
 	f.lastSenderEmail = in.SenderEmail
+	f.lastMemories = append([]string(nil), in.Memories...)
 	f.lastMCPUser = in.MCPUser
 	f.lastLockdown = in.Lockdown
 	f.lastCorrelation = [2]string{logging.Value(ctx, logging.KeyConvID), logging.Value(ctx, logging.KeyTurnID)}
@@ -128,6 +130,9 @@ func (f *fakeEngine) ExtractMemories(_ context.Context, in agent.MemoryExtractio
 	defer f.mu.Unlock()
 	f.extractions = append(f.extractions, in)
 	return f.extractFacts
+}
+func (f *fakeEngine) SuggestMemoryConsolidation(_ context.Context, _ []agent.ConsolidationMemory) ([]agent.ConsolidationAction, error) {
+	return nil, nil
 }
 func (f *fakeEngine) SuggestRecurringTask(context.Context, string, []string) (*agent.RecurringTaskProposal, error) {
 	return nil, nil
@@ -330,6 +335,9 @@ func (s *fakeChatStore) ListPendingMemoryProposalsForConversation(context.Contex
 }
 func (s *fakeChatStore) ListMemoryDismissals(context.Context, string, int) ([]string, error) {
 	return nil, nil
+}
+func (s *fakeChatStore) GetUserMemoryPrefs(context.Context, string) (store.UserMemoryPrefs, error) {
+	return store.UserMemoryPrefs{AutoSuggest: true}, nil
 }
 func (s *fakeChatStore) CountMemoryDismissals(context.Context, string, string) (int, error) {
 	return 0, nil

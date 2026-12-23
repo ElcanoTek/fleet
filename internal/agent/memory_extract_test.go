@@ -125,11 +125,11 @@ func TestExtractMemories_ReplacesCountsKnownOnly(t *testing.T) {
 		Undecided:   []string{"likes tea"},
 	}
 	const fact = `{"facts":[{"content":"office is in Austin","evidence":"my office is in Austin now","replaces":%d}]}`
-	if facts, _ := extractWith(t, fmt.Sprintf(fact, 1), in); len(facts) != 1 || facts[0].Replaces != 1 {
+	if facts, _ := extractWith(t, fmt.Sprintf(fact, 1), in); len(facts) != 1 || facts[0].Replaces != 1 || !facts[0].ReplaceClaimed {
 		t.Errorf("claim against a known memory: %+v", facts)
 	}
-	// Past the end of KNOWN: the claim goes, the fact stays.
-	if facts, _ := extractWith(t, fmt.Sprintf(fact, 2), in); len(facts) != 1 || facts[0].Replaces != 0 {
+	// Past the end of KNOWN: the supersede target is dropped, but ReplaceClaimed stays true so auto-save still asks.
+	if facts, _ := extractWith(t, fmt.Sprintf(fact, 2), in); len(facts) != 1 || facts[0].Replaces != 0 || !facts[0].ReplaceClaimed {
 		t.Errorf("out-of-range claim: %+v", facts)
 	}
 }

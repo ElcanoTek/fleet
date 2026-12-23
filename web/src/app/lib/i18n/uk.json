@@ -7593,5 +7593,8 @@
   "🔗 Read-only shared conversation — anyone with this link can view it.": "🔗 Спільна розмова лише для читання — переглядати її може кожен, хто має це посилання.",
   "Prefer to just ask?": "Простіше просто запитати?",
   "The easiest way to use this guide is to ask the assistant directly in {0} — it can look through the guides for you instead of you reading through them yourself.": "Найпростіший спосіб користуватися цим посібником — запитати напряму в асистента в {0}: він сам перегляне посібники замість того, щоб ви читали їх вручну.",
-  "This guide is in English. The best way to use it is to talk to the assistant directly in {0} in your own language — it will look through the guides and translate the answer for you.": "Цей посібник написаний англійською мовою. Найкращий спосіб користуватися ним — спілкуватися з асистентом напряму в {0} своєю мовою: він перегляне посібники й перекладе відповідь для вас."
+  "This guide is in English. The best way to use it is to talk to the assistant directly in {0} in your own language — it will look through the guides and translate the answer for you.": "Цей посібник написаний англійською мовою. Найкращий спосіб користуватися ним — спілкуватися з асистентом напряму в {0} своєю мовою: він перегляне посібники й перекладе відповідь для вас.",
+  "a memory clean-up is already being prepared; wait for it to finish": "очищення спогадів уже готується; дочекайтеся завершення",
+  "the assistant could not review your memories; try again": "асистент не зміг переглянути ваші спогади; спробуйте ще раз",
+  "unknown memory clean-up action": "невідома дія очищення спогадів"
 }

@@ -7593,5 +7593,8 @@
   "approval alert settings unavailable": "onay uyarısı ayarları kullanılamıyor",
   "Prefer to just ask?": "Doğrudan sormayı mı tercih edersiniz?",
   "The easiest way to use this guide is to ask the assistant directly in {0} — it can look through the guides for you instead of you reading through them yourself.": "Bu kılavuzu kullanmanın en kolay yolu {0} içinde doğrudan asistana sormaktır — kılavuzları kendiniz okumak yerine asistan sizin için tarayıp yanıtlayabilir.",
-  "This guide is in English. The best way to use it is to talk to the assistant directly in {0} in your own language — it will look through the guides and translate the answer for you.": "Bu kılavuz İngilizcedir. En iyi kullanım yolu {0} içinde kendi dilinizde doğrudan asistanla konuşmaktır — asistan kılavuzları tarayıp yanıtı sizin için çevirecektir."
+  "This guide is in English. The best way to use it is to talk to the assistant directly in {0} in your own language — it will look through the guides and translate the answer for you.": "Bu kılavuz İngilizcedir. En iyi kullanım yolu {0} içinde kendi dilinizde doğrudan asistanla konuşmaktır — asistan kılavuzları tarayıp yanıtı sizin için çevirecektir.",
+  "a memory clean-up is already being prepared; wait for it to finish": "bir bellek temizliği zaten hazırlanıyor; bitmesini bekleyin",
+  "the assistant could not review your memories; try again": "asistan belleklerinizi inceleyemedi; tekrar deneyin",
+  "unknown memory clean-up action": "bilinmeyen bellek temizleme eylemi"
 }

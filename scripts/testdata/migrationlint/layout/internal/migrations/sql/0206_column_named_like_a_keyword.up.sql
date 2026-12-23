@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS chat.t206 (auto_save_preferences BOOLEAN NOT NULL DEFAULT FALSE);

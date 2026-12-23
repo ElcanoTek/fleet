@@ -153,6 +153,10 @@ oversight:
   the Patrol Launchpad's "Draft it with AI" writes a new patrol's instructions
   from the wizard's answers before any conversation exists — no run session at
   all, so the log line is the record (docs/PATROL-LAUNCHPAD.md).
+- **Memory clean-up preview** (`internal/agent/memory_consolidate.go`, label
+  `memory_consolidation`): proposes how a person's saved memories could be
+  tidied, on request and outside any conversation, so the log line is the
+  record (docs/MEMORY.md).
 - **Library-prompt synthesis** (`internal/agent/library_prompt.go`, label
   `library_prompt_synthesis`): `SuggestLibraryPrompt` turns a finished chat
   into a reusable workflow template on user request — a conversation-level

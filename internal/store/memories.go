@@ -91,6 +91,20 @@ const memoryInOthersProject = `EXISTS (SELECT 1 FROM chat.projects p
 // Retired reports whether the memory is soft-retired (excluded from injection).
 func (m *Memory) Retired() bool { return m.RetiredAt != nil }
 
+// Expired reports whether the memory's validity window has ended: it is no
+// longer injected, and stays listed for the user to extend or retire.
+func (m *Memory) Expired(now time.Time) bool {
+	return m.ValidTo != nil && *m.ValidTo > 0 && *m.ValidTo < now.Unix()
+}
+
+// SameValidity reports whether two memories hold for the same time.
+func (m *Memory) SameValidity(o *Memory) bool {
+	same := func(a, b *int64) bool {
+		return (a == nil) == (b == nil) && (a == nil || *a == *b)
+	}
+	return same(m.ValidFrom, o.ValidFrom) && same(m.ValidTo, o.ValidTo)
+}
+
 // memoryColumns is the shared SELECT list every memory scan uses — one source
 // of truth so a new column can't be read in one query and missed in another.
 const memoryColumns = `id, user_email, content, source, kind, origin,
@@ -386,42 +400,93 @@ func (s *Store) UpdateMemory(ctx context.Context, userEmail, id string, patch Me
 // to record it against once the proposal's chat, or the account, is gone; the
 // delete itself still happens.
 func (s *Store) DeleteMemory(ctx context.Context, userEmail, id string) error {
+	deleted, err := s.deleteMemories(ctx, userEmail, []string{id}, "", "")
+	if err == nil && deleted == 0 {
+		return ErrMemoryNotFound
+	}
+	return err
+}
+
+// UndoAutoMemory deletes a memory the post-turn extractor wrote that is now
+// saved, and records its text as dismissed, so the extractor neither saves nor
+// suggests it again.
+func (s *Store) UndoAutoMemory(ctx context.Context, userEmail, id string) error {
+	deleted, err := s.deleteMemories(ctx, userEmail, []string{id}, memorySourceChat, "auto")
+	if err == nil && deleted == 0 {
+		return ErrMemoryNotFound
+	}
+	return err
+}
+
+// DismissMemoryProposals answers "Don't save" to many proposals at once and
+// returns how many there were: ids that are not pending proposals of the
+// caller's are ignored.
+func (s *Store) DismissMemoryProposals(ctx context.Context, userEmail string, ids []string) (int, error) {
+	return s.deleteMemories(ctx, userEmail, ids, memorySourceProposed, "")
+}
+
+// deleteMemories deletes the user's personal memories among ids, only those
+// with the given source and origin when these are not empty. In the same
+// transaction it records the text of each deleted proposal, and of each memory
+// deleted as an undo (origin given), as dismissed.
+func (s *Store) deleteMemories(ctx context.Context, userEmail string, ids []string, source, origin string) (int, error) {
 	email := normalizeEmail(userEmail)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	// The account row first, as every account-keyed write does (lockAccountTx).
 	accountErr := lockAccountTx(ctx, tx, email)
 	if accountErr != nil && !errors.Is(accountErr, ErrUserNotFound) {
-		return accountErr
+		return 0, accountErr
 	}
-	var source, content, conversationID string
-	err = tx.QueryRowContext(ctx,
-		`DELETE FROM memories WHERE id = $1 AND user_email = $2 AND project_id IS NULL
+	// Locked in id order, so two overlapping bulk deletes cannot deadlock.
+	rows, err := tx.QueryContext(ctx,
+		`DELETE FROM chat.memories WHERE id IN (
+			SELECT id FROM chat.memories
+			WHERE id = ANY($1::text[]) AND user_email = $2 AND project_id IS NULL
+			  AND ($3::text = '' OR source = $3) AND ($4::text = '' OR origin = $4)
+			ORDER BY id FOR UPDATE)
 		 RETURNING source, content, COALESCE(conversation_id, '')`,
-		id, email,
-	).Scan(&source, &content, &conversationID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrMemoryNotFound
-	}
+		ids, email, source, origin)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if source == memorySourceProposed && accountErr == nil && conversationID != "" {
-		// Selecting the chat FOR KEY SHARE writes nothing when it no longer
-		// exists, and waits out a deletion in flight, so the foreign key can
-		// never fail the dismissal.
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO chat.memory_dismissals (id, user_email, conversation_id, content, created_at)
-			 SELECT $1, $2, c.id, $4, $5 FROM chat.conversations c WHERE c.id = $3 FOR KEY SHARE`,
-			uuid.NewString(), email, conversationID, content, time.Now().Unix(),
-		); err != nil {
-			return fmt.Errorf("record memory dismissal: %w", err)
+	defer rows.Close()
+	deleted := 0
+	var dismissalIDs, conversationIDs, contents []string
+	for rows.Next() {
+		var rowSource, content, conversationID string
+		if err := rows.Scan(&rowSource, &content, &conversationID); err != nil {
+			return 0, err
+		}
+		deleted++
+		if (rowSource == memorySourceProposed || origin != "") && conversationID != "" {
+			dismissalIDs = append(dismissalIDs, uuid.NewString())
+			conversationIDs = append(conversationIDs, conversationID)
+			contents = append(contents, content)
 		}
 	}
-	return tx.Commit()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	if len(dismissalIDs) > 0 && accountErr == nil {
+		// Selecting the chats FOR KEY SHARE writes nothing for one that no
+		// longer exists, and waits out a deletion in flight, so the foreign
+		// key can never fail the dismissal.
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO chat.memory_dismissals (id, user_email, conversation_id, content, created_at)
+			 SELECT d.id, $1, c.id, d.content, $2
+			 FROM unnest($3::text[], $4::text[], $5::text[]) AS d(id, conversation_id, content)
+			 JOIN chat.conversations c ON c.id = d.conversation_id
+			 ORDER BY c.id FOR KEY SHARE OF c`,
+			email, time.Now().Unix(), dismissalIDs, conversationIDs, contents,
+		); err != nil {
+			return 0, fmt.Errorf("record memory dismissals: %w", err)
+		}
+	}
+	return deleted, tx.Commit()
 }
 
 // ListMemoryDismissals returns the text of the proposals the user most
@@ -510,6 +575,33 @@ func (s *Store) CreateMemoryProposal(ctx context.Context, userEmail, conversatio
 			 VALUES ($1, $2, $3, $4, 'proposed', $5, $6, $7, $8, $9, $9, $9)
 			 RETURNING `+memoryColumns,
 			id, email, conversationID, content, kind, origin, supersedes, supersedesHash, now,
+		))
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// CreateAutoMemory saves a memory the post-turn extractor noticed without
+// asking (origin "auto"), for a user who turned that on
+// (UserMemoryPrefs.AutoSavePreferences; ADR-0128). It cannot carry a
+// supersede claim: replacing a memory always takes a click.
+func (s *Store) CreateAutoMemory(ctx context.Context, userEmail, conversationID, content, kind string) (*Memory, error) {
+	content = normalizeMemoryContent(content)
+	if content == "" {
+		return nil, errInput("memory content required")
+	}
+	now := time.Now().Unix()
+	var m *Memory
+	err := s.withAccountRow(ctx, userEmail, func(tx *sql.Tx) error {
+		var err error
+		m, err = scanMemory(tx.QueryRowContext(ctx,
+			`INSERT INTO chat.memories (id, user_email, conversation_id, content, source, kind, origin, learned_at, created_at, updated_at)
+			 VALUES ($1, $2, $3, $4, 'chat', $5, 'auto', $6, $6, $6)
+			 RETURNING `+memoryColumns,
+			uuid.NewString(), normalizeEmail(userEmail), conversationID, content, NormalizeMemoryKind(kind), now,
 		))
 		return err
 	})

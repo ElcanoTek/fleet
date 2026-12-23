@@ -45,6 +45,10 @@ type Server struct {
 	// Per-Server, not package-global, so parallel tests' servers don't share it.
 	patrolDraftInFlight sync.Map
 
+	// memoryConsolidateInFlight does the same for the memory clean-up preview,
+	// a model call of up to 30 seconds.
+	memoryConsolidateInFlight sync.Map
+
 	// approvalRuns admits and counts claimed approvals still executing. An
 	// execution can outlive its POST (a call on a server with a declared
 	// approved-call budget answers "executing" early), so shutdown drains it

@@ -1083,7 +1083,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, user string, 
 		// and sent this turn, so their identity reaches the turn's MCP scope
 		// for ${FLEET_USER_EMAIL} (ADR-0087). Conversations have exactly one
 		// owner and store.Get is owner-scoped, so this is also the owner.
-		s.runTurnAsync(turnCtx, turnCancel, buf, turnToken, convSnapshot, user, req.Message, injected, req.inputKind, req.typedByUser(), history, append(memoryContents(memories), projectMemoryBullets...), projectInstructions, toAgentImageAttachments(imageAttachments), steer, agentcore.NewMCPUserIdentity(user))
+		s.runTurnAsync(turnCtx, turnCancel, buf, turnToken, convSnapshot, user, req.Message, injected, req.inputKind, req.typedByUser(), history, turnMemoryBullets(convSnapshot, user, memories, req.Message, projectMemoryBullets), projectInstructions, toAgentImageAttachments(imageAttachments), steer, agentcore.NewMCPUserIdentity(user))
 		// The turn (and its deferred finishTurn) is done: settle this turn's
 		// queue rows against the durable #798 record — the drained row
 		// completes only if its user entry committed (a pre-commit failure
@@ -1143,6 +1143,18 @@ func withInputKind(frame map[string]any, key, kind string) map[string]any {
 		frame[key] = kind
 	}
 	return frame
+}
+
+// turnMemoryBullets combines the sender's personal memories (for private
+// conversations only) with any project Team learnings. Personal memories are
+// excluded from multiplayer or team-shared turns where assistant replies are
+// visible to teammates and project instructions may be owned by someone else.
+func turnMemoryBullets(conv *store.Conversation, user string, memories []store.Memory, message string, projectMemoryBullets []string) []string {
+	var out []string
+	if conv != nil && !conv.Multiplayer && !conv.TeamVisible && (conv.UserEmail == "" || pgtext.SameEmail(conv.UserEmail, user)) {
+		out = memoryContents(memories, message)
+	}
+	return append(out, projectMemoryBullets...)
 }
 
 func appendMultiplayerSenderBlock(injected string, conv *store.Conversation, user string) string {
@@ -1642,8 +1654,8 @@ func (s *Server) runTurnAsync(
 	// Conversation memory auto-indexing (#234): when enabled, mine the user's
 	// message for durable facts and surface each NEW one as a memory PROPOSAL — the
 	// SAME seam the propose_memory tool uses, so nothing is written live without
-	// the user's Save. Runs LAST so the drain-critical sweeps above never wait on
-	// its LLM call, and its context is derived from turnCtx (not Background) so a
+	// the user's Save (or their opt-in to automatic saving, ADR-0128). Runs LAST
+	// so the drain-critical sweeps above never wait on its LLM call, and its context is derived from turnCtx (not Background) so a
 	// shutdown/Stop force-cancel propagates into the in-flight extraction rather
 	// than pinning the drain. Best-effort: any error is swallowed. Skips
 	// cancelled/empty turns. On by default (ADR-0111);

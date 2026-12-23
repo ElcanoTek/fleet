@@ -278,7 +278,8 @@ unqualified_names() {
       printf '%s\n' "$stmts" | grep -oiE "UPDATE${s}(ONLY${s})?${id}${s}SET" | awk '{print $(NF-1)}'
       printf '%s\n' "$stmts" | grep -oiE "DELETE${s}FROM${s}(ONLY${s})?${id}"
       printf '%s\n' "$stmts" | grep -oiE "TRUNCATE${s}(TABLE${s})?(ONLY${s})?${id}"
-      printf '%s\n' "$stmts" | grep -oiE "REFERENCES${s}${id}"
+      # A column such as auto_save_preferences ends in the keyword too.
+      printf '%s\n' "$stmts" | grep -oiE "(^|[^[:alnum:]_])REFERENCES${s}${id}"
     } | awk '{print $NF}' | grep -v '\.' | sort -u
   )" || true
   for n in $names; do
