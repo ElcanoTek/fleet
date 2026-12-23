@@ -12,6 +12,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/agentcore"
+	"github.com/ElcanoTek/fleet/internal/memtext"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
 
@@ -387,8 +388,8 @@ func TestSameFact(t *testing.T) {
 		{"likes tea", "works in Berlin", false},
 		{"the", "the", false}, // nothing but filler: nothing to compare
 	} {
-		if got := sameFact(splitFact(tc.a), splitFact(tc.b)); got != tc.want {
-			t.Errorf("sameFact(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
+		if got := memtext.Same(memtext.Split(tc.a), memtext.Split(tc.b)); got != tc.want {
+			t.Errorf("Same(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
 		}
 	}
 }

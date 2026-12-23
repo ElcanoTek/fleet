@@ -10,12 +10,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ElcanoTek/fleet/internal/memtext"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
 
 const (
 	// maxInjectedMemories is how many personal memories one turn is given.
-	maxInjectedMemories = 50
+	maxInjectedMemories = store.MemoryInjectionCap
 	// maxAlwaysInjected is how many of those go to pinned memories and
 	// standing rules whatever the turn is about; the rest are chosen by
 	// relevance, so rules alone can never crowd out what the turn needs.
@@ -93,14 +94,14 @@ func mostRelevant(memories []store.Memory, query string, n int, now time.Time) [
 	if len(query) > memoryQueryBytes {
 		query = strings.ToValidUTF8(query[:memoryQueryBytes], "")
 	}
-	asked := splitFact(query).words
+	asked := memtext.Split(query).Words
 	if len(asked) == 0 {
 		return memories[:n]
 	}
 	words := make([]map[string]bool, len(memories))
 	holders := map[string]int{}
 	for i := range memories {
-		words[i] = splitFact(memories[i].Content).words
+		words[i] = memtext.Split(memories[i].Content).Words
 		for w := range words[i] {
 			if asked[w] {
 				holders[w]++

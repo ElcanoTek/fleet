@@ -1107,6 +1107,27 @@ The same is **Change schedule** on a patrol in **Settings → Admin → Chats**.
 
 The running server picks the new next run up on its next scheduler pass.
 
+## Memory administration — fleet memory
+
+Look after people's personal memories from the host
+([ADR-0130](adr/0130-operators-look-after-memories-from-the-host.md); every
+subcommand and flag is in [`MEMORY.md`](MEMORY.md#admin-cli)). On a
+single-box install, with `sudo`; on Kubernetes,
+`kubectl -n fleet exec deploy/fleet -- fleet memory …`.
+
+```
+sudo fleet memory summary                                        # who has how many, waiting suggestions first
+sudo fleet memory purge-proposals --user EMAIL --older-than 30d  # what would go
+sudo fleet memory purge-proposals --user EMAIL --older-than 30d --apply
+sudo fleet memory common                                         # what several people have each saved
+sudo fleet memory common --markdown                              # as bullets for a persona
+sudo fleet memory retire --id ID ID --apply
+```
+
+Every change is a dry run until `--apply`, and is then recorded with the chat
+changes (`fleet chats actions`). Memories are what people told the assistant
+about themselves: read them only when you have to. The people are not told of a change.
+
 ## Where the sandbox build fits
 
 The execution sandbox is a **per-client bundle artifact**: each bundle ships its

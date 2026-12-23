@@ -60,7 +60,8 @@ Team learnings of the chat's project are given in every row, as before.
   only for a suggestion from a chat the team can read, where the team could
   already read the message it came from. The one automatic case is a person who
   turned automatic saving on (ADR-0128) and typed the preference in such a chat;
-  the notice says so and has Undo. An operator can turn the default around:
+  the notice says so and has Undo. An operator can allow them from the host
+  (`fleet memory allow-team-chats`, ADR-0130), and can turn the default around:
 - **Where new chats start shared, new memories start allowed.** With
   `team_chats_shared_by_default` on, a memory a team member saves is allowed in
   that team's chats unless they say otherwise: the box starts ticked,
@@ -116,7 +117,6 @@ The memory manager says which rule applies to the chat it is opened from.
   conservatively (owner-stamped multiplayer messages cannot distinguish prior
   administrator or pruned webhook turns). Once shared, such a chat uses only
   allowed memories; new conversations start unmarked.
-  memories even if nobody else ever wrote in it. New chats are not affected.
 - When a teammate writes in a chat, its owner's next turn has fewer memories
   than the last one.
 - With `team_chats_shared_by_default` on, a preference typed in a private chat and
