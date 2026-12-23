@@ -21,15 +21,15 @@ func (f teamFixture) audience(t *testing.T, convID, sender string) ChatAudience 
 	return a
 }
 
-// unfiledChat is a chat in no project that its owner's team can open, as the
+// unfiledChat is a chat in no project that tcBob's team can open, as the
 // share-by-default setting makes one.
-func (f teamFixture) unfiledChat(t *testing.T, email, title string) *Conversation {
+func (f teamFixture) unfiledChat(t *testing.T, title string) *Conversation {
 	t.Helper()
-	c, err := f.s.CreateConversation(f.ctx, email, title, "", "", false)
+	c, err := f.s.CreateConversation(f.ctx, tcBob, title, "", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := f.s.SetConversationTeamVisibleWithOptions(f.ctx, email, c.ID, true, true); err != nil || !ok {
+	if ok, err := f.s.SetConversationTeamVisibleWithOptions(f.ctx, tcBob, c.ID, true, true); err != nil || !ok {
 		t.Fatalf("share: %t, %v", ok, err)
 	}
 	return c
@@ -123,7 +123,7 @@ func TestMemoryTeamChatsSetting(t *testing.T) {
 func TestAcceptMemoryProposalTeamChats(t *testing.T) {
 	t.Parallel()
 	f := newTeamFixture(t)
-	conv := f.unfiledChat(t, tcBob, "t")
+	conv := f.unfiledChat(t, "t")
 	team := f.audience(t, conv.ID, tcBob).TeamID
 	propose := func(content string) *Memory {
 		t.Helper()
@@ -243,7 +243,7 @@ func TestChatAudience(t *testing.T) {
 	if a := f.audience(t, private.ID, tcBob); a != (ChatAudience{}) {
 		t.Errorf("private chat = %+v", a)
 	}
-	chat := f.unfiledChat(t, tcBob, "t")
+	chat := f.unfiledChat(t, "t")
 	a := f.audience(t, chat.ID, tcAlice)
 	if !a.Shared || a.OutsideInput || a.TeamID == "" {
 		t.Fatalf("team chat = %+v, want its team", a)
@@ -270,7 +270,7 @@ func TestChatAudience(t *testing.T) {
 		"no team share":       `team_visible = FALSE, team_shared_with = NULL, team_shared_with_id = NULL`,
 		"owner left the team": `user_email = 'dana@x.com'`,
 	} {
-		row := f.unfiledChat(t, tcBob, name)
+		row := f.unfiledChat(t, name)
 		mustExec(`UPDATE chat.conversations SET multiplayer = TRUE, `+set+` WHERE id = $1`, row.ID)
 		if got := f.audience(t, row.ID, tcBob); got.TeamID != "" || !got.Shared {
 			t.Errorf("%s: %+v, want shared with no team", name, got)
@@ -313,7 +313,7 @@ func TestOutsideInput(t *testing.T) {
 		}
 	}
 
-	chat := f.unfiledChat(t, tcBob, "t")
+	chat := f.unfiledChat(t, "t")
 	if outside(chat.ID) || outside(branch(tcBob, chat).ID) {
 		t.Error("the owner's own chat, or their branch of it, counts as someone else's text")
 	}
@@ -341,12 +341,12 @@ func TestOutsideInput(t *testing.T) {
 		t.Error("the owner's branch lost the mark")
 	}
 
-	marked := f.unfiledChat(t, tcBob, "t2")
+	marked := f.unfiledChat(t, "t2")
 	if err := f.s.MarkOutsideInput(f.ctx, marked.ID); err != nil || !outside(marked.ID) {
 		t.Errorf("mark: %v", err)
 	}
 
-	handed := f.unfiledChat(t, tcBob, "t3")
+	handed := f.unfiledChat(t, "t3")
 	if _, err := f.s.TransferConversation(f.ctx, tcBob, handed.ID, tcAlice); err != nil {
 		t.Fatal(err)
 	}

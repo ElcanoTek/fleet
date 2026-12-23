@@ -269,22 +269,13 @@ func (s *Server) postWebhook(w http.ResponseWriter, r *http.Request) {
 	bound = true
 	s.autoShareNewConversationIfConfigured(r.Context(), user, conv)
 
-	history, err := s.store.LoadHistory(r.Context(), conv.ID)
+	history, bullets, err := s.prepareWebhookTurnState(r.Context(), user, conv, memories, prompt)
 	if err != nil {
 		releaseTurn()
 		metrics.RecordWebhookTrigger(trig.Slug, "error")
 		writeInternalError(w, r, err)
 		return
 	}
-	// The payload is not the owner's text, and the chat may just have been
-	// shared by default (ADR-0129).
-	if err := s.store.MarkOutsideInput(r.Context(), conv.ID); err != nil {
-		releaseTurn()
-		metrics.RecordWebhookTrigger(trig.Slug, "error")
-		writeInternalError(w, r, err)
-		return
-	}
-	bullets := s.memoriesForTurn(r.Context(), user, conv, nil, nil, memories, prompt)
 
 	// Same detached-turn machinery as postChat, minus the SSE attach: the turn
 	// runs fire-and-forget in a goroutine and the conversation surfaces in the
@@ -585,4 +576,19 @@ func renderWebhookPrompt(tmpl string, payload map[string]any, raw []byte) (strin
 		return "", err
 	}
 	return sb.String(), nil
+}
+
+// prepareWebhookTurnState loads history, marks outside_input (the payload is
+// not the owner's text, and the chat may have been shared by default; ADR-0129),
+// and resolves the memories allowed for this turn.
+func (s *Server) prepareWebhookTurnState(ctx context.Context, user string, conv *store.Conversation, memories []store.Memory, prompt string) ([]agent.HistoryEntry, []string, error) {
+	history, err := s.store.LoadHistory(ctx, conv.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := s.store.MarkOutsideInput(ctx, conv.ID); err != nil {
+		return nil, nil, err
+	}
+	bullets := s.memoriesForTurn(ctx, user, conv, nil, nil, memories, prompt)
+	return history, bullets, nil
 }
