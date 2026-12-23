@@ -220,6 +220,12 @@ export type ChatTranscriptProps = {
   // on the Save action under a reply (Item D1). null = not in a project, so
   // there is no second destination and no picker.
   memoryProject?: MemoryProject | null;
+  // Where a shared chat in no project can save a team learning instead.
+  memoryTeamProjects?: MemoryProject[];
+  // The user has a team, so their memories can be used in its chats.
+  inTeam?: boolean;
+  /** A memory suggested in this chat starts allowed in team chats. */
+  memoryTeamChatsByDefault?: boolean;
 
   // Model picker / model-required affordance
   setSelectedModel: Dispatch<SetStateAction<string>>;
@@ -385,6 +391,9 @@ export function ChatTranscript({
   branchFromMessage,
   loadMemories,
   memoryProject,
+  memoryTeamProjects,
+  inTeam,
+  memoryTeamChatsByDefault,
   setSelectedModel,
   modelCatalog,
   onMcpServersUpdated,
@@ -1567,6 +1576,9 @@ export function ChatTranscript({
                                 <MemoryProposalGroup
                                   proposals={message.memoryProposals}
                                   project={memoryProject}
+                                  teamProjects={memoryTeamProjects}
+                                  inTeam={inTeam}
+                                  teamChatsByDefault={memoryTeamChatsByDefault}
                                   onResolved={(ids, outcome) =>
                                     patchConvMessages(currentConvKey, (messages) =>
                                       ids.reduce(
@@ -2496,6 +2508,8 @@ export function SaveToMemoryAction({
   const [state, setState] = useState<"idle" | "saving" | "saved" | "error">(
     "idle",
   );
+  // The server's default may allow it in team chats (ADR-0129): say so.
+  const [inTeamChats, setInTeamChats] = useState(false);
 
   const save = async (dest: MemoryDestination) => {
     if (state === "saving") return;
@@ -2514,6 +2528,8 @@ export function SaveToMemoryAction({
         setState("error");
         return;
       }
+      const saved = (await res.json().catch(() => null)) as { team_chats?: boolean } | null;
+      setInTeamChats(dest === "personal" && saved?.team_chats === true);
       setState("saved");
       setOpen(false);
       onSaved();
@@ -2525,7 +2541,10 @@ export function SaveToMemoryAction({
   if (state === "saved") {
     return (
       <span className="reply-action-note">
-        <ReplyActionBody icon="brain" label={tr("Saved ✓")} />
+        <ReplyActionBody
+          icon="brain"
+          label={inTeamChats ? tr("Saved to memories, for team chats too.") : tr("Saved ✓")}
+        />
       </span>
     );
   }

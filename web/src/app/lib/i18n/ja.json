@@ -7646,5 +7646,21 @@
   "Applying…": "適用中…",
   "Retired {0}, merged {1}, pinned {2}.": "廃止 {0} 件、統合 {1} 件、ピン留め {2} 件。",
   "1 change was skipped because a memory was edited, pinned or removed after the review.": "確認後にメモリが編集、ピン留め、または削除されたため、1 件の変更をスキップしました。",
-  "{0} changes were skipped because a memory was edited, pinned or removed after the review.": "確認後にメモリが編集、ピン留め、または削除されたため、{0} 件の変更をスキップしました。"
+  "{0} changes were skipped because a memory was edited, pinned or removed after the review.": "確認後にメモリが編集、ピン留め、または削除されたため、{0} 件の変更をスキップしました。",
+  "Use in team chats": "チームのチャットで使用",
+  "Stop using in team chats": "チームのチャットでの使用を停止",
+  "Unable to update memories": "メモリを更新できませんでした",
+  "Saved to memories, for team chats too.": "メモリに保存しました（チームのチャットでも使用）。",
+  "Saved to memory, for team chats too: {0}": "メモリに保存しました（チームのチャットでも使用）: {0}",
+  "In a chat others in your team can read, the assistant may repeat it in its replies.": "チームの他のメンバーが読めるチャットでは、アシスタントが回答の中でこの内容に触れることがあります。",
+  "In a chat others in your team can read, the assistant may repeat these memories in its replies.": "チームの他のメンバーが読めるチャットでは、アシスタントが回答の中でこれらのメモリに触れることがあります。",
+  "Use {0} memories in team chats": "{0} 件のメモリをチームのチャットで使用",
+  "Stop using {0} memories in team chats": "{0} 件のメモリのチームのチャットでの使用を停止",
+  "This chat is shared, but only you have written in it so far, so the assistant uses all your memories here. Once someone else writes, it stops using those you have not allowed in team chats.": "このチャットは共有されていますが、これまでに書き込んだのはあなただけなので、アシスタントはここであなたのすべてのメモリを使用します。他の人が書き込むと、チームのチャットで許可していないメモリは使用しなくなります。",
+  "This chat is shared with your team, and you have not allowed any memory in team chats, so the assistant uses none of yours here.": "このチャットはチームと共有されていますが、チームのチャットで許可しているメモリがないため、アシスタントはここであなたのメモリを使用しません。",
+  "This chat is shared with your team, so the assistant uses only the 1 memory you allow in team chats.": "このチャットはチームと共有されているため、アシスタントはチームのチャットで許可した 1 件のメモリだけを使用します。",
+  "This chat is shared with your team, so the assistant uses only the {0} memories you allow in team chats.": "このチャットはチームと共有されているため、アシスタントはチームのチャットで許可した {0} 件のメモリだけを使用します。",
+  "This chat is not limited to your team, so the assistant uses none of your own memories here.": "このチャットはチーム内に限定されていないため、アシスタントはここであなた自身のメモリを使用しません。",
+  "team_chats is required": "team_chats が必要です",
+  "you are not in a team, so there are no team chats to use this memory in": "チームに所属していないため、このメモリを使用できるチームのチャットがありません"
 }

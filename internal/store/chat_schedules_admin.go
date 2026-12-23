@@ -334,6 +334,16 @@ func (s *Store) AdminSetChatSchedulePrompt(ctx context.Context, in AdminChatSche
 		prompt, title, time.Now().Unix(), id); err != nil {
 		return before, after, err
 	}
+	if prompt != before.Prompt {
+		// An administrator-edited patrol prompt is outside input (ADR-0129):
+		// mark the conversation so unattended fires never receive uncleared
+		// private memories in a shared chat.
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE conversations SET outside_input = TRUE WHERE id = $1 AND NOT outside_input`,
+			convID); err != nil {
+			return before, after, err
+		}
+	}
 	// Runs already delivered into the chat's queue are counted, not written:
 	// the drain gives each the definition as it is when it launches it
 	// (RefreshClaimedPatrolInput), and a write here would hold their locks

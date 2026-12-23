@@ -550,6 +550,15 @@ default:
   Branch) opens the same picker, for capturing something the agent said without
   composing a "remember this" turn.
 
+A Multiplayer chat in no project has no team learnings of its own. Its
+suggestions still offer **Team learnings**, with a choice among the user's team
+projects; **My memory** is preselected.
+
+A memory of the user's own can also serve chats shared with their team without
+becoming a team learning: **Use in team chats** lets the assistant use it on their
+turns there. It stays theirs
+([`MEMORY.md`](MEMORY.md#in-a-shared-chat)).
+
 Existing personal memories can be promoted with **Move to team learnings**
 (with a project picker when several apply). It **moves** rather than copies — two
 rows saying the same thing would be injected twice in every project chat.
@@ -561,7 +570,8 @@ A chat in a project is fed by three layers, in the order
 
 1. **Instructions** — one field, owner-only, injected first.
 2. **Team learnings** — the project's shared memory, tagged `[project]`.
-3. **My memory** — the reader's own personal memories.
+3. **My memory** — the sender's own personal memories. In a shared chat, only
+   those its audience allows ([`MEMORY.md`](MEMORY.md#in-a-shared-chat)).
 
 Layers 2 and 3 arrive together in the same "User Memories" block. The helper
 copy under Instructions says exactly that. (It used to say "injected before

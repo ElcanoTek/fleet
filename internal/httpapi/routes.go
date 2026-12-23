@@ -49,6 +49,7 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("/memories", auth(member(mutate(http.HandlerFunc(s.memories)))))
 	mux.Handle("/memories/", auth(member(mutate(http.HandlerFunc(s.memoryByID)))))
 	mux.Handle("/memories/prefs", auth(member(mutate(http.HandlerFunc(s.handleMemoryPrefs)))))
+	mux.Handle("/memories/team-chats", auth(member(mutate(http.HandlerFunc(s.handleMemoriesTeamChats)))))
 	mux.Handle("/memories/proposals/dismiss", auth(member(mutate(http.HandlerFunc(s.handleDismissMemoryProposals)))))
 	// The preview is a model call, so it shares /chat's per-user rate limit
 	// (and the handler allows one in flight per user).

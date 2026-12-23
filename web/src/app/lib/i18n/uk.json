@@ -7646,5 +7646,21 @@
   "Applying…": "Застосування…",
   "Retired {0}, merged {1}, pinned {2}.": "Виведено з ужитку: {0}, об'єднано: {1}, закріплено: {2}.",
   "1 change was skipped because a memory was edited, pinned or removed after the review.": "1 зміну пропущено, бо після перегляду спогад змінили, закріпили або видалили.",
-  "{0} changes were skipped because a memory was edited, pinned or removed after the review.": "Пропущено змін: {0}, бо після перегляду спогад змінили, закріпили або видалили."
+  "{0} changes were skipped because a memory was edited, pinned or removed after the review.": "Пропущено змін: {0}, бо після перегляду спогад змінили, закріпили або видалили.",
+  "Use in team chats": "Використовувати в чатах команди",
+  "Stop using in team chats": "Не використовувати в чатах команди",
+  "Unable to update memories": "Не вдалося оновити спогади",
+  "Saved to memories, for team chats too.": "Збережено до спогадів, також для чатів команди.",
+  "Saved to memory, for team chats too: {0}": "Збережено в пам'яті, також для чатів команди: {0}",
+  "In a chat others in your team can read, the assistant may repeat it in its replies.": "У чаті, який можуть читати інші з вашої команди, асистент може повторити це у своїх відповідях.",
+  "In a chat others in your team can read, the assistant may repeat these memories in its replies.": "У чаті, який можуть читати інші з вашої команди, асистент може повторити ці спогади у своїх відповідях.",
+  "Use {0} memories in team chats": "Використовувати в чатах команди (спогадів: {0})",
+  "Stop using {0} memories in team chats": "Не використовувати в чатах команди (спогадів: {0})",
+  "This chat is shared, but only you have written in it so far, so the assistant uses all your memories here. Once someone else writes, it stops using those you have not allowed in team chats.": "Цей чат спільний, але поки що в ньому писали лише ви, тому асистент використовує тут усі ваші спогади. Щойно напише хтось інший, він перестане використовувати ті, які ви не дозволили в чатах команди.",
+  "This chat is shared with your team, and you have not allowed any memory in team chats, so the assistant uses none of yours here.": "Цей чат спільний із вашою командою, а ви не дозволили жодного спогаду в чатах команди, тому асистент не використовує тут жодного вашого.",
+  "This chat is shared with your team, so the assistant uses only the 1 memory you allow in team chats.": "Цей чат спільний із вашою командою, тому асистент використовує лише 1 спогад, який ви дозволили в чатах команди.",
+  "This chat is shared with your team, so the assistant uses only the {0} memories you allow in team chats.": "Цей чат спільний із вашою командою, тому асистент використовує лише спогади, які ви дозволили в чатах команди: {0}.",
+  "This chat is not limited to your team, so the assistant uses none of your own memories here.": "Цей чат не обмежений вашою командою, тому асистент не використовує тут жодного з ваших власних спогадів.",
+  "team_chats is required": "потрібне поле team_chats",
+  "you are not in a team, so there are no team chats to use this memory in": "ви не в команді, тож немає чатів команди, у яких можна використати цей спогад"
 }

@@ -89,7 +89,7 @@ async function mockPatrolShell(page: Page) {
       },
     }),
   );
-  await page.route("**/api/memories", (r: Route) => r.fulfill({ json: { memories: [] } }));
+  await page.route("**/api/memories*", (r: Route) => r.fulfill({ json: { memories: [] } }));
   await page.route("**/api/patrols", (r: Route) =>
     r.fulfill({
       json: {

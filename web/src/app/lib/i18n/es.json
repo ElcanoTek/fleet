@@ -7646,5 +7646,21 @@
   "Applying…": "Aplicando…",
   "Retired {0}, merged {1}, pinned {2}.": "Retirados: {0}; combinados: {1}; fijados: {2}.",
   "1 change was skipped because a memory was edited, pinned or removed after the review.": "Se omitió 1 cambio porque un recuerdo se editó, se fijó o se eliminó después de la revisión.",
-  "{0} changes were skipped because a memory was edited, pinned or removed after the review.": "Se omitieron {0} cambios porque un recuerdo se editó, se fijó o se eliminó después de la revisión."
+  "{0} changes were skipped because a memory was edited, pinned or removed after the review.": "Se omitieron {0} cambios porque un recuerdo se editó, se fijó o se eliminó después de la revisión.",
+  "Use in team chats": "Usar en los chats del equipo",
+  "Stop using in team chats": "Dejar de usar en los chats del equipo",
+  "Unable to update memories": "No se pudieron actualizar los recuerdos",
+  "Saved to memories, for team chats too.": "Guardado en los recuerdos, también para los chats del equipo.",
+  "Saved to memory, for team chats too: {0}": "Guardado en la memoria, también para los chats del equipo: {0}",
+  "In a chat others in your team can read, the assistant may repeat it in its replies.": "En un chat que otras personas de tu equipo puedan leer, el asistente puede repetirlo en sus respuestas.",
+  "In a chat others in your team can read, the assistant may repeat these memories in its replies.": "En un chat que otras personas de tu equipo puedan leer, el asistente puede repetir estos recuerdos en sus respuestas.",
+  "Use {0} memories in team chats": "Usar {0} recuerdos en los chats del equipo",
+  "Stop using {0} memories in team chats": "Dejar de usar {0} recuerdos en los chats del equipo",
+  "This chat is shared, but only you have written in it so far, so the assistant uses all your memories here. Once someone else writes, it stops using those you have not allowed in team chats.": "Este chat está compartido, pero por ahora solo has escrito tú, así que el asistente usa aquí todos tus recuerdos. En cuanto escriba otra persona, dejará de usar los que no hayas permitido en los chats del equipo.",
+  "This chat is shared with your team, and you have not allowed any memory in team chats, so the assistant uses none of yours here.": "Este chat está compartido con tu equipo y no has permitido ningún recuerdo en los chats del equipo, así que el asistente no usa ninguno de los tuyos aquí.",
+  "This chat is shared with your team, so the assistant uses only the 1 memory you allow in team chats.": "Este chat está compartido con tu equipo, así que el asistente usa solo el único recuerdo que permites en los chats del equipo.",
+  "This chat is shared with your team, so the assistant uses only the {0} memories you allow in team chats.": "Este chat está compartido con tu equipo, así que el asistente usa solo los {0} recuerdos que permites en los chats del equipo.",
+  "This chat is not limited to your team, so the assistant uses none of your own memories here.": "Este chat no está limitado a tu equipo, así que el asistente no usa aquí ninguno de tus propios recuerdos.",
+  "team_chats is required": "se requiere team_chats",
+  "you are not in a team, so there are no team chats to use this memory in": "no estás en ningún equipo, así que no hay chats del equipo en los que usar este recuerdo"
 }

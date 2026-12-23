@@ -32,7 +32,7 @@ async function mockShell(context: BrowserContext) {
   await mockChatBoot(context);
   const json = (body: unknown) => (r: Route) => r.fulfill({ json: body });
   await context.route("**/api/me", json({ email: "e2e@example.com", role: "member" }));
-  await context.route("**/api/memories", json({ memories: [] }));
+  await context.route("**/api/memories*", json({ memories: [] }));
   await context.route("**/api/patrols", json({ patrols: [] }));
   await context.route("**/api/projects", json({ projects: [] }));
   await context.route("**/api/sidebar", json({ layout: null, workspace_default: null }));

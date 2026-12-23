@@ -55,6 +55,11 @@ type Memory struct {
 	// project memory (visible to members, injected into project chats);
 	// empty = personal. Personal queries exclude project rows.
 	ProjectID string `json:"project_id,omitempty"`
+	// TeamChats: the owner allows this personal memory in chats shared with
+	// the team they are in now (ADR-0129). On a proposal it is only what the
+	// card suggests; accepting decides. TeamChatsTeamID is the stored team.
+	TeamChats       bool   `json:"team_chats"`
+	TeamChatsTeamID string `json:"-"`
 	// AuthorDeleted marks a team learning whose writer's account was
 	// deleted (DeleteUser keeps it for the project's members): UserEmail is
 	// then empty, and only the project's owner may change it.
@@ -111,7 +116,7 @@ const memoryColumns = `id, user_email, content, source, kind, origin,
 	COALESCE(conversation_id, ''), pinned, valid_from, valid_to,
 	COALESCE(learned_at, created_at), retired_at, COALESCE(retired_by, ''),
 	COALESCE(supersedes, ''), COALESCE(supersedes_hash, ''),
-	COALESCE(project_id, ''),
+	COALESCE(project_id, ''), team_chats_team_id, ` + memoryTeamChatsColumn + `,
 	created_at, updated_at`
 
 func scanMemory(scanner interface{ Scan(...any) error }) (*Memory, error) {
@@ -120,7 +125,7 @@ func scanMemory(scanner interface{ Scan(...any) error }) (*Memory, error) {
 		&m.ConversationID, &m.Pinned, &m.ValidFrom, &m.ValidTo,
 		&m.LearnedAt, &m.RetiredAt, &m.RetiredBy,
 		&m.Supersedes, &m.SupersedesHash,
-		&m.ProjectID,
+		&m.ProjectID, &m.TeamChatsTeamID, &m.TeamChats,
 		&m.CreatedAt, &m.UpdatedAt); err != nil {
 		return nil, err
 	}
@@ -194,23 +199,27 @@ func normalizeMemoryOrigin(origin string) string {
 	}
 }
 
-func (s *Store) CreateMemory(ctx context.Context, userEmail, content, source, kind string) (*Memory, error) {
+func (s *Store) CreateMemory(ctx context.Context, userEmail, content, source, kind string, opts ...MemoryOption) (*Memory, error) {
 	content = normalizeMemoryContent(content)
 	if content == "" {
 		return nil, errInput("memory content required")
 	}
 	source = normalizeMemorySource(source)
 	kind = NormalizeMemoryKind(kind)
+	teamID, err := s.memoryTeamID(ctx, userEmail, opts)
+	if err != nil {
+		return nil, err
+	}
 	id := uuid.NewString()
 	now := time.Now().Unix()
 	var m *Memory
-	err := s.withAccountRow(ctx, userEmail, func(tx *sql.Tx) error {
+	err = s.withAccountRow(ctx, userEmail, func(tx *sql.Tx) error {
 		var err error
 		m, err = scanMemory(tx.QueryRowContext(ctx,
-			`INSERT INTO memories (id, user_email, content, source, kind, origin, learned_at, created_at, updated_at)
-			 VALUES ($1, $2, $3, $4, $5, 'manual', $6, $6, $6)
+			`INSERT INTO memories (id, user_email, content, source, kind, origin, learned_at, created_at, updated_at, team_chats_team_id)
+			 VALUES ($1, $2, $3, $4, $5, 'manual', $6, $6, $6, $7)
 			 RETURNING `+memoryColumns,
-			id, normalizeEmail(userEmail), content, source, kind, now,
+			id, normalizeEmail(userEmail), content, source, kind, now, teamID,
 		))
 		return err
 	})
@@ -323,6 +332,9 @@ type MemoryPatch struct {
 	Retired   *bool
 	ValidFrom *int64
 	ValidTo   *int64
+	// TeamChats allows a PERSONAL memory in the owner's team's chats, or stops
+	// allowing it. Project memories have no such setting.
+	TeamChats *bool
 }
 
 // UpdateMemory applies a partial update to a user's PERSONAL memory. An empty
@@ -332,9 +344,20 @@ type MemoryPatch struct {
 // found" here and mutable only via the project-scoped methods (#577).
 func (s *Store) UpdateMemory(ctx context.Context, userEmail, id string, patch MemoryPatch) (*Memory, error) {
 	if patch.Content == nil && patch.Kind == nil && patch.Pinned == nil &&
-		patch.Retired == nil && patch.ValidFrom == nil && patch.ValidTo == nil {
+		patch.Retired == nil && patch.ValidFrom == nil && patch.ValidTo == nil && patch.TeamChats == nil {
 		return nil, errInput("empty memory patch")
 	}
+	var teamID *string
+	if patch.TeamChats != nil {
+		id, err := s.memoryTeamID(ctx, userEmail, []MemoryOption{WithTeamChats(*patch.TeamChats)})
+		if err != nil {
+			return nil, err
+		}
+		teamID = &id
+	}
+	// Allowing a memory in team chats does not make it a more recent one.
+	touched := patch.Content != nil || patch.Kind != nil || patch.Pinned != nil ||
+		patch.Retired != nil || patch.ValidFrom != nil || patch.ValidTo != nil
 	var content *string
 	if patch.Content != nil {
 		c := normalizeMemoryContent(*patch.Content)
@@ -374,11 +397,12 @@ func (s *Store) UpdateMemory(ctx context.Context, userEmail, id string, patch Me
 				WHEN $7::bigint IS NULL THEN valid_to
 				WHEN $7::bigint = 0 THEN NULL
 				ELSE $7::bigint END,
-			updated_at = $5
+			team_chats_team_id = COALESCE($10::text, team_chats_team_id),
+			updated_at = CASE WHEN $11::boolean THEN $5 ELSE updated_at END
 		 WHERE id = $8 AND user_email = $9 AND project_id IS NULL
 		 RETURNING `+memoryColumns,
 		content, kind, patch.Pinned, patch.Retired, now, patch.ValidFrom, patch.ValidTo,
-		id, normalizeEmail(userEmail),
+		id, normalizeEmail(userEmail), teamID, touched,
 	)
 	m, err := scanMemory(row)
 	if err != nil {
@@ -533,6 +557,9 @@ type MemoryProposalParams struct {
 	Origin         string
 	Supersedes     string
 	SupersedesHash string
+	// TeamChatsTeamID is the team (ChatAudience.TeamID) whose chat the fact
+	// was typed in, so that its card can suggest allowing it there.
+	TeamChatsTeamID string
 }
 
 // MemoryContentHash is the snapshot hash stored alongside a supersede claim —
@@ -571,10 +598,10 @@ func (s *Store) CreateMemoryProposal(ctx context.Context, userEmail, conversatio
 	err := s.withAccountRow(ctx, email, func(tx *sql.Tx) error {
 		var err error
 		m, err = scanMemory(tx.QueryRowContext(ctx,
-			`INSERT INTO memories (id, user_email, conversation_id, content, source, kind, origin, supersedes, supersedes_hash, learned_at, created_at, updated_at)
-			 VALUES ($1, $2, $3, $4, 'proposed', $5, $6, $7, $8, $9, $9, $9)
+			`INSERT INTO memories (id, user_email, conversation_id, content, source, kind, origin, supersedes, supersedes_hash, learned_at, created_at, updated_at, team_chats_team_id)
+			 VALUES ($1, $2, $3, $4, 'proposed', $5, $6, $7, $8, $9, $9, $9, $10)
 			 RETURNING `+memoryColumns,
-			id, email, conversationID, content, kind, origin, supersedes, supersedesHash, now,
+			id, email, conversationID, content, kind, origin, supersedes, supersedesHash, now, p.TeamChatsTeamID,
 		))
 		return err
 	})
@@ -588,20 +615,24 @@ func (s *Store) CreateMemoryProposal(ctx context.Context, userEmail, conversatio
 // asking (origin "auto"), for a user who turned that on
 // (UserMemoryPrefs.AutoSavePreferences; ADR-0128). It cannot carry a
 // supersede claim: replacing a memory always takes a click.
-func (s *Store) CreateAutoMemory(ctx context.Context, userEmail, conversationID, content, kind string) (*Memory, error) {
+func (s *Store) CreateAutoMemory(ctx context.Context, userEmail, conversationID, content, kind string, opts ...MemoryOption) (*Memory, error) {
 	content = normalizeMemoryContent(content)
 	if content == "" {
 		return nil, errInput("memory content required")
 	}
+	teamID, err := s.memoryTeamID(ctx, userEmail, opts)
+	if err != nil {
+		return nil, err
+	}
 	now := time.Now().Unix()
 	var m *Memory
-	err := s.withAccountRow(ctx, userEmail, func(tx *sql.Tx) error {
+	err = s.withAccountRow(ctx, userEmail, func(tx *sql.Tx) error {
 		var err error
 		m, err = scanMemory(tx.QueryRowContext(ctx,
-			`INSERT INTO chat.memories (id, user_email, conversation_id, content, source, kind, origin, learned_at, created_at, updated_at)
-			 VALUES ($1, $2, $3, $4, 'chat', $5, 'auto', $6, $6, $6)
+			`INSERT INTO chat.memories (id, user_email, conversation_id, content, source, kind, origin, learned_at, created_at, updated_at, team_chats_team_id)
+			 VALUES ($1, $2, $3, $4, 'chat', $5, 'auto', $6, $6, $6, $7)
 			 RETURNING `+memoryColumns,
-			uuid.NewString(), normalizeEmail(userEmail), conversationID, content, NormalizeMemoryKind(kind), now,
+			uuid.NewString(), normalizeEmail(userEmail), conversationID, content, NormalizeMemoryKind(kind), now, teamID,
 		))
 		return err
 	})
@@ -637,7 +668,14 @@ const (
 // guard failure keeps the target and reports the outcome — a human approved
 // "save the new fact", so that always proceeds; retiring the old one on a
 // justification that no longer holds does not.
-func (s *Store) AcceptMemoryProposal(ctx context.Context, userEmail, id string) (*Memory, string, error) {
+//
+// The memory is allowed in team chats only when WithTeamChats says so here:
+// what the proposal suggested is not an answer.
+func (s *Store) AcceptMemoryProposal(ctx context.Context, userEmail, id string, opts ...MemoryOption) (*Memory, string, error) {
+	teamID, err := s.memoryTeamID(ctx, userEmail, opts)
+	if err != nil {
+		return nil, SupersedeNone, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, SupersedeNone, err
@@ -646,10 +684,10 @@ func (s *Store) AcceptMemoryProposal(ctx context.Context, userEmail, id string) 
 
 	now := time.Now().Unix()
 	row := tx.QueryRowContext(ctx,
-		`UPDATE memories SET source = 'chat', updated_at = $1
+		`UPDATE memories SET source = 'chat', updated_at = $1, team_chats_team_id = $4
 		 WHERE id = $2 AND user_email = $3 AND source = 'proposed'
 		 RETURNING `+memoryColumns,
-		now, id, normalizeEmail(userEmail),
+		now, id, normalizeEmail(userEmail), teamID,
 	)
 	m, err := scanMemory(row)
 	if err != nil {

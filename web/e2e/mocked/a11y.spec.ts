@@ -200,7 +200,7 @@ async function mockPatrolsPage(page: Page) {
   await page.route("**/api/projects", (r: Route) => r.fulfill({ json: { projects: [] } }));
   await page.route("**/api/conversations/order", (r: Route) => r.fulfill({ json: { orders: {} } }));
   await page.route("**/api/sidebar", (r: Route) => r.fulfill({ json: { layout: null, workspace_default: null } }));
-  await page.route("**/api/memories", (r: Route) => r.fulfill({ json: { memories: [] } }));
+  await page.route("**/api/memories*", (r: Route) => r.fulfill({ json: { memories: [] } }));
   await page.route("**/api/mcp-servers", (r: Route) =>
     r.fulfill({
       json: {
@@ -226,6 +226,31 @@ for (const scheme of ["light", "dark"] as const) {
     test("/login has no axe violations", async ({ page }) => {
       await page.goto("/login");
       await expect(page.getByRole("button", { name: /sign in/i })).toBeVisible();
+      await expectNoViolations(page);
+    });
+
+    test("/settings/memories for a team member has no axe violations", async ({ page, context }) => {
+      await loginViaCookie(context);
+      await mockPatrolsPage(page);
+      const memory = { source: "manual", kind: "fact", created_at: 1, updated_at: 1 };
+      await page.route("**/api/memories*", (r: Route) =>
+        r.fulfill({
+          json: {
+            injection_cap: 50,
+            team: "Quant",
+            memories: [
+              { ...memory, id: "s", content: "prefers CSV", source: "proposed", team_chats: true },
+              { ...memory, id: "a", content: "works in Pacific time", team_chats: true, pinned: true },
+              { ...memory, id: "b", content: "deal names may contain typos" },
+              { ...memory, id: "c", content: "reports go out on Mondays" },
+            ],
+          },
+        }),
+      );
+      await page.goto("/settings/memories");
+      await expect(page.getByTestId("memory-suggestions").getByRole("checkbox", { name: "Use in team chats" })).toBeChecked();
+      await page.getByRole("button", { name: "Use 2 memories in team chats" }).click();
+      await expect(page.getByText("may repeat these memories")).toBeVisible();
       await expectNoViolations(page);
     });
 

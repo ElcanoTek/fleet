@@ -3,16 +3,22 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { useEffect } from "react";
 import { MemoryManagerDialog } from "@/app/chat/ui/MemoryManagerDialog";
 import { useChatMemories } from "@/app/chat/ui/useChatMemories";
+import { __resetClientConfigCacheForTests } from "@/app/lib/useClientConfig";
 import MemoriesPage from "@/app/settings/memories/page";
-import type { ConsolidationAction, UserMemory } from "@/app/shared/lib/memoriesApi";
+import type { ChatMemoryUse, ConsolidationAction, UserMemory } from "@/app/shared/lib/memoriesApi";
 
 // The suggestions, filters, expiry, settings and clean-up, on both managers:
 // chat's Memories dialog and Settings → Memories.
 
-type Call = { url: string; method: string; body?: { ids?: string[]; actions?: ConsolidationAction[]; valid_to?: number } };
+type Call = { url: string; method: string; body?: { ids?: string[]; team_chats?: boolean; actions?: ConsolidationAction[]; valid_to?: number } };
 
 let stored: UserMemory[];
 let calls: Call[];
+/** The user's team, and how the open chat uses their memories. */
+let userTeam: string;
+/** New chats start shared with the team (team_chats_shared_by_default). */
+let sharedByDefault: boolean;
+let chat: ChatMemoryUse | undefined;
 let prefs: { auto_suggest: boolean; auto_save_preferences: boolean };
 /** An answer that replaces the usual one, by "METHOD url". */
 let override: Record<string, () => Response | Promise<Response>>;
@@ -43,12 +49,17 @@ const ACTIONS: ConsolidationAction[] = [
 ];
 
 function answer({ url, method, body }: Call): Response {
+  if (url === "/api/client-config") return Response.json({ team_chats_shared_by_default: sharedByDefault });
   if (url === "/api/projects") return Response.json({ projects: [] });
   if (url === "/api/memories/prefs") {
     if (method === "PUT") prefs = { ...prefs, ...body };
     return Response.json(prefs);
   }
-  if (url === "/api/memories") return Response.json({ memories: stored, injection_cap: 50 });
+  if (url.split("?")[0] === "/api/memories") return Response.json({ memories: stored, injection_cap: 50, team: userTeam, chat });
+  if (url === "/api/memories/team-chats") {
+    stored = stored.map((m) => (body?.ids?.includes(m.id) ? { ...m, team_chats: body.team_chats } : m));
+    return Response.json({ updated: body?.ids?.length });
+  }
   if (url === "/api/memories/proposals/dismiss") {
     stored = stored.filter((m) => !body?.ids?.includes(m.id));
     return Response.json({ dismissed: body?.ids?.length });
@@ -71,8 +82,8 @@ function answer({ url, method, body }: Call): Response {
   return Response.json({}, { status: 404 });
 }
 
-function Dialog() {
-  const mem = useChatMemories();
+function Dialog({ conversationId }: { conversationId?: string }) {
+  const mem = useChatMemories(conversationId, sharedByDefault);
   const { openMemoryManager } = mem;
   useEffect(() => {
     openMemoryManager();
@@ -94,6 +105,10 @@ function Dialog() {
 
 beforeEach(() => {
   calls = [];
+  userTeam = "";
+  sharedByDefault = false;
+  __resetClientConfigCacheForTests();
+  chat = undefined;
   override = {};
   prefs = { auto_suggest: true, auto_save_preferences: false };
   stored = [memory("a", { injection: "always", kind: "constraint" }), memory("b", { injection: "relevance" }), memory("c", { injection: "relevance" })];
@@ -153,6 +168,126 @@ describe.each([
     expect(rows()).toEqual(["memory a"]);
   });
 
+  it("has no team controls for a user in no team", async () => {
+    stored = [memory("a"), memory("b"), memory("asked", { source: "proposed" })];
+    render(<Manager />);
+    await waitFor(() => expect(rows()).toEqual(["memory a", "memory b"]));
+    expect(screen.queryByText(/team chats/i)).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "Use in team chats" })).toBeNull();
+  });
+
+  it("allows one memory in team chats, and stops", async () => {
+    userTeam = "Quant";
+    render(<Manager />);
+    const row = async () => (await screen.findAllByTestId("memory-row"))[0];
+    await screen.findByRole("button", { name: "Team chats 0" });
+    fireEvent.click(within(await row()).getByRole("button", { name: "Use in team chats" }));
+    await waitFor(() => expect(sent("PATCH", "/api/memories/a")[0]?.body).toEqual({ team_chats: true }));
+    const stop = await screen.findByRole("button", { name: "Stop using in team chats" });
+    expect(within(await row()).getByText("Team chats")).toBeInTheDocument();
+    press("Team chats 1");
+    expect(rows()).toEqual(["memory a"]);
+    fireEvent.click(stop);
+    await waitFor(() => expect(sent("PATCH", "/api/memories/a")[1]?.body).toEqual({ team_chats: false }));
+  });
+
+  it("allows the listed memories at once after saying who can read them, and takes it back", async () => {
+    userTeam = "Quant";
+    stored = [...stored, memory("gone", { retired_at: 5 }), memory("d", { team_chats: true }), memory("rule", { kind: "constraint" })];
+    render(<Manager />);
+    await screen.findByRole("button", { name: "Use 4 memories in team chats" });
+    // What is filtered out is not touched.
+    fireEvent.change(screen.getByLabelText("Filter by kind"), { target: { value: "fact" } });
+    press("Use 2 memories in team chats");
+    expect(screen.getByText(/others in your team can read, the assistant may repeat these memories/)).toBeInTheDocument();
+    expect(sent("POST", "/api/memories/team-chats")).toEqual([]);
+    press("Use 2 memories in team chats");
+    await screen.findByRole("button", { name: "Team chats 3" });
+    expect(sent("POST", "/api/memories/team-chats")[0].body).toEqual({ ids: ["b", "c"], team_chats: true });
+
+    press("Team chats 3");
+    press("Stop using 3 memories in team chats");
+    await screen.findByRole("button", { name: "Team chats 0" });
+    expect(sent("POST", "/api/memories/team-chats")[1].body).toEqual({ ids: ["b", "c", "d"], team_chats: false });
+  });
+
+  it("says so when the bulk change fails", async () => {
+    userTeam = "Quant";
+    override["POST /api/memories/team-chats"] = () => new Response("you are not in a team", { status: 400 });
+    render(<Manager />);
+    fireEvent.click(await screen.findByRole("button", { name: "Use 3 memories in team chats" }));
+    press("Use 3 memories in team chats");
+    expect(await screen.findByText(/you are not in a team/)).toHaveAttribute("role", "alert");
+  });
+
+  it("saves a suggestion for team chats when its box is ticked", async () => {
+    userTeam = "Quant";
+    stored = [memory("x", { source: "proposed" }), memory("y", { source: "proposed", team_chats: true })];
+    render(<Manager />);
+    const [plain, fromTeam] = await screen.findAllByRole("checkbox", { name: "Use in team chats" });
+    expect(plain).not.toBeChecked();
+    expect(fromTeam).toBeChecked();
+    fireEvent.click(plain);
+    fireEvent.click(fromTeam);
+    const [saveX, saveY] = screen.getAllByRole("button", { name: "Save" });
+    fireEvent.click(saveX);
+    fireEvent.click(saveY);
+    await waitFor(() => {
+      expect(sent("POST", "/api/memories/x/accept")[0]?.body).toEqual({ team_chats: true });
+      expect(sent("POST", "/api/memories/y/accept")[0]?.body).toEqual({ team_chats: false });
+    });
+  });
+
+  it.each([
+    [false, false],
+    [true, true],
+  ])("starts a new memory by the instance's default (%s), and saves what the box says", async (on, ticked) => {
+    userTeam = "Quant";
+    sharedByDefault = on;
+    render(<Manager />);
+    const box = await screen.findByRole("checkbox", { name: "Use in team chats" });
+    await waitFor(() => (ticked ? expect(box).toBeChecked() : expect(box).not.toBeChecked()));
+    const add = async (text: string) => {
+      fireEvent.change(screen.getByPlaceholderText(/^Remember that deal names/), { target: { value: text } });
+      press("Add memory");
+      await waitFor(() => expect(screen.getByPlaceholderText(/^Remember that deal names/)).toHaveValue(""));
+    };
+    fireEvent.click(box);
+    await add("changed");
+    // The next one starts at the default again.
+    await add("left alone");
+    expect(sent("POST", "/api/memories").map((c) => c.body)).toEqual([
+      { content: "changed", kind: "fact", team_chats: !ticked },
+      { content: "left alone", kind: "fact", team_chats: ticked },
+    ]);
+  });
+
+  it("ticks every suggestion where chats start shared", async () => {
+    userTeam = "Quant";
+    sharedByDefault = true;
+    stored = [memory("x", { source: "proposed" })];
+    render(<Manager />);
+    // The suggestion's box and the form's.
+    await waitFor(() => {
+      const boxes = screen.getAllByRole("checkbox", { name: "Use in team chats" });
+      expect(boxes).toHaveLength(2);
+      for (const box of boxes) expect(box).toBeChecked();
+    });
+  });
+
+  it("offers no box to a user in no team, nor while editing", async () => {
+    sharedByDefault = true;
+    const { unmount } = render(<Manager />);
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    expect(screen.queryByRole("checkbox", { name: "Use in team chats" })).toBeNull();
+    unmount();
+    userTeam = "Quant";
+    render(<Manager />);
+    await screen.findByRole("checkbox", { name: "Use in team chats" });
+    fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[0]);
+    expect(screen.queryByRole("checkbox", { name: "Use in team chats" })).toBeNull();
+  });
+
   it("extends an expired memory by 30 days, or clears its expiry", async () => {
     stored = [memory("old", { expired: true, valid_to: 100 }), memory("older", { expired: true, valid_to: 50 })];
     render(<Manager />);
@@ -187,7 +322,7 @@ describe.each([
 
     fireEvent.click(within(box).getAllByRole("button", { name: "Save" })[0]);
     await waitFor(() => expect(rows()).toContain("memory s1"));
-    expect(sent("POST", "/api/memories/s1/accept")[0].body).toEqual({});
+    expect(sent("POST", "/api/memories/s1/accept")[0].body).toEqual({ team_chats: false });
     fireEvent.click(within(box).getByRole("button", { name: "Skip" }));
     await waitFor(() => expect(screen.queryByTestId("memory-suggestions")).toBeNull());
     expect(sent("DELETE", "/api/memories/s2")).toHaveLength(1);
@@ -289,4 +424,35 @@ it("goes to sign-in when the session expired under a setting", async () => {
   override["GET /api/memories/prefs"] = () => new Response("", { status: 401 });
   render(<Dialog />);
   await waitFor(() => expect(assign).toHaveBeenCalledWith("/login"));
+});
+
+describe("the chat's dialog, opened from a shared chat", () => {
+  it.each<[string, ChatMemoryUse, number, RegExp]>([
+    ["only the user has written", { shared: true, memories: "all" }, 1, /only you have written in it so far, so the assistant uses all your memories/],
+    ["the team takes part", { shared: true, memories: "team_chats" }, 1, /uses only the 1 memory you allow in team chats/],
+    ["two are allowed", { shared: true, memories: "team_chats" }, 2, /uses only the 2 memories you allow in team chats/],
+    ["none is allowed", { shared: true, memories: "team_chats" }, 0, /you have not allowed any memory in team chats/],
+    ["others can read it", { shared: true, memories: "none" }, 1, /not limited to your team, so the assistant uses none of your own memories/],
+  ])("says what it uses when %s", async (_when, use, allowed, line) => {
+    userTeam = "Quant";
+    chat = use;
+    stored = stored.map((m, i) => ({ ...m, team_chats: i < allowed }));
+    render(<Dialog conversationId="c 1" />);
+    expect(await screen.findByTestId("memory-chat-use")).toHaveTextContent(line);
+    expect(sent("GET", "/api/memories?conversation_id=c%201")).toHaveLength(1);
+  });
+
+  it("starts a new memory ticked when the user's team is everyone who can read it", async () => {
+    userTeam = "Quant";
+    chat = { shared: true, memories: "all", team_only: true };
+    render(<Dialog conversationId="c1" />);
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: "Use in team chats" })).toBeChecked());
+  });
+
+  it("says nothing in a chat only the user can read", async () => {
+    chat = { shared: false, memories: "all" };
+    render(<Dialog conversationId="c1" />);
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    expect(screen.queryByTestId("memory-chat-use")).toBeNull();
+  });
 });

@@ -36,6 +36,12 @@ describe("AutoSavedMemoryChip", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("says when team chats use it as well", () => {
+    render(<AutoSavedMemoryChip memory={{ ...memory, teamChats: true }} onUndone={() => {}} />);
+    expect(screen.getByText("Saved to memory, for team chats too: never email clients")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
+  });
+
   it("says there is nothing left to undo on a 404, never that it was undone", async () => {
     show(() => new Response("not found", { status: 404 }));
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));

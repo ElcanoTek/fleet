@@ -1605,7 +1605,13 @@ such as "2 saved, 1 dismissed".
 
 In a project, one choice covers the whole list, **Save to: My memory** or
 **Team learnings**; inside a project shared with your team, Team learnings is
-preselected and you can flip it. See [Memory and projects](#7-memory-and-projects).
+preselected and you can flip it. A Multiplayer chat in no project offers
+**Team learnings** too, with a choice of project if your team shares several.
+
+If you are in a team, each suggestion also has a **Use in team chats** box. It
+starts ticked in a chat shared with your team and nobody else, and in every chat
+if an administrator has made team chats Multiplayer by default. See
+[Memory and projects](#7-memory-and-projects).
 
 **Model suggestions.** When a question is heavier than the current model handles
 well, or a reply clearly struggled, a card offers **Switch & retry** (when the latest turn was your own
@@ -1681,7 +1687,8 @@ conversation inside it.
 
 A memory is a short fact the assistant is given at the start of every one of your
 conversations: a preference, a standing rule, a piece of context about your work.
-Your memories are personal; nobody else's chats see them. A project adds a
+Your memories are personal: nobody else's messages use them. In a chat you share,
+see [Memories in shared chats](#memories-in-shared-chats). A project adds a
 second, shared kind, covered below.
 
 The assistant is given at most 50 of them at a time. If you have more, your
@@ -1714,8 +1721,8 @@ suggestion in its chat.
 Above the list, a summary says how many memories are active and how a chat gets
 them, for example "12 active memories · up to 50 injected per chat: 5 always
 included, 7 matched by relevance". Filter the list with **All active**, **Always
-included**, **Matched by relevance**, **Expired** and **Retired**, by kind, or by
-searching.
+included**, **Matched by relevance**, **Expired** and **Retired** (and **Team
+chats**, if you are in a team), by kind, or by searching.
 
 Each memory shows where it came from (**Manual**, **Saved from chat**, or
 **Auto-extracted from chat**) and offers these actions:
@@ -1727,6 +1734,7 @@ Each memory shows where it came from (**Manual**, **Saved from chat**, or
 | **Restore** | Bring a retired memory back into use. |
 | **Extend (+30d)** | On an **Expired** memory, one whose end date has passed and which the assistant no longer gets: use it again for 30 days from today. |
 | **Clear expiry** | On an **Expired** memory: use it again, with no end date. |
+| **Use in team chats** | If you are in a team: let the assistant use this memory in chats your team can read. It gets a **Team chats** badge. **Stop using in team chats** takes it back. |
 | **Move to team learnings** | Move a personal memory into a project's team learnings so every member's chats in that project get it. It moves rather than copies: the memory stops applying to your conversations outside the project, and it is not given to the assistant twice inside it. If a rule should follow you everywhere and also serve the team, keep the personal memory and add a team learning separately. If you are in several projects, you pick which one. |
 | **Delete** | Remove it entirely. |
 
@@ -1738,7 +1746,9 @@ Two switches in the manager are yours alone:
 - **Auto-save my preferences & rules (with Undo)** is off by default. Turn it on
   and a preference, a rule or a fact about who you are that you typed yourself is
   saved without asking. The reply then shows **Saved to memory** with what was
-  saved and **Undo**, which removes it. It never replaces or retires a memory you
+  saved and **Undo**, which removes it. Saved in a chat that only your team can
+  open, or in any chat but a Lockdown one where team chats are Multiplayer by
+  default, it is used in team chats too, and the line says so. It never replaces or retires a memory you
   have, and does not run in a project shared with a team. It needs suggestions to
   be on. The **Undo** line goes when you reload the page; the memory stays in the
   manager, where you can delete it.
@@ -1756,6 +1766,41 @@ reviewed.
 > typos; never correct them" is a memory. Today's spend figure is not. Memory is
 > for how you want work done; the data belongs in the sources.
 
+### Memories in shared chats
+
+In a chat other people can read, the assistant may repeat a memory in a reply. So
+which of your memories it uses depends on who is there:
+
+| The chat | Your memories it uses |
+| --- | --- |
+| Only you can open it | All of them |
+| It is shared, but only you have written in it | All of them |
+| Others have written in it, and only your team can open it | Those you marked **Use in team chats** |
+| People outside your team can open it | None |
+
+A shared chat inside a project your team shares, or inside someone else's
+project, counts as one others have written in. So does a chat that was handed to
+you, or that you branched from someone else's. Team learnings are used in every
+case. The assistant uses the memories of whoever sent the message, never another
+participant's.
+
+**While only you have written in a shared chat, the assistant may still bring up
+any of your memories where others can read it.** If that matters, make the chat
+private.
+
+Opened from a shared chat, **Memories** says which of these applies. To allow many
+memories at once, filter the list to the ones you mean and press **Use N memories
+in team chats**, then press it again to confirm. Under the **Team chats** filter
+the same button stops using them there. If you change team, none of your memories
+is allowed in the new team's chats until you allow it.
+
+By default a memory you add is not used in team chats until you say so. If an
+administrator has enabled **Multiplayer team chats by default**, it is the other
+way around for anyone in a team: the **Use in team chats** box starts ticked, and
+memories saved from a reply, in the Patrol Launchpad or automatically are used in
+team chats too. Untick the box, or press **Stop using in team chats** on the
+memory, to keep one out. Memories you saved before that stay as they were.
+
 ### Projects
 
 A project is a workspace for a body of related work: an account, a campaign, a
@@ -1767,9 +1812,9 @@ chat by chat. Conversations inside a project are exempt from the expiry rule.
 
 Every private conversation in a project is fed three layers of context, in this
 order: the project's instructions, its team learnings, then your own memory.
-Shared conversations (team-shared or Multiplayer chats) receive the project's
-instructions and its team learnings only — your private personal memories are
-kept out so they cannot surface in a transcript teammates can read.
+A shared conversation (team-shared or Multiplayer) gets the first two as well, and
+of your own memory only what
+[its audience allows](#memories-in-shared-chats).
 Instructions are set by the owner alone; team learnings are written by any
 member.
 
@@ -2030,8 +2075,9 @@ you share it yourself. When Multiplayer mode is on:
   allowed to take part, gets the read-only view instead while the chat is
   shared with their team.
 - Every message shows the sender's email above their bubble, and each turn runs
-  under **the sender's own account** — using the sender's email, personal
-  memories, skills, per-user connector accounts, and approval cards. Because a turn's tool calls, reasoning, and token/cost summary belong to the person whose credentials ran it, turning on **Show details** shows **Turn details hidden for other users' turns** on turns started by someone else. That keeps your screen clear; it is not a privacy wall. The assistant works from the whole chat, including what it fetched on a teammate's turn, and can repeat it, so turn Multiplayer mode on only with people who may see what the chat's turns bring in.
+  under **the sender's own account** — using the sender's email, skills,
+  per-user connector accounts, approval cards, and those of their personal
+  memories that [the chat's audience allows](#memories-in-shared-chats). Because a turn's tool calls, reasoning, and token/cost summary belong to the person whose credentials ran it, turning on **Show details** shows **Turn details hidden for other users' turns** on turns started by someone else. That keeps your screen clear; it is not a privacy wall. The assistant works from the whole chat, including what it fetched on a teammate's turn, and can repeat it, so turn Multiplayer mode on only with people who may see what the chat's turns bring in.
 - Only the chat's owner gets **Edit**, **Retry**, **Regenerate** and **Retry
   with** on the latest turn, and only when its message is the owner's own:
   they resend that message as the owner's words, which would run a

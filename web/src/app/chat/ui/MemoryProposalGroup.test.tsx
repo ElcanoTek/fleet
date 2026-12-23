@@ -50,12 +50,18 @@ const proposal = (id: string, over: Partial<MemoryProposal> = {}): MemoryProposa
 const team: MemoryProject = { id: "p1", name: "Quant", teamShared: true };
 
 // The group over a transcript that keeps the answers, as ChatTranscript does.
-function Harness({ initial, project }: { initial: MemoryProposal[]; project?: MemoryProject | null }) {
+function Harness({ initial, ...props }: {
+  initial: MemoryProposal[];
+  project?: MemoryProject | null;
+  teamProjects?: MemoryProject[];
+  inTeam?: boolean;
+  teamChatsByDefault?: boolean;
+}) {
   const [proposals, setProposals] = useState(initial);
   return (
     <MemoryProposalGroup
       proposals={proposals}
-      project={project}
+      {...props}
       onResolved={(ids, outcome) =>
         setProposals((cur) => cur.map((p) => (ids.includes(p.id) ? { ...p, ...outcome } : p)))
       }
@@ -78,7 +84,7 @@ describe("one suggestion", () => {
 
     press("Save");
     expect(await screen.findByText("Saved to memories.")).toBeInTheDocument();
-    expect(calls).toEqual([{ url: "/api/memories/a/accept", method: "POST", body: {} }]);
+    expect(calls).toEqual([{ url: "/api/memories/a/accept", method: "POST", body: { team_chats: false } }]);
     expect(saved).toHaveBeenCalledTimes(1);
   });
 
@@ -250,7 +256,7 @@ describe("the destination", () => {
     press("My memory");
     press("Save all");
     await screen.findByText("2 saved");
-    expect(calls.map((c) => c.body)).toEqual([{}, {}]);
+    expect(calls.map((c) => c.body)).toEqual([{ team_chats: false }, { team_chats: false }]);
   });
 
   it("is My memory in a personal project", () => {
@@ -274,5 +280,98 @@ describe("the destination", () => {
     press("Save");
     expect(await screen.findByRole("alert")).toHaveTextContent(/no longer be a member/);
     expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+  });
+});
+
+describe("team chats", () => {
+  const box = () => screen.queryByRole("checkbox", { name: "Use in team chats" });
+  const bodies = () => calls.map((c) => c.body);
+
+  it("are not offered to a user in no team", () => {
+    render(<Harness initial={[proposal("a")]} />);
+    expect(box()).toBeNull();
+  });
+
+  it("start unticked for a suggestion from a chat only the user can read", async () => {
+    render(<Harness initial={[proposal("a")]} inTeam />);
+    expect(box()).not.toBeChecked();
+    press("Save");
+    expect(await screen.findByText("Saved to memories.")).toBeInTheDocument();
+    expect(bodies()).toEqual([{ team_chats: false }]);
+  });
+
+  it("start ticked for one from a team chat, and say so once saved", async () => {
+    render(<Harness initial={[proposal("a", { teamChats: true })]} inTeam />);
+    expect(box()).toBeChecked();
+    press("Save");
+    expect(await screen.findByText("Saved to memories, for team chats too.")).toBeInTheDocument();
+    expect(bodies()).toEqual([{ team_chats: true }]);
+  });
+
+  it("can be unticked, and then the memory stays out of them", async () => {
+    render(<Harness initial={[proposal("a", { teamChats: true })]} inTeam />);
+    fireEvent.click(box()!);
+    press("Save");
+    expect(await screen.findByText("Saved to memories.")).toBeInTheDocument();
+    expect(bodies()).toEqual([{ team_chats: false }]);
+  });
+
+  it("keep each suggestion's own tick when all are saved", async () => {
+    render(<Harness initial={["a", "b"].map((id) => proposal(id, { teamChats: true }))} inTeam />);
+    press("Review");
+    fireEvent.click(within(row("memory b")).getByRole("checkbox"));
+    press("Save all");
+    expect(await screen.findByText("2 saved")).toBeInTheDocument();
+    expect(bodies()).toEqual([{ team_chats: true }, { team_chats: false }]);
+  });
+
+  it("start ticked for every suggestion where chats start shared, until one is unticked", async () => {
+    render(<Harness initial={["a", "b"].map((id) => proposal(id))} inTeam teamChatsByDefault />);
+    press("Review");
+    for (const each of screen.getAllByRole("checkbox")) expect(each).toBeChecked();
+    fireEvent.click(within(row("memory b")).getByRole("checkbox"));
+    press("Save all");
+    expect(await screen.findByText("2 saved")).toBeInTheDocument();
+    expect(bodies()).toEqual([{ team_chats: true }, { team_chats: false }]);
+  });
+
+  it("are not offered by that default to a user in no team", async () => {
+    render(<Harness initial={[proposal("a")]} teamChatsByDefault />);
+    expect(box()).toBeNull();
+    press("Save");
+    expect(await screen.findByText("Saved to memories.")).toBeInTheDocument();
+    expect(bodies()).toEqual([{ team_chats: false }]);
+  });
+
+  it("do not apply to a team learning", async () => {
+    render(<Harness initial={[proposal("a", { teamChats: true })]} inTeam project={team} />);
+    expect(box()).toBeNull();
+    press("Save");
+    expect(await screen.findByText("Saved to Quant’s team learnings.")).toBeInTheDocument();
+    expect(bodies()).toEqual([{ project_id: "p1" }]);
+  });
+});
+
+describe("a shared chat in no project", () => {
+  const ops: MemoryProject = { id: "p2", name: "Ops", teamShared: true };
+
+  it("saves to the user's memory unless they choose a team project", async () => {
+    render(<Harness initial={[proposal("a")]} teamProjects={[team, ops]} />);
+    expect(screen.getByRole("button", { name: "My memory" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
+    press("Team learnings");
+    fireEvent.change(screen.getByRole("combobox", { name: "Project" }), { target: { value: "p2" } });
+    expect(screen.getByText("everyone in Ops")).toBeInTheDocument();
+    press("Save");
+    expect(await screen.findByText("Saved to Ops’s team learnings.")).toBeInTheDocument();
+    expect(calls[0].body).toEqual({ project_id: "p2" });
+  });
+
+  it("needs no project choice when there is one", async () => {
+    render(<Harness initial={[proposal("a")]} teamProjects={[ops]} />);
+    press("Team learnings");
+    expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
+    press("Save");
+    expect(await screen.findByText("Saved to Ops’s team learnings.")).toBeInTheDocument();
   });
 });

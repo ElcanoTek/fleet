@@ -30,6 +30,7 @@ function RowButton({ label, title, onClick }: { label: string; title?: string; o
 export function MemoryRow({
   memory,
   readOnly = false,
+  inTeam = false,
   onPatch,
   onEdit,
   onMove,
@@ -38,6 +39,8 @@ export function MemoryRow({
 }: {
   memory: UserMemory;
   readOnly?: boolean;
+  /** The user has a team, whose chats can use the memory. */
+  inTeam?: boolean;
   onPatch: (patch: MemoryPatch) => void;
   onEdit: () => void;
   /** Move to team learnings; absent with no team project to move to. */
@@ -65,6 +68,7 @@ export function MemoryRow({
         <span className="flex flex-wrap items-center gap-1.5">
           {memory.pinned ? <StatusChip tone="neutral">{tr("Pinned\u0004memory")}</StatusChip> : null}
           {memory.kind ? <StatusChip tone="neutral">{memoryKindLabel(memory.kind)}</StatusChip> : null}
+          {memory.team_chats && !retired ? <StatusChip tone="neutral">{tr("Team chats")}</StatusChip> : null}
           {expired ? <StatusChip tone="warning">{tr("Expired\u0004memory")}</StatusChip> : null}
           {retired ? <StatusChip tone="warning">{tr("Retired\u0004memory")}</StatusChip> : null}
           <span>
@@ -98,6 +102,13 @@ export function MemoryRow({
                     onClick={() => onPatch({ pinned: !memory.pinned })}
                   />
                 )}
+                {inTeam ? (
+                  <RowButton
+                    label={memory.team_chats ? tr("Stop using in team chats") : tr("Use in team chats")}
+                    title={tr("In a chat others in your team can read, the assistant may repeat it in its replies.")}
+                    onClick={() => onPatch({ team_chats: !memory.team_chats })}
+                  />
+                ) : null}
                 <RowButton label={tr("Edit")} onClick={onEdit} />
                 <RowButton
                   label={tr("Retire")}

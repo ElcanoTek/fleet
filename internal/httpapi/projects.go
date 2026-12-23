@@ -1360,23 +1360,10 @@ func projectMemoryContents(memories []store.Memory, now time.Time) []string {
 	return out
 }
 
-// projectTurnContext resolves the turn-time project injection (#509): the
-// standing instructions and the shared memories as tagged bullets. Empty for
-// non-project conversations; best-effort (a load failure degrades to no project
-// context rather than failing the turn). For a non-owner multiplayer
-// participant, only injects project context when the project is accessible to
-// the participant.
-func (s *Server) projectTurnContext(ctx context.Context, user string, conv *store.Conversation) (instructions string, memoryBullets []string) {
-	proj, memories := s.projectForTurn(ctx, user, conv)
-	if proj == nil {
-		return "", nil
-	}
-	return proj.Instructions, projectMemoryContents(memories, time.Now())
-}
-
-// projectForTurn is the access check behind projectTurnContext: the
+// projectForTurn resolves the turn-time project context (#509): the
 // conversation's project and its shared memories, or nil when there is no
-// project, it cannot be loaded, or this participant may not see it.
+// project, it cannot be loaded (best-effort: the turn runs without it), or
+// this multiplayer participant may not see it.
 func (s *Server) projectForTurn(ctx context.Context, user string, conv *store.Conversation) (*store.Project, []store.Memory) {
 	if conv.ProjectID == "" {
 		return nil, nil

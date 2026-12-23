@@ -42,6 +42,13 @@ describe("SaveToMemoryAction", () => {
     expect(await screen.findByText("Saved ✓")).toBeInTheDocument();
   });
 
+  it("says so when the server's default allows it in team chats", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ id: "m", team_chats: true })));
+    render(<SaveToMemoryAction content="the spread is 12bps" project={null} onSaved={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Save to memory" }));
+    expect(await screen.findByText("Saved to memories, for team chats too.")).toBeInTheDocument();
+  });
+
   it("preselects the team in a team-shared project — the user picked this text", async () => {
     const calls = mockPost();
     render(

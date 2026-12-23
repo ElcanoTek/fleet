@@ -767,13 +767,10 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, user string, 
 	history = redactHistoryForSender(history, user, conv.UserEmail)
 	req.Message = s.vaultUISubmissionSecretsWithHistory(user, conv.ID, req.Message, history)
 
-	// Project context (#509): a conversation in a project injects the
-	// project's standing instructions plus its SHARED memories (tagged
-	// "[project] ") alongside personal memory.
-	projectInstructions, projectMemoryBullets := s.projectTurnContext(reqCtx, user, conv)
-	// The sender's memories and, for an in-chat patrol turn, the approval
-	// cards waiting on them.
-	memories, waitingApprovals, err := s.memoriesAndWaitingApprovals(reqCtx, user, conv.ID, req.inputKind)
+	// The project's instructions, the memories the turn may use and, for an
+	// in-chat patrol turn, the approval cards waiting on the sender. AFTER the
+	// history: memoriesForTurn relies on that order.
+	projectInstructions, memories, waitingApprovals, err := s.turnStandingContext(reqCtx, user, conv, req)
 	if err != nil {
 		fail(http.StatusInternalServerError, err)
 		return true
@@ -1083,7 +1080,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, user string, 
 		// and sent this turn, so their identity reaches the turn's MCP scope
 		// for ${FLEET_USER_EMAIL} (ADR-0087). Conversations have exactly one
 		// owner and store.Get is owner-scoped, so this is also the owner.
-		s.runTurnAsync(turnCtx, turnCancel, buf, turnToken, convSnapshot, user, req.Message, injected, req.inputKind, req.typedByUser(), history, turnMemoryBullets(convSnapshot, user, memories, req.Message, projectMemoryBullets), projectInstructions, toAgentImageAttachments(imageAttachments), steer, agentcore.NewMCPUserIdentity(user))
+		s.runTurnAsync(turnCtx, turnCancel, buf, turnToken, convSnapshot, user, req.Message, injected, req.inputKind, req.typedByUser(), history, memories, projectInstructions, toAgentImageAttachments(imageAttachments), steer, agentcore.NewMCPUserIdentity(user))
 		// The turn (and its deferred finishTurn) is done: settle this turn's
 		// queue rows against the durable #798 record — the drained row
 		// completes only if its user entry committed (a pre-commit failure
@@ -1143,18 +1140,6 @@ func withInputKind(frame map[string]any, key, kind string) map[string]any {
 		frame[key] = kind
 	}
 	return frame
-}
-
-// turnMemoryBullets combines the sender's personal memories (for private
-// conversations only) with any project Team learnings. Personal memories are
-// excluded from multiplayer or team-shared turns where assistant replies are
-// visible to teammates and project instructions may be owned by someone else.
-func turnMemoryBullets(conv *store.Conversation, user string, memories []store.Memory, message string, projectMemoryBullets []string) []string {
-	var out []string
-	if conv != nil && !conv.Multiplayer && !conv.TeamVisible && (conv.UserEmail == "" || pgtext.SameEmail(conv.UserEmail, user)) {
-		out = memoryContents(memories, message)
-	}
-	return append(out, projectMemoryBullets...)
 }
 
 func appendMultiplayerSenderBlock(injected string, conv *store.Conversation, user string) string {

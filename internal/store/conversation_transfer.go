@@ -41,15 +41,20 @@ type ConversationTransfer struct {
 //     mode with its participant lists, and the public link are the previous
 //     owner's decisions about their audience, so none of them carries over;
 //     the new owner shares it again as they see fit.
+//
 //   - What was the previous owner's own arrangement is reset: pin, labels,
 //     project filing, connector account choices, and the approval mode (back
 //     to Manual — Auto-approve and Autonomous are each owner's own call).
+//
 //   - The previous owner's patrols and timers in the chat move to the new
 //     owner and are PAUSED, as are any the new owner already had in it. A patrol runs with its owner's connectors, so it
 //     starts again only when the new owner resumes it. A fire in flight is
 //     revoked, every input in the chat that has not started is cancelled
 //     (queued, or claimed by a drain and not launched yet), and every
 //     approval card armed to resume the task once settled is disarmed.
+//
+//   - The transcript is now someone else's text to its owner
+//     (outside_input, ADR-0129).
 //
 // The transcript, the workspace files and the chat's persona and model are
 // untouched. Other people's patrols in the chat are not moved; the caller
@@ -113,6 +118,7 @@ func (s *Store) TransferConversation(ctx context.Context, ownerEmail, convID, to
 			mcp_accounts = '{}',
 			auto_approve = FALSE, approval_mode = 'manual',
 			approval_timeout_seconds = NULL,
+			outside_input = TRUE,
 			updated_at = $2
 		WHERE id = $3
 		RETURNING `+conversationColumns, to, now, convID))

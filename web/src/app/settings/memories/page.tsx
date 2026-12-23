@@ -30,6 +30,9 @@ import { MemoryCleanup } from "@/app/shared/memories/MemoryCleanup";
 import { MemoryOverview } from "@/app/shared/memories/MemoryOverview";
 import { MemoryPrefsStrip } from "@/app/shared/memories/MemoryPrefsStrip";
 import { MemoryRow } from "@/app/shared/memories/MemoryRow";
+import { useClientConfig } from "@/app/lib/useClientConfig";
+import { MemoryTeamChatsBox } from "@/app/shared/memories/MemoryTeamChatsBox";
+import { MemoryTeamChatsBar } from "@/app/shared/memories/MemoryTeamChatsBar";
 import { MemorySuggestions } from "@/app/shared/memories/MemorySuggestions";
 import { filterMemories, isSuggestion, type MemoryFilter } from "@/app/shared/memories/memoryStatus";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
@@ -49,6 +52,7 @@ const LOADING =
 export default function MemoriesPage() {
   const [memories, setMemories] = useState<UserMemory[] | null>(null);
   const [injectionCap, setInjectionCap] = useState<number | null>(null);
+  const [inTeam, setInTeam] = useState(false);
   const [teamProjects, setTeamProjects] = useState<ProjectSummary[]>([]);
   const [readOnlyViewer, setReadOnlyViewer] = useState(false);
   const [filter, setFilter] = useState<MemoryFilter>("active");
@@ -56,6 +60,10 @@ export default function MemoriesPage() {
   const [search, setSearch] = useState("");
   const [draft, setDraft] = useState("");
   const [kindDraft, setKindDraft] = useState<string>("fact");
+  // "Use in team chats" for the new memory, once the user has changed it.
+  const { teamChatsSharedByDefault = false } = useClientConfig();
+  const [teamChatsDraft, setTeamChatsDraft] = useState<boolean | null>(null);
+  const newInTeamChats = teamChatsDraft ?? teamChatsSharedByDefault;
   const [editingId, setEditingId] = useState<string | null>(null);
   // Edit loads a memory into the form at the top of the page. Putting the
   // cursor in it is what shows that something happened: on a long list the
@@ -71,6 +79,7 @@ export default function MemoriesPage() {
       const list = await listMemories(tr("Unable to load memories"));
       setMemories(list.memories);
       setInjectionCap(list.injectionCap);
+      setInTeam(list.team !== "");
     } catch (err) {
       if (err instanceof MemoriesApiError && err.status === 401) {
         redirectToLogin();
@@ -114,10 +123,14 @@ export default function MemoriesPage() {
     setError(null);
     setNotice(null);
     try {
-      await saveMemory({ id: editingId, content, kind: kindDraft }, tr("Unable to save memory"));
+      await saveMemory(
+        { id: editingId, content, kind: kindDraft, teamChats: inTeam ? newInTeamChats : undefined },
+        tr("Unable to save memory"),
+      );
       const wasEditing = editingId !== null;
       setDraft("");
       setKindDraft("fact");
+      setTeamChatsDraft(null);
       setEditingId(null);
       setNotice(wasEditing ? tr("Memory updated.") : tr("Memory added."));
       await loadMemories();
@@ -199,7 +212,7 @@ export default function MemoriesPage() {
 
       {!readOnlyViewer ? (
         <>
-          <MemorySuggestions memories={allMemories} onChanged={reload} />
+          <MemorySuggestions memories={allMemories} inTeam={inTeam} teamChatsByDefault={teamChatsSharedByDefault} onChanged={reload} />
           <MemoryPrefsStrip />
         </>
       ) : null}
@@ -224,6 +237,9 @@ export default function MemoriesPage() {
                     className={SETTINGS_INPUT}
                   />
                 </ConnField>
+                {inTeam && !editingId ? (
+                  <MemoryTeamChatsBox checked={newInTeamChats} onChange={setTeamChatsDraft} />
+                ) : null}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <label
@@ -305,6 +321,7 @@ export default function MemoriesPage() {
                   onFilter={setFilter}
                   kind={kindFilter}
                   onKind={setKindFilter}
+                  inTeam={inTeam}
                 />
               </div>
             ) : null}
@@ -319,10 +336,14 @@ export default function MemoriesPage() {
               </ConnEmpty>
             ) : (
               <div className="grid gap-2">
+                {inTeam && !readOnlyViewer ? (
+                  <MemoryTeamChatsBar listed={listed} removing={filter === "team"} onChanged={reload} />
+                ) : null}
                 {listed.map((memory) => (
                   <MemoryRow
                     key={memory.id}
                     memory={memory}
+                    inTeam={inTeam}
                     readOnly={readOnlyViewer}
                     onPatch={(patch) => void handlePatch(memory.id, patch)}
                     onEdit={() => {

@@ -7646,5 +7646,21 @@
   "Applying…": "Wird angewendet…",
   "Retired {0}, merged {1}, pinned {2}.": "Deaktiviert: {0}, zusammengeführt: {1}, angeheftet: {2}.",
   "1 change was skipped because a memory was edited, pinned or removed after the review.": "1 Änderung wurde übersprungen, weil eine Erinnerung nach der Prüfung bearbeitet, angeheftet oder entfernt wurde.",
-  "{0} changes were skipped because a memory was edited, pinned or removed after the review.": "{0} Änderungen wurden übersprungen, weil eine Erinnerung nach der Prüfung bearbeitet, angeheftet oder entfernt wurde."
+  "{0} changes were skipped because a memory was edited, pinned or removed after the review.": "{0} Änderungen wurden übersprungen, weil eine Erinnerung nach der Prüfung bearbeitet, angeheftet oder entfernt wurde.",
+  "Use in team chats": "In Team-Chats verwenden",
+  "Stop using in team chats": "Nicht mehr in Team-Chats verwenden",
+  "Unable to update memories": "Erinnerungen konnten nicht aktualisiert werden",
+  "Saved to memories, for team chats too.": "In Erinnerungen gespeichert, auch für Team-Chats.",
+  "Saved to memory, for team chats too: {0}": "In Erinnerungen gespeichert, auch für Team-Chats: {0}",
+  "In a chat others in your team can read, the assistant may repeat it in its replies.": "In einem Chat, den andere in Ihrem Team lesen können, kann der Assistent sie in seinen Antworten wiedergeben.",
+  "In a chat others in your team can read, the assistant may repeat these memories in its replies.": "In einem Chat, den andere in Ihrem Team lesen können, kann der Assistent diese Erinnerungen in seinen Antworten wiedergeben.",
+  "Use {0} memories in team chats": "{0} Erinnerungen in Team-Chats verwenden",
+  "Stop using {0} memories in team chats": "{0} Erinnerungen nicht mehr in Team-Chats verwenden",
+  "This chat is shared, but only you have written in it so far, so the assistant uses all your memories here. Once someone else writes, it stops using those you have not allowed in team chats.": "Dieser Chat ist geteilt, aber bisher haben nur Sie darin geschrieben. Deshalb verwendet der Assistent hier alle Ihre Erinnerungen. Sobald jemand anderes schreibt, verwendet er diejenigen nicht mehr, die Sie nicht für Team-Chats erlaubt haben.",
+  "This chat is shared with your team, and you have not allowed any memory in team chats, so the assistant uses none of yours here.": "Dieser Chat ist mit Ihrem Team geteilt, und Sie haben keine Erinnerung für Team-Chats erlaubt. Deshalb verwendet der Assistent hier keine von Ihren.",
+  "This chat is shared with your team, so the assistant uses only the 1 memory you allow in team chats.": "Dieser Chat ist mit Ihrem Team geteilt. Deshalb verwendet der Assistent nur die 1 Erinnerung, die Sie für Team-Chats erlauben.",
+  "This chat is shared with your team, so the assistant uses only the {0} memories you allow in team chats.": "Dieser Chat ist mit Ihrem Team geteilt. Deshalb verwendet der Assistent nur die {0} Erinnerungen, die Sie für Team-Chats erlauben.",
+  "This chat is not limited to your team, so the assistant uses none of your own memories here.": "Dieser Chat ist nicht auf Ihr Team beschränkt. Deshalb verwendet der Assistent hier keine Ihrer eigenen Erinnerungen.",
+  "team_chats is required": "team_chats ist erforderlich",
+  "you are not in a team, so there are no team chats to use this memory in": "Sie sind in keinem Team, daher gibt es keine Team-Chats, in denen diese Erinnerung verwendet werden könnte"
 }

@@ -1,5 +1,5 @@
 // Memory settings and bulk actions: GET/PUT /memories/prefs,
-// POST /memories/proposals/dismiss and POST /memories/consolidate/{preview,apply}
+// POST /memories/proposals/dismiss, POST /memories/team-chats and POST /memories/consolidate/{preview,apply}
 // (docs/MEMORY.md). The one-memory routes are in memories.go.
 
 package httpapi
@@ -97,6 +97,37 @@ func (s *Server) handleDismissMemoryProposals(w http.ResponseWriter, r *http.Req
 		return
 	}
 	writeJSON(w, r, map[string]any{"dismissed": n})
+}
+
+// handleMemoriesTeamChats serves POST /memories/team-chats: allow many saved
+// memories in the user's team's chats, or stop allowing them (ADR-0129). The
+// memories are named, never "all": the user allows what they were shown.
+func (s *Server) handleMemoriesTeamChats(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		IDs       []string `json:"ids"`
+		TeamChats *bool    `json:"team_chats"`
+	}
+	if !decodeBulkBody(w, r, &req) {
+		return
+	}
+	if req.TeamChats == nil {
+		http.Error(w, "team_chats is required", http.StatusBadRequest)
+		return
+	}
+	if len(req.IDs) > maxBulkMemoryIDs {
+		http.Error(w, fmt.Sprintf("at most %d items", maxBulkMemoryIDs), http.StatusBadRequest)
+		return
+	}
+	n, err := s.store.SetMemoriesTeamChats(r.Context(), userFromCtx(r.Context()), req.IDs, *req.TeamChats)
+	if err != nil {
+		writeMemoryStoreError(w, r, err)
+		return
+	}
+	writeJSON(w, r, map[string]any{"updated": n})
 }
 
 // consolidationAction is one change of a clean-up, as the preview offers it

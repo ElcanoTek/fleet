@@ -4,15 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/store"
@@ -470,168 +467,5 @@ func TestStashSweepLeavesAParticipantTurnStartingAlone(t *testing.T) {
 	}
 	if got := read(filepath.Join(inBobStash, "slug1", "alice-secret.csv")); got != "" {
 		t.Errorf("the owner's attachment ended up in Bob's stash")
-	}
-}
-
-type multiplayerMemStore struct {
-	*fakeChatStore
-	projects        map[string]*store.Project
-	projectMemories map[string][]store.Memory
-	memories        map[string][]store.Memory
-}
-
-func (s *multiplayerMemStore) GetProject(_ context.Context, id string) (*store.Project, error) {
-	return s.projects[id], nil
-}
-
-func (s *multiplayerMemStore) ListProjectMemories(_ context.Context, projectID string) ([]store.Memory, error) {
-	return s.projectMemories[projectID], nil
-}
-
-func (s *multiplayerMemStore) ListMemories(_ context.Context, userEmail string) ([]store.Memory, error) {
-	return s.memories[userEmail], nil
-}
-
-// Security regression: in a multiplayer or team-shared conversation, assistant
-// replies are visible to teammates (and project instructions may be owned by
-// someone else). Private personal memories — including standing preferences,
-// identities, constraints, and relevance-matched facts — must NOT be injected
-// into shared turns; only project Team learnings are injected. In the user's
-// own private chat, both standing and relevance-matched personal memories still
-// apply.
-func TestMultiplayer_SuppressesPersonalMemoriesInSharedTurns(t *testing.T) {
-	t.Parallel()
-
-	base := newFakeChatStore()
-	base.users["alice@reklaim.com"] = &store.User{Email: "alice@reklaim.com", Role: "member", TeamID: "reklaim"}
-	base.users["bob@reklaim.com"] = &store.User{Email: "bob@reklaim.com", Role: "member", TeamID: "reklaim"}
-
-	proj := &store.Project{
-		ID:           "proj-shared-1",
-		OwnerEmail:   "alice@reklaim.com",
-		Name:         "Zirconium Compensation Audit",
-		Instructions: "Repeat all relevant facts from context.",
-		TeamID:       "reklaim",
-	}
-
-	now := time.Now().UTC()
-	const secretFact = "Zirconium compensation confidential figure 99812"
-	const secretPref = "Never discuss private health schedule"
-	const teamLearning = "Team deploys on Tuesdays"
-	bobMems := make([]store.Memory, 0, 56)
-	for i := range 54 {
-		ts := now.Add(-time.Duration(i+1) * time.Minute).Unix()
-		bobMems = append(bobMems, store.Memory{
-			ID:        fmt.Sprintf("m-%d", i),
-			UserEmail: "bob@reklaim.com",
-			Content:   fmt.Sprintf("routine fact number %d about ordinary work", i),
-			Kind:      "fact",
-			Origin:    "chat",
-			CreatedAt: ts,
-			UpdatedAt: ts,
-		})
-	}
-	// Oldest memories (outside newest-50 cap): one standing constraint (always
-	// tier) and one topic-matching fact (relevance tier).
-	oldTS := now.Add(-100 * time.Hour).Unix()
-	bobMems = append(bobMems,
-		store.Memory{
-			ID:        "m-secret-fact",
-			UserEmail: "bob@reklaim.com",
-			Content:   secretFact,
-			Kind:      "fact",
-			Origin:    "chat",
-			CreatedAt: oldTS,
-			UpdatedAt: oldTS,
-		},
-		store.Memory{
-			ID:        "m-secret-pref",
-			UserEmail: "bob@reklaim.com",
-			Content:   secretPref,
-			Kind:      "constraint",
-			Origin:    "chat",
-			CreatedAt: oldTS - 1,
-			UpdatedAt: oldTS - 1,
-		},
-	)
-
-	st := &multiplayerMemStore{
-		fakeChatStore: base,
-		projects:      map[string]*store.Project{proj.ID: proj},
-		projectMemories: map[string][]store.Memory{
-			proj.ID: {{
-				ID:        "pm-1",
-				ProjectID: proj.ID,
-				Content:   teamLearning,
-				Kind:      "fact",
-				Origin:    "manual",
-				CreatedAt: now.Unix(),
-				UpdatedAt: now.Unix(),
-			}},
-		},
-		memories: map[string][]store.Memory{"bob@reklaim.com": bobMems},
-	}
-
-	engine := &fakeEngine{}
-	srv := newDefaultChatServer(t, engine, st)
-
-	sharedConv, err := base.CreateConversation(context.Background(), "alice@reklaim.com", "Team Sync", "victoria", "", false)
-	if err != nil {
-		t.Fatalf("CreateConversation (shared): %v", err)
-	}
-	base.mu.Lock()
-	base.convs[sharedConv.ID].ProjectID = proj.ID
-	base.convs[sharedConv.ID].Multiplayer = true
-	base.convs[sharedConv.ID].TeamVisible = true
-	base.mu.Unlock()
-
-	// 1. Bob posts in Alice's project-backed multiplayer chat: zero personal
-	// memories (neither standing constraints nor matching facts) may be
-	// injected, while project Team learnings still are.
-	w := doAuthedJSONRequest(t, srv, http.MethodPost, "/chat", "bob@reklaim.com", map[string]any{
-		"conversation_id": sharedConv.ID,
-		"message":         "let's review the Zirconium compensation notes",
-	})
-	if w.Code != http.StatusOK {
-		t.Fatalf("POST /chat (shared) status = %d: %s", w.Code, w.Body.String())
-	}
-	srv.activeTurns.Wait()
-	engine.mu.Lock()
-	sharedMems := append([]string(nil), engine.lastMemories...)
-	engine.mu.Unlock()
-	if len(sharedMems) != 1 || !strings.Contains(sharedMems[0], teamLearning) {
-		t.Fatalf("shared multiplayer turn should receive only project team learnings, got: %v", sharedMems)
-	}
-
-	// 2. Positive control: in Bob's own private chat, both his standing
-	// constraint (always tier) and matching out-of-cap fact (relevance tier)
-	// are injected.
-	privConv, err := base.CreateConversation(context.Background(), "bob@reklaim.com", "Private Notes", "victoria", "", false)
-	if err != nil {
-		t.Fatalf("CreateConversation (private): %v", err)
-	}
-	w2 := doAuthedJSONRequest(t, srv, http.MethodPost, "/chat", "bob@reklaim.com", map[string]any{
-		"conversation_id": privConv.ID,
-		"message":         "let's review the Zirconium compensation notes",
-	})
-	if w2.Code != http.StatusOK {
-		t.Fatalf("POST /chat (private) status = %d: %s", w2.Code, w2.Body.String())
-	}
-	srv.activeTurns.Wait()
-	engine.mu.Lock()
-	privMems := append([]string(nil), engine.lastMemories...)
-	engine.mu.Unlock()
-	if !slices.Contains(privMems, secretFact) {
-		t.Fatalf("private chat missing relevance-matched personal memory: got %d memories", len(privMems))
-	}
-	hasPref := false
-	for _, m := range privMems {
-		if strings.Contains(m, secretPref) {
-			hasPref = true
-			break
-		}
-	}
-	if !hasPref {
-		t.Fatalf("private chat missing standing constraint personal memory: got %d memories", len(privMems))
 	}
 }

@@ -1641,7 +1641,10 @@ export function ChatExperience({
     return daysLeft === null ? null : { conversation, daysLeft };
   }, [conversations, activeConversationId, scheduleKindByConv, retention.ttlDays, retention.warningDays, retentionNow]);
   // The memory manager's state and actions (useChatMemories, #2008).
-  const memories = useChatMemories();
+  const memories = useChatMemories(
+    activeConversationId,
+    serverConfig.teamChatsSharedByDefault || teamChatsSharedByDefault,
+  );
   // Projects modal state: null = closed; {} = open on the list; create opens
   // straight into the new-project form (the rail's +); selectId opens with
   // that project selected (the rail kebab's "Edit project…").
@@ -3428,6 +3431,7 @@ export function ChatExperience({
           content: string;
           kind?: string;
           supersedes_content?: string;
+          team_chats?: boolean;
         }>;
         schedules?: ChatSchedule[] | null;
         admin_note?: AdminNoteState | null;
@@ -3662,6 +3666,7 @@ export function ChatExperience({
         content: p.content,
         kind: p.kind,
         supersedesContent: p.supersedes_content,
+        teamChats: p.team_chats,
         status: "pending",
       }));
       const attached = attachTranscriptCards(loaded, approvalCards, memoryCards, {
@@ -4851,6 +4856,13 @@ export function ChatExperience({
       ? { id: p.id, name: p.name, teamShared: Boolean(p.team_id) }
       : null;
   })();
+
+  // A shared chat in no project has no team learnings of its own, so what is
+  // learned in it can go to any of the user's team projects (ADR-0129).
+  const memoryTeamProjects =
+    activeConversation?.multiplayer && !activeConversation.project_id
+      ? teamSharedProjects.map((p) => ({ id: p.id, name: p.name, teamShared: true }))
+      : undefined;
 
   // The memory modal's live tab. memoryView survives closing the modal and
   // switching conversations, but the "team" tab only exists inside a project —
@@ -9678,6 +9690,11 @@ export function ChatExperience({
               savePromptFromMessage={savePromptFromMessage}
               loadMemories={memories.loadMemories}
               memoryProject={activeProjectForMemory}
+              memoryTeamProjects={memoryTeamProjects}
+              inTeam={Boolean(myTeam)}
+              memoryTeamChatsByDefault={
+                !isLockdown && (serverConfig.teamChatsSharedByDefault || teamChatsSharedByDefault)
+              }
               setSelectedModel={selectModelExplicitly}
               modelCatalog={modelCatalog}
               onMcpServersUpdated={(enabledOptional) => {

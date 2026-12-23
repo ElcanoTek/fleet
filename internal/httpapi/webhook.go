@@ -269,7 +269,7 @@ func (s *Server) postWebhook(w http.ResponseWriter, r *http.Request) {
 	bound = true
 	s.autoShareNewConversationIfConfigured(r.Context(), user, conv)
 
-	history, err := s.store.LoadHistory(r.Context(), conv.ID)
+	history, bullets, err := s.prepareWebhookTurnState(r.Context(), user, conv, memories, prompt)
 	if err != nil {
 		releaseTurn()
 		metrics.RecordWebhookTrigger(trig.Slug, "error")
@@ -366,7 +366,7 @@ func (s *Server) postWebhook(w http.ResponseWriter, r *http.Request) {
 		// bundle's ${FLEET_USER_EMAIL} keys are dropped (ADR-0087).
 		// For the same reason its payload is never mined for memories about
 		// the owner (mineMemories false).
-		s.runTurnAsync(turnCtx, turnCancel, buf, turnToken, conv, user, prompt, injected, "", false, history, turnMemoryBullets(conv, user, memories, prompt, nil), "", nil, nil, agentcore.MCPUserIdentity{})
+		s.runTurnAsync(turnCtx, turnCancel, buf, turnToken, conv, user, prompt, injected, "", false, history, bullets, "", nil, nil, agentcore.MCPUserIdentity{})
 		// A turn that ended without reaching its input commit (it failed
 		// while preparing) reports that, so the handler stops waiting.
 		commit.report(errWebhookTurnEndedEarly)
@@ -576,4 +576,19 @@ func renderWebhookPrompt(tmpl string, payload map[string]any, raw []byte) (strin
 		return "", err
 	}
 	return sb.String(), nil
+}
+
+// prepareWebhookTurnState loads history, marks outside_input (the payload is
+// not the owner's text, and the chat may have been shared by default; ADR-0129),
+// and resolves the memories allowed for this turn.
+func (s *Server) prepareWebhookTurnState(ctx context.Context, user string, conv *store.Conversation, memories []store.Memory, prompt string) ([]agent.HistoryEntry, []string, error) {
+	history, err := s.store.LoadHistory(ctx, conv.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := s.store.MarkOutsideInput(ctx, conv.ID); err != nil {
+		return nil, nil, err
+	}
+	bullets := s.memoriesForTurn(ctx, user, conv, nil, nil, memories, prompt)
+	return history, bullets, nil
 }

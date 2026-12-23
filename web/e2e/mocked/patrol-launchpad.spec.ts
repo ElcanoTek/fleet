@@ -38,7 +38,7 @@ async function mockShell(page: Page, calls: Call[], patrols: unknown[] = []) {
       },
     }),
   );
-  await page.route("**/api/memories", (r) => {
+  await page.route("**/api/memories*", (r) => {
     if (r.request().method() === "POST") {
       record(r);
       return r.fulfill({ json: { id: "m1", content: "x" } });

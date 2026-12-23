@@ -181,12 +181,14 @@ func applyConsolidationTx(ctx context.Context, tx *sql.Tx, email string, a Memor
 	if a.Type == ConsolidateMerge {
 		id := uuid.NewString()
 		// source and origin "manual": the user approved this text in the
-		// memory manager, and it came from no one chat.
+		// memory manager, and it came from no one chat. It is allowed in team
+		// chats only when every source was, in the same team: the merged text
+		// holds something of each.
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO chat.memories (id, user_email, content, source, kind, origin, valid_from, valid_to, learned_at, created_at, updated_at)
-			 VALUES ($1, $2, $3, 'manual', $4, 'manual', $5, $6, $7, $7, $7)`,
+			`INSERT INTO chat.memories (id, user_email, content, source, kind, origin, valid_from, valid_to, learned_at, created_at, updated_at, team_chats_team_id)
+			 VALUES ($1, $2, $3, 'manual', $4, 'manual', $5, $6, $7, $7, $7, $8)`,
 			id, email, normalizeMemoryContent(a.MergedContent), NormalizeMemoryKind(a.MergedKind),
-			targets[0].ValidFrom, targets[0].ValidTo, now); err != nil {
+			targets[0].ValidFrom, targets[0].ValidTo, now, commonTeamID(targets)); err != nil {
 			return err
 		}
 		replacedBy = &id

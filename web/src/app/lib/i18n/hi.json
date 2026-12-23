@@ -7646,5 +7646,21 @@
   "Applying…": "लागू हो रहा है…",
   "Retired {0}, merged {1}, pinned {2}.": "रिटायर: {0}, मर्ज: {1}, पिन: {2}।",
   "1 change was skipped because a memory was edited, pinned or removed after the review.": "1 बदलाव छोड़ दिया गया क्योंकि समीक्षा के बाद कोई मेमोरी संपादित, पिन या हटाई गई थी।",
-  "{0} changes were skipped because a memory was edited, pinned or removed after the review.": "{0} बदलाव छोड़ दिए गए क्योंकि समीक्षा के बाद कोई मेमोरी संपादित, पिन या हटाई गई थी।"
+  "{0} changes were skipped because a memory was edited, pinned or removed after the review.": "{0} बदलाव छोड़ दिए गए क्योंकि समीक्षा के बाद कोई मेमोरी संपादित, पिन या हटाई गई थी।",
+  "Use in team chats": "टीम चैट में उपयोग करें",
+  "Stop using in team chats": "टीम चैट में उपयोग बंद करें",
+  "Unable to update memories": "मेमोरी अपडेट नहीं हो सकीं",
+  "Saved to memories, for team chats too.": "मेमोरी में सहेजा गया, टीम चैट के लिए भी।",
+  "Saved to memory, for team chats too: {0}": "मेमोरी में सहेजा गया, टीम चैट के लिए भी: {0}",
+  "In a chat others in your team can read, the assistant may repeat it in its replies.": "जिस चैट को आपकी टीम के अन्य लोग पढ़ सकते हैं, उसमें सहायक अपने उत्तरों में इसे दोहरा सकता है।",
+  "In a chat others in your team can read, the assistant may repeat these memories in its replies.": "जिस चैट को आपकी टीम के अन्य लोग पढ़ सकते हैं, उसमें सहायक अपने उत्तरों में इन मेमोरी को दोहरा सकता है।",
+  "Use {0} memories in team chats": "टीम चैट में {0} मेमोरी का उपयोग करें",
+  "Stop using {0} memories in team chats": "टीम चैट में {0} मेमोरी का उपयोग बंद करें",
+  "This chat is shared, but only you have written in it so far, so the assistant uses all your memories here. Once someone else writes, it stops using those you have not allowed in team chats.": "यह चैट साझा है, लेकिन अब तक इसमें केवल आपने लिखा है, इसलिए सहायक यहाँ आपकी सभी मेमोरी का उपयोग करता है। जब कोई और लिखेगा, तो वह उन मेमोरी का उपयोग बंद कर देगा जिन्हें आपने टीम चैट में अनुमति नहीं दी है।",
+  "This chat is shared with your team, and you have not allowed any memory in team chats, so the assistant uses none of yours here.": "यह चैट आपकी टीम के साथ साझा है और आपने टीम चैट में किसी मेमोरी की अनुमति नहीं दी है, इसलिए सहायक यहाँ आपकी किसी मेमोरी का उपयोग नहीं करता।",
+  "This chat is shared with your team, so the assistant uses only the 1 memory you allow in team chats.": "यह चैट आपकी टीम के साथ साझा है, इसलिए सहायक केवल उस 1 मेमोरी का उपयोग करता है जिसकी आप टीम चैट में अनुमति देते हैं।",
+  "This chat is shared with your team, so the assistant uses only the {0} memories you allow in team chats.": "यह चैट आपकी टीम के साथ साझा है, इसलिए सहायक केवल उन {0} मेमोरी का उपयोग करता है जिनकी आप टीम चैट में अनुमति देते हैं।",
+  "This chat is not limited to your team, so the assistant uses none of your own memories here.": "यह चैट आपकी टीम तक सीमित नहीं है, इसलिए सहायक यहाँ आपकी किसी निजी मेमोरी का उपयोग नहीं करता।",
+  "team_chats is required": "team_chats आवश्यक है",
+  "you are not in a team, so there are no team chats to use this memory in": "आप किसी टीम में नहीं हैं, इसलिए ऐसी कोई टीम चैट नहीं है जिसमें इस मेमोरी का उपयोग हो सके"
 }

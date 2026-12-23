@@ -88,6 +88,11 @@ var chatQueryReads = map[string]chatQueryRead{
 		"DELETE /api/conversations": "DELETE /conversations",
 	}},
 
+	// The memory manager names the chat it was opened from (ADR-0129).
+	"Server.memories conversation_id": {routes: map[string]string{
+		"GET /api/memories": "GET /memories",
+	}},
+
 	// One chat: the history window (docs/CHAT-HISTORY-WINDOW.md), and an
 	// approval card's read, whose id the browser names in the path.
 	"Server.handleConversationGet omit_history": {routes: chatRead},

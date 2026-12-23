@@ -7646,5 +7646,21 @@
   "Applying…": "Stosowanie…",
   "Retired {0}, merged {1}, pinned {2}.": "Wycofano: {0}, połączono: {1}, przypięto: {2}.",
   "1 change was skipped because a memory was edited, pinned or removed after the review.": "Pominięto 1 zmianę, ponieważ po przeglądzie wspomnienie zmieniono, przypięto lub usunięto.",
-  "{0} changes were skipped because a memory was edited, pinned or removed after the review.": "Pominięto zmiany ({0}), ponieważ po przeglądzie wspomnienie zmieniono, przypięto lub usunięto."
+  "{0} changes were skipped because a memory was edited, pinned or removed after the review.": "Pominięto zmiany ({0}), ponieważ po przeglądzie wspomnienie zmieniono, przypięto lub usunięto.",
+  "Use in team chats": "Używaj w czatach zespołu",
+  "Stop using in team chats": "Przestań używać w czatach zespołu",
+  "Unable to update memories": "Nie udało się zaktualizować wspomnień",
+  "Saved to memories, for team chats too.": "Zapisano we wspomnieniach, także dla czatów zespołu.",
+  "Saved to memory, for team chats too: {0}": "Zapisano w pamięci, także dla czatów zespołu: {0}",
+  "In a chat others in your team can read, the assistant may repeat it in its replies.": "W czacie, który mogą czytać inne osoby z Twojego zespołu, asystent może to powtórzyć w odpowiedziach.",
+  "In a chat others in your team can read, the assistant may repeat these memories in its replies.": "W czacie, który mogą czytać inne osoby z Twojego zespołu, asystent może powtórzyć te wspomnienia w odpowiedziach.",
+  "Use {0} memories in team chats": "Używaj w czatach zespołu (wspomnienia: {0})",
+  "Stop using {0} memories in team chats": "Przestań używać w czatach zespołu (wspomnienia: {0})",
+  "This chat is shared, but only you have written in it so far, so the assistant uses all your memories here. Once someone else writes, it stops using those you have not allowed in team chats.": "Ten czat jest udostępniony, ale na razie piszesz w nim tylko Ty, więc asystent używa tu wszystkich Twoich wspomnień. Gdy napisze ktoś inny, przestanie używać tych, na które nie zezwolisz w czatach zespołu.",
+  "This chat is shared with your team, and you have not allowed any memory in team chats, so the assistant uses none of yours here.": "Ten czat jest udostępniony Twojemu zespołowi, a żadne wspomnienie nie jest dozwolone w czatach zespołu, więc asystent nie używa tu żadnego z Twoich.",
+  "This chat is shared with your team, so the assistant uses only the 1 memory you allow in team chats.": "Ten czat jest udostępniony Twojemu zespołowi, więc asystent używa tylko 1 wspomnienia, na które zezwalasz w czatach zespołu.",
+  "This chat is shared with your team, so the assistant uses only the {0} memories you allow in team chats.": "Ten czat jest udostępniony Twojemu zespołowi, więc asystent używa tylko wspomnień, na które zezwalasz w czatach zespołu: {0}.",
+  "This chat is not limited to your team, so the assistant uses none of your own memories here.": "Ten czat nie jest ograniczony do Twojego zespołu, więc asystent nie używa tu żadnych Twoich własnych wspomnień.",
+  "team_chats is required": "wymagane pole team_chats",
+  "you are not in a team, so there are no team chats to use this memory in": "nie należysz do żadnego zespołu, więc nie ma czatów zespołu, w których można użyć tego wspomnienia"
 }
