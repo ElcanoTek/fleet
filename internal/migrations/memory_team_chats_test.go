@@ -9,9 +9,11 @@ import (
 	"github.com/ElcanoTek/fleet/internal/testdb"
 )
 
-// TestMigration0224MemoryTeamChats: only a chat whose every user message
-// carries its owner's stamp comes out as the owner's alone, no existing memory
-// is allowed in team chats, and the down migration keeps the rows.
+// TestMigration0224MemoryTeamChats: every existing conversation with messages,
+// branch provenance, or a webhook delivery is conservatively marked
+// outside_input = TRUE (because multiplayer owner-stamps cannot distinguish
+// synthetic admin/webhook turns), empty conversations stay FALSE, no existing
+// memory is allowed in team chats, and the down migration keeps the rows.
 func TestMigration0224MemoryTeamChats(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -26,19 +28,22 @@ func TestMigration0224MemoryTeamChats(t *testing.T) {
 	}
 
 	const mine = `{"text":"hi","sender_email":"a@example.com"}`
+	const adminStamped = `{"text":"admin note","sender_email":"a@example.com","admin_email":"boss@example.com"}`
 	chats := []struct {
 		id       string
 		messages []string
 		outside  bool
 	}{
 		{"empty", nil, false},
-		{"mine", []string{mine, mine}, false},
+		// Even owner-stamped multiplayer history is marked conservatively
+		// because synthetic admin/webhook turns carry the owner's stamp too.
+		{"mine", []string{mine, mine}, true},
+		{"admin", []string{adminStamped}, true},
 		{"unstamped", []string{mine, `{"text":"hi"}`}, true},
 		{"mate", []string{mine, `{"text":"hi","sender_email":"b@example.com"}`}, true},
-		// The stamp quoted in what someone else typed is not the stamp.
-		{"forged", []string{`{"text":"\"sender_email\":\"a@example.com\"","sender_email":"b@example.com"}`}, true},
 		{"nul", []string{`{"text":"a\u0000b"}`}, true},
-		{"branch", []string{mine}, true},
+		{"branch", nil, true},
+		{"webhook", nil, true},
 	}
 	for _, c := range chats {
 		mustExecSQL(t, db, `INSERT INTO chat.conversations (id, user_email, title, multiplayer, created_at, updated_at)
@@ -52,6 +57,8 @@ func TestMigration0224MemoryTeamChats(t *testing.T) {
 	}
 	mustExecSQL(t, db, `INSERT INTO chat.conversation_branch_origins (conversation_id, source_conversation_id, source_owner_email, branched_at)
 		VALUES ('branch', 'x', 'b@example.com', 1)`)
+	mustExecSQL(t, db, `INSERT INTO chat.webhook_deliveries (slug, delivery_key, conversation_id, created_at)
+		VALUES ('hook', 'k1', 'webhook', 1)`)
 	mustExecSQL(t, db, `INSERT INTO chat.memories (id, user_email, content, created_at, updated_at) VALUES ('m', 'a@example.com', 'c', 1, 1)`)
 
 	if err := migrations.UpTo(ctx, db, version); err != nil {

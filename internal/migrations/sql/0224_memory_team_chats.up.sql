@@ -12,22 +12,17 @@ ALTER TABLE chat.memories
 ALTER TABLE chat.conversations
     ADD COLUMN IF NOT EXISTS outside_input BOOLEAN NOT NULL DEFAULT FALSE;
 
--- Existing chats count as the owner's alone only where the rows prove it:
--- every user message carries the owner's sender stamp. A chat with another
--- sender, a webhook's, administrator's or imported text, a branch of a
--- teammate's chat, and a chat handed over by someone else (transfers leave no
--- mark) all have a message without it. So has every private chat from before
--- this migration: harmless while it is private, when the flag is not read.
---
--- The stamp is matched as text, not by a cast to jsonb, which would fail on a
--- stored \u0000. A quote inside a JSON string is escaped, so typed text cannot
--- contain the stamp; an address JSON writes differently just does not match,
--- which errs on the safe side.
+-- Existing conversations that already hold any message, came from a branch, or
+-- were created by a webhook delivery cannot prove every prior turn was authored
+-- by the current owner (multiplayer turns stamp the owner's email on
+-- administrator and webhook turns too, and old webhook_deliveries rows expire
+-- by TTL). Mark them conservatively as outside_input = TRUE; this has no effect
+-- while a chat stays private, and new or empty conversations start FALSE.
 UPDATE chat.conversations AS c
    SET outside_input = TRUE
  WHERE EXISTS (SELECT 1 FROM chat.conversation_branch_origins o
                 WHERE o.conversation_id = c.id)
+    OR EXISTS (SELECT 1 FROM chat.webhook_deliveries wd
+                WHERE wd.conversation_id = c.id)
     OR EXISTS (SELECT 1 FROM chat.messages m
-                WHERE m.conversation_id = c.id
-                  AND m.role = 'user'
-                  AND strpos(m.content, '"sender_email":' || to_json(c.user_email)::text) = 0);
+                WHERE m.conversation_id = c.id);

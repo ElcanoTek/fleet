@@ -106,13 +106,16 @@ The memory manager says which rule applies to the chat it is opened from.
 - `ChatAudienceFor` and `lockAndVerifyOwnedOrMultiplayerTx`
   (`internal/store`); tests `TestChatAudience`, `TestOutsideInput`,
   `TestMemoryTeamChatsFollowsTheTeam`, `TestConsolidationMergeTeamChats`.
-- Migration 0224 marks every existing chat holding a user message without its
-  owner's sender stamp (`TestMigration0224MemoryTeamChats`).
+- Migration 0224 conservatively marks every existing conversation with messages,
+  branch origins, or webhook deliveries as `outside_input = TRUE`
+  (`TestMigration0224MemoryTeamChats`).
 
 ## Consequences
 
-- Chats never record a sender while they are private, so nearly every chat from
-  before the migration is marked. Once shared, such a chat uses only allowed
+- Every non-empty conversation from before the migration is marked
+  conservatively (owner-stamped multiplayer messages cannot distinguish prior
+  administrator or pruned webhook turns). Once shared, such a chat uses only
+  allowed memories; new conversations start unmarked.
   memories even if nobody else ever wrote in it. New chats are not affected.
 - When a teammate writes in a chat, its owner's next turn has fewer memories
   than the last one.
