@@ -183,7 +183,7 @@ type memoryStanding struct {
 	knownContents    []string
 	allSavedContents []string
 	undecided        []string
-	declined      []string
+	declined         []string
 	// undecidedHere counts the extractor's own undecided proposals in the
 	// conversation.
 	undecidedHere int
