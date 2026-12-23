@@ -1093,6 +1093,13 @@ function CardBody({
     return () => window.clearInterval(id);
   }, [autoSubmitStatus, autoSubmitKey, cardId, effectiveAutoSubmit, effectiveDeadlineMs, effectiveDueHandler]);
 
+  // The queue row the stored hold is watched by. A sending tab writes the
+  // hold before its POST and the watch after the server queues it: two
+  // storage events, the second changing nothing else here, and the resume
+  // below must still run for it.
+  const [heldWatch, setHeldWatch] = useState<string | null>(() =>
+    readOnly ? null : (pendingWatch(storeId)?.watch.sid ?? null),
+  );
   // Another tab holding (or releasing) this card: storage events reach every
   // other tab, so the same card open twice cannot queue the same answer twice.
   useEffect(() => {
@@ -1103,6 +1110,7 @@ function CardBody({
       // This tab's in-memory copy is stale once another tab wrote the key.
       pendingMemory.delete(storeId);
       setAwaitingState(loadPending(storeId, answerKeyRef.current, storedKeyRef.current));
+      setHeldWatch(pendingWatch(storeId)?.watch.sid ?? null);
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
@@ -1136,10 +1144,11 @@ function CardBody({
       watch.baseline,
       () => landedHeld(storeId, send),
     );
-    // The resume is keyed by the held send; onResumeHeld is re-created
-    // every render and dedupes by queue row itself.
+    // The resume is keyed by the held send and its watch (heldWatch);
+    // onResumeHeld is re-created every render and dedupes by queue row
+    // itself.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [awaiting, storeId, readOnly]);
+  }, [awaiting, heldWatch, storeId, readOnly]);
 
   // A Retry of this card's answer sent while the card was scrolled out of
   // the transcript left its hold with the chat; the card takes it over now,
@@ -1463,7 +1472,13 @@ function CardBody({
         // does), even one that reads exactly like the answer before it.
         if (!readOnly) landedHeld(storeId, sendId);
         if (submissionKeyRef.current === keyAtClick && !readOnly) {
-          setAwaitingState(loadPending(storeId, answerKeyRef.current, storedKeyRef.current));
+          const held = loadPending(storeId, answerKeyRef.current, storedKeyRef.current);
+          setAwaitingState(held);
+          // Spent already: the answer on screen reads exactly like it (a
+          // resend that changed only a password, which ran while its
+          // response was lost). The edit it was typed in is over, as when
+          // the chat reports a held send landed.
+          if (held === null) endSentEdit.current();
         }
       } else if (submissionKeyRef.current === keyAtClick) {
         // Hold the actions until the message reaches the transcript (a

@@ -77,6 +77,7 @@ describe("a card send whose response was lost", () => {
   it("is held and watched when the server queued it behind another turn", async () => {
     const h = createTurnStreamHarness({ conversationId: CONV, initial: prior(), persisted: priorHistory() });
     let ours = "";
+    let stillQueued = true;
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -88,7 +89,7 @@ describe("a card send whose response was lost", () => {
         if (url.includes("/inflight")) return json({ inflight: true, turn_id: "t-other", submission_id: "sub-other" });
         if (url.includes("/queue")) {
           return json({
-            items: [
+            items: !stillQueued ? [] : [
               {
                 id: "q2",
                 client_input_id: "c-q2",
@@ -109,14 +110,24 @@ describe("a card send whose response was lost", () => {
     const { result } = renderHook(() => useTurnStream(h.deps));
     const onHeld = vi.fn();
     const onLanded = vi.fn();
+    const onUnsent = vi.fn();
     await act(async () => {
       expect(
-        await result.current.submitPrompt(answer, { fromCard: true, onUnsent: vi.fn(), onHeld, onLanded, stillHeld: () => true }),
+        await result.current.submitPrompt(answer, { fromCard: true, onUnsent, onHeld, onLanded, stillHeld: () => true }),
       ).toBe(true);
     });
     expect(ours).not.toBe("");
     expect(onHeld).toHaveBeenCalledWith(CONV, ours, { after: 11, pending: 0 });
     expect(onLanded).not.toHaveBeenCalled();
+    // The answer is not in until it runs: the card, which reads its answer
+    // off the transcript, must not see one yet.
+    expect(h.store.get(CONV)?.map((m) => m.content)).toEqual(prior().map((m) => m.content));
+    // Stopped from the queue: the card is told it was never sent.
+    stillQueued = false;
+    await act(async () => {
+      await result.current.followQueueDrain(CONV);
+    });
+    await vi.waitFor(() => expect(onUnsent).toHaveBeenCalledTimes(1), { timeout: 5000, interval: 10 });
   });
 });
 
@@ -185,6 +196,37 @@ describe("the queue follower", () => {
     h.deps.attachedConvIdsRef.current.delete(CONV);
     await act(async () => {
       await result.current.followQueueDrain(CONV);
+    });
+    expect(h.loadConversationCalls).toEqual([CONV]);
+  });
+});
+
+describe("the queue follower, when it cannot look", () => {
+  // Told of queued work it has not shown, the follower's queue read fails.
+  // The next follow (a stream end, recovery's hand-off) is not told of it,
+  // so the failed one must pass it on, or a turn that drained and finished
+  // meanwhile stays off screen.
+  it("passes the unseen work on to the next follow", async () => {
+    const h = createTurnStreamHarness({ conversationId: CONV, initial: prior(), persisted: priorHistory() });
+    let queueUp = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/queue")) return queueUp ? json({ items: [] }) : new Response("{}", { status: 503 });
+        if (url.includes("/api/conversations/")) return json({ history: priorHistory() });
+        return new Response("{}", { status: 404 });
+      }),
+    );
+    const { result } = renderHook(() => useTurnStream(h.deps));
+    const follow = result.current.followQueueDrain as (c: string, o?: { unseen?: boolean }) => Promise<void>;
+    await act(async () => {
+      await follow(CONV, { unseen: true });
+    });
+    expect(h.loadConversationCalls).toEqual([]);
+    queueUp = true;
+    await act(async () => {
+      await follow(CONV);
     });
     expect(h.loadConversationCalls).toEqual([CONV]);
   });
@@ -318,7 +360,8 @@ describe("a password resend after an answer whose turn failed before it asked th
     const failedFirst: Message[] = [
       ...prior(),
       { id: 3, role: "user", content: answer, state: "done" },
-      { id: 4, role: "assistant", content: "", state: "done", failed: true },
+      // As every failure path leaves it: the error in the reply's text.
+      { id: 4, role: "assistant", content: "That model is not available right now.", state: "done", failed: true },
     ];
     const persisted: HistoryEntry[] = [
       ...priorHistory(),

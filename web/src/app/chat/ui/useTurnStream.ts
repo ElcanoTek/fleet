@@ -1184,12 +1184,16 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       }
       if (m.role !== "user" || m.notSent || !isSentText(m.content, sent)) return;
       const reply = list.slice(i + 1).find((r) => r.role === "assistant");
+      // A turn that ended badly writes its error into the reply's text
+      // (turn.error, model_required, a lost outcome), so only reasoning or a
+      // tool call shows that it asked the model; a reply still streaming or
+      // finished cleanly shows it with any text at all.
+      const endedBadly = !!reply && (!!reply.failed || !!reply.cancelled || !!reply.modelRequired);
       const askedModel =
         !!reply &&
-        (reply.content !== "" ||
-          !!reply.reasoning ||
+        (!!reply.reasoning ||
           (reply.toolCalls?.length ?? 0) > 0 ||
-          (reply.state === "done" && !reply.failed && !reply.cancelled && !reply.modelRequired));
+          (!endedBadly && (reply.content !== "" || reply.state === "done")));
       if (askedModel) pending += 1;
       else unsure += 1;
     });
@@ -3741,8 +3745,12 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // snapshot and that probe would have its replay written into the
     // predecessor's bubble. The chain drains the queue itself once it settles
     // (both stream finalizers call back into here), so deferring loses
-    // nothing (#1584).
-    if (recoveryOwns(convId) || chasingSuccessor(convId)) return;
+    // nothing (#1584). Work this follow was told is unseen is owed to the
+    // follow that chain runs (owedUnseenRef): it does not know of it.
+    if (recoveryOwns(convId) || chasingSuccessor(convId)) {
+      if (opts?.unseen === true) owedUnseenRef.current.add(convId);
+      return;
+    }
     if (queueFollowInFlightRef.current.has(convId)) {
       if (!queueFollowReattachingRef.current.has(convId)) {
         const prior = queueFollowRerunRef.current.get(convId) === true;
@@ -3764,6 +3772,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // only bite if a reattach kept reporting success without the queue ever
     // shrinking — a loop no user action could break out of.
     let streamed = 0;
+    // Set once this follow has decided whether to reload. A follow that
+    // stops before that (another stream attached, recovery took the chat, a
+    // queue read failed) owes its unseen work to the next one (finally).
+    let decided = false;
     try {
       for (let attempt = 0; ; attempt++) {
         // Another path (a fresh submission, a liveness reconnect) owns the
@@ -3771,10 +3783,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         // follow knows is unseen is owed to that run: the stream end does
         // not know of it, and if the queued turn drains and finishes before
         // that run's first snapshot, only this flag gets it on screen.
-        if (attachedConvIdsRef.current.has(convId)) {
-          if (unseenWork) owedUnseenRef.current.add(convId);
-          return;
-        }
+        if (attachedConvIdsRef.current.has(convId)) return;
         // Re-checked every iteration, not just on the way in: an awaited
         // reattach that loses its socket or its connect arms recovery before
         // it returns, and the next unbound attach would then reuse the
@@ -3826,7 +3835,9 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       if (unseenWork) {
         await loadConversation(convId, { background: true });
       }
+      decided = true;
     } finally {
+      if (!decided && unseenWork) owedUnseenRef.current.add(convId);
       queueFollowInFlightRef.current.delete(convId);
       const rerun = queueFollowRerunRef.current.get(convId);
       queueFollowRerunRef.current.delete(convId);
@@ -5153,7 +5164,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // turn stores the answer, and the copy it echoes (user.message) reads
     // exactly like the answer before it when only a password changed, so the
     // card's hold ends now rather than when the turn finishes.
-    const accepted: { value: boolean; queued?: boolean; waiting?: boolean; onStarted?: () => void } = {
+    const accepted: { value: boolean; queued?: boolean; onStarted?: () => void } = {
       value: false,
       onStarted: fromCard ? opts?.onLanded : undefined,
     };
@@ -5285,11 +5296,19 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           // holds instead of offering a resend that would queue a duplicate.
           if (landed === "unknown" && !accepted.value) uncertain = true;
           if (landed === "no") absent = true;
-          if (!accepted.value && (landed === "yes" || landed === "queued")) {
+          if (!accepted.value && landed === "queued" && fromCard && opts?.onUnsent) {
+            // A card answer still waiting in the queue is handled exactly as
+            // the queued ack would have been: the card reads its answer off
+            // the transcript, so the optimistic pair goes (the answer is not
+            // in until it runs), recovery stands down, and the card holds,
+            // watched (below), until it runs or leaves the queue. The queue
+            // follower shows its turn when it drains.
+            releaseRecovery(target);
+            setConvMessages(target, (current) => current.filter((m) => m.id !== baseId && m.id !== assistantId));
             accepted.value = true;
-            // Still waiting in the queue: held and watched like a queued ack
-            // (its own flag: `queued` also says streamTurn let go).
-            if (landed === "queued") accepted.waiting = true;
+            accepted.queued = true;
+          } else if (!accepted.value && (landed === "yes" || landed === "queued")) {
+            accepted.value = true;
             setConvMessages(target, (current) =>
               current.map((m) => (m.id === baseId && m.notSent ? { ...m, notSent: false } : m)),
             );
@@ -5506,7 +5525,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       setPendingApprovalModeForKey?.(originPendingKey, submittedApprovalMode);
     }
     // A direct send the server queued instead (it knew a turn was running).
-    if ((accepted.queued || accepted.waiting) && fromCard && opts?.onUnsent) {
+    if (accepted.queued && fromCard && opts?.onUnsent) {
       watchQueuedCardSend(submissionId, {
         convId: resolveTarget(),
         text: sentAs,

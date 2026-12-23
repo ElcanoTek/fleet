@@ -280,3 +280,57 @@ describe("a card's first answer, queued, reported landed before the transcript s
     expect(screen.getByRole("button", { name: "Edit and resend" })).toBeTruthy();
   });
 });
+
+describe("a password resend whose response was lost after it already ran", () => {
+  // A turn was running, so the resend went to the queue, and the response
+  // never came back. By the time the chat asked, it had run: the chat
+  // reports it sent, without a hold. The answer on screen reads exactly like
+  // it, so the edit it was typed in is over: no open editor, and no typed
+  // password left in a live form, while the transcript reloads.
+  it("closes the editor", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn<OnSubmit>(async () => true);
+    render(<GenerativeCard cardId="pw" spec={portal} submission={answer(1)} onSubmit={onSubmit} />);
+    await user.click(screen.getByRole("button", { name: "Edit and resend" }));
+    const box = screen.getByLabelText(/Password/);
+    await user.clear(box);
+    await user.type(box, "hunter3");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("genui-awaiting")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel edit" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Edit and resend" })).toBeTruthy();
+    expect((screen.getByLabelText(/Password/) as HTMLInputElement).value).not.toBe("hunter3");
+  });
+});
+
+describe("the same card open in a second tab", () => {
+  // The sending tab writes its hold before the POST and adds the queue
+  // watch once the server queues it. The other tab sees two storage events;
+  // the second is the one that lets it watch the queue row itself, which
+  // matters once the sending tab is closed.
+  it("watches the queued send once the sending tab names its queue row", async () => {
+    await resendNewPassword();
+    const full = JSON.parse(window.localStorage.getItem("fleet.genui.pending.pw") ?? "null");
+    expect(full?.watch).toBeTruthy();
+    const { watch: _watch, ...beforePost } = full;
+    void _watch;
+    cleanupRender();
+    resetPendingHolds();
+    window.localStorage.clear();
+    const onResumeHeld = vi.fn<OnResumeHeld>();
+    render(<GenerativeCard cardId="pw" spec={portal} submission={answer(1)} onSubmit={() => {}} onResumeHeld={onResumeHeld} />);
+    const write = (value: unknown) =>
+      act(() => {
+        const v = JSON.stringify({ ...(value as object), send: "other-tab-1" });
+        window.localStorage.setItem("fleet.genui.pending.pw", v);
+        window.dispatchEvent(new StorageEvent("storage", { key: "fleet.genui.pending.pw", newValue: v }));
+      });
+    write(beforePost);
+    // Held, but not yet queued: nothing to watch.
+    expect(onResumeHeld).not.toHaveBeenCalled();
+    write(full);
+    expect(onResumeHeld).toHaveBeenCalledTimes(1);
+    expect(onResumeHeld.mock.calls[0][2]).toBe("sub-1");
+  });
+});
