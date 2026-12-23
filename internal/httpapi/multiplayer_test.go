@@ -475,28 +475,31 @@ func TestStashSweepLeavesAParticipantTurnStartingAlone(t *testing.T) {
 
 type multiplayerMemStore struct {
 	*fakeChatStore
-	projects map[string]*store.Project
-	memories map[string][]store.Memory
+	projects        map[string]*store.Project
+	projectMemories map[string][]store.Memory
+	memories        map[string][]store.Memory
 }
 
 func (s *multiplayerMemStore) GetProject(_ context.Context, id string) (*store.Project, error) {
 	return s.projects[id], nil
 }
 
-func (s *multiplayerMemStore) ListProjectMemories(_ context.Context, _ string) ([]store.Memory, error) {
-	return nil, nil
+func (s *multiplayerMemStore) ListProjectMemories(_ context.Context, projectID string) ([]store.Memory, error) {
+	return s.projectMemories[projectID], nil
 }
 
 func (s *multiplayerMemStore) ListMemories(_ context.Context, userEmail string) ([]store.Memory, error) {
 	return s.memories[userEmail], nil
 }
 
-// Security regression: in a team-shared project multiplayer conversation, the
-// project owner controls the project's name and standing instructions. Personal
-// memory ranking must use only the sender's own message, never the project
-// name, so an attacker-controlled project name cannot pull an out-of-cap
-// private memory into a shared turn.
-func TestMultiplayer_ProjectNameDoesNotRankPersonalMemories(t *testing.T) {
+// Security regression: in a multiplayer or team-shared conversation, assistant
+// replies are visible to teammates (and project instructions may be owned by
+// someone else). Private personal memories — including standing preferences,
+// identities, constraints, and relevance-matched facts — must NOT be injected
+// into shared turns; only project Team learnings are injected. In the user's
+// own private chat, both standing and relevance-matched personal memories still
+// apply.
+func TestMultiplayer_SuppressesPersonalMemoriesInSharedTurns(t *testing.T) {
 	t.Parallel()
 
 	base := newFakeChatStore()
@@ -512,8 +515,10 @@ func TestMultiplayer_ProjectNameDoesNotRankPersonalMemories(t *testing.T) {
 	}
 
 	now := time.Now().UTC()
-	const secretBullet = "Zirconium compensation confidential figure 99812"
-	bobMems := make([]store.Memory, 0, 55)
+	const secretFact = "Zirconium compensation confidential figure 99812"
+	const secretPref = "Never discuss private health schedule"
+	const teamLearning = "Team deploys on Tuesdays"
+	bobMems := make([]store.Memory, 0, 56)
 	for i := range 54 {
 		ts := now.Add(-time.Duration(i+1) * time.Minute).Unix()
 		bobMems = append(bobMems, store.Memory{
@@ -526,69 +531,107 @@ func TestMultiplayer_ProjectNameDoesNotRankPersonalMemories(t *testing.T) {
 			UpdatedAt: ts,
 		})
 	}
-	// Oldest memory (index 54, outside the newest-50 cap unless ranked up).
+	// Oldest memories (outside newest-50 cap): one standing constraint (always
+	// tier) and one topic-matching fact (relevance tier).
 	oldTS := now.Add(-100 * time.Hour).Unix()
-	bobMems = append(bobMems, store.Memory{
-		ID:        "m-secret",
-		UserEmail: "bob@reklaim.com",
-		Content:   secretBullet,
-		Kind:      "fact",
-		Origin:    "chat",
-		CreatedAt: oldTS,
-		UpdatedAt: oldTS,
-	})
+	bobMems = append(bobMems,
+		store.Memory{
+			ID:        "m-secret-fact",
+			UserEmail: "bob@reklaim.com",
+			Content:   secretFact,
+			Kind:      "fact",
+			Origin:    "chat",
+			CreatedAt: oldTS,
+			UpdatedAt: oldTS,
+		},
+		store.Memory{
+			ID:        "m-secret-pref",
+			UserEmail: "bob@reklaim.com",
+			Content:   secretPref,
+			Kind:      "constraint",
+			Origin:    "chat",
+			CreatedAt: oldTS - 1,
+			UpdatedAt: oldTS - 1,
+		},
+	)
 
 	st := &multiplayerMemStore{
 		fakeChatStore: base,
 		projects:      map[string]*store.Project{proj.ID: proj},
-		memories:      map[string][]store.Memory{"bob@reklaim.com": bobMems},
+		projectMemories: map[string][]store.Memory{
+			proj.ID: {{
+				ID:        "pm-1",
+				ProjectID: proj.ID,
+				Content:   teamLearning,
+				Kind:      "fact",
+				Origin:    "manual",
+				CreatedAt: now.Unix(),
+				UpdatedAt: now.Unix(),
+			}},
+		},
+		memories: map[string][]store.Memory{"bob@reklaim.com": bobMems},
 	}
 
 	engine := &fakeEngine{}
 	srv := newDefaultChatServer(t, engine, st)
 
-	conv, err := base.CreateConversation(context.Background(), "alice@reklaim.com", "Team Sync", "victoria", "", false)
+	sharedConv, err := base.CreateConversation(context.Background(), "alice@reklaim.com", "Team Sync", "victoria", "", false)
 	if err != nil {
-		t.Fatalf("CreateConversation: %v", err)
+		t.Fatalf("CreateConversation (shared): %v", err)
 	}
 	base.mu.Lock()
-	base.convs[conv.ID].ProjectID = proj.ID
-	base.convs[conv.ID].Multiplayer = true
-	base.convs[conv.ID].TeamVisible = true
+	base.convs[sharedConv.ID].ProjectID = proj.ID
+	base.convs[sharedConv.ID].Multiplayer = true
+	base.convs[sharedConv.ID].TeamVisible = true
 	base.mu.Unlock()
 
-	// 1. Bob posts a neutral message in Alice's project-backed multiplayer chat.
-	// The project name ("Zirconium Compensation Audit") must NOT promote Bob's
-	// out-of-cap private memory into the turn.
+	// 1. Bob posts in Alice's project-backed multiplayer chat: zero personal
+	// memories (neither standing constraints nor matching facts) may be
+	// injected, while project Team learnings still are.
 	w := doAuthedJSONRequest(t, srv, http.MethodPost, "/chat", "bob@reklaim.com", map[string]any{
-		"conversation_id": conv.ID,
-		"message":         "hello everyone, ready for the weekly check-in",
+		"conversation_id": sharedConv.ID,
+		"message":         "let's review the Zirconium compensation notes",
 	})
 	if w.Code != http.StatusOK {
-		t.Fatalf("POST /chat (neutral) status = %d: %s", w.Code, w.Body.String())
+		t.Fatalf("POST /chat (shared) status = %d: %s", w.Code, w.Body.String())
 	}
 	srv.activeTurns.Wait()
 	engine.mu.Lock()
-	neutralMems := append([]string(nil), engine.lastMemories...)
+	sharedMems := append([]string(nil), engine.lastMemories...)
 	engine.mu.Unlock()
-	if slices.Contains(neutralMems, secretBullet) {
-		t.Fatalf("attacker-controlled project name promoted out-of-cap personal memory into shared turn: %v", neutralMems)
+	if len(sharedMems) != 1 || !strings.Contains(sharedMems[0], teamLearning) {
+		t.Fatalf("shared multiplayer turn should receive only project team learnings, got: %v", sharedMems)
 	}
 
-	// 2. Positive control: when Bob explicitly mentions the topic in his own
-	// message, relevance selection still finds the out-of-cap memory.
+	// 2. Positive control: in Bob's own private chat, both his standing
+	// constraint (always tier) and matching out-of-cap fact (relevance tier)
+	// are injected.
+	privConv, err := base.CreateConversation(context.Background(), "bob@reklaim.com", "Private Notes", "victoria", "", false)
+	if err != nil {
+		t.Fatalf("CreateConversation (private): %v", err)
+	}
 	w2 := doAuthedJSONRequest(t, srv, http.MethodPost, "/chat", "bob@reklaim.com", map[string]any{
-		"conversation_id": conv.ID,
+		"conversation_id": privConv.ID,
 		"message":         "let's review the Zirconium compensation notes",
 	})
 	if w2.Code != http.StatusOK {
-		t.Fatalf("POST /chat (sender topic) status = %d: %s", w2.Code, w2.Body.String())
+		t.Fatalf("POST /chat (private) status = %d: %s", w2.Code, w2.Body.String())
 	}
 	srv.activeTurns.Wait()
 	engine.mu.Lock()
-	senderMems := append([]string(nil), engine.lastMemories...)
+	privMems := append([]string(nil), engine.lastMemories...)
 	engine.mu.Unlock()
-	if !slices.Contains(senderMems, secretBullet) {
-		t.Fatalf("expected sender-controlled message to rank relevant personal memory, got %d memories without it", len(senderMems))
+	if !slices.Contains(privMems, secretFact) {
+		t.Fatalf("private chat missing relevance-matched personal memory: got %d memories", len(privMems))
+	}
+	hasPref := false
+	for _, m := range privMems {
+		if strings.Contains(m, secretPref) {
+			hasPref = true
+			break
+		}
+	}
+	if !hasPref {
+		t.Fatalf("private chat missing standing constraint personal memory: got %d memories", len(privMems))
 	}
 }

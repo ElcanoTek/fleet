@@ -47,10 +47,14 @@ With 50 or fewer eligible memories, a turn gets all of them. With more
 1. **Always, up to 30:** pinned memories, then standing rules (`preference`,
    `identity`, `constraint`), each newest first.
 2. **By relevance, the rest of the 50:** everything else, including what did not
-   fit in the 30, scored by the words it shares with the user's message and the
-   project's name. A word counts for more the fewer memories hold it. Being
-   recent adds a little, halving every 60 days. An empty message takes the
-   newest.
+   fit in the 30, scored by the words it shares with the user's message. A word
+   counts for more the fewer memories hold it. Being recent adds a little,
+   halving every 60 days. An empty message takes the newest.
+
+Shared turns (multiplayer or team-shared conversations) inject only the
+project's shared Team learnings, never a participant's private personal
+memories, so another member cannot draw private memories into a shared
+transcript.
 
 A webhook turn matches against its prompt, and the Patrol Launchpad's drafter
 against what the patrol is to watch.
