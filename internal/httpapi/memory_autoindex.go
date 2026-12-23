@@ -133,7 +133,7 @@ func (s *Server) autoIndexMemories(ctx context.Context, sink agent.EventSink, co
 	// its card preselects Team learnings, so where a fact goes is asked.
 	// A project that could not be read may be a team's.
 	autoSave := prefs.AutoSavePreferences && (conv.ProjectID == "" || proj != nil && proj.TeamID == "")
-	saved := newFactIndex(st.knownContents)
+	saved := newFactIndex(st.allSavedContents)
 	proposer := &memoryProposer{ctx: ctx, store: s.store, conversationID: conv.ID, userEmail: user, sink: sink, origin: "auto"}
 	for _, f := range facts {
 		if room <= 0 {
@@ -179,9 +179,10 @@ type memoryStanding struct {
 	// knownActive is the extractor's numbered snapshot — ACTIVE saved memories
 	// in the store's stable order (pinned first, newest next). Only these are
 	// supersede-claim targets. knownContents is their text.
-	knownActive   []store.Memory
-	knownContents []string
-	undecided     []string
+	knownActive      []store.Memory
+	knownContents    []string
+	allSavedContents []string
+	undecided        []string
 	declined      []string
 	// undecidedHere counts the extractor's own undecided proposals in the
 	// conversation.
@@ -208,9 +209,12 @@ func standingOf(memories []store.Memory, convID string, now time.Time) memorySta
 			if m.Origin == "auto" && m.ConversationID == convID {
 				st.undecidedHere++
 			}
-		case !m.Retired() && len(st.knownActive) < memoryKnownCap:
-			st.knownActive = append(st.knownActive, *m)
-			st.knownContents = append(st.knownContents, m.Content)
+		case !m.Retired():
+			st.allSavedContents = append(st.allSavedContents, m.Content)
+			if len(st.knownActive) < memoryKnownCap {
+				st.knownActive = append(st.knownActive, *m)
+				st.knownContents = append(st.knownContents, m.Content)
+			}
 		}
 	}
 	return st
