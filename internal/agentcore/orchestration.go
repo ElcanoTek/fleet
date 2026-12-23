@@ -599,6 +599,15 @@ type MemoryProposer interface {
 	Propose(content, kind string) (proposalID string, err error)
 }
 
+// MemoryProposalSkippedError is what a MemoryProposer returns when it deliberately
+// staged nothing: the memory is saved already, its card is already waiting, or
+// the turn's proposals are used up. Its text says which. It travels as an error
+// but is not one: the gate answers the model with MemoryNotNeededPrefix instead
+// of MEMORY_PROPOSAL_FAILED, which would count as a failed call.
+type MemoryProposalSkippedError string
+
+func (s MemoryProposalSkippedError) Error() string { return string(s) }
+
 // newOrchestrationState matches cutlass's constructor signature (the one the
 // lifted parity tests call). The interactive driver layers on ceilings +
 // approval hooks via the setters below. The trailing int param is retained for
@@ -1592,6 +1601,7 @@ type memoryProposalArgs struct {
 
 // checkMemoryProposal intercepts propose_memory calls (interactive).
 func (o *orchestrationState) checkMemoryProposal(toolName, toolCallID, rawInput string) (bool, string) {
+	var skipped MemoryProposalSkippedError
 	return checkProposal(o, toolName, toolCallID, rawInput, "propose_memory",
 		"MEMORY_PROPOSAL_UNAVAILABLE: saving user memories is not enabled on this transport. Do NOT retry — summarize the point for the user instead.",
 		"MEMORY_PROPOSAL_FAILED",
@@ -1600,9 +1610,18 @@ func (o *orchestrationState) checkMemoryProposal(toolName, toolCallID, rawInput 
 			if p == nil {
 				return nil
 			}
-			return func(a memoryProposalArgs) (string, error) { return p.Propose(a.Content, a.Kind) }
+			return func(a memoryProposalArgs) (string, error) {
+				id, err := p.Propose(a.Content, a.Kind)
+				if errors.As(err, &skipped) {
+					return "", nil
+				}
+				return id, err
+			}
 		},
 		func(id string) string {
+			if skipped != "" {
+				return MemoryNotNeededPrefix + " " + string(skipped) + " Do NOT retry the tool."
+			}
 			return fmt.Sprintf(MemoryProposedPrefix+" this memory has been staged for user confirmation (proposal_id=%s). Summarize what you proposed and ask the user whether to save it. Do NOT retry the tool.", id)
 		})
 }

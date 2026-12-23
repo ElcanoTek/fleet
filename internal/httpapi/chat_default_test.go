@@ -54,6 +54,10 @@ type fakeEngine struct {
 	// lastCorrelation is the turn context's conv_id/turn_id, as logging
 	// sees them.
 	lastCorrelation [2]string
+	// extractions records every ExtractMemories input, extractFacts is its
+	// answer.
+	extractions  []agent.MemoryExtractionInput
+	extractFacts []agent.ExtractedFact
 }
 
 func (f *fakeEngine) RunTurn(ctx context.Context, in TurnInput, sink agent.EventSink) (*TurnResult, error) {
@@ -119,8 +123,11 @@ func (f *fakeEngine) Summarize(context.Context, SummarizeInput) (*SummarizeResul
 // SuggestTitle returns "" so runTurnAsync skips the auto-title UpdateTitle path,
 // keeping the fake store surface minimal.
 func (f *fakeEngine) SuggestTitle(context.Context, string, string) string { return "" }
-func (f *fakeEngine) ExtractMemories(context.Context, string, string, []string) []agent.ExtractedFact {
-	return nil
+func (f *fakeEngine) ExtractMemories(_ context.Context, in agent.MemoryExtractionInput) []agent.ExtractedFact {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.extractions = append(f.extractions, in)
+	return f.extractFacts
 }
 func (f *fakeEngine) SuggestRecurringTask(context.Context, string, []string) (*agent.RecurringTaskProposal, error) {
 	return nil, nil
@@ -320,6 +327,12 @@ func (s *fakeChatStore) ListExecutingApprovals(context.Context, string, string, 
 }
 func (s *fakeChatStore) ListPendingMemoryProposalsForConversation(context.Context, string, string) ([]store.Memory, error) {
 	return nil, nil
+}
+func (s *fakeChatStore) ListMemoryDismissals(context.Context, string, int) ([]string, error) {
+	return nil, nil
+}
+func (s *fakeChatStore) CountMemoryDismissals(context.Context, string, string) (int, error) {
+	return 0, nil
 }
 func (s *fakeChatStore) ListChatSchedules(context.Context, string, string, bool) ([]store.ChatSchedule, error) {
 	return nil, nil

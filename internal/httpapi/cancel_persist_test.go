@@ -79,7 +79,7 @@ func (f *fakeTurnEngine) Summarize(context.Context, SummarizeInput) (*SummarizeR
 	return &SummarizeResult{}, nil
 }
 func (f *fakeTurnEngine) SuggestTitle(context.Context, string, string) string { return "" }
-func (f *fakeTurnEngine) ExtractMemories(context.Context, string, string, []string) []agent.ExtractedFact {
+func (f *fakeTurnEngine) ExtractMemories(context.Context, agent.MemoryExtractionInput) []agent.ExtractedFact {
 	return f.extractFacts
 }
 func (f *fakeTurnEngine) SuggestRecurringTask(context.Context, string, []string) (*agent.RecurringTaskProposal, error) {

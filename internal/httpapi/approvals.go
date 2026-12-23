@@ -1630,9 +1630,55 @@ type memoryProposer struct {
 	// origin records WHO is proposing (#515 provenance): "tool" for the
 	// agent's propose_memory calls, "auto" for the post-turn extractor.
 	origin string
+	// staged counts the proposals Propose has made this turn. The gate calls
+	// Propose under its own lock, one call at a time.
+	staged int
 }
 
+// maxToolMemoryProposals is how many memories the agent may propose per turn.
+const maxToolMemoryProposals = 2
+
+// Propose serves the agent's propose_memory call. A call that needs no new
+// card (the fact is saved, its card is already waiting in this chat, or the
+// turn has used its proposals) returns agentcore.MemoryProposalSkippedError, which
+// the model reads as an answer, not a failure.
+//
+// Past dismissals are deliberately not consulted: a user who asks for a fact
+// to be remembered has changed their mind.
 func (m *memoryProposer) Propose(content, kind string) (string, error) {
+	if key := normalizeFact(content); key != "" {
+		existing, err := m.store.ListMemories(m.ctx, m.userEmail)
+		if err != nil {
+			// The duplicate check is a courtesy; an explicit request still
+			// gets its card.
+			logging.From(m.ctx).Warn("propose_memory: duplicate check skipped", "err", err)
+		}
+		for i := range existing {
+			mem := &existing[i]
+			if mem.Retired() || normalizeFact(mem.Content) != key {
+				continue
+			}
+			if mem.Source != "proposed" {
+				return "", agentcore.MemoryProposalSkippedError("this is already one of the user's saved memories, so no card was shown.")
+			}
+			// A card waiting in another chat is not in front of the user here,
+			// so only this chat's counts.
+			if mem.ConversationID == m.conversationID {
+				return "", agentcore.MemoryProposalSkippedError("a card for this memory is already waiting for the user's answer in this conversation, so no second one was shown.")
+			}
+		}
+	}
+	if m.staged >= maxToolMemoryProposals {
+		return "", agentcore.MemoryProposalSkippedError(fmt.Sprintf("only %d memories can be proposed per turn, so no card was shown. If this one still matters, tell the user they can add it in the Memories manager.", maxToolMemoryProposals))
+	}
+	id, err := m.stageFromTool(content, kind)
+	if err == nil {
+		m.staged++
+	}
+	return id, err
+}
+
+func (m *memoryProposer) stageFromTool(content, kind string) (string, error) {
 	return m.propose(store.MemoryProposalParams{Content: content, Kind: kind, Origin: m.origin}, "")
 }
 

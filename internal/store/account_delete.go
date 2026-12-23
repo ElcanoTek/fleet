@@ -113,6 +113,10 @@ func deleteAccountKeyedRowsTx(ctx context.Context, tx *sql.Tx, email string) err
 		// Auto-submit countdowns the account armed in other people's chats.
 		{"auto-submit countdowns",
 			`DELETE FROM chat.ui_autosubmits WHERE user_email = $1`, []any{email}},
+		// Memory proposals the account dismissed, in anyone's chat. The foreign
+		// keys (migration 0222) would cascade them too; this list says it.
+		{"memory dismissals",
+			`DELETE FROM chat.memory_dismissals WHERE user_email = $1`, []any{email}},
 		// The memory graph (legacy/chat/030). Relations also cascade from the
 		// memories and entities they name; entities have no parent at all.
 		{"memory relations",

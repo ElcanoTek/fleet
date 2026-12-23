@@ -104,7 +104,7 @@ func (f *gatedEngine) Summarize(context.Context, SummarizeInput) (*SummarizeResu
 	return &SummarizeResult{}, nil
 }
 func (f *gatedEngine) SuggestTitle(context.Context, string, string) string { return "" }
-func (f *gatedEngine) ExtractMemories(context.Context, string, string, []string) []agent.ExtractedFact {
+func (f *gatedEngine) ExtractMemories(context.Context, agent.MemoryExtractionInput) []agent.ExtractedFact {
 	return nil
 }
 func (f *gatedEngine) SuggestRecurringTask(context.Context, string, []string) (*agent.RecurringTaskProposal, error) {

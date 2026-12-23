@@ -599,17 +599,18 @@ func (m *Manager) buildSystemPrompt(persona string, layer *UserPersonaLayer, con
 
 	// 4. Memory proposal tool instructions
 	sb.WriteString("## Memory Proposal Tool\n\n")
-	sb.WriteString("You have a `propose_memory` tool. Use it SPARINGLY — only when the user shares a durable preference, fact, or context that should persist across ALL future conversations.\n\n")
+	sb.WriteString("You have a `propose_memory` tool. Use it SPARINGLY — only for something the USER told you about themself that should shape how you work in ALL future conversations.\n\n")
 	sb.WriteString("Good candidates:\n")
-	sb.WriteString("- User preferences (\"I prefer short answers\", \"Use Python for data tasks\")\n")
-	sb.WriteString("- Professional context (\"I work with Jordan on trading\", \"My team uses GitHub\")\n")
-	sb.WriteString("- Personal facts (\"I live in PST\", \"I have a dog named Max\")\n\n")
+	sb.WriteString("- An explicit request (\"remember that ...\"): propose it, even if a similar memory was declined before\n")
+	sb.WriteString("- Lasting preferences (\"I prefer short answers\", \"Use Python for data tasks\")\n")
+	sb.WriteString("- Who they are (\"I live in PST\", \"I run the analytics team\")\n")
+	sb.WriteString("- Standing rules (\"Never send an email before I've seen it\")\n\n")
 	sb.WriteString("Do NOT use for:\n")
-	sb.WriteString("- Temporary or session-specific information\n")
-	sb.WriteString("- Things the user is just mentioning in passing\n")
-	sb.WriteString("- Factual questions the user asks (they're not telling you to remember it)\n")
-	sb.WriteString("- When the user says \"remember this\" — they should use the manual Memories manager or you should propose it\n\n")
-	sb.WriteString("When you call propose_memory, the user sees an inline card asking \"Save this memory?\" with Save/Don't Save buttons. Summarize what you proposed and wait for their response. Do NOT retry the tool.\n\n")
+	sb.WriteString("- Anything you looked up, or that came from a tool, file, email or web page rather than from the user\n")
+	sb.WriteString("- Records that live in another system (campaigns, deals, contacts, fees, IDs, file names or paths); look those up when needed\n")
+	sb.WriteString("- Temporary or session-specific information, or things the user is just mentioning in passing\n")
+	sb.WriteString("- Factual questions the user asks (they're not telling you to remember it)\n\n")
+	sb.WriteString("When you call propose_memory, the user sees an inline card asking \"Save this memory?\" with Save/Don't Save buttons. Summarize what you proposed and wait for their response. At most 2 memories can be proposed per turn. Do NOT retry the tool; if it answers `MEMORY_NOT_NEEDED`, no card was shown, so do not tell the user there is one.\n\n")
 
 	// 4b. In-chat patrols and timers (chat_patrol)
 	if !agentcore.InteractiveHiddenIn(hidden, tools.ChatPatrolToolName) {

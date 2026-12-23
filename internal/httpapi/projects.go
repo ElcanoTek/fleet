@@ -1367,12 +1367,23 @@ func projectMemoryContents(memories []store.Memory) []string {
 // participant, only injects project context when the project is accessible to
 // the participant.
 func (s *Server) projectTurnContext(ctx context.Context, user string, conv *store.Conversation) (string, []string) {
-	if conv.ProjectID == "" {
+	proj, memories := s.projectForTurn(ctx, user, conv)
+	if proj == nil {
 		return "", nil
+	}
+	return proj.Instructions, projectMemoryContents(memories)
+}
+
+// projectForTurn is the access check behind projectTurnContext: the
+// conversation's project and its shared memories, or nil when there is no
+// project, it cannot be loaded, or this participant may not see it.
+func (s *Server) projectForTurn(ctx context.Context, user string, conv *store.Conversation) (*store.Project, []store.Memory) {
+	if conv.ProjectID == "" {
+		return nil, nil
 	}
 	proj, err := s.store.GetProject(ctx, conv.ProjectID)
 	if err != nil || proj == nil {
-		return "", nil
+		return nil, nil
 	}
 	if conv.UserEmail != "" && !pgtext.SameEmail(conv.UserEmail, user) {
 		callerTeam := ""
@@ -1380,14 +1391,14 @@ func (s *Server) projectTurnContext(ctx context.Context, user string, conv *stor
 			callerTeam = u.TeamID
 		}
 		if !proj.MemberOf(user, callerTeam) {
-			return "", nil
+			return nil, nil
 		}
 	}
-	var bullets []string
-	if pm, merr := s.store.ListProjectMemories(ctx, conv.ProjectID); merr == nil {
-		bullets = projectMemoryContents(pm)
+	memories, err := s.store.ListProjectMemories(ctx, conv.ProjectID)
+	if err != nil {
+		return proj, nil
 	}
-	return proj.Instructions, bullets
+	return proj, memories
 }
 
 // maxNamedUnknownConnectors bounds how many refused connector names a 400

@@ -135,6 +135,10 @@ func normalizeMemoryContent(content string) string {
 // user-accepted) memories, as opposed to "manual" and "proposed".
 const memorySourceChat = "chat"
 
+// memorySourceProposed is the source value of a proposal still waiting for
+// the user's Save / Don't save.
+const memorySourceProposed = "proposed"
+
 func normalizeMemorySource(source string) string {
 	source = strings.ToLower(strings.TrimSpace(source))
 	if source != memorySourceChat {
@@ -375,19 +379,83 @@ func (s *Store) UpdateMemory(ctx context.Context, userEmail, id string, patch Me
 // DeleteMemory removes a user's PERSONAL memory. project_id IS NULL mirrors
 // ListMemories/UpdateMemory: a project-scoped row is deletable only via
 // DeleteProjectMemory, never through the personal API (#577).
+//
+// Deleting a still-PROPOSED row is the user's "Don't save": the same
+// transaction records it in chat.memory_dismissals, so the post-turn
+// extractor does not propose the fact again (docs/MEMORY.md). There is nothing
+// to record it against once the proposal's chat, or the account, is gone; the
+// delete itself still happens.
 func (s *Store) DeleteMemory(ctx context.Context, userEmail, id string) error {
-	res, err := s.db.ExecContext(ctx,
-		`DELETE FROM memories WHERE id = $1 AND user_email = $2 AND project_id IS NULL`,
-		id, normalizeEmail(userEmail),
-	)
+	email := normalizeEmail(userEmail)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
+	defer func() { _ = tx.Rollback() }()
+	// The account row first, as every account-keyed write does (lockAccountTx).
+	accountErr := lockAccountTx(ctx, tx, email)
+	if accountErr != nil && !errors.Is(accountErr, ErrUserNotFound) {
+		return accountErr
+	}
+	var source, content, conversationID string
+	err = tx.QueryRowContext(ctx,
+		`DELETE FROM memories WHERE id = $1 AND user_email = $2 AND project_id IS NULL
+		 RETURNING source, content, COALESCE(conversation_id, '')`,
+		id, email,
+	).Scan(&source, &content, &conversationID)
+	if errors.Is(err, sql.ErrNoRows) {
 		return ErrMemoryNotFound
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	if source == memorySourceProposed && accountErr == nil && conversationID != "" {
+		// Selecting the chat FOR KEY SHARE writes nothing when it no longer
+		// exists, and waits out a deletion in flight, so the foreign key can
+		// never fail the dismissal.
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO chat.memory_dismissals (id, user_email, conversation_id, content, created_at)
+			 SELECT $1, $2, c.id, $4, $5 FROM chat.conversations c WHERE c.id = $3 FOR KEY SHARE`,
+			uuid.NewString(), email, conversationID, content, time.Now().Unix(),
+		); err != nil {
+			return fmt.Errorf("record memory dismissal: %w", err)
+		}
+	}
+	return tx.Commit()
+}
+
+// ListMemoryDismissals returns the text of the proposals the user most
+// recently dismissed, newest first, across all their conversations.
+func (s *Store) ListMemoryDismissals(ctx context.Context, userEmail string, limit int) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT content FROM chat.memory_dismissals WHERE user_email = $1
+		 ORDER BY created_at DESC, id DESC LIMIT $2`,
+		normalizeEmail(userEmail), limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var content string
+		if err := rows.Scan(&content); err != nil {
+			return nil, err
+		}
+		out = append(out, content)
+	}
+	return out, rows.Err()
+}
+
+// CountMemoryDismissals reports how many proposals the user has dismissed in
+// one conversation.
+func (s *Store) CountMemoryDismissals(ctx context.Context, userEmail, conversationID string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT count(*) FROM chat.memory_dismissals WHERE user_email = $1 AND conversation_id = $2`,
+		normalizeEmail(userEmail), conversationID,
+	).Scan(&n)
+	return n, err
 }
 
 // MemoryProposalParams shape one memory proposal. Supersedes (optional, set

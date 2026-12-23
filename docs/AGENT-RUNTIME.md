@@ -1802,20 +1802,26 @@ latest, successful attempt.
 fleet's long-term memory grows when the agent calls
 `propose_memory`, when a user `POST`s a memory, or through the post-turn
 memory auto-indexer. With
-**`FLEET_MEMORY_AUTOINDEX_ENABLED=true`** (default **true**), each completed
-interactive turn is mined for **durable, reusable facts** — stable
-preferences, environment/config facts, standing instructions — by a short-lived
-cheap-model call (`FLEET_MEMORY_MODEL`, defaulting to the metadata/title-model
-chain), the same host-side pattern as auto-titling.
+**`FLEET_MEMORY_AUTOINDEX_ENABLED=true`** (default **true**), the message a user
+typed is mined after the turn for **durable, reusable facts** — preferences,
+identity, standing rules — by a short-lived cheap-model call
+(`FLEET_MEMORY_MODEL`, defaulting to the metadata/title-model chain), the same
+host-side pattern as auto-titling. `FLEET_MEMORY_AUTOINDEX_ENABLED=false` or the
+Admin → Features toggle turns it off.
 
 It **never writes memory live.** Extracted facts are surfaced as memory
 **proposals** through the exact seam the `propose_memory` tool uses — a
 `memory.proposed` SSE card the user Saves or dismisses — so the human stays on
 the loop. Extraction runs on the already-detached post-turn goroutine (its own
-LLM-call budget, errors swallowed) and is deduped against the user's existing
-memories *and* the conversation's still-pending proposals, so a fact stated
-across several turns is proposed once, not on every turn. A bounded number of
-facts per turn caps the batch. Enabled by default (`FLEET_MEMORY_AUTOINDEX_ENABLED=false` or the Admin → Features toggle disables it).
+LLM-call budget, errors swallowed).
+
+It reads the user's message only, never the assistant's reply or tool output,
+and only on turns a person typed: webhook, patrol, approval-resume and
+administrator turns and `show_ui` form submissions are not mined. Each fact must
+quote the message, which fleet checks. Facts already saved, suggested or
+dismissed are not suggested again, and there are limits per turn and per
+conversation, checked before the model call. The rules and their limits are in
+[MEMORY.md](MEMORY.md#automatic-suggestions).
 
 ---
 
