@@ -270,6 +270,7 @@ import { filenameFrom, saveBlob } from "@/app/shared/lib/downloadFile";
 import { startVisibleInterval } from "@/app/shared/lib/visibleInterval";
 import { fetchMe } from "@/app/shared/lib/account";
 import { prefersReducedMotion, requestFollowBottom } from "./stickToBottom";
+import { keepAutoSaved, patchMemoryProposal } from "./transcriptCards";
 import { useChatMemories } from "./useChatMemories";
 import { MemoryManagerDialog, MemoryPromoteDialog } from "./MemoryManagerDialog";
 import { isAbortError } from "@/app/shared/hooks/useCancellableFetch";
@@ -3677,7 +3678,7 @@ export function ChatExperience({
       if (!options.preserveScroll && isCurrentLoad()) {
         pendingHistoryScrollRef.current = data.conversation.id;
       }
-      setConvMessages(data.conversation.id, next);
+      setConvMessages(data.conversation.id, (before) => keepAutoSaved(before, next));
       // What is held of the conversation now: its newest window with more
       // behind it, or (no page) all of it.
       setHistoryWindow(
@@ -8964,6 +8965,11 @@ export function ChatExperience({
             }
             teamSharedProjects={teamSharedProjects}
             userEmail={userEmail}
+            onSuggestionsResolved={(ids, outcome) =>
+              setConvMessages(currentConvKey, (messages) =>
+                ids.reduce((acc, id) => patchMemoryProposal(acc, id, (p) => ({ ...p, ...outcome })), messages),
+              )
+            }
           />
         ) : null}
 

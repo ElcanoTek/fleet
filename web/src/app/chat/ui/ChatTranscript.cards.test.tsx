@@ -127,7 +127,7 @@ describe("a card answered after a reload's replay moved it", () => {
 
   it("keeps a memory proposal's answer", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 204 })));
-    const out = await answer("Don't save");
+    const out = await answer("Skip");
     expect(out[3].memoryProposals).toMatchObject([{ id: "mp-1", status: "dismissed" }]);
     expect(out[1]).toBe(moved[1]);
   });

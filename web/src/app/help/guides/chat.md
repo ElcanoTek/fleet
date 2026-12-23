@@ -1594,9 +1594,16 @@ the restart its card says its outcome is unknown, not that it ran.
 
 ### Two gentler cards
 
-**Proposed memories.** When the assistant learns something worth keeping about
-you or your work, it proposes a memory rather than saving one: **Save** or
-**Don't save**. The card shows where it will go — **Save to: My memory** or
+**Memory suggestions.** When the assistant learns something worth keeping about
+you or your work, it suggests a memory under the reply: **Save** or **Skip**.
+Several suggestions share one bar, such as "3 memory suggestions": **Review**
+opens the list, and **Dismiss all** skips every one. In the open list, **Save
+all** saves them together, except one marked **Replaces:**, which would retire a
+memory you already have and so needs its own **Save**. If one cannot be saved, it
+stays in the list and says why. Once all are answered, the bar shrinks to a line
+such as "2 saved, 1 dismissed".
+
+In a project, one choice covers the whole list, **Save to: My memory** or
 **Team learnings**; inside a project shared with your team, Team learnings is
 preselected and you can flip it. See [Memory and projects](#7-memory-and-projects).
 
@@ -1681,30 +1688,69 @@ The assistant is given at most 50 of them at a time. If you have more, your
 pinned memories and standing rules (preferences, constraints and who you are)
 come first, up to 30, and the rest are the ones that best match your message.
 
-Memories arrive four ways. You can type one into the manager. You can tell the
-assistant to remember something in a conversation, and it will propose the memory
-as a card for you to **Save** or **Don't save**. You can press **Save to memory** in the
-footer of any reply to keep what the assistant just said, without composing a
-"remember this" turn. And the platform may propose memories it noticed on its own
-in what you typed, marked **Proposed** in the manager until you accept them. It
-suggests at most two after a turn, stops while three in a conversation wait for
-your answer, and does not suggest again what you answered **Don't save** to, for
-as long as that conversation exists. After three **Don't save** answers in a
-conversation it stops suggesting there. You can still ask the assistant to
-remember anything. Nothing enters memory without your say-so except what you
-typed yourself.
+Memories arrive five ways:
 
-Open **Memories** from **More options** (`•••`) in the composer or under **Settings → Memories**. Inside a project chat, the manager has two tabs, **My memory** and **Team learnings**; a team learning you are writing or editing stays while you look at **My memory**, until you close **Memories**. Each memory
-shows where it came from (**Manual**, **Saved from chat**, or **Auto-extracted
-from chat**) and offers these actions:
+- **You type one** into the manager.
+- **You ask for it.** Tell the assistant to remember something and it suggests
+  the memory for you to **Save** or **Skip**.
+- **You keep a reply.** **Save to memory** in the footer of any reply saves what
+  the assistant just said.
+- **The assistant suggests one** it noticed in what you typed. By default this is
+  on. It suggests at most two after a turn, stops while three in a conversation
+  wait for your answer, and does not suggest again what you skipped, for as long
+  as that conversation exists. After three skipped in a conversation it stops
+  suggesting there; you can still ask it to remember anything.
+- **It is saved for you**, only if you turn that on (below).
+
+A suggestion is not used in any chat until you save it.
+
+Open **Memories** from **More options** (`•••`) in the composer or under **Settings → Memories**. Inside a project chat, the manager has two tabs, **My memory** and **Team learnings**; a team learning you are writing or editing stays while you look at **My memory**, until you close **Memories**.
+
+**Suggestions** still waiting for an answer, from any chat, are at the top, each
+with **Save** and **Skip**, and **Dismiss all** for the lot. **Save** here always
+puts them in your own memory; to save one to **Team learnings**, use the
+suggestion in its chat.
+
+Above the list, a summary says how many memories are active and how a chat gets
+them, for example "12 active memories · up to 50 injected per chat: 5 always
+included, 7 matched by relevance". Filter the list with **All active**, **Always
+included**, **Matched by relevance**, **Expired** and **Retired**, by kind, or by
+searching.
+
+Each memory shows where it came from (**Manual**, **Saved from chat**, or
+**Auto-extracted from chat**) and offers these actions:
 
 | Action | What it does |
 | --- | --- |
 | **Pin** | Given to the assistant before any other memory, and protected from being replaced by a newer memory. Use it for the rules that must never lapse. |
 | **Retire** | Keep it for the record, stop giving it to the assistant. Retiring does not claim the fact stopped being true; it stops it being cited. The right move for anything stale. |
 | **Restore** | Bring a retired memory back into use. |
+| **Extend (+30d)** | On an **Expired** memory, one whose end date has passed and which the assistant no longer gets: use it again for 30 days from today. |
+| **Clear expiry** | On an **Expired** memory: use it again, with no end date. |
 | **Move to team learnings** | Move a personal memory into a project's team learnings so every member's chats in that project get it. It moves rather than copies: the memory stops applying to your conversations outside the project, and it is not given to the assistant twice inside it. If a rule should follow you everywhere and also serve the team, keep the personal memory and add a team learning separately. If you are in several projects, you pick which one. |
 | **Delete** | Remove it entirely. |
+
+Two switches in the manager are yours alone:
+
+- **Suggest memories from my chats** is on by default. Turn it off and the
+  assistant stops suggesting on its own; asking it to remember something still
+  works.
+- **Auto-save my preferences & rules (with Undo)** is off by default. Turn it on
+  and a preference, a rule or a fact about who you are that you typed yourself is
+  saved without asking. The reply then shows **Saved to memory** with what was
+  saved and **Undo**, which removes it. It never replaces or retires a memory you
+  have, and does not run in a project shared with a team. It needs suggestions to
+  be on. The **Undo** line goes when you reload the page; the memory stays in the
+  manager, where you can delete it.
+
+**Clean up & consolidate** appears once you have two or more memories. The
+assistant reviews them, which can take up to 30 seconds, and lists what it would
+**Retire**, **Merge** or **Pin**, each with its reason and the memory now and
+after. Untick what you disagree with, then press **Apply**. Nothing changes before
+that, and nothing is deleted: retired and merged memories are under **Retired**,
+where you can restore them. Read a merged sentence before you accept it, since a
+detail can get lost. With more than 200 memories, only the pinned and newest are
+reviewed.
 
 > **Good memories are rules, not data.** "Deal names may contain intentional
 > typos; never correct them" is a memory. Today's spend figure is not. Memory is

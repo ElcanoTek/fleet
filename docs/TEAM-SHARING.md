@@ -543,8 +543,8 @@ with no writer, so only the owner manages it (see
 Two paths, one model — both show the destination *before* saving, never a hidden
 default:
 
-- the **memory approval card** ("Save this memory?") gains a **Save to: My
-  memory | Team learnings** control. Inside a team-shared project, Team
+- the **memory suggestions** under a reply have one **Save to: My
+  memory | Team learnings** control for all of them. Inside a team-shared project, Team
   learnings is preselected; the user can flip it;
 - a **Save to memory** action in the message action row (beside Copy · Regenerate ·
   Branch) opens the same picker, for capturing something the agent said without
@@ -643,7 +643,7 @@ against; the decision stands, and the reasons are kept as written.)
 
 **The outcome is largely already delivered, by D1 + D2.** The chat agent
 already has a `propose_memory` tool that stages a proposal a human approves —
-that is the "Save this memory?" card. Before this pass it could only propose to
+that is the memory suggestion under a reply. Before this pass it could only propose to
 *personal* memory. It now offers **Team learnings** as the destination, and
 preselects it inside a team-shared project. So "fleet proposes a team learning,
 a member approves, it lands in the Team learnings store" is a thing that

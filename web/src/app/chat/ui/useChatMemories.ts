@@ -16,6 +16,7 @@ import {
   patchMemory as patchMemoryRequest,
   promoteMemory,
   saveMemory as saveMemoryRequest,
+  type MemoryPatch,
   type UserMemory,
 } from "@/app/shared/lib/memoriesApi";
 
@@ -23,6 +24,7 @@ export type MemoryView = "list" | "team";
 
 export function useChatMemories() {
   const [memories, setMemories] = useState<UserMemory[]>([]);
+  const [injectionCap, setInjectionCap] = useState<number | null>(null);
   const [memoryManagerOpen, setMemoryManagerOpen] = useState(false);
   // Memory-manager tab: the flat record list (default) or the project's
   // Team learnings, shown only while the open chat is in a project (Item D4) —
@@ -44,7 +46,9 @@ export function useChatMemories() {
     setIsLoadingMemories(true);
     setMemoryError(null);
     try {
-      setMemories(await listMemories(tr("Unable to load memories")));
+      const list = await listMemories(tr("Unable to load memories"));
+      setMemories(list.memories);
+      setInjectionCap(list.injectionCap);
     } catch (err) {
       setMemoryError(errorMessage(err, tr("Unable to load memories.")));
     } finally {
@@ -109,8 +113,8 @@ export function useChatMemories() {
     }
   };
 
-  // Partial update for the #515 controls (pin/unpin, retire/restore).
-  const patchMemory = async (id: string, patch: { pinned?: boolean; retired?: boolean }) => {
+  // Partial update for the #515 controls (pin/unpin, retire/restore, expiry).
+  const patchMemory = async (id: string, patch: MemoryPatch) => {
     setMemoryError(null);
     try {
       await patchMemoryRequest(id, patch, tr("Unable to update memory"));
@@ -134,6 +138,7 @@ export function useChatMemories() {
 
   return {
     memories,
+    injectionCap,
     memoryManagerOpen,
     setMemoryManagerOpen,
     memoryView,
