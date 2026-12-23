@@ -175,6 +175,10 @@ const (
 	// pre-conversation action with no run session, so the log line is the
 	// whole record, like the two synthesizers above.
 	AuxUsagePatrolDraft = "patrol_draft"
+	// AuxUsageMemoryConsolidation is the memory manager's clean-up preview
+	// (internal/agent/memory_consolidate.go): user-initiated, no run session,
+	// so the log line is the whole record.
+	AuxUsageMemoryConsolidation = "memory_consolidation"
 )
 
 // AuxUsageRecord is one host-side auxiliary model call's metered spend. Token

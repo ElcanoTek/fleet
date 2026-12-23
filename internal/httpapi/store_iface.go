@@ -243,6 +243,12 @@ type chatStore interface {
 	// The proposals the user answered "Don't save" to (docs/MEMORY.md).
 	ListMemoryDismissals(ctx context.Context, userEmail string, limit int) ([]string, error)
 	CountMemoryDismissals(ctx context.Context, userEmail, conversationID string) (int, error)
+	CreateAutoMemory(ctx context.Context, userEmail, conversationID, content, kind string) (*store.Memory, error)
+	UndoAutoMemory(ctx context.Context, userEmail, id string) error
+	DismissMemoryProposals(ctx context.Context, userEmail string, ids []string) (int, error)
+	ApplyMemoryConsolidation(ctx context.Context, userEmail string, actions []store.MemoryConsolidationAction) (store.MemoryConsolidationResult, error)
+	GetUserMemoryPrefs(ctx context.Context, userEmail string) (store.UserMemoryPrefs, error)
+	SetUserMemoryPrefs(ctx context.Context, userEmail string, patch store.UserMemoryPrefsPatch) (store.UserMemoryPrefs, error)
 
 	// Approvals.
 	CreateApproval(ctx context.Context, convID, userEmail, toolName, toolCallID, argsJSON string, expiresAt int64, seat store.ApprovalSeat) (*store.Approval, error)

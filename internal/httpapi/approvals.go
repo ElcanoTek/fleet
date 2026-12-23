@@ -1653,9 +1653,12 @@ func (m *memoryProposer) Propose(content, kind string) (string, error) {
 			// gets its card.
 			logging.From(m.ctx).Warn("propose_memory: duplicate check skipped", "err", err)
 		}
+		now := time.Now()
 		for i := range existing {
 			mem := &existing[i]
-			if mem.Retired() || normalizeFact(mem.Content) != key {
+			// An expired memory is no longer given to the assistant, so a fact
+			// that is true again needs a new one.
+			if mem.Retired() || mem.Expired(now) || normalizeFact(mem.Content) != key {
 				continue
 			}
 			if mem.Source != "proposed" {
@@ -1680,6 +1683,25 @@ func (m *memoryProposer) Propose(content, kind string) (string, error) {
 
 func (m *memoryProposer) stageFromTool(content, kind string) (string, error) {
 	return m.propose(store.MemoryProposalParams{Content: content, Kind: kind, Origin: m.origin}, "")
+}
+
+// autoSave saves a memory without asking and tells the user, so the client can
+// offer Undo (POST /memories/{id}/undo).
+func (m *memoryProposer) autoSave(content, kind string) error {
+	memory, err := m.store.CreateAutoMemory(m.ctx, m.userEmail, m.conversationID, content, kind)
+	if err != nil {
+		return err
+	}
+	// user_email is for the turn buffer, which shows the event to this user
+	// alone and takes the field out.
+	m.sink.Emit("memory.auto_saved", map[string]any{
+		"id":              memory.ID,
+		"content":         memory.Content,
+		"kind":            memory.Kind,
+		"conversation_id": memory.ConversationID,
+		"user_email":      m.userEmail,
+	})
+	return nil
 }
 
 // propose is the shared core. supersededContent (display-only) is the CURRENT

@@ -128,6 +128,12 @@ PUT /api/me/team
 POST /api/memories/{memoryId}/accept
 PATCH /api/memories/{memoryId}
 DELETE /api/memories/{memoryId}
+POST /api/memories/{memoryId}/undo
+GET /api/memories/prefs
+PUT /api/memories/prefs
+POST /api/memories/proposals/dismiss
+POST /api/memories/consolidate/preview
+POST /api/memories/consolidate/apply
 GET /api/memories
 POST /api/memories
 GET /api/model-catalog

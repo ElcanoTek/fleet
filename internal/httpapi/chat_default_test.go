@@ -129,6 +129,9 @@ func (f *fakeEngine) ExtractMemories(_ context.Context, in agent.MemoryExtractio
 	f.extractions = append(f.extractions, in)
 	return f.extractFacts
 }
+func (f *fakeEngine) SuggestMemoryConsolidation(_ context.Context, _ []agent.ConsolidationMemory) ([]agent.ConsolidationAction, error) {
+	return nil, nil
+}
 func (f *fakeEngine) SuggestRecurringTask(context.Context, string, []string) (*agent.RecurringTaskProposal, error) {
 	return nil, nil
 }
@@ -330,6 +333,9 @@ func (s *fakeChatStore) ListPendingMemoryProposalsForConversation(context.Contex
 }
 func (s *fakeChatStore) ListMemoryDismissals(context.Context, string, int) ([]string, error) {
 	return nil, nil
+}
+func (s *fakeChatStore) GetUserMemoryPrefs(context.Context, string) (store.UserMemoryPrefs, error) {
+	return store.UserMemoryPrefs{AutoSuggest: true}, nil
 }
 func (s *fakeChatStore) CountMemoryDismissals(context.Context, string, string) (int, error) {
 	return 0, nil

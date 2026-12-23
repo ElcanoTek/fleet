@@ -1677,6 +1677,10 @@ conversations: a preference, a standing rule, a piece of context about your work
 Your memories are personal; nobody else's chats see them. A project adds a
 second, shared kind, covered below.
 
+The assistant is given at most 50 of them at a time. If you have more, your
+pinned memories and standing rules (preferences, constraints and who you are)
+come first, up to 30, and the rest are the ones that best match your message.
+
 Memories arrive four ways. You can type one into the manager. You can tell the
 assistant to remember something in a conversation, and it will propose the memory
 as a card for you to **Save** or **Don't save**. You can press **Save to memory** in the
@@ -1696,7 +1700,7 @@ from chat**) and offers these actions:
 
 | Action | What it does |
 | --- | --- |
-| **Pin** | Always given to the assistant first, and protected from being replaced by a newer memory. Use it for the rules that must never lapse. |
+| **Pin** | Given to the assistant before any other memory, and protected from being replaced by a newer memory. Use it for the rules that must never lapse. |
 | **Retire** | Keep it for the record, stop giving it to the assistant. Retiring does not claim the fact stopped being true; it stops it being cited. The right move for anything stale. |
 | **Restore** | Bring a retired memory back into use. |
 | **Move to team learnings** | Move a personal memory into a project's team learnings so every member's chats in that project get it. It moves rather than copies: the memory stops applying to your conversations outside the project, and it is not given to the assistant twice inside it. If a rule should follow you everywhere and also serve the team, keep the personal memory and add a team learning separately. If you are in several projects, you pick which one. |

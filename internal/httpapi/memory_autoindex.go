@@ -2,7 +2,9 @@ package httpapi
 
 import (
 	"context"
+	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
@@ -19,6 +21,9 @@ const (
 	// memoryDecidedCap bounds each unnumbered list: undecided proposals,
 	// dismissed ones, and team learnings.
 	memoryDecidedCap = 50
+	// memoryDismissalCheckCap is how many dismissals a new fact is compared
+	// with. More than the model is shown: one bulk dismissal alone can be 200.
+	memoryDismissalCheckCap = 1000
 	// maxUndecidedAutoProposals is how many of the extractor's proposals may
 	// wait for an answer in one conversation before it stops adding to them.
 	maxUndecidedAutoProposals = 3
@@ -33,9 +38,9 @@ const (
 // autoIndexMemories mines the user's message of a completed turn for durable
 // facts (#234) and surfaces each NEW one as a memory PROPOSAL through the SAME
 // seam the propose_memory tool uses (memoryProposer: CreateMemoryProposal + a
-// memory.proposed SSE frame the chat UI renders as a Save/Don't-Save card). It
-// writes nothing live — the user still confirms every fact — so it respects the
-// human-on-the-loop memory model.
+// memory.proposed SSE frame the chat UI renders as a Save/Don't-Save card). The
+// user confirms every fact, except the narrow class they chose to have saved
+// for them (below).
 //
 // Limits come BEFORE the model call: a conversation with
 // maxUndecidedAutoProposals unanswered suggestions, or
@@ -56,12 +61,24 @@ const (
 // into. Claims against PINNED memories are dropped at claim time (the user
 // protected them). Nothing is retired until the human accepts the proposal.
 //
+// The user's own settings (store.UserMemoryPrefs) come first: with suggestions
+// off nothing is loaded or asked, and with automatic saving on, a personal
+// preference, constraint or identity is saved without a card (ADR-0128).
+//
 // Best-effort: extraction returning nothing, or a single proposal failing, is
 // logged and skipped, never fatal. It FAILS SAFE — if the memories or the
 // dismissals can't be loaded it proposes nothing (a missed suggestion beats
 // duplicate-spamming the same fact every turn). The caller gates it on
 // cfg.MemoryAutoIndexEnabled and on the turn being one a person typed.
 func (s *Server) autoIndexMemories(ctx context.Context, sink agent.EventSink, conv *store.Conversation, user, userInput string) {
+	prefs, err := s.store.GetUserMemoryPrefs(ctx, user)
+	if err != nil {
+		logging.From(ctx).Warn("autoIndexMemories: preferences load failed; skipping this turn", "user", safe.LogSafe(user), "err", err)
+		return
+	}
+	if !prefs.AutoSuggest {
+		return
+	}
 	// One load serves four needs: the undecided count, the exact-match dedup
 	// set, the extractor's lists, and the supersede-claim id/hash resolution.
 	existing, err := s.store.ListMemories(ctx, user)
@@ -70,30 +87,9 @@ func (s *Server) autoIndexMemories(ctx context.Context, sink agent.EventSink, co
 		return
 	}
 
-	// knownActive: the extractor's numbered snapshot — ACTIVE saved memories in
-	// the store's stable order (pinned first, newest next). Only these are
-	// supersede-claim targets.
-	var knownActive []store.Memory
-	var knownContents, undecided, declined []string
-	seen := make(map[string]bool, len(existing))
-	undecidedHere := 0
-	for _, m := range existing {
-		seen[normalizeFact(m.Content)] = true
-		switch {
-		case m.Source == "proposed" && m.Retired():
-			// Retired in the memory manager without being saved: an answer too.
-			declined = append(declined, m.Content)
-		case m.Source == "proposed":
-			undecided = append(undecided, m.Content)
-			if m.Origin == "auto" && m.ConversationID == conv.ID {
-				undecidedHere++
-			}
-		case !m.Retired() && len(knownActive) < memoryKnownCap:
-			knownActive = append(knownActive, m)
-			knownContents = append(knownContents, m.Content)
-		}
-	}
-	room := maxUndecidedAutoProposals - undecidedHere
+	now := time.Now()
+	st := standingOf(existing, conv.ID, now)
+	room := maxUndecidedAutoProposals - st.undecidedHere
 	if room <= 0 {
 		return
 	}
@@ -105,49 +101,64 @@ func (s *Server) autoIndexMemories(ctx context.Context, sink agent.EventSink, co
 	if dismissedHere >= maxConversationDismissals {
 		return
 	}
-	dismissed, err := s.store.ListMemoryDismissals(ctx, user, memoryDecidedCap)
+	dismissed, err := s.store.ListMemoryDismissals(ctx, user, memoryDismissalCheckCap)
 	if err != nil {
 		logging.From(ctx).Warn("autoIndexMemories: dismissal load failed; skipping this turn", "user", safe.LogSafe(user), "err", err)
 		return
 	}
-	declined = append(dismissed, declined...)
+	declined := slices.Concat(dismissed, st.declined)
 
 	// Membership-checked: a participant with no access to the project gets none.
 	var teamLearnings []string
-	_, projectMemories := s.projectForTurn(ctx, user, conv)
+	proj, projectMemories := s.projectForTurn(ctx, user, conv)
 	for _, m := range projectMemories {
-		seen[normalizeFact(m.Content)] = true
-		if !m.Retired() && len(teamLearnings) < memoryDecidedCap {
+		st.seen[normalizeFact(m.Content)] = true
+		if !m.Retired() && !m.Expired(now) && len(teamLearnings) < memoryDecidedCap {
 			teamLearnings = append(teamLearnings, m.Content)
 		}
 	}
 
 	facts := s.agent.ExtractMemories(ctx, agent.MemoryExtractionInput{
 		UserMessage:   userInput,
-		Known:         knownContents,
-		Undecided:     firstN(undecided, memoryDecidedCap),
+		Known:         st.knownContents,
+		Undecided:     firstN(st.undecided, memoryDecidedCap),
 		Declined:      firstN(declined, memoryDecidedCap),
 		TeamLearnings: teamLearnings,
 	})
 
 	// What a new fact must not reword: every proposal asked before (not only
 	// those the model was shown), and those this pass makes.
-	decided := newFactIndex(undecided, declined)
+	decided := newFactIndex(st.undecided, declined)
+	// A chat in a team's project may be about the team rather than the user:
+	// its card preselects Team learnings, so where a fact goes is asked.
+	// A project that could not be read may be a team's.
+	autoSave := prefs.AutoSavePreferences && (conv.ProjectID == "" || proj != nil && proj.TeamID == "")
+	saved := newFactIndex(st.knownContents)
 	proposer := &memoryProposer{ctx: ctx, store: s.store, conversationID: conv.ID, userEmail: user, sink: sink, origin: "auto"}
 	for _, f := range facts {
 		if room <= 0 {
 			return
 		}
 		key := normalizeFact(f.Content)
-		if key == "" || seen[key] || decided.has(f.Content) {
+		if key == "" || st.seen[key] || decided.has(f.Content) {
 			continue
 		}
-		seen[key] = true
+		st.seen[key] = true
 		decided.add(f.Content)
+		// Saved without a click only when it is about how to work for the user,
+		// replaces nothing, and does not read like a memory they already have:
+		// that is a rewording or a correction, and theirs to judge (ADR-0128).
+		// The extractor has already checked its quote (factGrounded).
+		if autoSave && f.Replaces == 0 && standingRule(store.NormalizeMemoryKind(f.Kind)) && !saved.has(f.Content) {
+			if err := proposer.autoSave(f.Content, f.Kind); err != nil {
+				logging.From(ctx).Error("autoIndexMemories: auto-save failed", "user", safe.LogSafe(user), "conv_id", safe.LogSafe(conv.ID), "err", err)
+			}
+			continue
+		}
 		params := store.MemoryProposalParams{Content: f.Content, Kind: f.Kind}
 		supersededContent := ""
-		if f.Replaces >= 1 && f.Replaces <= len(knownActive) {
-			target := knownActive[f.Replaces-1]
+		if f.Replaces >= 1 && f.Replaces <= len(st.knownActive) {
+			target := st.knownActive[f.Replaces-1]
 			// A pinned memory is user-protected: drop the claim (keep the fact).
 			if !target.Pinned {
 				params.Supersedes = target.ID
@@ -161,6 +172,48 @@ func (s *Server) autoIndexMemories(ctx context.Context, sink agent.EventSink, co
 		}
 		room--
 	}
+}
+
+// memoryStanding is where the user's memories stand for the extractor.
+type memoryStanding struct {
+	// knownActive is the extractor's numbered snapshot — ACTIVE saved memories
+	// in the store's stable order (pinned first, newest next). Only these are
+	// supersede-claim targets. knownContents is their text.
+	knownActive   []store.Memory
+	knownContents []string
+	undecided     []string
+	declined      []string
+	// undecidedHere counts the extractor's own undecided proposals in the
+	// conversation.
+	undecidedHere int
+	seen          map[string]bool // normalizeFact of every memory that counts
+}
+
+func standingOf(memories []store.Memory, convID string, now time.Time) memoryStanding {
+	st := memoryStanding{seen: make(map[string]bool, len(memories))}
+	for i := range memories {
+		m := &memories[i]
+		if m.Source != "proposed" && !m.Retired() && m.Expired(now) {
+			// No longer true, and no longer given to the assistant: a user who
+			// says it again may save it again.
+			continue
+		}
+		st.seen[normalizeFact(m.Content)] = true
+		switch {
+		case m.Source == "proposed" && m.Retired():
+			// Retired in the memory manager without being saved: an answer too.
+			st.declined = append(st.declined, m.Content)
+		case m.Source == "proposed":
+			st.undecided = append(st.undecided, m.Content)
+			if m.Origin == "auto" && m.ConversationID == convID {
+				st.undecidedHere++
+			}
+		case !m.Retired() && len(st.knownActive) < memoryKnownCap:
+			st.knownActive = append(st.knownActive, *m)
+			st.knownContents = append(st.knownContents, m.Content)
+		}
+	}
+	return st
 }
 
 func firstN(items []string, n int) []string { return items[:min(n, len(items))] }

@@ -7593,5 +7593,8 @@
   "approval alert settings unavailable": "承認アラートの設定は利用できません",
   "Prefer to just ask?": "直接質問しますか？",
   "The easiest way to use this guide is to ask the assistant directly in {0} — it can look through the guides for you instead of you reading through them yourself.": "このガイドを活用する最も簡単な方法は、{0} でアシスタントに直接質問することです。ご自身で読み込む代わりに、アシスタントがガイドを調べて回答します。",
-  "This guide is in English. The best way to use it is to talk to the assistant directly in {0} in your own language — it will look through the guides and translate the answer for you.": "このガイドは英語で書かれています。最も便利な使い方は、{0} でご自身の言語のままアシスタントに直接話しかけることです。アシスタントがガイドを調べて回答を翻訳します。"
+  "This guide is in English. The best way to use it is to talk to the assistant directly in {0} in your own language — it will look through the guides and translate the answer for you.": "このガイドは英語で書かれています。最も便利な使い方は、{0} でご自身の言語のままアシスタントに直接話しかけることです。アシスタントがガイドを調べて回答を翻訳します。",
+  "a memory clean-up is already being prepared; wait for it to finish": "メモリの整理は既に準備中です。完了するまでお待ちください",
+  "the assistant could not review your memories; try again": "アシスタントはメモリを確認できませんでした。もう一度お試しください",
+  "unknown memory clean-up action": "不明なメモリ整理アクション"
 }

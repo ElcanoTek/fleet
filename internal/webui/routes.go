@@ -421,6 +421,12 @@ func chatRoutes() []chatRoute {
 		{"PATCH /api/memories/{memoryId}", func(r *http.Request) string { return "/memories/" + p(r, "memoryId") }, jsonBodyIfAny, textJSON},
 		{"DELETE /api/memories/{memoryId}", func(r *http.Request) string { return "/memories/" + p(r, "memoryId") }, noBody, textPlainFallback},
 		{"POST /api/memories/{memoryId}/accept", func(r *http.Request) string { return "/memories/" + p(r, "memoryId") + "/accept" }, jsonBodyIfAny, textJSON},
+		{"POST /api/memories/{memoryId}/undo", func(r *http.Request) string { return "/memories/" + p(r, "memoryId") + "/undo" }, noBody, textPlainFallback},
+		{"GET /api/memories/prefs", fixed("/memories/prefs"), noBody, textJSON},
+		{"PUT /api/memories/prefs", fixed("/memories/prefs"), jsonBodyAlways, textJSON},
+		{"POST /api/memories/proposals/dismiss", fixed("/memories/proposals/dismiss"), jsonBodyAlways, textJSON},
+		{"POST /api/memories/consolidate/preview", fixed("/memories/consolidate/preview"), noBody, textJSON},
+		{"POST /api/memories/consolidate/apply", fixed("/memories/consolidate/apply"), jsonBodyAlways, textJSON},
 
 		// ── projects ──
 		{"GET /api/projects", fixed("/projects"), noBody, textJSON},

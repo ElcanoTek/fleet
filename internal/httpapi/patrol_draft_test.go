@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/store"
@@ -57,6 +58,13 @@ func TestPatrolDraft_ReturnsDraft(t *testing.T) {
 }
 
 // memoriesStore serves a fixed memory list to the drafter.
+// nextYear is a time a year from now, and its date as an annotation shows it:
+// an expired memory would not reach the drafter.
+func nextYear() (int64, string) {
+	at := time.Now().AddDate(1, 0, 0)
+	return at.Unix(), at.UTC().Format("2006-01-02")
+}
+
 type memoriesStore struct {
 	chatStore
 	memories []store.Memory
@@ -74,7 +82,7 @@ func (m *memoriesStore) ListMemories(context.Context, string) ([]store.Memory, e
 func TestPatrolDraft_UsesTheTurnsMemories(t *testing.T) {
 	t.Parallel()
 
-	until := int64(1798761600) // 2027-01-01
+	until, untilDay := nextYear()
 	fake := &fakeTurnEngine{patrolDraft: &agent.PatrolDraft{Title: "t", Prompt: "p", Summary: "s"}}
 	s := &Server{agent: fake, store: &memoriesStore{memories: []store.Memory{
 		{ID: "a", Content: "Q4 budget is $40k", Kind: "fact", ValidTo: &until},
@@ -88,7 +96,7 @@ func TestPatrolDraft_UsesTheTurnsMemories(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 	got := strings.Join(fake.patrolInput.Memories, "|")
-	want := "Q4 budget is $40k (until 2027-01-01)|Never email clients (constraint)"
+	want := "Never email clients (constraint)|Q4 budget is $40k (until " + untilDay + ")"
 	if got != want {
 		t.Errorf("memories = %q, want %q", got, want)
 	}
@@ -100,7 +108,7 @@ func TestPatrolDraft_UsesTheTurnsMemories(t *testing.T) {
 func TestPatrolDraft_LongMemoryKeepsItsAnnotation(t *testing.T) {
 	t.Parallel()
 
-	until := int64(1798761600) // 2027-01-01
+	until, untilDay := nextYear()
 	fake := &fakeTurnEngine{patrolDraft: &agent.PatrolDraft{Title: "t", Prompt: "p", Summary: "s"}}
 	long := strings.Repeat("é", 3000)
 	s := &Server{agent: fake, store: &memoriesStore{memories: []store.Memory{
@@ -112,7 +120,7 @@ func TestPatrolDraft_LongMemoryKeepsItsAnnotation(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 	got := fake.patrolInput.Memories
-	if len(got) != 1 || !strings.HasSuffix(got[0], "… (until 2027-01-01)") || len([]rune(got[0])) > patrolDraftMemoryRunes+40 {
+	if len(got) != 1 || !strings.HasSuffix(got[0], "… (until "+untilDay+")") || len([]rune(got[0])) > patrolDraftMemoryRunes+40 {
 		t.Errorf("memory = %q… (%d runes)", string([]rune(got[0])[:20]), len([]rune(got[0])))
 	}
 }

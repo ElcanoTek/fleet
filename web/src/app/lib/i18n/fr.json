@@ -7593,5 +7593,8 @@
   "🔗 Read-only shared conversation — anyone with this link can view it.": "🔗 Conversation partagée en lecture seule — toute personne disposant de ce lien peut la consulter.",
   "Prefer to just ask?": "Vous préférez demander directement ?",
   "The easiest way to use this guide is to ask the assistant directly in {0} — it can look through the guides for you instead of you reading through them yourself.": "La façon la plus simple d’utiliser ce guide est de demander directement à l’assistant dans {0} : il peut parcourir les guides pour vous au lieu que vous ayez à les lire vous-même.",
-  "This guide is in English. The best way to use it is to talk to the assistant directly in {0} in your own language — it will look through the guides and translate the answer for you.": "Ce guide est en anglais. La meilleure façon de l’utiliser est de parler directement à l’assistant dans {0} dans votre propre langue : il consultera les guides et traduira la réponse pour vous."
+  "This guide is in English. The best way to use it is to talk to the assistant directly in {0} in your own language — it will look through the guides and translate the answer for you.": "Ce guide est en anglais. La meilleure façon de l’utiliser est de parler directement à l’assistant dans {0} dans votre propre langue : il consultera les guides et traduira la réponse pour vous.",
+  "a memory clean-up is already being prepared; wait for it to finish": "un nettoyage des souvenirs est déjà en préparation ; attendez qu’il se termine",
+  "the assistant could not review your memories; try again": "l’assistant n’a pas pu examiner vos souvenirs ; réessayez",
+  "unknown memory clean-up action": "action de nettoyage des souvenirs inconnue"
 }

@@ -117,6 +117,8 @@ func deleteAccountKeyedRowsTx(ctx context.Context, tx *sql.Tx, email string) err
 		// keys (migration 0222) would cascade them too; this list says it.
 		{"memory dismissals",
 			`DELETE FROM chat.memory_dismissals WHERE user_email = $1`, []any{email}},
+		{"memory preferences",
+			`DELETE FROM chat.user_memory_prefs WHERE user_email = $1`, []any{email}},
 		// The memory graph (legacy/chat/030). Relations also cascade from the
 		// memories and entities they name; entities have no parent at all.
 		{"memory relations",

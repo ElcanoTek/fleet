@@ -366,7 +366,7 @@ func (s *Server) postWebhook(w http.ResponseWriter, r *http.Request) {
 		// bundle's ${FLEET_USER_EMAIL} keys are dropped (ADR-0087).
 		// For the same reason its payload is never mined for memories about
 		// the owner (mineMemories false).
-		s.runTurnAsync(turnCtx, turnCancel, buf, turnToken, conv, user, prompt, injected, "", false, history, memoryContents(memories), "", nil, nil, agentcore.MCPUserIdentity{})
+		s.runTurnAsync(turnCtx, turnCancel, buf, turnToken, conv, user, prompt, injected, "", false, history, memoryContents(memories, prompt), "", nil, nil, agentcore.MCPUserIdentity{})
 		// A turn that ended without reaching its input commit (it failed
 		// while preparing) reports that, so the handler stops waiting.
 		commit.report(errWebhookTurnEndedEarly)

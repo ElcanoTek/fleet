@@ -87,6 +87,8 @@ func TestCheckMigrations_Layout(t *testing.T) {
 		{"0199_too_low.up.sql", "start at version 0200"},
 		{"0203_Bad-Name.up.sql", "NNNN_name.up.sql"},
 		{"0204_unqualified_down.down.sql", "unqualified name t204"},
+		{"0205_unqualified_reference.up.sql", "unqualified name users"},
+		{"0206_column_named_like_a_keyword.up.sql", ""},
 		{filepath.Join("legacy", "chat", "100_late_addition.sql"), "legacy migrations are frozen"},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {

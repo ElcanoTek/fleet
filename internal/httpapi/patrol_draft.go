@@ -89,8 +89,8 @@ func (s *Server) handlePatrolDraft(w http.ResponseWriter, r *http.Request) {
 	user := pgtext.EmailKey(userFromCtx(r.Context()))
 	// The memories the draft must respect are the ones a patrol turn will
 	// actually receive: read them here and render them as the turn does
-	// (memoryContents — active only, pinned first, capped at 50, each with its
-	// kind and validity window), so a time-scoped fact is not baked into the
+	// (memoryContents, matched against what the patrol is to watch — active and
+	// unexpired only, capped at 50, each with its kind and validity window), so a time-scoped fact is not baked into the
 	// standing instructions as timeless. Each memory's content is shortened
 	// BEFORE its annotation is added, which keeps the prompt bounded without
 	// losing the annotation. If they cannot be read there is no draft: one
@@ -103,7 +103,7 @@ func (s *Server) handlePatrolDraft(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "could not read your memories to draft with; try again", http.StatusServiceUnavailable)
 			return
 		}
-		in.Memories = memoryContentsCapped(mems, patrolDraftMemoryRunes)
+		in.Memories = memoryContentsCapped(mems, strings.Join(append(goals, req.Notes), "\n"), patrolDraftMemoryRunes)
 	}
 	if _, busy := s.patrolDraftInFlight.LoadOrStore(user, struct{}{}); busy {
 		http.Error(w, "a draft is already being written; wait for it to finish", http.StatusTooManyRequests)

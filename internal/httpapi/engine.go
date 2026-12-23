@@ -49,6 +49,9 @@ type turnEngine interface {
 	// (#234), skipping anything in the input's lists. Returns nil on any
 	// failure (best-effort; never fails a turn).
 	ExtractMemories(ctx context.Context, in agent.MemoryExtractionInput) []agent.ExtractedFact
+	// SuggestMemoryConsolidation proposes how a user's saved memories could be
+	// tidied. Returns an error on failure (user-initiated action).
+	SuggestMemoryConsolidation(ctx context.Context, memories []agent.ConsolidationMemory) ([]agent.ConsolidationAction, error)
 	// SuggestRecurringTask synthesizes a recurring-task proposal (clean prompt +
 	// cron + name) from a conversation transcript (#455), avoiding names in
 	// existingNames. Returns an error on failure (user-initiated action).

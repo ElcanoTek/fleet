@@ -10,12 +10,12 @@ full provenance and lifecycle controls — not just fact strings. (ADR-0019.)
 |---|---|
 | `content` | the fact text (≤4000 runes) |
 | `kind` | `fact` \| `preference` \| `identity` \| `constraint` \| `context` (unknown values normalize to `fact`) |
-| `source` | `manual` (typed in the manager) \| `chat` (accepted proposal) \| `proposed` (pending review) |
+| `source` | `manual` (typed in the manager) \| `chat` (accepted proposal, or saved automatically) \| `proposed` (pending review) |
 | `origin` | who wrote it: `manual`, `tool` (the agent's `propose_memory`), `auto` (the post-turn extractor #234) |
 | `conversation_id` | where it came from — **retained after acceptance** (provenance) |
 | `learned_at` | when fleet recorded it (transaction time) |
-| `valid_from` / `valid_to` | when the fact is true in the world (valid time; user-editable, unset = open-ended) |
-| `pinned` | always injected first; protected from supersede-retirement |
+| `valid_from` / `valid_to` | when the fact is true in the world (valid time; user-editable, unset = open-ended). Past `valid_to` it has **expired**: kept and listed, no longer injected |
+| `pinned` | injected first; protected from supersede-retirement and clean-up |
 | `retired_at` / `retired_by` | soft retirement: kept for audit, never injected; `retired_by` links the superseding memory |
 
 **Two time axes, deliberately distinct:** `valid_from/valid_to` describe the
@@ -24,18 +24,68 @@ does not claim it stopped being true — it stops fleet from citing it.
 
 ## Lifecycle
 
-- **Write is approval-gated** (unchanged): the agent's `propose_memory` tool
-  and the background extractor only create *proposals*; a human clicks
-  Save/Don't-save. Manual creation in the memory manager is immediate.
-- **Injection**: active (non-retired, non-proposed) memories, pinned first
-  then newest, capped at 50. Non-`fact` kinds and validity windows are
-  annotated on the bullet — explainability and a recency tiebreaker;
-  **retirement is the mechanism that stops stale citations**.
+- **Write is approval-gated**: the agent's `propose_memory` tool and the
+  background extractor create *proposals*; a human clicks Save/Don't-save. The
+  one exception is a person who turned on
+  [automatic saving](#per-user-settings) for their own preferences. Manual
+  creation in the memory manager is immediate.
+- **Injection**: up to 50 saved memories that are neither retired nor expired
+  ([which ones](#which-memories-a-turn-gets)). Non-`fact` kinds and validity
+  windows are annotated on the bullet, as an explanation and a recency
+  tiebreaker. **Retirement and expiry are what stop stale citations.**
 - **Edit / pin / retire / restore / delete**: `PATCH /memories/{id}` takes a
   partial body `{content?, kind?, pinned?, retired?, valid_from?, valid_to?}`
   (0 clears a validity bound); `DELETE` forgets outright. The memory manager
   modal (brain icon) exposes all of it, including a retired section with
   Restore.
+
+## Which memories a turn gets
+
+With 50 or fewer eligible memories, a turn gets all of them. With more
+(`internal/httpapi/memory_select.go`; no model call):
+
+1. **Always, up to 30:** pinned memories, then standing rules (`preference`,
+   `identity`, `constraint`), each newest first.
+2. **By relevance, the rest of the 50:** everything else, including what did not
+   fit in the 30, scored by the words it shares with the user's message and the
+   project's name. A word counts for more the fewer memories hold it. Being
+   recent adds a little, halving every 60 days. An empty message takes the
+   newest.
+
+A webhook turn matches against its prompt, and the Patrol Launchpad's drafter
+against what the patrol is to watch.
+
+`GET /memories` says how each memory stands: `expired`, and `injection`
+(`always`, `relevance`, or absent when no turn gets it), beside `injection_cap`.
+
+**Limits.** Matching is on whole words: "invoice" does not find "invoices", nor
+one language another. Above 50 memories the list can change with each message,
+and it sits in the system prompt ahead of the conversation, so the provider's
+prompt cache misses whenever it does; the chosen memories keep a fixed order so
+that an unchanged choice does not. Team learnings are not selected this way: the
+first 50 unexpired ones are injected, pinned first.
+
+## Per-user settings
+
+`GET`/`PUT /memories/prefs` (`chat.user_memory_prefs`, migration 0223). A setting
+the body leaves out keeps its value.
+
+| Setting | Default | Effect |
+|---|---|---|
+| `auto_suggest` | on | Off: the extractor does not run for this person, and costs nothing. Asking the assistant to remember something still works. |
+| `auto_save_preferences` | off | On: some of what the extractor finds is saved without a card. |
+
+**Automatic saving** ([ADR-0128](adr/0128-a-person-may-let-fleet-save-their-own-preferences.md))
+applies to a `preference`, `constraint` or `identity` that replaces nothing, does
+not read like a memory the person already has, and was not said in a team's
+project. Everything else is still a card. The chat stream carries
+`memory.auto_saved` (`{id, content, kind, conversation_id}`, to that person only),
+and `POST /memories/{id}/undo` deletes the memory and records it as dismissed. It
+does so for any saved memory the extractor wrote (`origin: auto`), an accepted
+proposal included.
+
+There is no screen for these settings, the bulk dismissal or the clean-up below
+yet, only the API; the chat ignores `memory.auto_saved`.
 
 ## Automatic suggestions
 
@@ -57,11 +107,12 @@ submissions.
 - the fact holds no UUID, no hexadecimal string of eight or more characters with
   a digit in it, and no run of five or more digits.
 
-**What it does not repeat.** The model is shown up to 200 active memories, and up
+**What it does not repeat.** The model is shown up to 200 active, unexpired memories, and up
 to 50 each of undecided suggestions, dismissed ones and the project's team
 learnings. Only active memories are numbered, so a `replaces` claim can never
 name anything else. Fleet then drops a fact that exactly matches any memory, and
-one that shares most of its words with an undecided or dismissed suggestion.
+one that shares most of its words with an undecided suggestion or any of the
+last 1,000 dismissed ones.
 Active memories get the exact check only, so a correction ("office is in Austin"
 over "office is in Boston") still gets through.
 
@@ -74,7 +125,7 @@ over "office is in Boston") still gets through.
 | Dismissals in one conversation, after which it suggests nothing more there | 3 |
 
 **Dismissals** are kept in `chat.memory_dismissals` (migration 0222), written in
-the transaction that deletes the proposal. A row holds the dismissed text and
+the transaction that deletes the proposal, or that undoes an automatic save. A row holds the dismissed text and
 goes with its conversation or its account. It is never injected into a prompt
 for a turn; only the extractor sees it.
 
@@ -87,6 +138,40 @@ ignores past dismissals, so "remember that ..." always works.
 not that the fact follows from them, and pasted text counts as typed. The
 word-overlap check catches light edits, not paraphrases. The user's Save is still
 what decides.
+
+**Dismissing many at once:** `POST /memories/proposals/dismiss` with
+`{"ids": […]}` (at most 200) answers "Don't save" to each and returns
+`{"dismissed": N}`. Ids that are not the caller's pending proposals are ignored.
+Each dismissal counts toward its conversation's limit of three.
+
+## Clean up and consolidate
+
+`POST /memories/consolidate/preview` shows `FLEET_MEMORY_MODEL` the caller's first
+200 saved memories (pinned, then newest) and returns up to 30 proposed actions,
+with `reviewed` and `total`. It changes nothing. One preview per person at a time;
+it fails after 30 seconds.
+
+| `type` | Names | Effect when applied |
+|---|---|---|
+| `retire` | `target_id` | retired |
+| `merge` | `source_ids` (two or more) | a new memory with `merged_content` and `merged_kind`; the sources are retired with `retired_by` naming it |
+| `pin` | `target_id` | pinned |
+
+Each action has a `reason`, and by memory id `content_hashes` and `previews` (the
+first 300 characters). Whatever the model answers, fleet drops an action that
+names an unknown or pinned memory or one an earlier action uses, and a merge of
+memories with different validity windows, of one too long to have been shown in
+full (600 bytes), or whose text has a number none of its sources has.
+
+`POST /memories/consolidate/apply` takes `{"actions": […]}`: the ones the user
+kept, as the preview gave them. In one transaction, each is applied or, when a
+memory it names is no longer the caller's, saved, unretired, unpinned and
+unchanged since the preview, skipped whole. It returns
+`{retired, merged, pinned, skipped}`, counting actions. Nothing is deleted: a
+retired source can be restored.
+
+**What it does not check:** that a merged sentence keeps every detail. That is
+what the review is for.
 
 ## Contradiction candidates (stage 2)
 
@@ -105,5 +190,6 @@ Nothing is ever retired silently.
 - **Deterministic auto-conflict rules are deferred**: conflict handling remains
   the stage-2 human-confirmed supersession, until pin/retire/supersede
   acceptance rates in the field show what the right policy is.
-- No automatic (non-human-confirmed) retirement policy.
+- No automatic (non-human-confirmed) retirement policy. An expired memory stops
+  being injected on the date its owner set; it is not retired.
 - PII classification belongs to the PII redaction pass (#450), not to memory.

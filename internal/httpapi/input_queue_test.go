@@ -107,6 +107,9 @@ func (f *gatedEngine) SuggestTitle(context.Context, string, string) string { ret
 func (f *gatedEngine) ExtractMemories(context.Context, agent.MemoryExtractionInput) []agent.ExtractedFact {
 	return nil
 }
+func (f *gatedEngine) SuggestMemoryConsolidation(_ context.Context, _ []agent.ConsolidationMemory) ([]agent.ConsolidationAction, error) {
+	return nil, nil
+}
 func (f *gatedEngine) SuggestRecurringTask(context.Context, string, []string) (*agent.RecurringTaskProposal, error) {
 	return nil, nil
 }

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -14,10 +15,16 @@ import (
 	"github.com/ElcanoTek/fleet/internal/store"
 )
 
-// captureSink records the SSE event names autoIndexMemories emits.
-type captureSink struct{ events []string }
+// captureSink records the SSE events autoIndexMemories emits.
+type captureSink struct {
+	events   []string
+	payloads []any
+}
 
-func (c *captureSink) Emit(event string, _ any) { c.events = append(c.events, event) }
+func (c *captureSink) Emit(event string, payload any) {
+	c.events = append(c.events, event)
+	c.payloads = append(c.payloads, payload)
+}
 
 // TestAutoIndexMemories_DedupAndPropose exercises the #234 auto-indexer against
 // the real store: extracted facts that duplicate a known memory (or each other,
@@ -86,7 +93,8 @@ func TestAutoIndexMemories_DedupAndPropose(t *testing.T) {
 	}
 }
 
-// #515: memoryContents must exclude retired + proposed rows and annotate
+// #515: memoryContents must exclude retired, proposed and expired rows, give
+// standing rules before facts, and annotate
 // non-fact kinds / validity windows for explainability.
 func TestMemoryContentsTypedFiltering(t *testing.T) {
 	t.Parallel()
@@ -99,11 +107,13 @@ func TestMemoryContentsTypedFiltering(t *testing.T) {
 		{Content: "on-call until Friday", Kind: "context", ValidFrom: &from},
 		{Content: "old address", Kind: "fact", RetiredAt: &retiredAt},
 		{Content: "undecided", Kind: "fact", Source: "proposed"},
+		{Content: "Q1 budget is $40k", Kind: "fact", ValidTo: &from},
+		{Content: "long gone, though pinned", Kind: "fact", ValidTo: &from, Pinned: true},
 	}
-	got := memoryContents(memories)
+	got := memoryContents(memories, "")
 	want := []string{
-		"plain fact",
 		"likes short answers (preference)",
+		"plain fact",
 		"on-call until Friday (context, true since 2024-07-02)",
 	}
 	if len(got) != len(want) {
@@ -483,5 +493,189 @@ func TestMemoryIndexingRunsForTypedTurnsOnly(t *testing.T) { // not parallel: ne
 		if r.typedByUser() {
 			t.Errorf("%s turn counts as typed by the user", name)
 		}
+	}
+}
+
+// autoSaveOn turns automatic saving on, with suggestions on or off.
+func (f *indexFixture) autoSaveOn(t *testing.T, suggest bool) {
+	t.Helper()
+	save := true
+	if _, err := f.s.store.SetUserMemoryPrefs(context.Background(), f.user,
+		store.UserMemoryPrefsPatch{AutoSuggest: &suggest, AutoSavePreferences: &save}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// memory returns the user's memory with this content, nil when there is none.
+func (f *indexFixture) memory(t *testing.T, content string) *store.Memory {
+	t.Helper()
+	all, err := f.s.store.ListMemories(context.Background(), f.user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range all {
+		if all[i].Content == content {
+			return &all[i]
+		}
+	}
+	return nil
+}
+
+// extract runs one pass over which the extractor answers facts.
+func (f *indexFixture) extract(facts ...agent.ExtractedFact) *captureSink {
+	f.eng.extractFacts = facts
+	sink := &captureSink{}
+	f.s.autoIndexMemories(context.Background(), sink, f.conv, f.user, "whatever the user said")
+	return sink
+}
+
+// A user who turned suggestions off costs no model call; asking the assistant
+// to remember something still works.
+func TestAutoIndexMemories_SuggestionsOff(t *testing.T) {
+	t.Parallel()
+	f := newIndexFixture(t)
+	f.autoSaveOn(t, false)
+	if n := f.index("likes tea"); n != 0 || len(f.eng.extractions) != 0 {
+		t.Errorf("suggestions off: %d events, %d model calls; want none", n, len(f.eng.extractions))
+	}
+	tool := &memoryProposer{ctx: context.Background(), store: f.s.store, conversationID: f.conv.ID, userEmail: f.user, sink: &captureSink{}, origin: "tool"}
+	if _, err := tool.Propose("likes tea", "preference"); err != nil {
+		t.Errorf("propose_memory: %v", err)
+	}
+}
+
+// With automatic saving on, only a personal rule that replaces nothing and
+// reads like nothing already saved skips the card.
+func TestAutoIndexMemories_AutoSave(t *testing.T) {
+	t.Parallel()
+	f := newIndexFixture(t)
+	ctx := context.Background()
+	rule := agent.ExtractedFact{Content: "prefers reports as CSV", Kind: "preference"}
+
+	if sink := f.extract(rule); !slices.Equal(sink.events, []string{"memory.proposed"}) {
+		t.Fatalf("off by default: events %v", sink.events)
+	}
+	if err := f.s.store.DeleteMemory(ctx, f.user, f.memory(t, rule.Content).ID); err != nil {
+		t.Fatal(err)
+	}
+
+	f.autoSaveOn(t, true)
+	saved, err := f.s.store.CreateMemory(ctx, f.user, "office is in Boston near the river", "manual", "fact")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		fact agent.ExtractedFact
+		want string
+	}{
+		{agent.ExtractedFact{Content: "never email clients", Kind: "constraint"}, "memory.auto_saved"},
+		{agent.ExtractedFact{Content: "works as a trader", Kind: "Identity"}, "memory.auto_saved"},
+		{agent.ExtractedFact{Content: "the fiscal year starts in May", Kind: "fact"}, "memory.proposed"},
+		{agent.ExtractedFact{Content: "is preparing a launch", Kind: "context"}, "memory.proposed"},
+		{agent.ExtractedFact{Content: "has no kind"}, "memory.proposed"},
+		// It names the one memory it replaces, or reads almost like one.
+		{agent.ExtractedFact{Content: "wants mail at home", Kind: "preference", Replaces: 1}, "memory.proposed"},
+		{agent.ExtractedFact{Content: "office is in Boston near the river bank", Kind: "identity"}, "memory.proposed"},
+	} {
+		f.conv = f.newConversation(t) // past the per-conversation limits
+		sink := f.extract(tc.fact)
+		if !slices.Equal(sink.events, []string{tc.want}) {
+			t.Errorf("%q: events %v, want %s", tc.fact.Content, sink.events, tc.want)
+			continue
+		}
+		m := f.memory(t, tc.fact.Content)
+		if auto := tc.want == "memory.auto_saved"; m.Origin != "auto" || (m.Source == "chat") != auto || m.ConversationID != f.conv.ID {
+			t.Errorf("%q: stored as %+v", tc.fact.Content, m)
+		} else if auto {
+			want := map[string]any{"id": m.ID, "content": m.Content, "kind": m.Kind, "conversation_id": f.conv.ID, "user_email": f.user}
+			if got := sink.payloads[0].(map[string]any); !maps.Equal(got, want) {
+				t.Errorf("payload %v, want %v", got, want)
+			}
+		}
+	}
+	if m := f.memory(t, saved.Content); m == nil || m.Retired() {
+		t.Error("a saved memory was replaced without a click")
+	}
+}
+
+// In a team's project the card preselects Team learnings, so where a fact
+// goes is asked; a project of the user's own does not change anything. A
+// project that cannot be read counts as a team's.
+func TestAutoIndexMemories_AutoSaveNotInTeamProjects(t *testing.T) {
+	t.Parallel()
+	f := newIndexFixture(t)
+	f.autoSaveOn(t, true)
+	st := f.s.concreteStore(t)
+	facts := []string{"prefers tables", "never email clients", "writes in French"}
+	for i, tc := range []struct{ team, want string }{{"growth", "memory.proposed"}, {"", "memory.auto_saved"}, {"missing", "memory.proposed"}} {
+		f.conv = f.newConversation(t)
+		f.conv.ProjectID = "no-such-project"
+		if tc.team != "missing" {
+			proj, err := st.CreateProject(context.Background(), &store.Project{OwnerEmail: f.user, Name: "P" + tc.team, TeamID: tc.team})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.conv.ProjectID = proj.ID
+		}
+		if sink := f.extract(agent.ExtractedFact{Content: facts[i], Kind: "preference"}); !slices.Equal(sink.events, []string{tc.want}) {
+			t.Errorf("team %q: events %v, want %s", tc.team, sink.events, tc.want)
+		}
+	}
+}
+
+// Undo is an answer: the same fact is neither saved nor suggested again.
+func TestAutoIndexMemories_UndoSticks(t *testing.T) {
+	t.Parallel()
+	f := newIndexFixture(t)
+	f.autoSaveOn(t, true)
+	rule := agent.ExtractedFact{Content: "prefers reports as CSV files", Kind: "preference"}
+	if sink := f.extract(rule); !slices.Equal(sink.events, []string{"memory.auto_saved"}) {
+		t.Fatalf("events %v", sink.events)
+	}
+	id := f.memory(t, rule.Content).ID
+	if w := do(t, f.s.Routes(), http.MethodPost, "/memories/"+id+"/undo", nil, f.user); w.Code != http.StatusNoContent {
+		t.Fatalf("undo: %d %s", w.Code, w.Body.String())
+	}
+	f.conv = f.newConversation(t)
+	reworded := agent.ExtractedFact{Content: "User prefers the reports as CSV files", Kind: "preference"}
+	if sink := f.extract(rule, reworded); len(sink.events) != 0 {
+		t.Errorf("after Undo: events %v, want none", sink.events)
+	}
+}
+
+// An expired memory is not shown to the extractor as known, and what it said
+// may be saved again.
+func TestAutoIndexMemories_ExpiredIsNotKnown(t *testing.T) {
+	t.Parallel()
+	f := newIndexFixture(t)
+	ctx := context.Background()
+	for _, c := range []string{"is on call this week", "likes tea"} {
+		if _, err := f.s.store.CreateMemory(ctx, f.user, c, "manual", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	past := time.Now().Unix() - 10
+	expired := f.memory(t, "is on call this week")
+	if _, err := f.s.store.UpdateMemory(ctx, f.user, expired.ID, store.MemoryPatch{ValidTo: &past}); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.index("is on call this week", "likes tea"); n != 1 {
+		t.Errorf("%d proposals, want only the expired fact's", n)
+	}
+	if got := f.eng.extractions[0].Known; !slices.Equal(got, []string{"likes tea"}) {
+		t.Errorf("known = %q", got)
+	}
+}
+
+// The viewer of a shared chat who did not say it never sees what was saved.
+func TestAutoSavedEventIsPrivate(t *testing.T) {
+	t.Parallel()
+	data := []byte(`{"id":"m","content":"likes tea","user_email":"a@x.com"}`)
+	if got, ok := sanitizeTurnEventForViewer("memory.auto_saved", data, "b@x.com", "a@x.com"); ok {
+		t.Errorf("another viewer got %s", got)
+	}
+	got, ok := sanitizeTurnEventForViewer("memory.auto_saved", data, "a@x.com", "b@x.com")
+	if !ok || strings.Contains(string(got), "user_email") || !strings.Contains(string(got), "likes tea") {
+		t.Errorf("its user got %s, %t", got, ok)
 	}
 }
