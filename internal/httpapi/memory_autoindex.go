@@ -157,6 +157,8 @@ func (s *Server) autoIndexMemories(ctx context.Context, sink agent.EventSink, co
 		if autoSave && !f.ReplaceClaimed && f.Replaces == 0 && standingRule(store.NormalizeMemoryKind(f.Kind)) && !saved.overlaps(f.Content) {
 			if err := proposer.autoSave(f.Content, f.Kind); err != nil {
 				logging.From(ctx).Error("autoIndexMemories: auto-save failed", "user", safe.LogSafe(user), "conv_id", safe.LogSafe(conv.ID), "err", err)
+			} else {
+				saved.add(f.Content)
 			}
 			continue
 		}
