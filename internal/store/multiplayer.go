@@ -388,7 +388,8 @@ func (s *Store) mutateConversationMultiplayer(
 
 // lockAndVerifyOwnedOrMultiplayerTx locks the conversation row for convID and
 // verifies that callerEmail is its owner or an authorized multiplayer
-// participant, returning the conversation owner's email.
+// participant, returning the conversation owner's email. A participant's write
+// marks the chat as holding outside input.
 type rowQueryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
@@ -446,6 +447,11 @@ func (s *Store) lockAndVerifyOwnedOrMultiplayerTx(ctx context.Context, tx *sql.T
 	}
 	if !s.canParticipateInMultiplayer(ctx, tx, callerEmail, c, strings.TrimSpace(sharedTeam.String), sharedTeamID) {
 		return "", ErrConversationNotFound
+	}
+	// A participant can put text into the chat without a turn of their own: a
+	// patrol they write, a card they answer (outside_input, ADR-0129).
+	if _, err := tx.ExecContext(ctx, markOutsideInputSQL, convID); err != nil {
+		return "", err
 	}
 	return ownerEmail, nil
 }

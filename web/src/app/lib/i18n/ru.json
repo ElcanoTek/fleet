@@ -7646,5 +7646,21 @@
   "Applying…": "Применение…",
   "Retired {0}, merged {1}, pinned {2}.": "Отправлено в устаревшие: {0}, объединено: {1}, закреплено: {2}.",
   "1 change was skipped because a memory was edited, pinned or removed after the review.": "1 изменение пропущено, так как после просмотра воспоминание изменили, закрепили или удалили.",
-  "{0} changes were skipped because a memory was edited, pinned or removed after the review.": "Пропущено изменений: {0}, так как после просмотра воспоминание изменили, закрепили или удалили."
+  "{0} changes were skipped because a memory was edited, pinned or removed after the review.": "Пропущено изменений: {0}, так как после просмотра воспоминание изменили, закрепили или удалили.",
+  "Use in team chats": "Использовать в чатах команды",
+  "Stop using in team chats": "Не использовать в чатах команды",
+  "Unable to update memories": "Не удалось обновить воспоминания",
+  "Saved to memories, for team chats too.": "Сохранено в воспоминания, в том числе для чатов команды.",
+  "Saved to memory, for team chats too: {0}": "Сохранено в память, в том числе для чатов команды: {0}",
+  "In a chat others in your team can read, the assistant may repeat it in its replies.": "В чате, который могут читать другие участники вашей команды, ассистент может повторить это в своих ответах.",
+  "In a chat others in your team can read, the assistant may repeat these memories in its replies.": "В чате, который могут читать другие участники вашей команды, ассистент может повторить эти воспоминания в своих ответах.",
+  "Use {0} memories in team chats": "Использовать в чатах команды (воспоминаний: {0})",
+  "Stop using {0} memories in team chats": "Не использовать в чатах команды (воспоминаний: {0})",
+  "This chat is shared, but only you have written in it so far, so the assistant uses all your memories here. Once someone else writes, it stops using those you have not allowed in team chats.": "Этот чат общий, но пока в нём писали только вы, поэтому ассистент использует здесь все ваши воспоминания. Как только напишет кто-то другой, он перестанет использовать те, которые вы не разрешили в чатах команды.",
+  "This chat is shared with your team, and you have not allowed any memory in team chats, so the assistant uses none of yours here.": "Этот чат открыт вашей команде, а вы не разрешили ни одного воспоминания в чатах команды, поэтому ассистент не использует здесь ваши воспоминания.",
+  "This chat is shared with your team, so the assistant uses only the 1 memory you allow in team chats.": "Этот чат открыт вашей команде, поэтому ассистент использует только 1 воспоминание, которое вы разрешили в чатах команды.",
+  "This chat is shared with your team, so the assistant uses only the {0} memories you allow in team chats.": "Этот чат открыт вашей команде, поэтому ассистент использует только воспоминания, которые вы разрешили в чатах команды: {0}.",
+  "This chat is not limited to your team, so the assistant uses none of your own memories here.": "Этот чат не ограничен вашей командой, поэтому ассистент не использует здесь ваши личные воспоминания.",
+  "team_chats is required": "требуется team_chats",
+  "you are not in a team, so there are no team chats to use this memory in": "вы не состоите в команде, поэтому нет чатов команды, в которых можно использовать это воспоминание"
 }

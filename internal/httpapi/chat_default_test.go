@@ -236,9 +236,11 @@ type fakeChatStore struct {
 	// claimAfterEnqueue marks each enqueued row claimed (running) at once.
 	claimAfterEnqueue bool
 	// memoriesErr makes ListMemories (turn preparation) fail.
-	memoriesErr           error
-	autonomousAcceptances map[string]int
-	uiAutoSubmits         []store.UIAutoSubmit
+	memoriesErr                 error
+	audienceErr, markOutsideErr error
+	outsideInput                map[string]bool
+	autonomousAcceptances       map[string]int
+	uiAutoSubmits               []store.UIAutoSubmit
 	// turnMetrics keeps every RecordTurn row, in order.
 	turnMetrics []store.TurnMetric
 	// commitTurnErr makes every CommitTurnHistory (a turn's terminal history
@@ -484,6 +486,47 @@ func (s *fakeChatStore) ListMemories(context.Context, string) ([]store.Memory, e
 		return nil, s.memoriesErr
 	}
 	return nil, nil
+}
+
+// ChatAudienceFor mirrors the store's rule from the fake's conversations and
+// users; a team's id is its name with an "id-" prefix.
+func (s *fakeChatStore) ChatAudienceFor(_ context.Context, convID, sender string) (store.ChatAudience, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.audienceErr != nil {
+		return store.ChatAudience{}, s.audienceErr
+	}
+	c := s.convs[convID]
+	if c == nil {
+		return store.ChatAudience{}, store.ErrConversationNotFound
+	}
+	a := store.ChatAudience{Shared: c.Multiplayer || c.TeamVisible, OutsideInput: s.outsideInput[convID]}
+	team := ""
+	if u := s.users[strings.ToLower(sender)]; u != nil && c.TeamVisible {
+		team = u.TeamID
+	}
+	for _, email := range append([]string{c.UserEmail}, c.MultiplayerParticipants...) {
+		if u := s.users[strings.ToLower(email)]; u == nil || u.TeamID != team {
+			team = ""
+		}
+	}
+	if team != "" {
+		a.TeamID = "id-" + team
+	}
+	return a, nil
+}
+
+func (s *fakeChatStore) MarkOutsideInput(_ context.Context, convID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.markOutsideErr != nil {
+		return s.markOutsideErr
+	}
+	if s.outsideInput == nil {
+		s.outsideInput = map[string]bool{}
+	}
+	s.outsideInput[convID] = true
+	return nil
 }
 
 func (s *fakeChatStore) RecordTurn(_ context.Context, m store.TurnMetric) error {

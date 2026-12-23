@@ -16,7 +16,7 @@ import { sendToSignIn } from "@/app/shared/lib/sessionExpired";
 export type ProposalTarget = { id: string; name: string } | null;
 
 export type ProposalOutcome =
-  | { status: "saved"; savedTo?: string; resolutionNote?: string }
+  | { status: "saved"; savedTo?: string; teamChats?: boolean; resolutionNote?: string }
   | { status: "dismissed" };
 
 // supersedeNote is what became of the older memory a saved proposal claimed to
@@ -44,13 +44,15 @@ const unreachable = (): Answer => ({
   error: tr("Couldn't reach the server — nothing was saved or dismissed."),
 });
 
-async function accept(id: string, target: ProposalTarget): Promise<Answer> {
+// Always says yes or no to team chats: left out, the server's default would
+// decide, against a box the user has just cleared.
+async function accept(id: string, target: ProposalTarget, teamChats: boolean): Promise<Answer> {
   let response: Response;
   try {
     response = await fetch(`/api/memories/${encodeURIComponent(id)}/accept`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(target ? { project_id: target.id } : {}),
+      body: JSON.stringify(target ? { project_id: target.id } : { team_chats: teamChats }),
     });
   } catch {
     return unreachable();
@@ -72,7 +74,7 @@ async function accept(id: string, target: ProposalTarget): Promise<Answer> {
   } catch {
     // The body is display-only; failing to read it never undoes the save.
   }
-  return { outcome: { status: "saved", savedTo: target?.name, resolutionNote: note } };
+  return { outcome: { status: "saved", savedTo: target?.name, teamChats: (!target && teamChats) || undefined, resolutionNote: note } };
 }
 
 async function dismissOne(id: string): Promise<Answer> {
@@ -139,9 +141,10 @@ export function useMemoryProposalActions({
     return true;
   };
 
-  const save = (id: string, target: ProposalTarget) =>
+  // teamChats also allows the user's own memory in their team's chats.
+  const save = (id: string, target: ProposalTarget, teamChats = false) =>
     hold([id], "save", async () => {
-      if (settle(id, await accept(id, target))) onSettled?.();
+      if (settle(id, await accept(id, target, teamChats))) onSettled?.();
     });
 
   const dismiss = (id: string) =>
@@ -151,11 +154,11 @@ export function useMemoryProposalActions({
 
   // One request after another, each with its own answer. An expired session
   // stops it: the rest would fail the same way.
-  const saveAll = (ids: string[], target: ProposalTarget) =>
+  const saveAll = (ids: string[], target: ProposalTarget, teamChats: (id: string) => boolean) =>
     hold(["all"], "save", async () => {
       let saved = false;
       for (const id of ids) {
-        const answer = await accept(id, target);
+        const answer = await accept(id, target, teamChats(id));
         saved = settle(id, answer) || saved;
         if ("signedOut" in answer && answer.signedOut) break;
       }

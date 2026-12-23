@@ -7646,5 +7646,21 @@
   "Applying…": "جارٍ التطبيق…",
   "Retired {0}, merged {1}, pinned {2}.": "أُوقفت: {0}، دُمجت: {1}، ثُبّتت: {2}.",
   "1 change was skipped because a memory was edited, pinned or removed after the review.": "تم تخطي تغيير واحد لأن ذكرى عُدّلت أو ثُبّتت أو أُزيلت بعد المراجعة.",
-  "{0} changes were skipped because a memory was edited, pinned or removed after the review.": "تم تخطي تغييرات عددها {0} لأن ذكرى عُدّلت أو ثُبّتت أو أُزيلت بعد المراجعة."
+  "{0} changes were skipped because a memory was edited, pinned or removed after the review.": "تم تخطي تغييرات عددها {0} لأن ذكرى عُدّلت أو ثُبّتت أو أُزيلت بعد المراجعة.",
+  "Use in team chats": "الاستخدام في محادثات الفريق",
+  "Stop using in team chats": "إيقاف الاستخدام في محادثات الفريق",
+  "Unable to update memories": "تعذّر تحديث الذكريات",
+  "Saved to memories, for team chats too.": "تم الحفظ في الذكريات، ولمحادثات الفريق أيضًا.",
+  "Saved to memory, for team chats too: {0}": "حُفظت في الذاكرة، ولمحادثات الفريق أيضًا: {0}",
+  "In a chat others in your team can read, the assistant may repeat it in its replies.": "في محادثة يمكن لآخرين في فريقك قراءتها، قد يكررها المساعد في ردوده.",
+  "In a chat others in your team can read, the assistant may repeat these memories in its replies.": "في محادثة يمكن لآخرين في فريقك قراءتها، قد يكرر المساعد هذه الذكريات في ردوده.",
+  "Use {0} memories in team chats": "استخدام الذكريات في محادثات الفريق ({0})",
+  "Stop using {0} memories in team chats": "إيقاف استخدام الذكريات في محادثات الفريق ({0})",
+  "This chat is shared, but only you have written in it so far, so the assistant uses all your memories here. Once someone else writes, it stops using those you have not allowed in team chats.": "هذه المحادثة مشتركة، لكنك وحدك من كتب فيها حتى الآن، لذا يستخدم المساعد هنا كل ذكرياتك. وعندما يكتب شخص آخر، سيتوقف عن استخدام الذكريات التي لم تسمح بها في محادثات الفريق.",
+  "This chat is shared with your team, and you have not allowed any memory in team chats, so the assistant uses none of yours here.": "هذه المحادثة مشتركة مع فريقك، ولم تسمح بأي ذكرى في محادثات الفريق، لذا لا يستخدم المساعد أيًا من ذكرياتك هنا.",
+  "This chat is shared with your team, so the assistant uses only the 1 memory you allow in team chats.": "هذه المحادثة مشتركة مع فريقك، لذا يستخدم المساعد فقط الذكرى الواحدة التي تسمح بها في محادثات الفريق.",
+  "This chat is shared with your team, so the assistant uses only the {0} memories you allow in team chats.": "هذه المحادثة مشتركة مع فريقك، لذا يستخدم المساعد فقط الذكريات التي تسمح بها في محادثات الفريق ({0}).",
+  "This chat is not limited to your team, so the assistant uses none of your own memories here.": "هذه المحادثة غير مقصورة على فريقك، لذا لا يستخدم المساعد أيًا من ذكرياتك الخاصة هنا.",
+  "team_chats is required": "الحقل team_chats مطلوب",
+  "you are not in a team, so there are no team chats to use this memory in": "لست عضوًا في فريق، لذا لا توجد محادثات فريق لاستخدام هذه الذكرى فيها"
 }

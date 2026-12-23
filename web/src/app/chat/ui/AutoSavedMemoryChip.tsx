@@ -48,7 +48,9 @@ export function AutoSavedMemoryChip({
       <span className="flex min-w-0 items-start gap-1.5">
         <Icon name="brain" className="mt-0.5 size-3.5 shrink-0" />
         <span className={`min-w-0 ${memory.undone ? "line-through" : ""}`}>
-          {tr("Saved to memory: {0}", [memory.content])}
+          {memory.teamChats
+            ? tr("Saved to memory, for team chats too: {0}", [memory.content])
+            : tr("Saved to memory: {0}", [memory.content])}
         </span>
       </span>
       {memory.undone ? (

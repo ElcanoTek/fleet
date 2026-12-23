@@ -18,6 +18,8 @@ import { MemoryCleanup } from "@/app/shared/memories/MemoryCleanup";
 import { MemoryOverview } from "@/app/shared/memories/MemoryOverview";
 import { MemoryPrefsStrip } from "@/app/shared/memories/MemoryPrefsStrip";
 import { MemoryRow } from "@/app/shared/memories/MemoryRow";
+import { MemoryTeamChatsBox } from "@/app/shared/memories/MemoryTeamChatsBox";
+import { MemoryTeamChatsBar } from "@/app/shared/memories/MemoryTeamChatsBar";
 import { MemorySuggestions } from "@/app/shared/memories/MemorySuggestions";
 import { filterMemories, isSuggestion, type MemoryFilter } from "@/app/shared/memories/memoryStatus";
 import type { ProposalOutcome } from "@/app/shared/memories/useMemoryProposalActions";
@@ -56,6 +58,8 @@ export function MemoryManagerDialog({
   const {
     memories,
     injectionCap,
+    team,
+    chatUse,
     memoryView,
     setMemoryView,
     setMemoryManagerOpen,
@@ -64,6 +68,9 @@ export function MemoryManagerDialog({
     setMemoryDraft,
     memoryKindDraft,
     setMemoryKindDraft,
+    teamChatsByDefault,
+    newInTeamChats,
+    setNewInTeamChats,
     editingMemoryId,
     memoryError,
     isLoadingMemories,
@@ -172,6 +179,8 @@ export function MemoryManagerDialog({
                 onFilter={setStatusFilter}
                 kind={kindFilter}
                 onKind={setKindFilter}
+                inTeam={team !== ""}
+                chat={chatUse}
               />
             </>
           ) : null}
@@ -190,6 +199,8 @@ export function MemoryManagerDialog({
           <div className="picker-modal__body grid content-start gap-3 [&>section]:mb-0">
             <MemorySuggestions
               memories={memories}
+              inTeam={team !== ""}
+              teamChatsByDefault={teamChatsByDefault}
               onChanged={() => void loadMemories()}
               onResolved={onSuggestionsResolved}
             />
@@ -202,6 +213,9 @@ export function MemoryManagerDialog({
                 value={memoryDraft}
                 onChange={(event) => setMemoryDraft(event.target.value)}
               />
+              {team && !editingMemoryId ? (
+                <MemoryTeamChatsBox checked={newInTeamChats} onChange={setNewInTeamChats} />
+              ) : null}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <label
@@ -275,10 +289,18 @@ export function MemoryManagerDialog({
               </p>
             ) : (
               <div className="grid gap-2">
+                {team ? (
+                  <MemoryTeamChatsBar
+                    listed={listed}
+                    removing={statusFilter === "team"}
+                    onChanged={() => void loadMemories()}
+                  />
+                ) : null}
                 {listed.map((memory) => (
                   <MemoryRow
                     key={memory.id}
                     memory={memory}
+                    inTeam={team !== ""}
                     onPatch={(patch) => void patchMemory(memory.id, patch)}
                     onEdit={() => editMemory(memory)}
                     onMove={

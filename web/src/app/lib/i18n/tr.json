@@ -7646,5 +7646,21 @@
   "Applying…": "Uygulanıyor…",
   "Retired {0}, merged {1}, pinned {2}.": "Kullanımdan kaldırılan: {0}, birleştirilen: {1}, sabitlenen: {2}.",
   "1 change was skipped because a memory was edited, pinned or removed after the review.": "İncelemeden sonra bir bellek düzenlendiği, sabitlendiği veya kaldırıldığı için 1 değişiklik atlandı.",
-  "{0} changes were skipped because a memory was edited, pinned or removed after the review.": "İncelemeden sonra bir bellek düzenlendiği, sabitlendiği veya kaldırıldığı için {0} değişiklik atlandı."
+  "{0} changes were skipped because a memory was edited, pinned or removed after the review.": "İncelemeden sonra bir bellek düzenlendiği, sabitlendiği veya kaldırıldığı için {0} değişiklik atlandı.",
+  "Use in team chats": "Ekip sohbetlerinde kullan",
+  "Stop using in team chats": "Ekip sohbetlerinde kullanmayı bırak",
+  "Unable to update memories": "Bellekler güncellenemedi",
+  "Saved to memories, for team chats too.": "Belleklere kaydedildi, ekip sohbetleri için de.",
+  "Saved to memory, for team chats too: {0}": "Belleğe kaydedildi, ekip sohbetleri için de: {0}",
+  "In a chat others in your team can read, the assistant may repeat it in its replies.": "Ekibinizdeki başkalarının okuyabildiği bir sohbette asistan bunu yanıtlarında tekrarlayabilir.",
+  "In a chat others in your team can read, the assistant may repeat these memories in its replies.": "Ekibinizdeki başkalarının okuyabildiği bir sohbette asistan bu bellekleri yanıtlarında tekrarlayabilir.",
+  "Use {0} memories in team chats": "{0} belleği ekip sohbetlerinde kullan",
+  "Stop using {0} memories in team chats": "{0} belleği ekip sohbetlerinde kullanmayı bırak",
+  "This chat is shared, but only you have written in it so far, so the assistant uses all your memories here. Once someone else writes, it stops using those you have not allowed in team chats.": "Bu sohbet paylaşılıyor ama şimdiye kadar yalnızca siz yazdınız, bu nedenle asistan burada tüm belleklerinizi kullanır. Başka biri yazdığında, ekip sohbetlerinde izin vermediklerinizi kullanmayı bırakır.",
+  "This chat is shared with your team, and you have not allowed any memory in team chats, so the assistant uses none of yours here.": "Bu sohbet ekibinizle paylaşılıyor ve ekip sohbetlerinde hiçbir belleğe izin vermediniz, bu nedenle asistan burada sizin belleklerinizden hiçbirini kullanmaz.",
+  "This chat is shared with your team, so the assistant uses only the 1 memory you allow in team chats.": "Bu sohbet ekibinizle paylaşılıyor, bu nedenle asistan yalnızca ekip sohbetlerinde izin verdiğiniz 1 belleği kullanır.",
+  "This chat is shared with your team, so the assistant uses only the {0} memories you allow in team chats.": "Bu sohbet ekibinizle paylaşılıyor, bu nedenle asistan yalnızca ekip sohbetlerinde izin verdiğiniz {0} belleği kullanır.",
+  "This chat is not limited to your team, so the assistant uses none of your own memories here.": "Bu sohbet ekibinizle sınırlı değil, bu nedenle asistan burada kendi belleklerinizin hiçbirini kullanmaz.",
+  "team_chats is required": "team_chats gereklidir",
+  "you are not in a team, so there are no team chats to use this memory in": "bir ekipte değilsiniz, bu yüzden bu belleğin kullanılabileceği ekip sohbeti yok"
 }

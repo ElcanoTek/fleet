@@ -7646,5 +7646,21 @@
   "Applying…": "Toepassen…",
   "Retired {0}, merged {1}, pinned {2}.": "Ingetrokken: {0}, samengevoegd: {1}, vastgepind: {2}.",
   "1 change was skipped because a memory was edited, pinned or removed after the review.": "1 wijziging is overgeslagen omdat een herinnering na de controle is bewerkt, vastgepind of verwijderd.",
-  "{0} changes were skipped because a memory was edited, pinned or removed after the review.": "{0} wijzigingen zijn overgeslagen omdat een herinnering na de controle is bewerkt, vastgepind of verwijderd."
+  "{0} changes were skipped because a memory was edited, pinned or removed after the review.": "{0} wijzigingen zijn overgeslagen omdat een herinnering na de controle is bewerkt, vastgepind of verwijderd.",
+  "Use in team chats": "Gebruiken in teamchats",
+  "Stop using in team chats": "Niet meer gebruiken in teamchats",
+  "Unable to update memories": "Kan herinneringen niet bijwerken",
+  "Saved to memories, for team chats too.": "Opgeslagen in herinneringen, ook voor teamchats.",
+  "Saved to memory, for team chats too: {0}": "Opgeslagen in geheugen, ook voor teamchats: {0}",
+  "In a chat others in your team can read, the assistant may repeat it in its replies.": "In een chat die anderen in je team kunnen lezen, kan de assistent dit in zijn antwoorden herhalen.",
+  "In a chat others in your team can read, the assistant may repeat these memories in its replies.": "In een chat die anderen in je team kunnen lezen, kan de assistent deze herinneringen in zijn antwoorden herhalen.",
+  "Use {0} memories in team chats": "{0} herinneringen gebruiken in teamchats",
+  "Stop using {0} memories in team chats": "{0} herinneringen niet meer gebruiken in teamchats",
+  "This chat is shared, but only you have written in it so far, so the assistant uses all your memories here. Once someone else writes, it stops using those you have not allowed in team chats.": "Deze chat is gedeeld, maar tot nu toe heb alleen jij erin geschreven, dus de assistent gebruikt hier al je herinneringen. Zodra iemand anders schrijft, gebruikt de assistent de herinneringen die je niet hebt toegestaan in teamchats niet meer.",
+  "This chat is shared with your team, and you have not allowed any memory in team chats, so the assistant uses none of yours here.": "Deze chat is gedeeld met je team en je hebt geen enkele herinnering toegestaan in teamchats, dus de assistent gebruikt hier geen van jouw herinneringen.",
+  "This chat is shared with your team, so the assistant uses only the 1 memory you allow in team chats.": "Deze chat is gedeeld met je team, dus de assistent gebruikt alleen de 1 herinnering die je toestaat in teamchats.",
+  "This chat is shared with your team, so the assistant uses only the {0} memories you allow in team chats.": "Deze chat is gedeeld met je team, dus de assistent gebruikt alleen de {0} herinneringen die je toestaat in teamchats.",
+  "This chat is not limited to your team, so the assistant uses none of your own memories here.": "Deze chat is niet beperkt tot je team, dus de assistent gebruikt hier geen van je eigen herinneringen.",
+  "team_chats is required": "team_chats is vereist",
+  "you are not in a team, so there are no team chats to use this memory in": "je zit niet in een team, dus er zijn geen teamchats om deze herinnering in te gebruiken"
 }

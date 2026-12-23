@@ -139,7 +139,9 @@ func (s *Server) autoIndexMemories(ctx context.Context, sink agent.EventSink, co
 	// A project that could not be read may be a team's.
 	autoSave := prefs.AutoSavePreferences && (conv.ProjectID == "" || proj != nil && proj.TeamID == "")
 	saved := newFactIndex(st.allSavedContents)
-	proposer := &memoryProposer{ctx: ctx, store: s.store, conversationID: conv.ID, userEmail: user, sink: sink, origin: "auto"}
+	proposer := &memoryProposer{ctx: ctx, store: s.store, conversationID: conv.ID, userEmail: user, sink: sink, origin: "auto",
+		// A Lockdown chat is outside the setting that shares chats by default.
+		teamChatsByDefault: !conv.Lockdown && s.teamChatsByDefault(ctx, user)}
 	for _, f := range facts {
 		if room <= 0 {
 			return

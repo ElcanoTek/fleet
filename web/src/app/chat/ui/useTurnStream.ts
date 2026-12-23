@@ -2962,6 +2962,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         content: string;
         kind?: string;
         supersedes_content?: string;
+        team_chats?: boolean;
       };
       // Idempotent against the re-hydrated proposal a loadConversation may
       // have just dropped on this message, or (a reload mid-turn) on the
@@ -2972,6 +2973,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           content: p.content,
           kind: p.kind,
           supersedesContent: p.supersedes_content,
+          teamChats: p.team_chats,
           status: "pending",
         }),
       );
@@ -2979,9 +2981,9 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     }
 
     if (event.event === "memory.auto_saved") {
-      const p = payload as { id?: string; content?: string; kind?: string };
+      const p = payload as { id?: string; content?: string; kind?: string; team_chats?: boolean };
       if (p.id && p.content) {
-        const saved = { id: p.id, content: p.content, kind: p.kind };
+        const saved = { id: p.id, content: p.content, kind: p.kind, teamChats: p.team_chats };
         setConvMessages(ctx.target, (curr) => placeAutoSavedMemory(curr, ctx.assistantId, saved));
       }
       return;

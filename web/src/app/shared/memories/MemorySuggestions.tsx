@@ -14,10 +14,16 @@ import { useMemoryProposalActions, type ProposalOutcome } from "./useMemoryPropo
 
 export function MemorySuggestions({
   memories,
+  inTeam = false,
+  teamChatsByDefault = false,
   onChanged,
   onResolved,
 }: {
   memories: UserMemory[];
+  /** The user has a team, whose chats can use what is saved. */
+  inTeam?: boolean;
+  /** New chats here start shared with the team, so new memories start allowed there. */
+  teamChatsByDefault?: boolean;
   /** Reload the list: a press saved or dismissed something. */
   onChanged: () => void;
   /** Tells the open chat, whose reply may show the same suggestions. */
@@ -25,6 +31,8 @@ export function MemorySuggestions({
 }) {
   // Answered here but still in `memories` until the reload lands.
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
+  // "Use in team chats" where the user has changed it.
+  const [teamChats, setTeamChats] = useState<Readonly<Record<string, boolean>>>({});
   // Retain resolution warnings (target_pinned / target_changed) per suggestion
   // so subsequent or concurrent decisions never erase an unread conflict note.
   const [notes, setNotes] = useState<readonly { id: string; text: string }[]>([]);
@@ -56,6 +64,7 @@ export function MemorySuggestions({
     ) : null;
   if (suggestions.length === 0) return noteLine;
 
+  const usesTeamChats = (m: UserMemory) => inTeam && (teamChats[m.id] ?? (teamChatsByDefault || Boolean(m.team_chats)));
   // An older memory already retired is not replaced by anything.
   const replaced = (m: UserMemory) =>
     m.supersedes ? memories.find((o) => o.id === m.supersedes && o.retired_at == null)?.content : undefined;
@@ -98,7 +107,9 @@ export function MemorySuggestions({
               busy={busy[m.id]}
               disabled={busy.all !== undefined}
               error={errors[m.id]}
-              onSave={() => void save(m.id, null)}
+              teamChats={inTeam ? usesTeamChats(m) : undefined}
+              onTeamChats={(next) => setTeamChats((cur) => ({ ...cur, [m.id]: next }))}
+              onSave={() => void save(m.id, null, usesTeamChats(m))}
               onSkip={() => void dismiss(m.id)}
             />
           </li>

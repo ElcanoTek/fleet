@@ -1,6 +1,7 @@
 import { t as tr } from "@/app/lib/i18n";
 import { useState } from "react";
 import { Segmented } from "@/app/shared/ui/Segmented";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 
 // Where a memory saved from a chat goes (Item D1): the user's own memory or
 // the team learnings of the project the chat is in. Shared by both ways to
@@ -51,11 +52,17 @@ export function useMemoryDestination(project: MemoryProject | null | undefined) 
 // default is not being able to see which one is about to happen.
 export function MemoryDestinationPicker({
   project,
+  projects,
+  onProject,
   value,
   onChange,
   disabled,
 }: {
+  /** The project Team learnings stands for. */
   project: MemoryProject;
+  /** The projects to choose it from: a chat in no project has no obvious one. */
+  projects?: MemoryProject[];
+  onProject?: (id: string) => void;
   value: MemoryDestination;
   onChange: (next: MemoryDestination) => void;
   disabled?: boolean;
@@ -76,6 +83,22 @@ export function MemoryDestinationPicker({
       <span className="text-[0.68rem] text-[var(--color-card-text-muted)]">
         {value === "project" ? tr("everyone in {0}", [project.name]) : tr("only you, in every chat")}
       </span>
+      {value === "project" && projects && projects.length > 1 ? (
+        <NativeSelect
+          size="sm"
+          className="w-auto max-w-full"
+          aria-label={tr("Project")}
+          value={project.id}
+          disabled={disabled}
+          onChange={(e) => onProject?.(e.target.value)}
+        >
+          {projects.map((p) => (
+            <NativeSelectOption key={p.id} value={p.id}>
+              {p.name}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      ) : null}
     </span>
   );
 }

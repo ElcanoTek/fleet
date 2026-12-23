@@ -119,10 +119,13 @@ export type MemoryProposal = {
   // "Team learnings" over "My memory" (Item D1). Undefined = personal memory,
   // the historical behavior.
   savedTo?: string;
+  // teamChats: used in chats shared with the user's team as well (ADR-0129).
+  // While pending, what the card preselects; once saved, what was chosen.
+  teamChats?: boolean;
 };
 
 /** A memory saved without a click (memory.auto_saved, ADR-0128). */
-export type AutoSavedMemory = { id: string; content: string; kind?: string; undone?: boolean };
+export type AutoSavedMemory = { id: string; content: string; kind?: string; teamChats?: boolean; undone?: boolean };
 
 /** One record on a readable approval card (docs/APPROVAL-CARD-DESCRIBERS.md). */
 export type ApprovalCardItem = {

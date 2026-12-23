@@ -7646,5 +7646,21 @@
   "Applying…": "正在应用…",
   "Retired {0}, merged {1}, pinned {2}.": "已停用 {0} 项，合并 {1} 项，置顶 {2} 项。",
   "1 change was skipped because a memory was edited, pinned or removed after the review.": "已跳过 1 项更改，因为检查后有记忆被编辑、置顶或移除。",
-  "{0} changes were skipped because a memory was edited, pinned or removed after the review.": "已跳过 {0} 项更改，因为检查后有记忆被编辑、置顶或移除。"
+  "{0} changes were skipped because a memory was edited, pinned or removed after the review.": "已跳过 {0} 项更改，因为检查后有记忆被编辑、置顶或移除。",
+  "Use in team chats": "在团队对话中使用",
+  "Stop using in team chats": "不再在团队对话中使用",
+  "Unable to update memories": "无法更新记忆",
+  "Saved to memories, for team chats too.": "已保存到记忆，也用于团队对话。",
+  "Saved to memory, for team chats too: {0}": "已保存到记忆，也用于团队对话：{0}",
+  "In a chat others in your team can read, the assistant may repeat it in its replies.": "在团队其他成员可以阅读的对话中，助手可能会在回复中复述它。",
+  "In a chat others in your team can read, the assistant may repeat these memories in its replies.": "在团队其他成员可以阅读的对话中，助手可能会在回复中复述这些记忆。",
+  "Use {0} memories in team chats": "在团队对话中使用 {0} 条记忆",
+  "Stop using {0} memories in team chats": "不再在团队对话中使用 {0} 条记忆",
+  "This chat is shared, but only you have written in it so far, so the assistant uses all your memories here. Once someone else writes, it stops using those you have not allowed in team chats.": "此对话已共享，但到目前为止只有你在其中发言，因此助手在这里使用你的全部记忆。一旦其他人发言，助手将不再使用你未允许用于团队对话的记忆。",
+  "This chat is shared with your team, and you have not allowed any memory in team chats, so the assistant uses none of yours here.": "此对话已与你的团队共享，而你未允许任何记忆用于团队对话，因此助手在这里不使用你的任何记忆。",
+  "This chat is shared with your team, so the assistant uses only the 1 memory you allow in team chats.": "此对话已与你的团队共享，因此助手只使用你允许用于团队对话的 1 条记忆。",
+  "This chat is shared with your team, so the assistant uses only the {0} memories you allow in team chats.": "此对话已与你的团队共享，因此助手只使用你允许用于团队对话的 {0} 条记忆。",
+  "This chat is not limited to your team, so the assistant uses none of your own memories here.": "此对话不限于你的团队，因此助手在这里不使用你自己的任何记忆。",
+  "team_chats is required": "team_chats 为必填项",
+  "you are not in a team, so there are no team chats to use this memory in": "你尚未加入任何团队，因此没有可以使用这条记忆的团队对话"
 }

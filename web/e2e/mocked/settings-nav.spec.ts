@@ -203,7 +203,7 @@ test("sections keep identical geometry (scrollbar gutter is reserved)", async ({
 test("a section opened from the sub-nav, or with Back, starts at its top", async ({ page }) => {
   await mockShell(page, { admin: false });
   await mockSectionData(page);
-  await page.route("**/api/memories", (r: Route) => r.fulfill({ json: { memories: [] } }));
+  await page.route("**/api/memories*", (r: Route) => r.fulfill({ json: { memories: [] } }));
   await page.setViewportSize({ width: 1280, height: 420 });
   await page.goto("/settings");
   await expect(page.getByRole("switch", { name: "Send on Enter" })).toBeVisible({ timeout: 15_000 });

@@ -242,6 +242,7 @@ func (s *Server) handleConversationGet(w http.ResponseWriter, r *http.Request, u
 			"proposal_id": m.ID,
 			"content":     m.Content,
 			"kind":        m.Kind,
+			"team_chats":  m.TeamChats,
 		}
 		if m.Supersedes != "" {
 			entry["supersedes_id"] = m.Supersedes

@@ -587,7 +587,7 @@ func TestAutoIndexMemories_AutoSave(t *testing.T) {
 		if auto := tc.want == "memory.auto_saved"; m.Origin != "auto" || (m.Source == "chat") != auto || m.ConversationID != f.conv.ID {
 			t.Errorf("%q: stored as %+v", tc.fact.Content, m)
 		} else if auto {
-			want := map[string]any{"id": m.ID, "content": m.Content, "kind": m.Kind, "conversation_id": f.conv.ID, "user_email": f.user}
+			want := map[string]any{"id": m.ID, "content": m.Content, "kind": m.Kind, "conversation_id": f.conv.ID, "team_chats": false, "user_email": f.user}
 			if got := sink.payloads[0].(map[string]any); !maps.Equal(got, want) {
 				t.Errorf("payload %v, want %v", got, want)
 			}

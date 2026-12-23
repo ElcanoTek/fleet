@@ -17,6 +17,9 @@ import (
 type memoryRequest struct {
 	Content string `json:"content"`
 	Kind    string `json:"kind"`
+	// TeamChats allows the memory in the user's team's chats (ADR-0129). Left
+	// out, the instance's default decides (allowInTeamChats).
+	TeamChats *bool `json:"team_chats"`
 }
 
 // memoryPatchRequest is the PATCH /memories/{id} body: nil fields untouched
@@ -29,6 +32,7 @@ type memoryPatchRequest struct {
 	Retired   *bool   `json:"retired"`
 	ValidFrom *int64  `json:"valid_from"`
 	ValidTo   *int64  `json:"valid_to"`
+	TeamChats *bool   `json:"team_chats"`
 }
 
 // writeMemoryStoreError answers a failed memory / project store call with the
@@ -90,16 +94,24 @@ func (s *Server) memories(w http.ResponseWriter, r *http.Request) {
 			writeInternalError(w, r, err)
 			return
 		}
-		writeJSON(w, r, map[string]any{
+		out := map[string]any{
 			"memories":      memoryViews(memories, time.Now()),
 			"injection_cap": maxInjectedMemories,
-		})
+			"team":          s.memoryTeamName(r.Context(), user),
+		}
+		// The chat the manager is opened from, and which memories it uses.
+		if convID := strings.TrimSpace(r.URL.Query().Get("conversation_id")); convID != "" {
+			if chat := s.chatMemoryUse(r.Context(), user, convID); chat != nil {
+				out["chat"] = chat
+			}
+		}
+		writeJSON(w, r, out)
 	case http.MethodPost:
 		var req memoryRequest
 		if !decodeJSONBody(w, r, &req) {
 			return
 		}
-		memory, err := s.store.CreateMemory(r.Context(), user, req.Content, "manual", req.Kind)
+		memory, err := s.store.CreateMemory(r.Context(), user, req.Content, "manual", req.Kind, s.allowInTeamChats(r.Context(), user, req.TeamChats))
 		if err != nil {
 			writeMemoryStoreError(w, r, err)
 			return
@@ -132,6 +144,10 @@ func (s *Server) memoryByID(w http.ResponseWriter, r *http.Request) {
 		// one keeps the personal behavior byte for byte.
 		var dest struct {
 			ProjectID string `json:"project_id"`
+			// TeamChats allows the accepted personal memory in team chats.
+			// Left out, the instance's default decides, not what the card
+			// suggested: that is not an answer.
+			TeamChats *bool `json:"team_chats"`
 		}
 		// A MALFORMED body is refused, not ignored. Swallowing the error fell
 		// through to the personal-memory accept and answered 200 — so a client
@@ -154,7 +170,7 @@ func (s *Server) memoryByID(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, r, map[string]any{"memory": memory, "supersede": store.SupersedeNone, "project_id": p.ID})
 			return
 		}
-		memory, supersede, err := s.store.AcceptMemoryProposal(r.Context(), user, id)
+		memory, supersede, err := s.store.AcceptMemoryProposal(r.Context(), user, id, s.allowInTeamChats(r.Context(), user, dest.TeamChats))
 		if err != nil {
 			writeMemoryStoreError(w, r, err)
 			return
@@ -186,6 +202,7 @@ func (s *Server) memoryByID(w http.ResponseWriter, r *http.Request) {
 			Retired:   req.Retired,
 			ValidFrom: req.ValidFrom,
 			ValidTo:   req.ValidTo,
+			TeamChats: req.TeamChats,
 		})
 		if err != nil {
 			writeMemoryStoreError(w, r, err)

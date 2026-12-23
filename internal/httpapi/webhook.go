@@ -276,6 +276,15 @@ func (s *Server) postWebhook(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, r, err)
 		return
 	}
+	// The payload is not the owner's text, and the chat may just have been
+	// shared by default (ADR-0129).
+	if err := s.store.MarkOutsideInput(r.Context(), conv.ID); err != nil {
+		releaseTurn()
+		metrics.RecordWebhookTrigger(trig.Slug, "error")
+		writeInternalError(w, r, err)
+		return
+	}
+	bullets := s.memoriesForTurn(r.Context(), user, conv, nil, nil, memories, prompt)
 
 	// Same detached-turn machinery as postChat, minus the SSE attach: the turn
 	// runs fire-and-forget in a goroutine and the conversation surfaces in the
@@ -366,7 +375,7 @@ func (s *Server) postWebhook(w http.ResponseWriter, r *http.Request) {
 		// bundle's ${FLEET_USER_EMAIL} keys are dropped (ADR-0087).
 		// For the same reason its payload is never mined for memories about
 		// the owner (mineMemories false).
-		s.runTurnAsync(turnCtx, turnCancel, buf, turnToken, conv, user, prompt, injected, "", false, history, turnMemoryBullets(conv, user, memories, prompt, nil), "", nil, nil, agentcore.MCPUserIdentity{})
+		s.runTurnAsync(turnCtx, turnCancel, buf, turnToken, conv, user, prompt, injected, "", false, history, bullets, "", nil, nil, agentcore.MCPUserIdentity{})
 		// A turn that ended without reaching its input commit (it failed
 		// while preparing) reports that, so the handler stops waiting.
 		commit.report(errWebhookTurnEndedEarly)

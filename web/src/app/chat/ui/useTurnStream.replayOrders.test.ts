@@ -225,7 +225,7 @@ describe("a memory saved without a click", () => {
   it("is noted once on the turn's reply, though it arrives after the reply is done", async () => {
     const saved: Frame = {
       event: "memory.auto_saved",
-      data: { id: "m1", content: "never email clients", kind: "constraint", conversation_id: CONV },
+      data: { id: "m1", content: "never email clients", kind: "constraint", conversation_id: CONV, team_chats: true },
     };
     const out = await reattachReplay(reload([]), [
       turnStarted,
@@ -237,7 +237,7 @@ describe("a memory saved without a click", () => {
     const noted = out.filter((m) => m.autoSavedMemories?.length);
     expect(noted).toHaveLength(1);
     expect(noted[0]).toMatchObject({ role: "assistant", content: "Done." });
-    expect(noted[0].autoSavedMemories).toEqual([{ id: "m1", content: "never email clients", kind: "constraint" }]);
+    expect(noted[0].autoSavedMemories).toEqual([{ id: "m1", content: "never email clients", kind: "constraint", teamChats: true }]);
   });
 });
 

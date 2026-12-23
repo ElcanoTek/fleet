@@ -48,9 +48,15 @@ When an allowed participant submits `POST /chat` on a multiplayer conversation:
     account and preferences (`effectiveOptionalMCPServersForCaller` intersects
     the conversation's enabled optional connectors with the sender's
     `optionalServerWhitelist`).
-  - Personal memories (`ListMemories`), user skills (`materializeUserSkills`),
-    and user persona layers resolve for the sender without exposing the owner's
-    private persona instructions or memories.
+  - User skills (`materializeUserSkills`) and user persona layers resolve for
+    the sender without exposing the owner's private persona instructions.
+  - Personal memories are the sender's too, but only those this chat's audience
+    allows (`memoriesForTurn`, [ADR-0129](adr/0129-personal-memories-in-shared-chats-follow-the-audience.md)):
+    all of them while the owner alone has written in the chat, then only those
+    the sender allowed in team chats, and none when people outside the sender's
+    team can open it. A participant's first turn marks the chat for good
+    (`outside_input`), before it runs. See
+    [`MEMORY.md`](MEMORY.md#in-a-shared-chat).
   - Private workspace subtrees (`attachments/` and `user-skills/`) are isolated
     per sender via `activateTurnPrivateWorkspace` and
     `restoreTurnPrivateWorkspace`: before a non-owner participant's turn stages
@@ -275,6 +281,10 @@ Operators can enable **Multiplayer team chats by default** via
   private until they share it
   ([ADR-0057](adr/0057-team-shared-chats-live-in-team-shared-projects.md) §5);
   `POST /conversations/{id}/branch` never applies the default.
+- Memories a team member saves are allowed in team chats unless they say
+  otherwise, so a chat others join keeps using them
+  ([ADR-0129](adr/0129-personal-memories-in-shared-chats-follow-the-audience.md)).
+  Memories saved before stay as they are.
 - Owners can still turn Multiplayer mode off or remove specific participants on
   any individual chat.
 

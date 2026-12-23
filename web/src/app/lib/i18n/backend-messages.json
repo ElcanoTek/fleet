@@ -539,6 +539,7 @@
     "team name must not contain control characters",
     "team rename failed",
     "team renames unavailable",
+    "team_chats is required",
     "team_id required (use \"\" to leave your team)",
     "template render error",
     "tenant_id must be a valid Microsoft Entra Directory (tenant) ID, domain, or 'organizations'/'common'",
@@ -648,7 +649,8 @@
     "workspace unavailable",
     "workspace zip exceeds size cap",
     "you are not in a team yet — create one in Settings → Team (or ask an admin to add you to an existing team), then share this project",
-    "you are not in a team yet, so there is nobody to share this chat with"
+    "you are not in a team yet, so there is nobody to share this chat with",
+    "you are not in a team, so there are no team chats to use this memory in"
   ],
   "formatted": [
     {

@@ -7646,5 +7646,21 @@
   "Applying…": "מחיל…",
   "Retired {0}, merged {1}, pinned {2}.": "הוצאו משימוש: {0}, מוזגו: {1}, הוצמדו: {2}.",
   "1 change was skipped because a memory was edited, pinned or removed after the review.": "שינוי אחד דולג כי זיכרון נערך, הוצמד או הוסר לאחר הבדיקה.",
-  "{0} changes were skipped because a memory was edited, pinned or removed after the review.": "{0} שינויים דולגו כי זיכרון נערך, הוצמד או הוסר לאחר הבדיקה."
+  "{0} changes were skipped because a memory was edited, pinned or removed after the review.": "{0} שינויים דולגו כי זיכרון נערך, הוצמד או הוסר לאחר הבדיקה.",
+  "Use in team chats": "שימוש בשיחות הצוות",
+  "Stop using in team chats": "הפסקת השימוש בשיחות הצוות",
+  "Unable to update memories": "לא ניתן לעדכן את הזיכרונות",
+  "Saved to memories, for team chats too.": "נשמר בזיכרונות, גם לשיחות הצוות.",
+  "Saved to memory, for team chats too: {0}": "נשמר בזיכרון, גם לשיחות הצוות: {0}",
+  "In a chat others in your team can read, the assistant may repeat it in its replies.": "בשיחה שאחרים בצוות שלך יכולים לקרוא, העוזר עשוי לחזור על כך בתשובותיו.",
+  "In a chat others in your team can read, the assistant may repeat these memories in its replies.": "בשיחה שאחרים בצוות שלך יכולים לקרוא, העוזר עשוי לחזור על הזיכרונות האלה בתשובותיו.",
+  "Use {0} memories in team chats": "שימוש ב-{0} זיכרונות בשיחות הצוות",
+  "Stop using {0} memories in team chats": "הפסקת השימוש ב-{0} זיכרונות בשיחות הצוות",
+  "This chat is shared, but only you have written in it so far, so the assistant uses all your memories here. Once someone else writes, it stops using those you have not allowed in team chats.": "השיחה הזו משותפת, אבל עד כה רק אתה כתבת בה, ולכן העוזר משתמש כאן בכל הזיכרונות שלך. כשמישהו אחר יכתוב, הוא יפסיק להשתמש באלה שלא אישרת לשיחות הצוות.",
+  "This chat is shared with your team, and you have not allowed any memory in team chats, so the assistant uses none of yours here.": "השיחה הזו משותפת עם הצוות שלך ולא אישרת אף זיכרון לשיחות הצוות, ולכן העוזר לא משתמש כאן באף אחד מהזיכרונות שלך.",
+  "This chat is shared with your team, so the assistant uses only the 1 memory you allow in team chats.": "השיחה הזו משותפת עם הצוות שלך, ולכן העוזר משתמש רק בזיכרון האחד שאישרת לשיחות הצוות.",
+  "This chat is shared with your team, so the assistant uses only the {0} memories you allow in team chats.": "השיחה הזו משותפת עם הצוות שלך, ולכן העוזר משתמש רק ב-{0} הזיכרונות שאישרת לשיחות הצוות.",
+  "This chat is not limited to your team, so the assistant uses none of your own memories here.": "השיחה הזו אינה מוגבלת לצוות שלך, ולכן העוזר לא משתמש כאן באף אחד מהזיכרונות האישיים שלך.",
+  "team_chats is required": "נדרש team_chats",
+  "you are not in a team, so there are no team chats to use this memory in": "אינך חבר בצוות, ולכן אין שיחות צוות שבהן אפשר להשתמש בזיכרון הזה"
 }

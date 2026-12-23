@@ -1630,6 +1630,9 @@ type memoryProposer struct {
 	// origin records WHO is proposing (#515 provenance): "tool" for the
 	// agent's propose_memory calls, "auto" for the post-turn extractor.
 	origin string
+	// teamChatsByDefault allows what autoSave saves in the user's team's chats
+	// whatever chat it was typed in (Server.teamChatsByDefault).
+	teamChatsByDefault bool
 	// staged counts the proposals Propose has made this turn. The gate calls
 	// Propose under its own lock, one call at a time.
 	staged int
@@ -1688,7 +1691,8 @@ func (m *memoryProposer) stageFromTool(content, kind string) (string, error) {
 // autoSave saves a memory without asking and tells the user, so the client can
 // offer Undo (POST /memories/{id}/undo).
 func (m *memoryProposer) autoSave(content, kind string) error {
-	memory, err := m.store.CreateAutoMemory(m.ctx, m.userEmail, m.conversationID, content, kind)
+	memory, err := m.store.CreateAutoMemory(m.ctx, m.userEmail, m.conversationID, content, kind,
+		store.WithTeamChats(m.teamChatsByDefault || m.teamID() != ""))
 	if err != nil {
 		return err
 	}
@@ -1699,9 +1703,22 @@ func (m *memoryProposer) autoSave(content, kind string) error {
 		"content":         memory.Content,
 		"kind":            memory.Kind,
 		"conversation_id": memory.ConversationID,
+		"team_chats":      memory.TeamChats,
 		"user_email":      m.userEmail,
 	})
 	return nil
+}
+
+// teamID is the team whose chats a memory made here belongs in on this chat's
+// account: the one that is this chat's whole audience, which could read the fact as
+// the user typed it (ADR-0129). "" for any other chat, or when it cannot be read.
+func (m *memoryProposer) teamID() string {
+	audience, err := m.store.ChatAudienceFor(m.ctx, m.conversationID, m.userEmail)
+	if err != nil {
+		logging.From(m.ctx).Warn("memory: chat audience unknown; not offering the memory to team chats", "err", err)
+		return ""
+	}
+	return audience.TeamID
 }
 
 // propose is the shared core. supersededContent (display-only) is the CURRENT
@@ -1709,6 +1726,7 @@ func (m *memoryProposer) autoSave(content, kind string) error {
 // the card can show "replaces: …" without a second fetch.
 func (m *memoryProposer) propose(p store.MemoryProposalParams, supersededContent string) (string, error) {
 	p.Origin = m.origin
+	p.TeamChatsTeamID = m.teamID()
 	memory, err := m.store.CreateMemoryProposal(m.ctx, m.userEmail, m.conversationID, p)
 	if err != nil {
 		return "", err
@@ -1717,6 +1735,7 @@ func (m *memoryProposer) propose(p store.MemoryProposalParams, supersededContent
 		"proposal_id": memory.ID,
 		"content":     memory.Content,
 		"kind":        memory.Kind,
+		"team_chats":  memory.TeamChats,
 	}
 	if m.userEmail != "" {
 		payload["user_email"] = m.userEmail

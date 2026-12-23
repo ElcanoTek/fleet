@@ -16,6 +16,7 @@ full provenance and lifecycle controls — not just fact strings. (ADR-0019.)
 | `learned_at` | when fleet recorded it (transaction time) |
 | `valid_from` / `valid_to` | when the fact is true in the world (valid time; user-editable, unset = open-ended). Past `valid_to` it has **expired**: kept and listed, no longer injected |
 | `pinned` | injected first; protected from supersede-retirement and clean-up |
+| `team_chats` | the owner allows it in [chats shared with their team](#in-a-shared-chat). Stored as that team's id (`team_chats_team_id`), so it ends when they change team |
 | `retired_at` / `retired_by` | soft retirement: kept for audit, never injected; `retired_by` links the superseding memory |
 
 **Two time axes, deliberately distinct:** `valid_from/valid_to` describe the
@@ -34,7 +35,8 @@ does not claim it stopped being true — it stops fleet from citing it.
   windows are annotated on the bullet, as an explanation and a recency
   tiebreaker. **Retirement and expiry are what stop stale citations.**
 - **Edit / pin / retire / restore / delete**: `PATCH /memories/{id}` takes a
-  partial body `{content?, kind?, pinned?, retired?, valid_from?, valid_to?}`
+  partial body
+  `{content?, kind?, pinned?, retired?, valid_from?, valid_to?, team_chats?}`
   (0 clears a validity bound); `DELETE` forgets outright. The memory manager
   modal (brain icon) exposes all of it, including a retired section with
   Restore.
@@ -51,10 +53,8 @@ With 50 or fewer eligible memories, a turn gets all of them. With more
    counts for more the fewer memories hold it. Being recent adds a little,
    halving every 60 days. An empty message takes the newest.
 
-Shared turns (multiplayer or team-shared conversations) inject only the
-project's shared Team learnings, never a participant's private personal
-memories, so another member cannot draw private memories into a shared
-transcript.
+In a chat other people can read, only some of the sender's memories are eligible
+to begin with: see [In a shared chat](#in-a-shared-chat).
 
 A webhook turn matches against its prompt, and the Patrol Launchpad's drafter
 against what the patrol is to watch.
@@ -68,6 +68,50 @@ and it sits in the system prompt ahead of the conversation, so the provider's
 prompt cache misses whenever it does; the chosen memories keep a fixed order so
 that an unchanged choice does not. Team learnings are not selected this way: the
 first 50 unexpired ones are injected, pinned first.
+
+## In a shared chat
+
+A reply can repeat a memory, and in a shared (team-visible or Multiplayer) chat
+others read it and may have steered it
+([ADR-0129](adr/0129-personal-memories-in-shared-chats-follow-the-audience.md)).
+A turn never uses anyone's memories but the sender's, and of those:
+
+| Chat | Personal memories |
+|---|---|
+| Private | all |
+| Shared, only its owner has written in it, and it is in no project or in the owner's own unshared one | all |
+| Shared, and everyone who can open it is in the sender's team | those with `team_chats` |
+| Any other shared chat: someone invited from outside the team, open to the whole instance, or with a public link | none |
+
+The project's Team learnings are given in every case. When the audience cannot be
+read, the turn gets no personal memories.
+
+"Only its owner has written in it" is `conversations.outside_input`: set before
+anyone else's text enters (a participant's turn, patrol or answered card, an
+administrator's message, a webhook's payload), and on a transfer, an import and a
+branch of someone else's chat. It is never cleared, and it does not count what
+tools fetch. **In a chat that is shared but still only the owner's, the assistant
+may repeat any memory where others can read it**; the ADR records why that is
+accepted.
+
+**Allowing a memory.** `team_chats` is accepted by `POST /memories`,
+`PATCH /memories/{id}` and `POST /memories/{id}/accept`. Left out of a create or an
+accept, it means no, or yes for a user in a team while
+`team_chats_shared_by_default` is on; an explicit `false` always wins. That setting
+also allows what is saved automatically, whatever chat it was typed in (Lockdown
+chats aside), and starts the web UI's boxes ticked. It changes no saved memory.
+`POST /memories/team-chats` with `{"ids": […], "team_chats": true|false}` (at most
+200) changes many, ignores ids that are not the caller's saved memories, and
+returns `{"updated": N}`. Allowing without a team is a 400. The change does not
+count as an update of the memory, so its place in the selection stays. Moving a
+memory to a project ends it.
+
+**What clients are told.** `GET /memories` returns `team` (the caller's, `""` for
+none) and, with `?conversation_id=`, `chat`: `{shared, memories, team_only}`, where
+`memories` is `all`, `team_chats` or `none`, by the rule the caller's next turn
+there would get, and `team_only` says the caller's team is its whole audience. A
+proposal's `team_chats` is what its card should preselect: true
+when it was made in a chat whose whole audience is the user's team.
 
 ## Per-user settings
 
@@ -83,10 +127,14 @@ the body leaves out keeps its value.
 applies to a `preference`, `constraint` or `identity` that replaces nothing, does
 not read like a memory the person already has, and was not said in a team's
 project. Everything else is still a card. The chat stream carries
-`memory.auto_saved` (`{id, content, kind, conversation_id}`, to that person only),
+`memory.auto_saved` (`{id, content, kind, conversation_id, team_chats}`, to that person only),
 and `POST /memories/{id}/undo` deletes the memory and records it as dismissed. It
 does so for any saved memory the extractor wrote (`origin: auto`), an accepted
 proposal included.
+
+In a chat whose whole audience is the person's team, the memory is also allowed in
+team chats, and the note says so: that team could read the message it came from.
+With `team_chats_shared_by_default` on, it is in any chat but a Lockdown one.
 
 The chat notes `memory.auto_saved` on the reply with an **Undo**. The note is live
 only: it survives a refresh of the open transcript, not a page reload, after which
@@ -104,7 +152,18 @@ dismissing, `useMemoryProposalActions`.
   replacement is a click of its own with the older text in view. It saves one at a
   time; one that fails stays pending with its error.
 - A suggestion saved in a manager goes to personal memory. It may come from any
-  chat, so a team destination is offered only in the chat it was made in.
+  chat, so a team destination is offered only in the chat it was made in. A
+  Multiplayer chat in no project offers all of the user's team projects.
+- **Use in team chats** is a box on each suggestion (also in the chat) and on the
+  form that adds a memory, and a button on each memory, for a user in a team. The
+  boxes start ticked in a chat that is only that team's, and everywhere while
+  `team_chats_shared_by_default` is on. With two or more memories listed,
+  one button does it for all of them, after a second press; under the **Team
+  chats** filter it takes them back.
+- **Save to memory** under a reply and the Patrol Launchpad leave it to the
+  server's default; the reply says when team chats may use what it saved.
+- Opened from a shared chat, the dialog says which of the user's memories that
+  chat uses.
 - The clean-up's changes start ticked. Applying them is the consent.
 - Not offered: setting `valid_from` or a chosen `valid_to`. An expired memory can
   be extended by 30 days or have its expiry cleared.
@@ -184,6 +243,8 @@ first 300 characters). Whatever the model answers, fleet drops an action that
 names an unknown or pinned memory or one an earlier action uses, and a merge of
 memories with different validity windows, of one too long to have been shown in
 full (600 bytes), or whose text has a number none of its sources has.
+A merged memory is allowed in team chats only when every source was, in the same
+team.
 
 `POST /memories/consolidate/apply` takes `{"actions": […]}`: the ones the user
 kept, as the preview gave them. In one transaction, each is applied or, when a

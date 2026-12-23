@@ -415,7 +415,7 @@ func chatRoutes() []chatRoute {
 		}, noBody, textJSON},
 
 		// ── memories ──
-		{"GET /api/memories", fixed("/memories"), noBody, textJSON},
+		{"GET /api/memories", func(r *http.Request) string { return "/memories" + passThroughQuery(r, "conversation_id") }, noBody, textJSON},
 		{"POST /api/memories", fixed("/memories"), jsonBodyIfAny, textJSON},
 		{"POST /api/attachments/reuse", fixed("/attachments/reuse"), jsonBodyAlways, textJSON},
 		{"PATCH /api/memories/{memoryId}", func(r *http.Request) string { return "/memories/" + p(r, "memoryId") }, jsonBodyIfAny, textJSON},
@@ -424,6 +424,7 @@ func chatRoutes() []chatRoute {
 		{"POST /api/memories/{memoryId}/undo", func(r *http.Request) string { return "/memories/" + p(r, "memoryId") + "/undo" }, noBody, textPlainFallback},
 		{"GET /api/memories/prefs", fixed("/memories/prefs"), noBody, textJSON},
 		{"PUT /api/memories/prefs", fixed("/memories/prefs"), jsonBodyAlways, textJSON},
+		{"POST /api/memories/team-chats", fixed("/memories/team-chats"), jsonBodyAlways, textJSON},
 		{"POST /api/memories/proposals/dismiss", fixed("/memories/proposals/dismiss"), jsonBodyAlways, textJSON},
 		{"POST /api/memories/consolidate/preview", fixed("/memories/consolidate/preview"), noBody, textJSON},
 		{"POST /api/memories/consolidate/apply", fixed("/memories/consolidate/apply"), jsonBodyAlways, textJSON},

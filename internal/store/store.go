@@ -761,9 +761,13 @@ func (s *Store) BranchConversation(ctx context.Context, userEmail, parentConvID 
 		projectArg = projectID
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO conversations (id, user_email, title, persona, model, pinned, lockdown, parent_conversation_id, branch_point_message_id, project_id, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, FALSE, $6, $7, $8, $9, $10, $11)`,
-		id, userEmail, title, parent.Persona, parent.Model, parent.Lockdown, parentConvID, branchPointMessageID, projectArg, now, now,
+		// outside_input (ADR-0129): the copied text is not all the brancher's
+		// when the chat is someone else's, or when the original's was not.
+		// Read here, after the messages: it is set before such text is stored.
+		`INSERT INTO conversations (id, user_email, title, persona, model, pinned, lockdown, parent_conversation_id, branch_point_message_id, project_id, created_at, updated_at, outside_input)
+		 VALUES ($1, $2, $3, $4, $5, FALSE, $6, $7, $8, $9, $10, $11,
+		         $12 OR COALESCE((SELECT p.outside_input FROM conversations p WHERE p.id = $7), TRUE))`,
+		id, userEmail, title, parent.Persona, parent.Model, parent.Lockdown, parentConvID, branchPointMessageID, projectArg, now, now, redact,
 	); err != nil {
 		return nil, err
 	}

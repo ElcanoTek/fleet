@@ -240,8 +240,8 @@ const families: [string, (m: Modules) => unknown[], Record<"en" | "es" | "pt", u
   [
     "what a chat is given of the memories",
     (m) => [
-      m.mm.memorySummaryText({ active: 2, always: 1, relevance: 1, expired: 1, retired: 0 }, 50),
-      m.mm.memorySummaryText({ active: 1, always: 2, relevance: 3, expired: 2, retired: 0 }, 50),
+      m.mm.memorySummaryText({ active: 2, always: 1, relevance: 1, expired: 1, retired: 0, team: 0 }, 50),
+      m.mm.memorySummaryText({ active: 1, always: 2, relevance: 3, expired: 2, retired: 0, team: 0 }, 50),
     ],
     {
       en: [

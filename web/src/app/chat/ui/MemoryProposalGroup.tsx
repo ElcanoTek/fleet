@@ -28,7 +28,8 @@ const MUTED = "text-[0.75rem] leading-[1.5] text-[var(--color-card-text-muted)]"
 
 function outcomeText(p: MemoryProposal): string {
   if (p.status !== "saved") return tr("Dismissed.");
-  const saved = p.savedTo ? tr("Saved to {0}’s team learnings.", [p.savedTo]) : tr("Saved to memories.");
+  const saved = p.savedTo ? tr("Saved to {0}’s team learnings.", [p.savedTo])
+    : p.teamChats ? tr("Saved to memories, for team chats too.") : tr("Saved to memories.");
   return p.resolutionNote ? `${saved} ${p.resolutionNote}` : saved;
 }
 
@@ -49,12 +50,22 @@ function settledText(proposals: MemoryProposal[]): string {
 export function MemoryProposalGroup({
   proposals,
   project,
+  teamProjects = [],
+  inTeam = false,
+  teamChatsByDefault = false,
   onResolved,
   onSaved,
 }: {
   proposals: MemoryProposal[];
   /** The chat's project, when it is in one; null leaves no destination to choose. */
   project?: MemoryProject | null;
+  /** For a shared chat in no project: the team projects a suggestion can be
+   * saved to instead. */
+  teamProjects?: MemoryProject[];
+  /** The user has a team, so a memory of theirs can be used in its chats. */
+  inTeam?: boolean;
+  /** New chats here start shared with the team, so new memories start allowed there. */
+  teamChatsByDefault?: boolean;
   onResolved: (ids: string[], outcome: ProposalOutcome) => void;
   /** Once per press that saved or dismissed something. */
   onSaved?: () => void;
@@ -66,6 +77,13 @@ export function MemoryProposalGroup({
     onSettled: onSaved,
   });
   const listId = useId();
+  const [teamProjectId, setTeamProjectId] = useState<string | null>(null);
+  // "Use in team chats" where the user has changed it. A suggestion made in
+  // a team chat starts ticked: that team could read the message it is from.
+  // So does every one where chats start shared with the team.
+  const [teamChats, setTeamChats] = useState<Readonly<Record<string, boolean>>>({});
+  const usesTeamChats = (id: string) =>
+    teamChats[id] ?? ((inTeam && teamChatsByDefault) || Boolean(proposals.find((p) => p.id === id)?.teamChats));
 
   const pending = proposals.filter((p) => p.status === "pending");
   if (proposals.length === 0) return null;
@@ -78,15 +96,23 @@ export function MemoryProposalGroup({
     );
   }
 
-  const target = project && destination === "project" ? { id: project.id, name: project.name } : null;
+  const teamProject = project ?? teamProjects.find((p) => p.id === teamProjectId) ?? teamProjects[0];
+  const target = teamProject && destination === "project" ? { id: teamProject.id, name: teamProject.name } : null;
   const several = proposals.length > 1;
   const bulk = busy.all;
   const working = Object.keys(busy).length > 0;
   const saveable = pending.filter((p) => !p.supersedesContent);
   const replacing = pending.length - saveable.length;
 
-  const picker = project ? (
-    <MemoryDestinationPicker project={project} value={destination} onChange={setDestination} disabled={working} />
+  const picker = teamProject ? (
+    <MemoryDestinationPicker
+      project={teamProject}
+      projects={project ? undefined : teamProjects}
+      onProject={setTeamProjectId}
+      value={destination}
+      onChange={setDestination}
+      disabled={working}
+    />
   ) : null;
   const row = (p: MemoryProposal) => (
     <MemoryProposalRow
@@ -96,7 +122,9 @@ export function MemoryProposalGroup({
       busy={busy[p.id]}
       disabled={bulk !== undefined}
       error={errors[p.id]}
-      onSave={() => void save(p.id, target)}
+      teamChats={!target && (inTeam || p.teamChats) ? usesTeamChats(p.id) : undefined}
+      onTeamChats={(next) => setTeamChats((cur) => ({ ...cur, [p.id]: next }))}
+      onSave={() => void save(p.id, target, usesTeamChats(p.id))}
       onSkip={() => void dismiss(p.id)}
     />
   );
@@ -165,7 +193,7 @@ export function MemoryProposalGroup({
                       variant="secondary"
                       className="hit-area-touch"
                       disabled={working}
-                      onClick={() => void saveAll(saveable.map((p) => p.id), target)}
+                      onClick={() => void saveAll(saveable.map((p) => p.id), target, usesTeamChats)}
                     >
                       {bulk === "save" ? tr("Saving...") : tr("Save all")}
                     </Button>

@@ -16,15 +16,21 @@ import {
   patchMemory as patchMemoryRequest,
   promoteMemory,
   saveMemory as saveMemoryRequest,
+  type ChatMemoryUse,
   type MemoryPatch,
   type UserMemory,
 } from "@/app/shared/lib/memoriesApi";
 
 export type MemoryView = "list" | "team";
 
-export function useChatMemories() {
+/** conversationId: the open chat, whose use of the memories the list states.
+ * teamChatsByDefault: new chats here start shared with the team, so new
+ * memories start allowed there. */
+export function useChatMemories(conversationId?: string | null, teamChatsByDefault = false) {
   const [memories, setMemories] = useState<UserMemory[]>([]);
   const [injectionCap, setInjectionCap] = useState<number | null>(null);
+  const [team, setTeam] = useState("");
+  const [chatUse, setChatUse] = useState<ChatMemoryUse | null>(null);
   const [memoryManagerOpen, setMemoryManagerOpen] = useState(false);
   // Memory-manager tab: the flat record list (default) or the project's
   // Team learnings, shown only while the open chat is in a project (Item D4) —
@@ -36,19 +42,25 @@ export function useChatMemories() {
   const [promoteMemoryId, setPromoteMemoryId] = useState<string | null>(null);
   const [memoryDraft, setMemoryDraft] = useState("");
   const [memoryKindDraft, setMemoryKindDraft] = useState<string>("fact");
+  // "Use in team chats" for the new memory, once the user has changed it.
+  const [teamChatsDraft, setTeamChatsDraft] = useState<boolean | null>(null);
   const [editingMemoryId, setEditingMemoryId] = useState<string | null>(null);
   const [memoryError, setMemoryError] = useState<string | null>(null);
   const [isLoadingMemories, setIsLoadingMemories] = useState(false);
   const [isSavingMemory, setIsSavingMemory] = useState(false);
+
+  const newInTeamChats = teamChatsDraft ?? (teamChatsByDefault || chatUse?.team_only === true);
 
   const loadMemories = async () => {
     if (isLoadingMemories) return;
     setIsLoadingMemories(true);
     setMemoryError(null);
     try {
-      const list = await listMemories(tr("Unable to load memories"));
+      const list = await listMemories(tr("Unable to load memories"), conversationId);
       setMemories(list.memories);
       setInjectionCap(list.injectionCap);
+      setTeam(list.team);
+      setChatUse(list.chat);
     } catch (err) {
       setMemoryError(errorMessage(err, tr("Unable to load memories.")));
     } finally {
@@ -58,9 +70,12 @@ export function useChatMemories() {
 
   const openMemoryManager = () => {
     setMemoryManagerOpen(true);
+    // The last answer may be about another chat.
+    setChatUse(null);
     setMemoryView("list");
     setMemoryDraft("");
     setMemoryKindDraft("fact");
+    setTeamChatsDraft(null);
     setEditingMemoryId(null);
     void loadMemories();
   };
@@ -72,11 +87,12 @@ export function useChatMemories() {
     setMemoryError(null);
     try {
       await saveMemoryRequest(
-        { id: editingMemoryId, content, kind: memoryKindDraft },
+        { id: editingMemoryId, content, kind: memoryKindDraft, teamChats: team ? newInTeamChats : undefined },
         tr("Unable to save memory"),
       );
       setMemoryDraft("");
       setMemoryKindDraft("fact");
+      setTeamChatsDraft(null);
       setEditingMemoryId(null);
       await loadMemories();
     } catch (err) {
@@ -139,6 +155,8 @@ export function useChatMemories() {
   return {
     memories,
     injectionCap,
+    team,
+    chatUse,
     memoryManagerOpen,
     setMemoryManagerOpen,
     memoryView,
@@ -149,6 +167,9 @@ export function useChatMemories() {
     setMemoryDraft,
     memoryKindDraft,
     setMemoryKindDraft,
+    teamChatsByDefault,
+    newInTeamChats,
+    setNewInTeamChats: setTeamChatsDraft,
     editingMemoryId,
     memoryError,
     isLoadingMemories,
