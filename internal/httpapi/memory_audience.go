@@ -29,7 +29,14 @@ const (
 // words it first records that, and a turn that cannot record it does not run:
 // a later turn of the owner's would otherwise trust the chat.
 func (s *Server) turnStandingContext(ctx context.Context, user string, conv *store.Conversation, req chatRequest) (instructions string, bullets []string, waiting []store.Approval, err error) {
-	if !ownsChat(conv, user) || req.adminSender != "" {
+	proj, learnings := s.projectForTurn(ctx, user, conv)
+	if proj != nil {
+		instructions = proj.Instructions
+	}
+	// Mark outside_input before running whenever someone else authored the
+	// message or shaped the project context, so unfiling and re-sharing later
+	// cannot restore the owner-only exception (ADR-0129).
+	if !ownsChat(conv, user) || req.adminSender != "" || !projectIsSendersAlone(user, conv, proj, learnings) {
 		if err := s.store.MarkOutsideInput(ctx, conv.ID); err != nil {
 			return "", nil, nil, err
 		}
@@ -37,10 +44,6 @@ func (s *Server) turnStandingContext(ctx context.Context, user string, conv *sto
 	memories, waiting, err := s.memoriesAndWaitingApprovals(ctx, user, conv.ID, req.inputKind)
 	if err != nil {
 		return "", nil, nil, err
-	}
-	proj, learnings := s.projectForTurn(ctx, user, conv)
-	if proj != nil {
-		instructions = proj.Instructions
 	}
 	return instructions, s.memoriesForTurn(ctx, user, conv, proj, learnings, memories, req.Message), waiting, nil
 }
