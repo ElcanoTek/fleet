@@ -896,11 +896,12 @@ export type ResendDetail = { cardId: string; actionId: string; message: string; 
  * What a sender knew the history held when it sent an answer, so a later
  * check can tell that send's stored copy from an earlier copy of the same
  * answer (a resend that changed only a password is stored exactly like the
- * answer before it): `after` is the newest stored message id it had,
- * `pending` how many copies of the answer it showed that were stored but had
- * no id yet (a turn's ids arrive only when it ends), and `unsure` how many it
- * showed whose turn ended or was still starting before the model was asked,
- * so may never have been stored (a turn can fail before it stores its input).
+ * answer before it): `after` is the newest stored message id it had before
+ * the first copy of the answer it had no id for (a turn's ids arrive only
+ * when it ends, and later ones can arrive first), `pending` how many copies
+ * from there on were stored, and `unsure` how many it showed whose turn
+ * ended or was still starting before the model was asked, so may never have
+ * been stored (a turn can fail before it stores its input).
  * The server stores a queued answer after everything sent before it, so the
  * send landed when the history holds more than `pending + unsure` copies
  * newer than `after`, and did not when it holds `pending` or fewer.

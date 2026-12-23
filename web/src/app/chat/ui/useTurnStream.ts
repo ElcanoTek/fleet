@@ -181,6 +181,22 @@ export const approvalResumeFollowExecutingMs = 31 * 60_000;
 // for the React Compiler's lint rules, so a bare Date.now() there trips
 // react-hooks/purity. These timestamps are only elapsed-time math and local
 // message ids, never render-affecting derived state.
+// Stream events a turn sends only after it stored its input: the server
+// commits the user entry before it first asks the model, so any model output
+// (or a provider retry) proves it, as do a clean finish and the ids of the
+// stored rows. turn.started and user.message come before the commit, and a
+// turn can still fail in between (model resolution, sandbox setup).
+const COMMIT_EVIDENCE: ReadonlySet<string> = new Set([
+  "text.delta",
+  "text.replace",
+  "reasoning.start",
+  "reasoning.delta",
+  "tool.call",
+  "turn.retry",
+  "turn.completed",
+  "history.persisted",
+]);
+
 const nowMs = (): number => Date.now();
 
 const minimumThinkingMs = 250;
@@ -1163,26 +1179,35 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   };
 
   // What this tab knows the history holds before a send of `sent`
-  // (StoredBaseline): the newest persisted message id, and the copies of the
-  // answer it shows that it has no id for yet (a row learns its id only when
-  // its turn ends, history.persisted). A copy without an id cannot be placed
-  // against `after`, so it is counted instead: whatever its id turns out to
-  // be, it is not this send's copy. A turn stores its input before it first
+  // (StoredBaseline): the newest persisted message id before the first copy
+  // of the answer it has no id for yet (a row learns its id only when its
+  // turn ends, history.persisted), and the copies from there on. A copy
+  // without an id cannot be placed against `after`, so it is counted
+  // instead: whatever its id turns out to be, it is not this send's copy. A turn stores its input before it first
   // asks the model, so a copy whose turn got that far (its reply shows
   // anything, or it finished) is stored (`pending`); one whose turn ended or
   // is still starting before that may never be (`unsure`: a model that
   // cannot be resolved, a prompt that cannot be built, both fail first).
   const storedBaseline = (convId: string | null, sent: SentText): StoredBaseline => {
+    const list = (convId && messagesByConvRef.current.get(convId)) || [];
+    const isCopy = (m: Message) => m.role === "user" && !m.notSent && isSentText(m.content, sent);
+    // `after` stops short of the first copy with no id: a later turn's ids
+    // can be larger than that copy's own, and it must still count as newer
+    // than `after`. Every copy from there on is counted instead, ids or not.
+    const firstUnplaced = list.findIndex((m) => isCopy(m) && typeof m.dbId !== "number");
+    const placedUpTo = firstUnplaced === -1 ? list.length : firstUnplaced;
     let after = 0;
+    for (const m of list.slice(0, placedUpTo)) {
+      if (typeof m.dbId === "number" && m.dbId > after) after = m.dbId;
+    }
     let pending = 0;
     let unsure = 0;
-    const list = (convId && messagesByConvRef.current.get(convId)) || [];
     list.forEach((m, i) => {
+      if (i < placedUpTo || !isCopy(m)) return;
       if (typeof m.dbId === "number") {
-        if (m.dbId > after) after = m.dbId;
+        pending += 1;
         return;
       }
-      if (m.role !== "user" || m.notSent || !isSentText(m.content, sent)) return;
       const reply = list.slice(i + 1).find((r) => r.role === "assistant");
       // A turn that ended badly writes its error into the reply's text
       // (turn.error, model_required, a lost outcome), so only reasoning or a
@@ -2441,8 +2466,16 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       sawTerminal: boolean;
       evicted: boolean;
       gap: boolean;
+      // Runs once, on the first event that shows this turn stored its input
+      // (COMMIT_EVIDENCE).
+      onCommitted?: () => void;
     },
   ) => {
+    if (ctx.onCommitted && COMMIT_EVIDENCE.has(event.event)) {
+      const committed = ctx.onCommitted;
+      ctx.onCommitted = undefined;
+      committed();
+    }
     if (event.event === "reconnect") {
       // Synthetic server frame. type:"evicted" means our subscription was
       // dropped for falling behind while the turn kept running — the stream
@@ -3276,6 +3309,9 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       sawTerminal: boolean;
       evicted: boolean;
       gap: boolean;
+      // Runs once, on the first event that shows this turn stored its input
+      // (COMMIT_EVIDENCE).
+      onCommitted?: () => void;
     },
   ) => {
     if (!response.body) {
@@ -3767,6 +3803,11 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // by attaching to the turn that ran it. Still set when the queue empties
     // means the turn happened where nobody could see it.
     let unseenWork = opts?.unseen === true;
+    // Work this follow was TOLD it has not shown (the hint, a rerun, an owed
+    // follow), as against work it saw in a snapshot. A turn it streams can
+    // answer the second, never the first: that work may be an earlier turn
+    // that drained and finished before any snapshot listed it.
+    let toldUnseen = unseenWork;
     // Hard stop on how many turns one follow-through will chain. The server
     // caps a conversation at maxPendingInputs (20) queued rows, so this can
     // only bite if a reattach kept reporting success without the queue ever
@@ -3793,9 +3834,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         // after it can need a rerun.
         const rerunUnseen = queueFollowRerunRef.current.get(convId) === true;
         queueFollowRerunRef.current.delete(convId);
-        if (rerunUnseen) unseenWork = true;
+        if (rerunUnseen) toldUnseen = true;
         // So does work a follow that stood aside was told of (owedUnseenRef).
-        if (owedUnseenRef.current.delete(convId)) unseenWork = true;
+        if (owedUnseenRef.current.delete(convId)) toldUnseen = true;
+        if (toldUnseen) unseenWork = true;
         const items = await refreshQueue(convId);
         if (items === null) return; // snapshot unknown — don't guess
         if (!hasPendingQueueWork(items)) break;
@@ -3820,9 +3862,9 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           // puts it on screen. A running row without a turn id (a server
           // that does not send one) is taken to be the turn streamed.
           const shown = currentTurnIdByConvRef.current.get(convId);
-          unseenWork = items.some(
-            (it) => it.state === "queued" || (it.state === "running" && !!it.turn_id && it.turn_id !== shown),
-          );
+          unseenWork =
+            toldUnseen ||
+            items.some((it) => it.state === "queued" || (it.state === "running" && !!it.turn_id && it.turn_id !== shown));
           streamed += 1;
           if (streamed >= 20) return;
           attempt = -1;
@@ -4167,9 +4209,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // submission the server never took started no turn, so there is nothing
     // for the recovery chain to recover and attaching to whatever /inflight
     // reports (a previous turn still inside its retain window, say) would
-    // replay the wrong turn into this slot (#1584). onStarted runs when the
-    // server starts a turn for it (not when it queues it).
-    accepted?: { value: boolean; queued?: boolean; onStarted?: () => void },
+    // replay the wrong turn into this slot (#1584). onCommitted runs once
+    // the turn shows it stored the input (not when the server starts it:
+    // the turn can still fail before it stores anything).
+    accepted?: { value: boolean; queued?: boolean; onCommitted?: () => void },
     // Set on the one resend a lockdown model refusal is allowed to trigger
     // (#1588), so a server that refuses the very slug it just named cannot
     // bounce the turn between us forever.
@@ -4324,10 +4367,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // The server has accepted this submission, so there IS a turn for the
     // recovery chain to recover if the stream dies. A failure before this
     // point started nothing, and recovery must not attach to anything.
-    if (accepted) {
-      accepted.value = true;
-      accepted.onStarted?.();
-    }
+    if (accepted) accepted.value = true;
 
     // Thread mutable per-turn state through the shared pump. The
     // "conversation" SSE event may rename target from PENDING_CONV_KEY
@@ -4342,6 +4382,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       sawTerminal: false,
       evicted: false,
       gap: false,
+      onCommitted: accepted?.onCommitted,
     };
     await pumpStreamResponse(response, ctx);
     target = ctx.target;
@@ -4523,6 +4564,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         noteRetryHold(answer.cardId, { conv, sid, actionId: answer.actionId, message: lastUser.content, baseline });
       },
       onUnsent: () => dropRetryHold(answer.cardId, sid),
+      // Ran: the card has nothing left to take over when it scrolls back.
+      onLanded: () => dropRetryHold(answer.cardId, sid),
       stillHeld: () => retryHoldPending(answer.cardId, sid),
     });
   };
@@ -4725,7 +4768,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     resumedHeldSendsRef.current.add(submissionId);
     // Asked about now (the snapshot this page loaded may already lack the
     // row); while the server still has it, watched against later snapshots
-    // like any queued card answer.
+    // like any queued card answer. Those snapshots come from a stream or the
+    // queue follower, and a tab that did not send it (another tab's hold, a
+    // reload) may have neither: the follower keeps reading the queue, and
+    // shows the turn when the row drains.
     recheckHeldSend(
       convId,
       text,
@@ -4733,10 +4779,14 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       onUnsent,
       0,
       true,
-      (how) =>
-        how === "queued"
-          ? watchQueuedCardSend(submissionId, { convId, text, onUnsent, stillHeld, baseline, onLanded })
-          : onLanded?.(),
+      (how) => {
+        if (how !== "queued") {
+          onLanded?.();
+          return;
+        }
+        watchQueuedCardSend(submissionId, { convId, text, onUnsent, stillHeld, baseline, onLanded });
+        void followQueueDrain(convId, { unseen: true });
+      },
       stillHeld,
       baseline,
     );
@@ -5160,13 +5210,15 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       return initialTarget;
     };
     // Whether the server took this submission (see streamTurn's parameter).
-    // A card's direct send has landed once the server starts its turn: the
-    // turn stores the answer, and the copy it echoes (user.message) reads
-    // exactly like the answer before it when only a password changed, so the
-    // card's hold ends now rather than when the turn finishes.
-    const accepted: { value: boolean; queued?: boolean; onStarted?: () => void } = {
+    // A card's direct send has landed once its turn shows it stored the
+    // answer (COMMIT_EVIDENCE). The copy the turn echoes (user.message)
+    // reads exactly like the answer before it when only a password changed,
+    // so the card's hold ends then rather than when the turn finishes. Not
+    // when the server merely starts the turn: model resolution and sandbox
+    // setup can still fail before the answer is stored.
+    const accepted: { value: boolean; queued?: boolean; onCommitted?: () => void } = {
       value: false,
-      onStarted: fromCard ? opts?.onLanded : undefined,
+      onCommitted: fromCard ? opts?.onLanded : undefined,
     };
     // The response was lost and the server could not be asked whether it
     // holds the submission: a card holds rather than offering a resend.
@@ -5563,23 +5615,29 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           markUnsent,
           0,
           true,
-          // The server has it: the optimistic row stops reading as refused,
-          // so the card counts it as its answer and locks. Still queued, it
-          // is watched like any queued card answer; stored, its hold ends.
+          // Stored: the optimistic row stops reading as refused, so the card
+          // counts it as its answer, and its hold ends. Still queued: as on
+          // the queued ack, the optimistic pair goes (the card must not read
+          // an answer that has not run) and the send is watched; the queue
+          // follower shows its turn when it drains.
           (how) => {
-            setConvMessages(target, (current) =>
-              current.map((m) => (m.id === baseId && m.notSent ? { ...m, notSent: false } : m)),
-            );
             if (how === "queued") {
+              setConvMessages(target, (current) => current.filter((m) => m.id !== baseId && m.id !== assistantId));
               watchQueuedCardSend(submissionId, {
                 convId: target,
                 text: sentAs,
-                onUnsent: markUnsent,
+                onUnsent,
                 stillHeld,
                 baseline: storedBefore,
                 onLanded,
               });
-            } else onLanded?.();
+              void followQueueDrain(target, { unseen: true });
+            } else {
+              setConvMessages(target, (current) =>
+                current.map((m) => (m.id === baseId && m.notSent ? { ...m, notSent: false } : m)),
+              );
+              onLanded?.();
+            }
           },
           stillHeld,
           storedBefore,

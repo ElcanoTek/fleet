@@ -293,6 +293,33 @@ describe("followQueueDrain", () => {
     expect(h.loadConversationCalls).toEqual([]);
   });
 
+  // Told it has work it has not shown (a send this tab queued), the follower
+  // finds a later row already running and streams that turn. The work it was
+  // told of can be an earlier turn that drained and finished before any
+  // snapshot listed it, so streaming the later one does not show it.
+  it("still reloads for work it was told of after streaming a later running row", async () => {
+    const h = makeHarness({
+      initial: answeredTranscript(),
+      persisted: drainedHistory(),
+      queue: [[{ ...queuedRow("q1", "running"), turn_id: "t2" }], []],
+      inflight: [{ inflight: true, turn_id: "t2" }],
+      streamBodies: [
+        () =>
+          closedStream([
+            sse(1, "turn.started", { turn_id: "t2", input_id: "q1", queued: true }),
+            sse(2, "user.message", { text: "keep it clear and concise" }),
+            sse(3, "text.delta", { text: "Rewritten for the client." }),
+            sse(4, "turn.completed", { cost_usd: 0.02, duration_ms: 20 }),
+          ]),
+      ],
+    });
+    const { result } = renderHook(() => useTurnStream(h.deps));
+    const follow = result.current.followQueueDrain as (c: string, o?: { unseen?: boolean }) => Promise<void>;
+    await follow(CONV, { unseen: true });
+    expect(convSlot(h, CONV).map((m) => m.content)).toContain("Rewritten for the client.");
+    expect(h.loadConversationCalls).toEqual([CONV]);
+  });
+
   it("text.replace retracts a superseded pre-audit draft", async () => {
     const h = makeHarness({
       initial: answeredTranscript(),
