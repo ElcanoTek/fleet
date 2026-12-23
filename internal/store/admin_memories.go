@@ -44,6 +44,13 @@ const memoryStatusSQL = `CASE WHEN m.retired_at IS NOT NULL THEN 'retired'
 	WHEN m.valid_to > 0 AND m.valid_to < $1 THEN 'expired'
 	ELSE 'active' END`
 
+// memoryStatusMemoriesSQL is memoryStatusSQL for an unaliased chat.memories
+// query, keeping the table name "memories" visible to memoryTeamChatsColumn.
+const memoryStatusMemoriesSQL = `CASE WHEN memories.retired_at IS NOT NULL THEN 'retired'
+	WHEN memories.source = 'proposed' THEN 'proposed'
+	WHEN memories.valid_to > 0 AND memories.valid_to < $1 THEN 'expired'
+	ELSE 'active' END`
+
 // AdminMemory is one personal memory as an operator sees it.
 type AdminMemory struct {
 	ID             string `json:"id"`
@@ -494,9 +501,9 @@ func (s *Store) AdminRetireExpired(ctx context.Context, a AdminActor, user, reas
 	out := []AdminMemoryChange{}
 	err := s.adminMemoryTx(ctx, a, apply, func(tx *sql.Tx) error {
 		found, err := queryMemories(ctx, tx,
-			`SELECT `+memoryColumns+` FROM chat.memories m
-			 WHERE m.project_id IS NULL AND ($2 = '' OR m.user_email = $2) AND `+memoryStatusSQL+` = 'expired'
-			 ORDER BY m.id FOR UPDATE`, time.Now().Unix(), pgtext.EmailKey(user))
+			`SELECT `+memoryColumns+` FROM chat.memories
+			 WHERE project_id IS NULL AND ($2 = '' OR user_email = $2) AND `+memoryStatusMemoriesSQL+` = 'expired'
+			 ORDER BY id FOR UPDATE`, time.Now().Unix(), pgtext.EmailKey(user))
 		if err != nil || len(found) == 0 {
 			return err
 		}
@@ -811,9 +818,9 @@ func (s *Store) AdminAllowTeamChats(ctx context.Context, a AdminActor, user, rea
 			return err
 		}
 		found, err := queryMemories(ctx, tx,
-			`SELECT `+memoryColumns+` FROM chat.memories m
-			 WHERE m.project_id IS NULL AND ($2 = '' OR m.user_email = $2) AND `+memoryStatusSQL+` = 'active'
-			 ORDER BY m.id FOR UPDATE`, now.Unix(), email)
+			`SELECT `+memoryColumns+` FROM chat.memories
+			 WHERE project_id IS NULL AND ($2 = '' OR user_email = $2) AND `+memoryStatusMemoriesSQL+` = 'active'
+			 ORDER BY id FOR UPDATE`, now.Unix(), email)
 		if err != nil {
 			return err
 		}
