@@ -88,16 +88,17 @@ func TestTurnMemoriesByAudience(t *testing.T) {
 	instanceWide := func(c *store.Conversation) { c.Multiplayer = true }
 
 	for name, tc := range map[string]struct {
-		chat     func(*store.Conversation)
-		outside  bool // someone else's text is already in the chat
-		setup    func(*audienceStore)
-		sender   string
-		want     string
-		learning bool
+		chat         func(*store.Conversation)
+		outside      bool // someone else's text is already in the chat
+		outsideAfter bool // turn itself brings in outside context (e.g. external project)
+		setup        func(*audienceStore)
+		sender       string
+		want         string
+		learning     bool
 	}{
 		"private":                           {chat: with(), sender: audAlice, want: all},
 		"private with old outside text":     {chat: with(), outside: true, sender: audAlice, want: all},
-		"private in someone else's project": {chat: in("bobs"), sender: audAlice, want: all, learning: true},
+		"private in someone else's project": {chat: in("bobs"), outsideAfter: true, sender: audAlice, want: all, learning: true},
 
 		"solo, shared by default":        {chat: team, sender: audAlice, want: all},
 		"solo in my own project":         {chat: with(team, in("alices")), sender: audAlice, want: all, learning: true},
@@ -106,15 +107,15 @@ func TestTurnMemoriesByAudience(t *testing.T) {
 
 		"teammate's text in my chat": {chat: team, outside: true, sender: audAlice, want: cleared},
 		"I write in a teammate's":    {chat: team, sender: audBob, want: cleared},
-		"team project, even my own":  {chat: with(team, in("teams")), sender: audAlice, want: cleared, learning: true},
-		"attacker's project":         {chat: with(team, in("bobs")), sender: audAlice, want: cleared, learning: true},
-		"my project does not load":   {chat: with(team, in("gone")), sender: audAlice, want: cleared},
+		"team project, even my own":  {chat: with(team, in("teams")), outsideAfter: true, sender: audAlice, want: cleared, learning: true},
+		"attacker's project":         {chat: with(team, in("bobs")), outsideAfter: true, sender: audAlice, want: cleared, learning: true},
+		"my project does not load":   {chat: with(team, in("gone")), outsideAfter: true, sender: audAlice, want: cleared},
 		"teammate invited by name":   {chat: with(team, invite(audBob)), outside: true, sender: audAlice, want: cleared},
 		"guest from another team":    {chat: with(team, invite(audEve)), outside: true, sender: audAlice, want: none},
 		"the guest writes":           {chat: with(team, invite(audEve)), sender: audEve, want: none},
 		"open to the instance":       {chat: instanceWide, outside: true, sender: audAlice, want: none},
 		"I left the team":            {chat: team, sender: audBob, want: none, setup: func(s *audienceStore) { s.users[audBob].TeamID = ""; s.users[audAlice].TeamID = "" }},
-		"someone's old learning":     {chat: with(team, in("alices")), sender: audAlice, want: cleared, learning: true, setup: func(s *audienceStore) { s.learnings[0].UserEmail = audBob }},
+		"someone's old learning":     {chat: with(team, in("alices")), outsideAfter: true, sender: audAlice, want: cleared, learning: true, setup: func(s *audienceStore) { s.learnings[0].UserEmail = audBob }},
 		"audience unknown":           {chat: team, sender: audAlice, want: none, setup: func(s *audienceStore) { s.audienceErr = errors.New("down") }},
 		"audience unknown, private":  {chat: with(), sender: audAlice, want: none, setup: func(s *audienceStore) { s.audienceErr = errors.New("down") }},
 	} {
@@ -156,7 +157,7 @@ func TestTurnMemoriesByAudience(t *testing.T) {
 			st.mu.Lock()
 			marked := st.outsideInput[conv.ID]
 			st.mu.Unlock()
-			if want := tc.outside || tc.sender != audAlice; marked != want {
+			if want := tc.outside || tc.outsideAfter || tc.sender != audAlice; marked != want {
 				t.Errorf("outside input = %t after the turn, want %t", marked, want)
 			}
 		})
