@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -408,5 +409,97 @@ func TestPersonalMemoryMutatorsExcludeProjectRows(t *testing.T) {
 	}
 	if shared, _ := s.ListProjectMemories(ctx, proj.ID); len(shared) != 0 {
 		t.Errorf("project memory not deleted via project path: %d rows", len(shared))
+	}
+}
+
+// "Don't save" deletes the proposal and remembers it; deleting a saved memory
+// is not an answer to a proposal and records nothing.
+func TestDeleteMemoryRecordsDismissedProposals(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	ctx := context.Background()
+	const user, other = "dismiss@x.com", "other@x.com"
+	seedAccount(t, s, user, other)
+	conv, err := s.CreateConversation(ctx, user, "t", "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	propose := func(convID, content string) string {
+		t.Helper()
+		p, err := s.CreateMemoryProposal(ctx, user, convID, MemoryProposalParams{Content: content, Origin: "auto"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.ID
+	}
+	check := func(when string, want ...string) {
+		t.Helper()
+		got, err := s.ListMemoryDismissals(ctx, user, 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := s.CountMemoryDismissals(ctx, user, conv.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != len(want) || n != len(want) || (len(want) == 1 && got[0] != want[0]) {
+			t.Errorf("%s: dismissals %q (count %d), want %q", when, got, n, want)
+		}
+	}
+
+	saved, err := s.CreateMemory(ctx, user, "a saved fact", "chat", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteMemory(ctx, user, saved.ID); err != nil {
+		t.Fatal(err)
+	}
+	check("after deleting a saved memory")
+
+	id := propose(conv.ID, "a refused fact")
+	if err := s.DeleteMemory(ctx, other, id); !errors.Is(err, ErrMemoryNotFound) {
+		t.Fatalf("someone else's dismissal: %v, want ErrMemoryNotFound", err)
+	}
+	check("after someone else tried")
+	if err := s.DeleteMemory(ctx, user, id); err != nil {
+		t.Fatal(err)
+	}
+	check("after dismissing", "a refused fact")
+	if err := s.DeleteMemory(ctx, user, id); !errors.Is(err, ErrMemoryNotFound) {
+		t.Fatalf("second dismissal: %v, want ErrMemoryNotFound", err)
+	}
+
+	// The proposal's chat is gone: the delete works and records nothing.
+	if err := s.DeleteMemory(ctx, user, propose("no-such-chat", "an orphan fact")); err != nil {
+		t.Fatal(err)
+	}
+	check("after dismissing an orphan", "a refused fact")
+
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM chat.conversations WHERE id = $1`, conv.ID); err != nil {
+		t.Fatal(err)
+	}
+	check("after the chat was deleted")
+}
+
+func TestListMemoryDismissalsNewestFirstAndBounded(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	ctx := context.Background()
+	const user = "dismiss-order@x.com"
+	seedAccount(t, s, user)
+	conv, err := s.CreateConversation(ctx, user, "t", "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO chat.memory_dismissals (id, user_email, conversation_id, content, created_at)
+		VALUES ('a', $1, $2, 'oldest', 1), ('b', $1, $2, 'newest', 3), ('c', $1, $2, 'middle', 2)`, user, conv.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ListMemoryDismissals(ctx, user, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != "newest" || got[1] != "middle" {
+		t.Errorf("got %q, want the two newest, newest first", got)
 	}
 }

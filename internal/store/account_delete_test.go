@@ -163,6 +163,8 @@ var accountColumns = map[string]accountColumnRule{
 	"chat.memories.user_email": {kind: "deleted",
 		seed: `INSERT INTO chat.projects (id, owner_email, name, team_id, created_at, updated_at) VALUES ('guard-mate-learn-proj', $2, 'p', 't', 1, 1);
 		       INSERT INTO chat.memories (id, user_email, project_id, content, created_at, updated_at) VALUES ('guard-learning', $1, 'guard-mate-learn-proj', 'l', 1, 1)`},
+	"chat.memory_dismissals.user_email": {kind: "deleted",
+		seed: `INSERT INTO chat.memory_dismissals (id, user_email, conversation_id, content, created_at) VALUES ('guard-dismissal', $1, 'guard-mate', 'c', 1)`},
 	"chat.memory_entities.user_email": {kind: "deleted",
 		seed: `INSERT INTO chat.memory_entities (id, user_email, name, name_norm, created_at) VALUES ('guard-ent', $1, 'n', 'n', 1)`},
 	"chat.memory_relations.user_email": {kind: "deleted",
@@ -1009,7 +1011,7 @@ var accountWriterExempt = map[string]string{
 
 // accountTablesWithForeignKey reference core.users(email), so an insert for a
 // missing account fails on its own and waits on the same row lock.
-var accountTablesWithForeignKey = map[string]bool{"shared_conversation_pins": true, "project_user_state": true}
+var accountTablesWithForeignKey = map[string]bool{"shared_conversation_pins": true, "project_user_state": true, "memory_dismissals": true}
 
 // accountTableConstants are the Go constants an INSERT names its table by.
 var accountTableConstants = map[string]string{"chatSchedulesTable": "chat_schedules"}

@@ -240,6 +240,9 @@ type chatStore interface {
 	CreateMemoryProposal(ctx context.Context, userEmail, conversationID string, p store.MemoryProposalParams) (*store.Memory, error)
 	AcceptMemoryProposal(ctx context.Context, userEmail, id string) (*store.Memory, string, error)
 	ListPendingMemoryProposalsForConversation(ctx context.Context, userEmail, conversationID string) ([]store.Memory, error)
+	// The proposals the user answered "Don't save" to (docs/MEMORY.md).
+	ListMemoryDismissals(ctx context.Context, userEmail string, limit int) ([]string, error)
+	CountMemoryDismissals(ctx context.Context, userEmail, conversationID string) (int, error)
 
 	// Approvals.
 	CreateApproval(ctx context.Context, convID, userEmail, toolName, toolCallID, argsJSON string, expiresAt int64, seat store.ApprovalSeat) (*store.Approval, error)

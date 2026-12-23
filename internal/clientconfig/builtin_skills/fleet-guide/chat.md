@@ -1682,8 +1682,13 @@ assistant to remember something in a conversation, and it will propose the memor
 as a card for you to **Save** or **Don't save**. You can press **Save to memory** in the
 footer of any reply to keep what the assistant just said, without composing a
 "remember this" turn. And the platform may propose memories it noticed on its own
-after a turn, marked **Proposed** in the manager until you accept them. Nothing
-enters memory without your say-so except what you typed yourself.
+in what you typed, marked **Proposed** in the manager until you accept them. It
+suggests at most two after a turn, stops while three in a conversation wait for
+your answer, and does not suggest again what you answered **Don't save** to, for
+as long as that conversation exists. After three **Don't save** answers in a
+conversation it stops suggesting there. You can still ask the assistant to
+remember anything. Nothing enters memory without your say-so except what you
+typed yourself.
 
 Open **Memories** from **More options** (`•••`) in the composer or under **Settings → Memories**. Inside a project chat, the manager has two tabs, **My memory** and **Team learnings**; a team learning you are writing or editing stays while you look at **My memory**, until you close **Memories**. Each memory
 shows where it came from (**Manual**, **Saved from chat**, or **Auto-extracted

@@ -38,6 +38,9 @@ func TestIsStagedResult_MatchesTheGatesOwnText(t *testing.T) {
 	failed.setNoteProposer(stubNoteProposer{err: errors.New("down")})
 	failed.setApprovalSink(failingStageSink{})
 
+	skipped := newOrchestrationState(nil)
+	skipped.setMemoryProposer(stubMemoryProposer{err: MemoryProposalSkippedError("already saved.")})
+
 	unwired := newOrchestrationState(nil)
 
 	type gate func(o *orchestrationState) (bool, string)
@@ -64,6 +67,7 @@ func TestIsStagedResult_MatchesTheGatesOwnText(t *testing.T) {
 		staged bool
 	}{
 		{"memory proposed", staged, memory, true},
+		{"memory not needed", skipped, memory, true},
 		{"note proposed", staged, note, true},
 		{"skill proposed", staged, skill, true},
 		{"preview displayed", staged, preview, true},
@@ -82,5 +86,17 @@ func TestIsStagedResult_MatchesTheGatesOwnText(t *testing.T) {
 		if got := IsStagedResult(msg); got != tc.staged {
 			t.Errorf("%s: IsStagedResult(%q) = %v, want %v", tc.name, msg, got, tc.staged)
 		}
+	}
+}
+
+// A deliberate skip reaches the model as MEMORY_NOT_NEEDED with its reason, and
+// claims neither a proposal nor a failure.
+func TestMemoryProposalSkippedText(t *testing.T) {
+	t.Parallel()
+	o := newOrchestrationState(nil)
+	o.setMemoryProposer(stubMemoryProposer{err: MemoryProposalSkippedError("already saved.")})
+	blocked, msg := o.checkMemoryProposal("propose_memory", "c1", `{"content":"x"}`)
+	if !blocked || msg != "MEMORY_NOT_NEEDED: already saved. Do NOT retry the tool." {
+		t.Errorf("(%v, %q)", blocked, msg)
 	}
 }

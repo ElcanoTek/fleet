@@ -135,6 +135,15 @@ type chatRequest struct {
 	adminSender string
 }
 
+// typedByUser reports a turn whose message a signed-in person wrote for the
+// assistant: not one fleet or an administrator started, and not a show_ui form
+// submission, whose values the assistant may have prefilled and a countdown
+// may have sent.
+func (r *chatRequest) typedByUser() bool {
+	return r.inputKind == "" && r.adminSender == "" &&
+		!strings.HasPrefix(strings.TrimSpace(r.Message), uiSubmissionPrefix)
+}
+
 // conversationIDHeaderName names the conversation a POST /chat response is
 // streaming, on the response headers rather than only in the first SSE frame
 // (#1591).
@@ -1074,7 +1083,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, user string, 
 		// and sent this turn, so their identity reaches the turn's MCP scope
 		// for ${FLEET_USER_EMAIL} (ADR-0087). Conversations have exactly one
 		// owner and store.Get is owner-scoped, so this is also the owner.
-		s.runTurnAsync(turnCtx, turnCancel, buf, turnToken, convSnapshot, user, req.Message, injected, req.inputKind, history, append(memoryContents(memories), projectMemoryBullets...), projectInstructions, toAgentImageAttachments(imageAttachments), steer, agentcore.NewMCPUserIdentity(user))
+		s.runTurnAsync(turnCtx, turnCancel, buf, turnToken, convSnapshot, user, req.Message, injected, req.inputKind, req.typedByUser(), history, append(memoryContents(memories), projectMemoryBullets...), projectInstructions, toAgentImageAttachments(imageAttachments), steer, agentcore.NewMCPUserIdentity(user))
 		// The turn (and its deferred finishTurn) is done: settle this turn's
 		// queue rows against the durable #798 record — the drained row
 		// completes only if its user entry committed (a pre-commit failure
@@ -1334,6 +1343,10 @@ func (s *Server) runTurnAsync(
 	// inputKind marks a turn fleet started itself (agent.TurnInput.InputKind);
 	// "" for a turn the user typed.
 	inputKind string,
+	// mineMemories says a person typed userInput to the assistant, so the
+	// memory auto-indexer may look in it for facts about them. Each caller
+	// states it: inputKind alone does not (a webhook's payload has none).
+	mineMemories bool,
 	history []agent.HistoryEntry,
 	memories []string,
 	projectInstructions string,
@@ -1626,19 +1639,20 @@ func (s *Server) runTurnAsync(
 	// retention-eligible.
 	s.runPostTurnMaintenance(persistCtx)
 
-	// Conversation memory auto-indexing (#234): when enabled, mine the completed
-	// turn for durable facts and surface each NEW one as a memory PROPOSAL — the
+	// Conversation memory auto-indexing (#234): when enabled, mine the user's
+	// message for durable facts and surface each NEW one as a memory PROPOSAL — the
 	// SAME seam the propose_memory tool uses, so nothing is written live without
 	// the user's Save. Runs LAST so the drain-critical sweeps above never wait on
 	// its LLM call, and its context is derived from turnCtx (not Background) so a
 	// shutdown/Stop force-cancel propagates into the in-flight extraction rather
 	// than pinning the drain. Best-effort: any error is swallowed. Skips
-	// cancelled/empty turns. Off by default (opt-in).
-	// A resume turn's input is fleet's notice, not something the user said,
-	// so there is no user exchange to mine.
-	if s.cfg.LiveMemoryAutoIndexEnabled() && inputKind == "" && !res.Cancelled && strings.TrimSpace(res.FinalText) != "" {
+	// cancelled/empty turns. On by default (ADR-0111);
+	// FLEET_MEMORY_AUTOINDEX_ENABLED or the admin setting turns it off.
+	// Only a turn a person typed is mined: a webhook payload, a patrol, a
+	// resume notice or an administrator's message says nothing by the user.
+	if s.cfg.LiveMemoryAutoIndexEnabled() && mineMemories && !res.Cancelled && strings.TrimSpace(res.FinalText) != "" {
 		memCtx, memCancel := context.WithTimeout(turnCtx, 30*time.Second)
-		s.autoIndexMemories(memCtx, buf, conv.ID, user, userInput, res.FinalText)
+		s.autoIndexMemories(memCtx, buf, conv, user, userInput)
 		memCancel()
 	}
 

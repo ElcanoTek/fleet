@@ -45,10 +45,10 @@ type turnEngine interface {
 	// SuggestTitle generates a short sidebar title for the opening exchange.
 	// Returns "" on any failure (best-effort; never fails a turn).
 	SuggestTitle(ctx context.Context, userMessage, assistantReply string) string
-	// ExtractMemories mines a completed exchange for durable, reusable facts
-	// (#234), skipping anything in `known`. Returns nil on any failure
-	// (best-effort; never fails a turn).
-	ExtractMemories(ctx context.Context, userMessage, assistantReply string, known []string) []agent.ExtractedFact
+	// ExtractMemories mines the user's message for durable, reusable facts
+	// (#234), skipping anything in the input's lists. Returns nil on any
+	// failure (best-effort; never fails a turn).
+	ExtractMemories(ctx context.Context, in agent.MemoryExtractionInput) []agent.ExtractedFact
 	// SuggestRecurringTask synthesizes a recurring-task proposal (clean prompt +
 	// cron + name) from a conversation transcript (#455), avoiding names in
 	// existingNames. Returns an error on failure (user-initiated action).
