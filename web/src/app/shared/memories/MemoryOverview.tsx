@@ -1,0 +1,69 @@
+import { memoryKindLabel } from "@/app/lib/i18n/ownedLabels";
+import { formatNumber } from "@/app/lib/i18n";
+import { t as tr } from "@/app/lib/i18n";
+import { MEMORY_KINDS, type UserMemory } from "@/app/shared/lib/memoriesApi";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { memoryCounts, memorySummaryText, type MemoryFilter } from "./memoryStatus";
+
+const FILTERS: { id: MemoryFilter; label: string }[] = [
+  { id: "active", label: tr("All active\u0004memories") },
+  { id: "always", label: tr("Always included\u0004memories") },
+  { id: "relevance", label: tr("Matched by relevance\u0004memories") },
+  { id: "expired", label: tr("Expired\u0004memories") },
+  { id: "retired", label: tr("Retired\u0004memories") },
+];
+
+/** What a chat is given of the user's memories, and the list's filters. */
+export function MemoryOverview({
+  memories,
+  injectionCap,
+  filter,
+  onFilter,
+  kind,
+  onKind,
+}: {
+  memories: UserMemory[];
+  injectionCap: number | null;
+  filter: MemoryFilter;
+  onFilter: (next: MemoryFilter) => void;
+  kind: string;
+  onKind: (next: string) => void;
+}) {
+  const counts = memoryCounts(memories);
+  return (
+    <div className="grid gap-2">
+      <p data-testid="memory-summary" className="m-0 text-[0.75rem] leading-[1.5] text-[var(--color-text-secondary)]">
+        {memorySummaryText(counts, injectionCap)}
+      </p>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label={tr("Filter memories")}>
+          {FILTERS.map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              aria-pressed={filter === f.id}
+              onClick={() => onFilter(f.id)}
+              className="pill-btn hit-area-touch h-6 px-2.5 text-[0.72rem]"
+            >
+              {f.label} <span className="tabular-nums">{formatNumber(counts[f.id])}</span>
+            </button>
+          ))}
+        </div>
+        <NativeSelect
+          size="sm"
+          className="w-auto"
+          aria-label={tr("Filter by kind")}
+          value={kind}
+          onChange={(e) => onKind(e.target.value)}
+        >
+          <NativeSelectOption value="">{tr("All kinds")}</NativeSelectOption>
+          {MEMORY_KINDS.map((k) => (
+            <NativeSelectOption key={k} value={k}>
+              {memoryKindLabel(k)}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      </div>
+    </div>
+  );
+}

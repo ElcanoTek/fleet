@@ -1,4 +1,4 @@
-import type { Approval, MemoryProposal, Message } from "./history";
+import type { Approval, AutoSavedMemory, MemoryProposal, Message } from "./history";
 
 // One card per approval, and one per memory proposal, wherever the transcript
 // got them from.
@@ -109,6 +109,47 @@ export function placeMemoryProposal(messages: Message[], assistantId: number, in
   );
 }
 
+// placeAutoSavedMemory notes a memory saved without a click on the reply it
+// followed. A replay of the event keeps what the user already did with it.
+export function placeAutoSavedMemory(messages: Message[], assistantId: number, incoming: AutoSavedMemory): Message[] {
+  return place(
+    messages,
+    assistantId,
+    incoming,
+    (m) => m.autoSavedMemories,
+    (m, autoSavedMemories) => ({ ...m, autoSavedMemories }),
+    (existing) => existing,
+  );
+}
+
+// keepAutoSaved carries the auto-saved notes over a reload of the transcript:
+// the server's history does not hold them, and a refresh on returning to the
+// tab must not take the Undo away. A note belongs to the last reply before the
+// same prompt, counted from the end, because live messages and loaded ones
+// share no ids.
+export function keepAutoSaved(before: Message[], loaded: Message[]): Message[] {
+  let out = loaded;
+  let promptsAfter = 0;
+  for (let i = before.length - 1; i >= 0; i--) {
+    if (before[i].role === "user") {
+      promptsAfter++;
+      continue;
+    }
+    const notes = before[i].autoSavedMemories;
+    if (!notes?.length) continue;
+    let prompts = 0;
+    for (let j = out.length - 1; j >= 0 && prompts <= promptsAfter; j--) {
+      if (out[j].role === "user") prompts++;
+      else if (out[j].role === "assistant" && prompts === promptsAfter) {
+        const held = out[j];
+        out = out.with(j, { ...held, autoSavedMemories: [...notes, ...(held.autoSavedMemories ?? [])] });
+        break;
+      }
+    }
+  }
+  return out;
+}
+
 // patchCards applies update to the item id in the list `read` gives on every
 // message that has it. A transcript it leaves as it was is returned as it was.
 function patchCards<T extends Keyed>(
@@ -153,6 +194,21 @@ export function patchMemoryProposal(
     update,
     (m) => m.memoryProposals,
     (m, memoryProposals) => ({ ...m, memoryProposals }),
+  );
+}
+
+// patchAutoSavedMemory does the same for a memory saved without a click.
+export function patchAutoSavedMemory(
+  messages: Message[],
+  memoryId: string,
+  update: (m: AutoSavedMemory) => AutoSavedMemory,
+): Message[] {
+  return patchCards(
+    messages,
+    memoryId,
+    update,
+    (m) => m.autoSavedMemories,
+    (m, autoSavedMemories) => ({ ...m, autoSavedMemories }),
   );
 }
 

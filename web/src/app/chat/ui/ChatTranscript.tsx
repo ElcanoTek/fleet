@@ -31,17 +31,21 @@ import { CopyButton, OtherUserTurnDetailsPill, SummaryBanner, TurnSummaryChip } 
 import { handleCleanCopy, serializeElementForClipboard } from "@/app/shared/lib/cleanCopy";
 import {
   ApprovalCard,
-  MemoryProposalCard,
-  MemoryDestinationPicker,
   askAgainPrompt,
+} from "./ApprovalCards";
+import {
+  MemoryDestinationPicker,
+  useMemoryDestination,
   type MemoryDestination,
   type MemoryProject,
-} from "./ApprovalCards";
+} from "@/app/shared/memories/MemoryDestination";
+import { AutoSavedMemoryChip } from "./AutoSavedMemoryChip";
+import { MemoryProposalGroup } from "./MemoryProposalGroup";
 import { ConnectorNamesContext } from "./approvalToolLabel";
 import { ApprovalGroupCard } from "./ApprovalGroupCard";
 import { retryFailedPrompt } from "./ApprovalResultCard";
 import { approvalRenderItems } from "./approvalGroups";
-import { patchApproval, patchMemoryProposal } from "./transcriptCards";
+import { patchApproval, patchAutoSavedMemory, patchMemoryProposal } from "./transcriptCards";
 import { MessageMinimap, MINIMAP_MAX, type MinimapEntry } from "./MessageMinimap";
 // The assistant markdown pipeline (react-markdown + micromark, ~43 KiB
 // transfer) is lazy-loaded: nothing renders it until a transcript message is
@@ -1560,24 +1564,33 @@ export function ChatTranscript({
                               <FleetNotices notices={message.notices} items={message.noticeItems} />
 
                               {message.memoryProposals && message.memoryProposals.length > 0 ? (
-                                <div className="grid gap-1.5">
-                                  {message.memoryProposals.map((mp) => (
-                                    <MemoryProposalCard
-                                      key={mp.id}
-                                      proposal={mp}
-                                      project={memoryProject}
-                                      onResolved={(next) => {
-                                        patchConvMessages(currentConvKey, (messages) =>
-                                          patchMemoryProposal(messages, next.id, () => next),
-                                        );
-                                        if (next.status === "saved") {
-                                          void loadMemories();
-                                        }
-                                      }}
-                                    />
-                                  ))}
-                                </div>
+                                <MemoryProposalGroup
+                                  proposals={message.memoryProposals}
+                                  project={memoryProject}
+                                  onResolved={(ids, outcome) =>
+                                    patchConvMessages(currentConvKey, (messages) =>
+                                      ids.reduce(
+                                        (acc, id) => patchMemoryProposal(acc, id, (p) => ({ ...p, ...outcome })),
+                                        messages,
+                                      ),
+                                    )
+                                  }
+                                  onSaved={() => void loadMemories()}
+                                />
                               ) : null}
+
+                              {(message.autoSavedMemories ?? []).map((saved) => (
+                                <AutoSavedMemoryChip
+                                  key={saved.id}
+                                  memory={saved}
+                                  onUndone={() => {
+                                    patchConvMessages(currentConvKey, (messages) =>
+                                      patchAutoSavedMemory(messages, saved.id, (m) => ({ ...m, undone: true })),
+                                    );
+                                    void loadMemories();
+                                  }}
+                                />
+                              ))}
 
                               {/* When the reply was finished. Not while it streams:
                                   there is no finished time yet. */}
@@ -2479,25 +2492,7 @@ export function SaveToMemoryAction({
   onSaved: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  // The user picked this text off a message they are looking at, so inside a
-  // team-shared project the team is the likely destination and is preselected
-  // — with the picker shown, so they can flip it before saving. (The approval
-  // card, whose text the MODEL extracted, defaults the other way.) Synced
-  // rather than read once at mount: the projects list can land after the first
-  // render on a boot restore, and the picker must not sit on a default it
-  // computed from a project it had not loaded yet.
-  const teamShared = Boolean(project?.teamShared);
-  const [destination, setDestination] = useState<MemoryDestination>(
-    teamShared ? "project" : "personal",
-  );
-  const [touched, setTouched] = useState(false);
-  // Render-time reset rather than an effect, so the picker never paints once
-  // with the default it computed before the project was known.
-  const [seenTeamShared, setSeenTeamShared] = useState(teamShared);
-  if (teamShared !== seenTeamShared) {
-    setSeenTeamShared(teamShared);
-    if (!touched) setDestination(teamShared ? "project" : "personal");
-  }
+  const [destination, setDestination] = useMemoryDestination(project);
   const [state, setState] = useState<"idle" | "saving" | "saved" | "error">(
     "idle",
   );
@@ -2574,10 +2569,7 @@ export function SaveToMemoryAction({
           <MemoryDestinationPicker
             project={project}
             value={destination}
-            onChange={(d) => {
-              setTouched(true);
-              setDestination(d);
-            }}
+            onChange={setDestination}
             disabled={state === "saving"}
           />
           <button

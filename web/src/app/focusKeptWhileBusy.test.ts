@@ -42,19 +42,20 @@ import { BUSY } from "@/test/busyWords";
 const APP_DIR = join(import.meta.dirname ?? __dirname);
 
 // Elements that keep the focus themselves (Flag's Button and Switch, and the
-// settings atoms that render them).
-const KEEPS_FOCUS = new Set(["Button", "Switch", "SetSwitch", "InlineConfirmButton", "RevealButton"]);
+// settings atoms and memory rows that render them).
+const KEEPS_FOCUS = new Set(["Button", "Switch", "SetSwitch", "InlineConfirmButton", "RevealButton", "MemoryProposalRow", "PrefRow"]);
 
 
 // path (relative to src/app) → how many raw controls it disables while busy,
 // and where the focus goes then.
 const KNOWN: Record<string, { count: number; why: string }> = {
   "chat/ui/AdminNoteBanner.tsx": { count: 1, why: "page: not reached, the focus is lost (the admin note's buttons)" },
-  "chat/ui/ApprovalCards.tsx": { count: 28, why: "page: not reached, the focus is lost (approval cards in the chat; a decided card removes its buttons too)" },
+  "chat/ui/ApprovalCards.tsx": { count: 25, why: "page: not reached, the focus is lost (approval cards in the chat; a decided card removes its buttons too)" },
   "chat/ui/ApprovalGroupCard.tsx": { count: 4, why: "page: not reached, the focus is lost (the grouped approval card)" },
   "chat/ui/ChatTranscript.tsx": { count: 2, why: "page: not reached, the focus is lost (saving a suggested memory)" },
   "chat/ui/Composer.tsx": { count: 11, why: "page: not reached, the focus is lost (toolbar controls disabled while a turn streams or a share saves; Send keeps the focus)" },
   "chat/ui/MemoryManagerDialog.tsx": { count: 1, why: "dialog: the focus goes back to the dialog (useDialogA11y)" },
+  "chat/ui/MemoryProposalGroup.tsx": { count: 1, why: "the suggestions' destination picker: not focused then, Save has the focus and keeps it" },
   "chat/ui/PatrolBanner.tsx": { count: 1, why: "page: not reached, the focus is lost (the Patrol bar's action)" },
   "chat/ui/PatrolsDialog.tsx": { count: 4, why: "dialog: the focus goes back to the dialog (useDialogA11y)" },
   "chat/ui/ProjectGettingStarted.tsx": { count: 1, why: "page: not reached, the focus is lost (a getting-started step)" },
@@ -81,6 +82,7 @@ const KNOWN: Record<string, { count: number; why: string }> = {
   "settings/shared-files/page.tsx": { count: 10, why: "page: not reached, the focus is lost (the shared file editors)" },
   "settings/skills/page.tsx": { count: 11, why: "page: not reached, the focus is lost (the skill editor)" },
   "settings/team/page.tsx": { count: 2, why: "page: not reached, the focus is lost (renaming the team)" },
+  "shared/memories/MemoryCleanup.tsx": { count: 1, why: "the proposed changes' checkboxes: not focused then, Apply has the focus and keeps it" },
   "shared/ui/PromptLibrary.tsx": { count: 1, why: "dialog: the focus goes back to the dialog (useDialogA11y)" },
 };
 

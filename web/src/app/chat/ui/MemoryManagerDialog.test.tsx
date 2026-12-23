@@ -224,8 +224,8 @@ describe("MemoryManagerDialog", () => {
 
   it("renders standard picker-modal shell and filters memories by search and status", async () => {
     stored = [
-      memory({ id: "m1", content: "Deal names may contain typos.", pinned: true }),
-      memory({ id: "m2", content: "Always format dates as ISO-8601.", pinned: false }),
+      memory({ id: "m1", content: "Deal names may contain typos.", pinned: true, injection: "always" }),
+      memory({ id: "m2", content: "Always format dates as ISO-8601.", injection: "relevance" }),
       memory({ id: "m3", content: "Legacy archived note.", retired_at: 100 }),
     ];
     mockBackend();
@@ -237,7 +237,7 @@ describe("MemoryManagerDialog", () => {
     expect(dlg.querySelector(".picker-modal__rail")).toBeTruthy();
     expect(dlg.querySelector(".picker-modal__body")).toBeTruthy();
     expect(dlg.querySelector(".picker-modal__foot")).toBeTruthy();
-    expect(await within(dlg).findByText("2 active · 1 pinned")).toBeInTheDocument();
+    expect(await within(dlg).findByText(/^2 active memories/)).toBeInTheDocument();
     expect(within(dlg).getByText("3 memories saved")).toBeInTheDocument();
 
     const searchBox = within(dlg).getByRole("searchbox", { name: "Search memories" });
@@ -246,11 +246,11 @@ describe("MemoryManagerDialog", () => {
     expect(within(dlg).queryByText("Deal names may contain typos.")).toBeNull();
 
     fireEvent.change(searchBox, { target: { value: "" } });
-    fireEvent.click(within(dlg).getByRole("button", { name: "Pinned" }));
+    fireEvent.click(within(dlg).getByRole("button", { name: "Always included 1" }));
     expect(within(dlg).getByText("Deal names may contain typos.")).toBeInTheDocument();
     expect(within(dlg).queryByText("Always format dates as ISO-8601.")).toBeNull();
 
-    fireEvent.click(within(dlg).getByRole("button", { name: "Retired" }));
+    fireEvent.click(within(dlg).getByRole("button", { name: "Retired 1" }));
     expect(within(dlg).getByText("Legacy archived note.")).toBeInTheDocument();
     expect(within(dlg).queryByText("Deal names may contain typos.")).toBeNull();
   });

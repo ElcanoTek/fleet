@@ -105,7 +105,7 @@ import { formatBytes } from "./formatters";
 import { requestFollowBottom } from "./stickToBottom";
 import { joinTextSegments } from "./textSegments";
 import { foldNarration, settleDone, settleDoneMessages, settleNarration } from "./turnNarration";
-import { patchApproval, placeApproval, placeMemoryProposal, supersedeApprovals } from "./transcriptCards";
+import { patchApproval, placeApproval, placeAutoSavedMemory, placeMemoryProposal, supersedeApprovals } from "./transcriptCards";
 import type { ConversationSummary, MCPServerInfo } from "./chat-experience";
 import type { PerConvComposerState } from "./usePerConvComposerState";
 import type { TurnStreamState } from "./useTurnStreamState";
@@ -2975,6 +2975,15 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           status: "pending",
         }),
       );
+      return;
+    }
+
+    if (event.event === "memory.auto_saved") {
+      const p = payload as { id?: string; content?: string; kind?: string };
+      if (p.id && p.content) {
+        const saved = { id: p.id, content: p.content, kind: p.kind };
+        setConvMessages(ctx.target, (curr) => placeAutoSavedMemory(curr, ctx.assistantId, saved));
+      }
       return;
     }
 

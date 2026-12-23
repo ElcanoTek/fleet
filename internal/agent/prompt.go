@@ -610,7 +610,7 @@ func (m *Manager) buildSystemPrompt(persona string, layer *UserPersonaLayer, con
 	sb.WriteString("- Records that live in another system (campaigns, deals, contacts, fees, IDs, file names or paths); look those up when needed\n")
 	sb.WriteString("- Temporary or session-specific information, or things the user is just mentioning in passing\n")
 	sb.WriteString("- Factual questions the user asks (they're not telling you to remember it)\n\n")
-	sb.WriteString("When you call propose_memory, the user sees an inline card asking \"Save this memory?\" with Save/Don't Save buttons. Summarize what you proposed and wait for their response. At most 2 memories can be proposed per turn. Do NOT retry the tool; if it answers `MEMORY_NOT_NEEDED`, no card was shown, so do not tell the user there is one.\n\n")
+	sb.WriteString("When you call propose_memory, the user sees it under your reply as a suggestion with Save and Skip buttons. Summarize what you proposed and wait for their response. At most 2 memories can be proposed per turn. Do NOT retry the tool; if it answers `MEMORY_NOT_NEEDED`, no card was shown, so do not tell the user there is one.\n\n")
 
 	// 4b. In-chat patrols and timers (chat_patrol)
 	if !agentcore.InteractiveHiddenIn(hidden, tools.ChatPatrolToolName) {

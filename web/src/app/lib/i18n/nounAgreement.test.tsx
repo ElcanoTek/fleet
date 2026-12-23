@@ -193,12 +193,10 @@ describe.each(LANGUAGES)("%s", (lang) => {
     }
     render(<Harness />);
     const filters = await screen.findByRole("group", { name: translate(lang, "Filter memories") });
-    // pt once read "Todos · Fixadas · Ativas · Retiradas": "All" kept the
-    // chats' word while the others agreed with "memórias".
     const words: Record<TestedLanguage, string[]> = {
-      en: ["All", "Pinned", "Active", "Retired"],
-      es: ["Todos", "Fijados", "Activos", "Retirados"],
-      pt: ["Todas", "Fixadas", "Ativas", "Retiradas"],
+      en: ["All active 1", "Always included 0", "Matched by relevance 0", "Expired 0", "Retired 0"],
+      es: ["Todos los activos 1", "Siempre incluidos 0", "Elegidos por relevancia 0", "Caducados 0", "Retirados 0"],
+      pt: ["Todas as ativas 1", "Sempre incluídas 0", "Escolhidas por relevância 0", "Expiradas 0", "Retiradas 0"],
     };
     expect(within(filters).getAllByRole("button").map((b) => b.textContent)).toEqual(words[lang]);
   });
@@ -206,8 +204,8 @@ describe.each(LANGUAGES)("%s", (lang) => {
   it("badges a memory as a memory's state (Settings → Memories)", async () => {
     await inLanguage(lang);
     const memories = [
-      { id: "m1", content: "Deal names may contain typos.", source: "proposed", pinned: true, created_at: 1700000000, updated_at: 1700000000 },
-      { id: "m2", content: "Old rule.", source: "manual", pinned: false, retired_at: 1700000500, created_at: 1700000000, updated_at: 1700000000 },
+      { id: "m1", content: "Deal names may contain typos.", source: "manual", pinned: true, expired: true, created_at: 1700000000, updated_at: 1700000000 },
+      { id: "m2", content: "Old rule.", source: "proposed", pinned: false, retired_at: 1700000500, created_at: 1700000000, updated_at: 1700000000 },
     ];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -220,13 +218,19 @@ describe.each(LANGUAGES)("%s", (lang) => {
     const pinned: Words = { en: "Pinned", es: "Fijado", pt: "Fixada" };
     const proposed: Words = { en: "Proposed", es: "Propuesto", pt: "Proposta" };
     const retired: Words = { en: "Retired", es: "Retirado", pt: "Retirada" };
-    const [row] = await screen.findAllByTestId("settings-memory-row");
+    const expired: Words = { en: "Expired", es: "Caducado", pt: "Expirada" };
+    const filter = async (key: string) =>
+      fireEvent.click(await screen.findByRole("button", { name: `${translate(lang, `${key}\u0004memories`)} 1` }));
+    await filter("Expired");
+    const [row] = await screen.findAllByTestId("memory-row");
     expect(within(row).getByText(pinned[lang])).toBeTruthy();
     expect(within(row).getByTitle(pinned[lang])).toBeTruthy();
-    expect(within(row).getByText(proposed[lang])).toBeTruthy();
-    fireEvent.click(screen.getByText(translate(lang, "Retired ({0})", [1])));
-    const [retiredRow] = await screen.findAllByTestId("settings-memory-row");
+    expect(within(row).getByText(expired[lang])).toBeTruthy();
+    await filter("Retired");
+    const [retiredRow] = await screen.findAllByTestId("memory-row");
     expect(within(retiredRow).getByText(retired[lang])).toBeTruthy();
+    // A suggestion retired without being saved.
+    expect(within(retiredRow).getByText(proposed[lang])).toBeTruthy();
   });
 });
 
@@ -250,13 +254,6 @@ const SITES: { file: string; key: string; count: number; words: Words }[] = [
   { file: "app/chat/ui/ConversationSidebar.tsx", key: "Archived\u0004chat", count: 1, words: { en: "Archived", es: "Archivado", pt: "Arquivado" } },
   { file: "app/chat/ui/ConversationSidebar.tsx", key: "Archived\u0004conversations", count: 2, words: { en: "Archived", es: "Archivadas", pt: "Arquivadas" } },
   { file: "app/chat/ui/ConversationSidebar.tsx", key: "Pinned\u0004items", count: 2, words: { en: "Pinned", es: "Fijados", pt: "Fixados" } },
-  { file: "app/chat/ui/MemoryManagerDialog.tsx", key: " · retired\u0004memory", count: 1, words: { en: " · retired", es: " · retirado", pt: " · retirada" } },
-  { file: "app/chat/ui/MemoryManagerDialog.tsx", key: "Active\u0004memories", count: 1, words: { en: "Active", es: "Activos", pt: "Ativas" } },
-  { file: "app/chat/ui/MemoryManagerDialog.tsx", key: "All\u0004memories", count: 1, words: { en: "All", es: "Todos", pt: "Todas" } },
-  { file: "app/chat/ui/MemoryManagerDialog.tsx", key: "Pinned\u0004memories", count: 1, words: { en: "Pinned", es: "Fijados", pt: "Fixadas" } },
-  { file: "app/chat/ui/MemoryManagerDialog.tsx", key: "Pinned\u0004memory", count: 1, words: { en: "Pinned", es: "Fijado", pt: "Fixada" } },
-  { file: "app/chat/ui/MemoryManagerDialog.tsx", key: "Proposed\u0004memory", count: 1, words: { en: "Proposed", es: "Propuesto", pt: "Proposta" } },
-  { file: "app/chat/ui/MemoryManagerDialog.tsx", key: "Retired\u0004memories", count: 1, words: { en: "Retired", es: "Retirados", pt: "Retiradas" } },
   { file: "app/chat/ui/OutputShareMarkers.tsx", key: "Shared\u0004file", count: 1, words: { en: "Shared", es: "Compartido", pt: "Compartilhado" } },
   { file: "app/chat/ui/PatrolBanner.tsx", key: "Autonomous\u0004mode", count: 1, words: { en: "Autonomous", es: "Autónomo", pt: "Autônomo" } },
   { file: "app/chat/ui/PatrolsDialog.tsx", key: "Custom\u0004schedule", count: 2, words: { en: "Custom", es: "Personalizado", pt: "Personalizado" } },
@@ -305,9 +302,6 @@ const SITES: { file: string; key: string; count: number; words: Words }[] = [
   { file: "app/settings/connections/page.tsx", key: "Connected\u0004seat", count: 1, words: { en: "Connected", es: "Conectada", pt: "Conectada" } },
   { file: "app/settings/connections/page.tsx", key: "Default\u0004seat", count: 1, words: { en: "Default", es: "Predeterminada", pt: "Padrão" } },
   { file: "app/settings/connections/page.tsx", key: "Recommended\u0004connector", count: 1, words: { en: "Recommended", es: "Recomendado", pt: "Recomendado" } },
-  { file: "app/settings/memories/page.tsx", key: "Pinned\u0004memory", count: 2, words: { en: "Pinned", es: "Fijado", pt: "Fixada" } },
-  { file: "app/settings/memories/page.tsx", key: "Proposed\u0004memory", count: 1, words: { en: "Proposed", es: "Propuesto", pt: "Proposta" } },
-  { file: "app/settings/memories/page.tsx", key: "Retired\u0004memory", count: 1, words: { en: "Retired", es: "Retirado", pt: "Retirada" } },
   { file: "app/settings/page.tsx", key: "Dark\u0004theme", count: 1, words: { en: "Dark", es: "Oscuro", pt: "Escuro" } },
   { file: "app/settings/page.tsx", key: "Light\u0004theme", count: 1, words: { en: "Light", es: "Claro", pt: "Claro" } },
   { file: "app/settings/personas/page.tsx", key: "Default\u0004persona", count: 1, words: { en: "Default", es: "Predeterminado", pt: "Padrão" } },
@@ -316,6 +310,15 @@ const SITES: { file: string; key: string; count: number; words: Words }[] = [
   { file: "app/settings/prompts/page.tsx", key: "Yours\u0004prompts", count: 1, words: { en: "Yours", es: "Tuyas", pt: "As suas" } },
   { file: "app/settings/skills/page.tsx", key: "Active\u0004skill", count: 1, words: { en: "Active", es: "Activa", pt: "Ativa" } },
   { file: "app/settings/skills/page.tsx", key: "Disabled\u0004skill", count: 1, words: { en: "Disabled", es: "Desactivada", pt: "Desativada" } },
+  { file: "app/shared/memories/MemoryOverview.tsx", key: "All active\u0004memories", count: 1, words: { en: "All active", es: "Todos los activos", pt: "Todas as ativas" } },
+  { file: "app/shared/memories/MemoryOverview.tsx", key: "Always included\u0004memories", count: 1, words: { en: "Always included", es: "Siempre incluidos", pt: "Sempre incluídas" } },
+  { file: "app/shared/memories/MemoryOverview.tsx", key: "Expired\u0004memories", count: 1, words: { en: "Expired", es: "Caducados", pt: "Expiradas" } },
+  { file: "app/shared/memories/MemoryOverview.tsx", key: "Matched by relevance\u0004memories", count: 1, words: { en: "Matched by relevance", es: "Elegidos por relevancia", pt: "Escolhidas por relevância" } },
+  { file: "app/shared/memories/MemoryOverview.tsx", key: "Retired\u0004memories", count: 1, words: { en: "Retired", es: "Retirados", pt: "Retiradas" } },
+  { file: "app/shared/memories/MemoryRow.tsx", key: "Expired\u0004memory", count: 1, words: { en: "Expired", es: "Caducado", pt: "Expirada" } },
+  { file: "app/shared/memories/MemoryRow.tsx", key: "Pinned\u0004memory", count: 2, words: { en: "Pinned", es: "Fijado", pt: "Fixada" } },
+  { file: "app/shared/memories/MemoryRow.tsx", key: "Proposed\u0004memory", count: 1, words: { en: "Proposed", es: "Propuesto", pt: "Proposta" } },
+  { file: "app/shared/memories/MemoryRow.tsx", key: "Retired\u0004memory", count: 1, words: { en: "Retired", es: "Retirado", pt: "Retirada" } },
   { file: "app/shared/sidebar/SidebarEditor.tsx", key: "Archived\u0004chat", count: 1, words: { en: "Archived", es: "Archivado", pt: "Arquivado" } },
   { file: "app/shared/sidebar/SidebarEditor.tsx", key: "Comfortable\u0004density", count: 1, words: { en: "Comfortable", es: "Cómoda", pt: "Confortável" } },
   { file: "app/shared/sidebar/SidebarEditor.tsx", key: "Compact\u0004density", count: 1, words: { en: "Compact", es: "Compacta", pt: "Compacta" } },
@@ -354,11 +357,9 @@ describe("each place that shows a word about a thing names the thing", () => {
     for (const lang of LANGUAGES) expect(translate(lang, key)).toBe(words[lang]);
   });
 
-  it("writes a memory's or a team learning's retired mark in Portuguese as a memory's", () => {
-    for (const noun of ["memory", "learning"]) {
-      expect(translate("pt", ` · retired\u0004${noun}`)).toBe(" · retirada");
-      expect(translate("es", ` · retired\u0004${noun}`)).toBe(" · retirado");
-      expect(translate("en", ` · retired\u0004${noun}`)).toBe(" · retired");
-    }
+  it("writes a team learning's retired mark in Portuguese as a memory's", () => {
+    expect(translate("pt", " · retired\u0004learning")).toBe(" · retirada");
+    expect(translate("es", " · retired\u0004learning")).toBe(" · retirado");
+    expect(translate("en", " · retired\u0004learning")).toBe(" · retired");
   });
 });

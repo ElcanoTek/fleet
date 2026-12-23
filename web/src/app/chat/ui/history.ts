@@ -121,6 +121,9 @@ export type MemoryProposal = {
   savedTo?: string;
 };
 
+/** A memory saved without a click (memory.auto_saved, ADR-0128). */
+export type AutoSavedMemory = { id: string; content: string; kind?: string; undone?: boolean };
+
 /** One record on a readable approval card (docs/APPROVAL-CARD-DESCRIBERS.md). */
 export type ApprovalCardItem = {
   /**
@@ -1167,6 +1170,8 @@ export type Message = {
   pythonStreams?: PythonStream[];
   approvals?: Approval[];
   memoryProposals?: MemoryProposal[];
+  /** Live only: the server's history does not hold these (keepAutoSaved). */
+  autoSavedMemories?: AutoSavedMemory[];
   summary?: TurnSummary;
   /** Populated when kind === "summary" — drives the summary banner chip. */
   summaryMeta?: SummaryMeta;

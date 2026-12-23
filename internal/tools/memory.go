@@ -33,7 +33,7 @@ Do NOT use for:
 - Temporary or session-specific information, or things mentioned in passing
 - Questions the user asks (they're not telling you to remember it)
 
-When you call this tool, the user will see an inline card asking "Save this memory?" with Save/Don't Save buttons. At most 2 memories can be proposed per turn; put the ones that matter most first.`
+When you call this tool, the user will see it under your reply as a suggestion with Save and Skip buttons. At most 2 memories can be proposed per turn; put the ones that matter most first.`
 
 	return fantasy.NewAgentTool("propose_memory", description,
 		func(_ context.Context, params ProposeMemoryParams, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {

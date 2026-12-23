@@ -1618,7 +1618,7 @@ func validateEmailHasContent(toolName, rawInput string) error {
 
 // memoryProposer implements agent.MemoryProposer. It persists a pending
 // memory proposal and emits a memory.proposed SSE event so the frontend
-// renders a Save/Don't Save card. The conversationID scopes the proposal
+// renders a suggestion with Save and Skip. The conversationID scopes the proposal
 // so loadConversation can re-hydrate it on focus/refresh — without that,
 // the visibilitychange handler's auto-refetch wipes the card.
 type memoryProposer struct {

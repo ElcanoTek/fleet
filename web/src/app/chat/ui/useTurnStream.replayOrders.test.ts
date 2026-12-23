@@ -221,6 +221,26 @@ describe("a memory proposal and an approval on the reply a reload made to hold t
   });
 });
 
+describe("a memory saved without a click", () => {
+  it("is noted once on the turn's reply, though it arrives after the reply is done", async () => {
+    const saved: Frame = {
+      event: "memory.auto_saved",
+      data: { id: "m1", content: "never email clients", kind: "constraint", conversation_id: CONV },
+    };
+    const out = await reattachReplay(reload([]), [
+      turnStarted,
+      { event: "text.delta", data: { text: "Done." } },
+      { event: "turn.completed", data: { model: "m" } },
+      saved,
+      saved,
+    ]);
+    const noted = out.filter((m) => m.autoSavedMemories?.length);
+    expect(noted).toHaveLength(1);
+    expect(noted[0]).toMatchObject({ role: "assistant", content: "Done." });
+    expect(noted[0].autoSavedMemories).toEqual([{ id: "m1", content: "never email clients", kind: "constraint" }]);
+  });
+});
+
 describe("a supersede naming a card held back for an older page", () => {
   const user = (id: number, text: string): HistoryEntry => ({ id, role: "user", type: "text", content: { text } }) as HistoryEntry;
   const call = (id: number, callId: string): HistoryEntry =>

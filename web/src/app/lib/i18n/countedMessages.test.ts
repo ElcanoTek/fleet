@@ -21,7 +21,7 @@ async function modules(lang: string) {
     an: await import("@/app/chat/ui/approvalNarrowing"),
     ts: await import("@/app/chat/ui/teamSharing"),
     tp: await import("@/app/chat/ui/toolsPicker"),
-    mm: await import("@/app/chat/ui/MemoryManagerDialog"),
+    mm: await import("@/app/shared/memories/memoryStatus"),
     cron: await import("@/app/shared/lib/cron"),
     er: await import("@/app/shared/lib/emailTemplateRules"),
     al: await import("@/app/settings/admin/lib"),
@@ -238,20 +238,23 @@ const families: [string, (m: Modules) => unknown[], Record<"en" | "es" | "pt", u
     },
   ],
   [
-    "active and pinned memories",
-    (m) => [m.mm.activeCountText(1, 1), m.mm.activeCountText(2, 2)],
+    "what a chat is given of the memories",
+    (m) => [
+      m.mm.memorySummaryText({ active: 2, always: 1, relevance: 1, expired: 1, retired: 0 }, 50),
+      m.mm.memorySummaryText({ active: 1, always: 2, relevance: 3, expired: 2, retired: 0 }, 50),
+    ],
     {
       en: [
-        "1 active · 1 pinned",
-        "2 active · 2 pinned",
+        "2 active memories · up to 50 injected per chat: 1 always included, 1 matched by relevance · 1 expired memory",
+        "1 active memory · up to 50 injected per chat: 2 always included, 3 matched by relevance · 2 expired memories",
       ],
       es: [
-        "1 activo · 1 fijado",
-        "2 activos · 2 fijados",
+        "2 recuerdos activos · hasta 50 por chat: 1 siempre incluido, 1 elegido por relevancia · 1 recuerdo caducado",
+        "1 recuerdo activo · hasta 50 por chat: 2 siempre incluidos, 3 elegidos por relevancia · 2 recuerdos caducados",
       ],
       pt: [
-        "1 ativa · 1 fixada",
-        "2 ativas · 2 fixadas",
+        "2 memórias ativas · até 50 por conversa: 1 sempre incluída, 1 escolhida por relevância · 1 memória expirada",
+        "1 memória ativa · até 50 por conversa: 2 sempre incluídas, 3 escolhidas por relevância · 2 memórias expiradas",
       ],
     },
   ],

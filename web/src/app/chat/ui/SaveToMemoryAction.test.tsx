@@ -4,7 +4,7 @@ import { placeReplyMenu, ReplyMoreActions, SaveToMemoryAction } from "./ChatTran
 
 // Item D1's SECOND capture path: a Save action beside Copy · Regenerate ·
 // Branch, for keeping something the agent said without composing a "remember
-// this" turn. It shipped with no test at all — MemoryProposalCard covers only
+// this" turn. It shipped with no test at all — MemoryProposalGroup covers only
 // the approval-card path, which is a different component with a different
 // default.
 

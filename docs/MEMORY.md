@@ -88,8 +88,26 @@ and `POST /memories/{id}/undo` deletes the memory and records it as dismissed. I
 does so for any saved memory the extractor wrote (`origin: auto`), an accepted
 proposal included.
 
-There is no screen for these settings, the bulk dismissal or the clean-up below
-yet, only the API; the chat ignores `memory.auto_saved`.
+The chat notes `memory.auto_saved` on the reply with an **Undo**. The note is live
+only: it survives a refresh of the open transcript, not a page reload, after which
+the memory manager is where to delete it.
+
+## In the web UI
+
+Chat's **Memories** dialog and **Settings → Memories** are built from the same
+parts (`web/src/app/shared/memories/`): the suggestions, the summary and filters,
+the two settings, the clean-up and the memory row. A reply's suggestions
+(`MemoryProposalGroup.tsx`) and the managers' share one hook for saving and
+dismissing, `useMemoryProposalActions`.
+
+- **Save all** leaves out a suggestion that replaces a memory, so every
+  replacement is a click of its own with the older text in view. It saves one at a
+  time; one that fails stays pending with its error.
+- A suggestion saved in a manager goes to personal memory. It may come from any
+  chat, so a team destination is offered only in the chat it was made in.
+- The clean-up's changes start ticked. Applying them is the consent.
+- Not offered: setting `valid_from` or a chosen `valid_to`. An expired memory can
+  be extended by 30 days or have its expiry cleared.
 
 ## Automatic suggestions
 

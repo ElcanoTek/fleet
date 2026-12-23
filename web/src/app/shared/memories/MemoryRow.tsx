@@ -1,0 +1,123 @@
+import { memoryKindLabel } from "@/app/lib/i18n/ownedLabels";
+import { getLanguage } from "@/app/lib/i18n";
+import { t as tr } from "@/app/lib/i18n";
+// MemoryRow — one saved memory in both memory managers: its text, how it
+// stands, and what can be done with it.
+
+import type { ReactNode } from "react";
+import type { MemoryPatch, UserMemory } from "@/app/shared/lib/memoriesApi";
+import { StatusChip } from "@/app/shared/ui/StatusChip";
+import { Button } from "@/components/ui/button";
+
+const EXTEND_SECONDS = 30 * 24 * 60 * 60;
+
+const day = (seconds: number): string => new Date(seconds * 1000).toLocaleDateString(getLanguage());
+
+function sourceLabel(memory: UserMemory): string {
+  if (memory.source === "proposed") return tr("Proposed\u0004memory");
+  if (memory.source !== "chat") return tr("Manual");
+  return memory.origin === "auto" ? tr("Auto-extracted from chat") : tr("Saved from chat");
+}
+
+function RowButton({ label, title, onClick }: { label: string; title?: string; onClick: () => void }) {
+  return (
+    <Button size="xs" variant="ghost" className="hit-area-touch border-border" title={title} onClick={onClick}>
+      {label}
+    </Button>
+  );
+}
+
+export function MemoryRow({
+  memory,
+  readOnly = false,
+  onPatch,
+  onEdit,
+  onMove,
+  deleteButton,
+  children,
+}: {
+  memory: UserMemory;
+  readOnly?: boolean;
+  onPatch: (patch: MemoryPatch) => void;
+  onEdit: () => void;
+  /** Move to team learnings; absent with no team project to move to. */
+  onMove?: () => void;
+  /** Each manager confirms a delete its own way. */
+  deleteButton: ReactNode;
+  children?: ReactNode;
+}) {
+  const retired = memory.retired_at != null;
+  const expired = !retired && Boolean(memory.expired);
+  return (
+    <div
+      data-testid="memory-row"
+      className={`rounded-[var(--radius-md)] border px-3.5 py-3 transition ${
+        memory.pinned && !retired
+          ? "border-[var(--color-selected-border)] bg-[var(--color-selected-bg)]"
+          : "border-[var(--color-border)] bg-[var(--color-surface-2)]"
+      } ${retired ? "opacity-60" : ""}`}
+    >
+      <p className="m-0 whitespace-pre-wrap text-[0.85rem] leading-[1.5] text-[var(--color-text-primary)]">
+        {memory.pinned ? <span title={tr("Pinned\u0004memory")}>📌 </span> : null}
+        {memory.content}
+      </p>
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[0.7rem] text-[var(--color-text-muted)]">
+        <span className="flex flex-wrap items-center gap-1.5">
+          {memory.pinned ? <StatusChip tone="neutral">{tr("Pinned\u0004memory")}</StatusChip> : null}
+          {memory.kind ? <StatusChip tone="neutral">{memoryKindLabel(memory.kind)}</StatusChip> : null}
+          {expired ? <StatusChip tone="warning">{tr("Expired\u0004memory")}</StatusChip> : null}
+          {retired ? <StatusChip tone="warning">{tr("Retired\u0004memory")}</StatusChip> : null}
+          <span>
+            {sourceLabel(memory)}
+            {memory.learned_at ? tr(" · learned {0}", [day(memory.learned_at)]) : ""}
+            {memory.valid_to ? tr(" · valid until {0}", [day(memory.valid_to)]) : ""}
+          </span>
+        </span>
+        {readOnly ? null : (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {retired ? (
+              <RowButton label={tr("Restore")} onClick={() => onPatch({ retired: false })} />
+            ) : (
+              <>
+                {expired ? (
+                  <>
+                    <RowButton
+                      label={tr("Extend (+30d)")}
+                      title={tr("Use it again for 30 days from today")}
+                      onClick={() => onPatch({ valid_to: Math.floor(Date.now() / 1000) + EXTEND_SECONDS })}
+                    />
+                    <RowButton
+                      label={tr("Clear expiry")}
+                      title={tr("Use it again, with no end date")}
+                      onClick={() => onPatch({ valid_to: 0 })}
+                    />
+                  </>
+                ) : (
+                  <RowButton
+                    label={memory.pinned ? tr("Unpin") : tr("Pin")}
+                    onClick={() => onPatch({ pinned: !memory.pinned })}
+                  />
+                )}
+                <RowButton label={tr("Edit")} onClick={onEdit} />
+                <RowButton
+                  label={tr("Retire")}
+                  title={tr("Keep for the record, stop giving to the assistant")}
+                  onClick={() => onPatch({ retired: true })}
+                />
+                {onMove ? (
+                  <RowButton
+                    label={tr("Move to team learnings")}
+                    title={tr("Move this memory into a project's team learnings")}
+                    onClick={onMove}
+                  />
+                ) : null}
+              </>
+            )}
+            {deleteButton}
+          </div>
+        )}
+      </div>
+      {children}
+    </div>
+  );
+}
