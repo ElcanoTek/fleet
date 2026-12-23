@@ -1719,8 +1719,11 @@ add to. Any conversation in the project, whether started there or moved in later
 has both in place, so a team working on the same thing does not re-explain itself
 chat by chat. Conversations inside a project are exempt from the expiry rule.
 
-Every conversation in a project is fed three layers of context, in this order:
-the project's instructions, its team learnings, then your own memory.
+Every private conversation in a project is fed three layers of context, in this
+order: the project's instructions, its team learnings, then your own memory.
+Shared conversations (team-shared or Multiplayer chats) receive the project's
+instructions and its team learnings only — your private personal memories are
+kept out so they cannot surface in a transcript teammates can read.
 Instructions are set by the owner alone; team learnings are written by any
 member.
 
