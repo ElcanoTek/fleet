@@ -1722,3 +1722,40 @@ func TestQueue_LookupInputByKey_SharedChatScoping(t *testing.T) {
 		t.Fatalf("owner submission: %d", code)
 	}
 }
+
+// A chat can change owner after a send (a transfer to the participant who
+// sent it, say). Their send was stored under the participant-scoped key, and
+// they now ask as the owner: the lookup still finds it, as Stop by input_id
+// does, instead of answering 404 ("never received"), which would have the
+// page offer to send an answer that already ran.
+func TestQueue_LookupInputByKey_AfterOwnershipTransfer(t *testing.T) {
+	t.Parallel()
+
+	s, conv, eng := participantQueueFixture(t)
+	first := make(chan int, 1)
+	go func() {
+		first <- postChatJSON(t, s, mpOwner, map[string]any{"message": "long task", "conversation_id": conv.ID}).Code
+	}()
+	<-eng.started
+	if w := postChatJSON(t, s, mpParticipant, map[string]any{"message": "my card answer", "conversation_id": conv.ID, "input_id": "card-1", "mode": "queue"}); w.Code != http.StatusAccepted {
+		t.Fatalf("participant queue: %d %s", w.Code, w.Body.String())
+	}
+	if _, err := s.concreteStore(t).Identity().DB().ExecContext(t.Context(),
+		`UPDATE conversations SET user_email = $2, multiplayer_participants = $3 WHERE id = $1`,
+		conv.ID, mpParticipant, `["`+mpOwner+`"]`); err != nil {
+		t.Fatal(err)
+	}
+	if code, state := getInputByKey(t, s, mpParticipant, conv.ID, "card-1"); code != http.StatusOK || state != store.InputStateQueued {
+		t.Fatalf("new owner's lookup of their own send: %d %q, want 200 queued", code, state)
+	}
+	// The former owner, now a participant, still cannot read it.
+	if code, _ := getInputByKey(t, s, mpOwner, conv.ID, "card-1"); code == http.StatusOK {
+		t.Fatalf("former owner's lookup: %d, want a refusal", code)
+	}
+
+	eng.release <- struct{}{}
+	eng.release <- struct{}{}
+	if code := <-first; code != http.StatusOK {
+		t.Fatalf("owner submission: %d", code)
+	}
+}

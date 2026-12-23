@@ -67,7 +67,7 @@ async function resendNewPassword(messageId = 1) {
   await user.click(screen.getByRole("button", { name: "Connect" }));
   expect(await screen.findByTestId("genui-awaiting")).toBeTruthy();
   const [sent, onUnsent, , , , card] = onSubmit.mock.calls[0];
-  return { view, sent, onUnsent: onUnsent!, onLanded: card?.onLanded, inputId: card?.inputId ?? "" };
+  return { view, sent, onUnsent: onUnsent!, onLanded: card?.onLanded, inputId: card?.inputId ?? "", onSubmit };
 }
 
 // A later page load finds the hold in storage, set by an earlier one.
@@ -92,11 +92,11 @@ describe("a held password resend resumed after a page load", () => {
     expect(onResumeHeld.mock.calls[0].slice(0, 2)).toEqual(["conv1", inputId]);
   });
 
-  // The server never got it: the card says so, and Try again sends the same
-  // answer under the same input_id, so a send that did arrive after all is
-  // answered with that one rather than run twice. The password is typed
-  // again (it is never stored), and the id survives the reload.
-  it("resends under the same input_id after a reload", async () => {
+  // The server never got it: the card says so. Try again is a new send: the
+  // server settled the first as not run, and after a reload nothing tells
+  // a changed password from the same one (a password is never stored), so
+  // it never reuses an id from before the reload.
+  it("takes a new input_id when sent again after a reload", async () => {
     const user = userEvent.setup();
     const { inputId } = await resendNewPassword();
     reloadWithHold();
@@ -113,7 +113,8 @@ describe("a held password resend resumed after a page load", () => {
     await user.type(box, "hunter3");
     await user.click(screen.getByRole("button", { name: "Connect" }));
     expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(onSubmit.mock.calls[0][5]?.inputId).toBe(inputId);
+    expect(onSubmit.mock.calls[0][5]?.inputId).toBeTruthy();
+    expect(onSubmit.mock.calls[0][5]?.inputId).not.toBe(inputId);
   });
 
   // A different answer is a new send, with a new id.
@@ -434,5 +435,90 @@ describe("a hold stored by the previous frontend", () => {
     render(<GenerativeCard cardId="pw" spec={portal} submission={answer(1)} onSubmit={() => {}} onResumeHeld={resumed} />);
     expect(resumed.mock.calls[0][1]).toBe(inputId);
     expect(resumed.mock.calls[0][5]).toBeFalsy();
+  });
+});
+
+// agy on f28b2499, P1 GenerativeCard.tsx:667, and Codex (discussion_r5036847985):
+// an id kept across a reload was reused for a password-only Edit and resend,
+// because the stored form of both answers reads the same; the server then
+// answered with the earlier send, and the new password was never sent.
+describe("the input_id of a card answer", () => {
+  async function editPassword(user: ReturnType<typeof userEvent.setup>, onSubmit: OnSubmit, password: string) {
+    render(<GenerativeCard cardId="pw" spec={portal} submission={answer(1)} onSubmit={onSubmit} />);
+    await user.click(screen.getByRole("button", { name: "Edit and resend" }));
+    const box = screen.getByLabelText(/Password/);
+    await user.clear(box);
+    await user.type(box, password);
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+  }
+
+  it("is new for a password-only edit after a reload", async () => {
+    const user = userEvent.setup();
+    const { inputId } = await resendNewPassword();
+    // That send settled while the page was away: no hold is left.
+    cleanupRender();
+    resetPendingHolds();
+    window.localStorage.removeItem("fleet.genui.pending.pw");
+    const onSubmit = vi.fn<OnSubmit>(async () => true);
+    await editPassword(user, onSubmit, "hunter4");
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0][5]?.inputId).toBeTruthy();
+    expect(onSubmit.mock.calls[0][5]?.inputId).not.toBe(inputId);
+  });
+
+  it("is new after the server said the send never ran, even for the same answer", async () => {
+    const user = userEvent.setup();
+    const { inputId, onUnsent, onSubmit } = await resendNewPassword();
+    await act(async () => onUnsent());
+    expect(screen.getByText("Not sent. Try again.")).toBeTruthy();
+    const box = screen.getByLabelText(/Password/);
+    await user.clear(box);
+    await user.type(box, "hunter3");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+    expect(onSubmit.mock.calls[1][5]?.inputId).toBeTruthy();
+    expect(onSubmit.mock.calls[1][5]?.inputId).not.toBe(inputId);
+  });
+
+  // Unlocked while nothing has said whether it ran: sending the very same
+  // answer again is that send's resend, under its id, so the server answers
+  // with it if it did arrive.
+  it("is reused for the very same answer sent again after Unlock", async () => {
+    const user = userEvent.setup();
+    const { inputId, onSubmit } = await resendNewPassword();
+    await user.click(screen.getByRole("button", { name: "Unlock" }));
+    const box = screen.getByLabelText(/Password/);
+    await user.clear(box);
+    await user.type(box, "hunter3");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+    expect(onSubmit.mock.calls[1][5]?.inputId).toBe(inputId);
+  });
+});
+
+// agy on f28b2499, P2 GenerativeCard.tsx:566: a hold stored by the previous
+// frontend names no answer, so once it landed nothing ever matched it, and
+// the card stayed held for up to a week.
+describe("a landed hold the previous frontend stored", () => {
+  it("ends once the card shows an answer", async () => {
+    await resendNewPassword();
+    const hold = JSON.parse(window.localStorage.getItem("fleet.genui.pending.pw") ?? "null") as Record<string, unknown>;
+    delete hold.heldAs;
+    window.localStorage.setItem(
+      "fleet.genui.pending.pw",
+      JSON.stringify({ ...hold, send: "earlier-1", watch: { conv: "conv1", sid: "sub-old" } }),
+    );
+    cleanupRender();
+    resetPendingHolds();
+    let landed: (() => void) | undefined;
+    const onResumeHeld = vi.fn<OnResumeHeld>((...args) => {
+      landed = args[4];
+    });
+    render(<GenerativeCard cardId="pw" spec={portal} submission={answer(1)} onSubmit={() => {}} onResumeHeld={onResumeHeld} />);
+    expect(screen.getByTestId("genui-awaiting")).toBeTruthy();
+    expect(onResumeHeld.mock.calls[0][5]).toBe(true);
+    await act(async () => landed?.());
+    expect(screen.queryByTestId("genui-awaiting")).toBeNull();
+    expect(window.localStorage.getItem("fleet.genui.pending.pw")).toBeNull();
   });
 });

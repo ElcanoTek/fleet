@@ -895,6 +895,12 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   useEffect(() => {
     queuedInputsRef.current = queuedInputs;
   }, [queuedInputs]);
+  // A snapshot is readable at once (the stream that delivered it reads it
+  // before the next render: settleDrainedHolds), not only after the render.
+  const putQueue = (convId: string, items: QueuedInput[]) => {
+    queuedInputsRef.current = new Map(queuedInputsRef.current).set(convId, items);
+    setQueuedInputs((cur) => new Map(cur).set(convId, items));
+  };
   // One drain-follower per conversation (followQueueDrain re-enters itself
   // through the reattach it awaits).
   const queueFollowInFlightRef = useRef<Set<string>>(new Set<string>());
@@ -1036,7 +1042,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       if (!res.ok) return null;
       const body = (await res.json()) as { items?: QueuedInput[] };
       const items = body.items ?? [];
-      setQueuedInputs((cur) => new Map(cur).set(convId, items));
+      putQueue(convId, items);
       return items;
     } catch {
       // snapshot refresh is best-effort; the next queue.updated self-heals
@@ -2399,6 +2405,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       ctx.onCommitted = undefined;
       committed();
     }
+    if (COMMIT_EVIDENCE.has(event.event)) settleDrainedHolds(ctx.target);
     if (event.event === "reconnect") {
       // Synthetic server frame. type:"evicted" means our subscription was
       // dropped for falling behind while the turn kept running — the stream
@@ -3087,7 +3094,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     if (event.event === "queue.updated") {
       // Full snapshot on every queue mutation (#785) — no event sourcing.
       const p = payload as { items?: QueuedInput[] };
-      setQueuedInputs((cur) => new Map(cur).set(ctx.target, p.items ?? []));
+      putQueue(ctx.target, p.items ?? []);
       return;
     }
 
@@ -4266,7 +4273,11 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         accepted.value = true;
         accepted.queued = true;
         accepted.ack = inputOutcome(ack?.input?.state ?? "queued");
-        accepted.onAccepted?.();
+        // A replay of an input settled as never run holds nothing: the send
+        // goes out again under a new id, and that one is published as held.
+        // Publishing the settled id would have other tabs ask about it, be
+        // told "not run", and release the new send's hold.
+        if (accepted.ack !== "no") accepted.onAccepted?.();
       }
       return;
     }
@@ -4581,6 +4592,24 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   };
   type HeldWatch = { w: HeldCardSend; attempt: number; seen?: string; timer?: number; queuedSeen?: boolean };
   const heldCardSendsRef = useRef(new Map<string, HeldWatch>());
+  // A held send that drained into the turn now streaming here has landed
+  // once that turn shows it stored its input (COMMIT_EVIDENCE), as a direct
+  // send's does: the server reports the row "running" until the turn ends,
+  // and the card would otherwise hold (with Unlock) for the whole turn. The
+  // queue snapshot names the turn that claimed each row.
+  function settleDrainedHolds(convId: string) {
+    if (heldCardSendsRef.current.size === 0) return;
+    const turnId = currentTurnIdByConvRef.current.get(convId);
+    if (!turnId) return;
+    const rows = queuedInputsRef.current.get(convId) ?? [];
+    for (const [sid, entry] of heldCardSendsRef.current) {
+      if (entry.w.convId !== convId) continue;
+      if (!rows.some((r) => r.client_input_id === sid && r.state === "running" && r.turn_id === turnId)) continue;
+      window.clearTimeout(entry.timer);
+      heldCardSendsRef.current.delete(sid);
+      entry.w.onLanded?.();
+    }
+  }
   const scheduleHeldAsk = (sid: string, entry: HeldWatch, delayMs: number) => {
     window.clearTimeout(entry.timer);
     entry.timer = window.setTimeout(() => void askHeldSend(sid, entry), delayMs);
@@ -4632,7 +4661,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     }
   }, [queuedInputs]);
 
-  const resumedHeldSendsRef = useRef(new Set<string>());
+  // Holds the previous frontend stored, whose input_id is being looked up.
+  const resolvingHeldSendsRef = useRef(new Set<string>());
   const resumeHeldCardSend = (
     convId: string,
     submissionId: string,
@@ -4641,10 +4671,11 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     onLanded?: () => void,
     bySubmission?: boolean,
   ) => {
-    // Once per send: every remount of the card (a virtualized transcript)
-    // would otherwise start another watch.
-    if (resumedHeldSendsRef.current.has(submissionId)) return;
-    resumedHeldSendsRef.current.add(submissionId);
+    // One watch per send at a time: every remount of the card (a
+    // virtualized transcript) would otherwise start another. Once the watch
+    // settles it is gone, so a later hold under the same id (Try again of
+    // that send) is watched again.
+    if (heldCardSendsRef.current.has(submissionId) || resolvingHeldSendsRef.current.has(submissionId)) return;
     // A tab that did not send it (another tab's hold, a reload) may have no
     // stream to show its turn: while it is still waiting, the queue follower
     // shows the turn when it drains.
@@ -4666,16 +4697,19 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // nothing this page can read says which: the card stays held, with
     // Unlock, rather than guess.
     const resolve = async (attempt: number) => {
-      if (recoveryUnmountedRef.current || (stillHeld && !stillHeld())) return;
+      const done = () => resolvingHeldSendsRef.current.delete(submissionId);
+      if (recoveryUnmountedRef.current || (stillHeld && !stillHeld())) return done();
       const items = await refreshQueue(convId);
-      if (recoveryUnmountedRef.current || (stillHeld && !stillHeld())) return;
+      if (recoveryUnmountedRef.current || (stillHeld && !stillHeld())) return done();
       if (items === null) {
         window.setTimeout(() => void resolve(attempt + 1), recoveryDelayFor(attempt));
         return;
       }
+      done();
       const row = items.find((it) => it.submission_id === submissionId);
       if (row?.client_input_id) watch(row.client_input_id);
     };
+    resolvingHeldSendsRef.current.add(submissionId);
     void resolve(0);
   };
 
@@ -4802,7 +4836,9 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           const ack = (await res.json().catch(() => null)) as { input?: { state?: unknown } } | null;
           queuedOutcome = inputOutcome(ack?.input?.state ?? "queued");
         }
-        noteHeld(convId);
+        // Not for a replay of an input settled as never run (remint below):
+        // other tabs would ask about that id and release the new send's hold.
+        if (queuedOutcome !== "no") noteHeld(convId);
         if (kind === "stream") {
           // The turn runs under this send's id, wherever it is shown from:
           // a card's hold is settled by what the server says of it.
@@ -5410,6 +5446,31 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           }
         }
       }
+      // A card's lost POST that nothing above settled: the probe can only
+      // say what the conversation is doing (a turn that already finished, or
+      // another sender's turn such as a patrol's, which names no submission),
+      // not what became of this send. The server can, by its input_id.
+      if (fromCard && opts?.onUnsent && !accepted.value && !absent && !uncertain && !abortController.signal.aborted) {
+        const landed = await submissionLanded(target, submissionId);
+        if (landed === "yes") {
+          accepted.value = true;
+          setConvMessages(target, (current) =>
+            current.map((m) => (m.id === baseId && m.notSent ? { ...m, notSent: false } : m)),
+          );
+        } else if (landed === "queued") {
+          // Waiting behind that turn: handled as the queued ack would have
+          // been (the card must not read an answer that has not run).
+          releaseRecovery(target);
+          setConvMessages(target, (current) => current.filter((m) => m.id !== baseId && m.id !== assistantId));
+          accepted.value = true;
+          accepted.queued = true;
+          accepted.onAccepted?.();
+        } else if (landed === "unknown") {
+          uncertain = true;
+        } else {
+          absent = true;
+        }
+      }
       await refreshConversations();
     } finally {
       const finalTarget = resolveTarget();
@@ -5502,8 +5563,24 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       // first, or its stream was lost and recovery found it): the server
       // says whether it ran.
       noteHeld(resolveTarget());
-      const w = cardWatch(resolveTarget());
-      if (w) watchHeldSend(submissionId, w, true);
+      const target = resolveTarget();
+      const w = cardWatch(target);
+      if (w)
+        watchHeldSend(
+          submissionId,
+          {
+            ...w,
+            // Never ran: its optimistic row reads as refused, or the card
+            // would read it as the answer it holds.
+            onUnsent: () => {
+              setConvMessages(target, (current) =>
+                current.map((m) => (m.id === baseId && m.role === "user" ? { ...m, notSent: true } : m)),
+              );
+              w.onUnsent();
+            },
+          },
+          true,
+        );
     }
     const held = !accepted.value && uncertain && fromCard;
     const heldWatch = held ? cardWatch(resolveTarget()) : null;

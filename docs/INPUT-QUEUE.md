@@ -49,12 +49,18 @@ retention guarantee: after a terminal row is purged, reusing its
   included (`queued`, `running`, `injected`, `completed`, `cancelled`), or
   `404` when the conversation holds no input under that key for the caller
   (it never arrived, or was purged after the retention window). It runs
-  nothing, and applies the same shared-chat key scoping as `POST /chat`. The
-  web chat sends every generative-UI card answer under one `input_id` and asks
-  this lookup whether a send whose response it lost, or that a reloaded page
-  or another tab still holds, ran: a resend of the same answer reuses the id
-  (so the server answers it with the record instead of running it twice), and
-  only a send settled `cancelled` is sent again under a fresh one.
+  nothing, and applies the same shared-chat key scoping as `POST /chat`,
+  trying the other key form too (as Stop by `input_id` does) so a send made
+  before the chat changed owner is still found; only the input's own sender
+  reads it. The web chat sends each generative-UI card answer under an
+  `input_id` and asks this lookup whether a send whose response it lost, or
+  that a reloaded page or another tab still holds, ran. Only a resend of that
+  very send while its outcome is unknown (automatic recovery, Retry, the same
+  answer sent again after Unlock on the same page) reuses the id, so the
+  server answers it with the record instead of running it twice. Every other
+  send takes a new id: a new or edited answer, any send after a reload (the
+  page keeps no password to tell a changed one from the same one), and any
+  send after the server settled the earlier one, ran or `cancelled`.
 - `DELETE /conversations/{id}/queue/{inputID}` — remove while still queued
   (409 once it ran).
 - `POST /conversations/{id}/queue/{inputID}/send-now` — promote to the head

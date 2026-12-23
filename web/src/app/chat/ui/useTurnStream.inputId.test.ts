@@ -434,3 +434,188 @@ describe("a held send resumed from a hold the previous frontend stored", () => {
     expect(onLanded).not.toHaveBeenCalled();
   });
 });
+
+// agy on f28b2499, P1 useTurnStream.ts:5500: a direct card turn that failed
+// before it stored the answer was reported unsent, but its optimistic row
+// still read as the card's answer, so the card stayed locked as sent.
+describe("a direct card send whose turn never stored the answer, once settled", () => {
+  it("reads as not sent in the transcript", async () => {
+    const server = fakeServer({
+      runAs: (id) => {
+        server.inputs.set(id, "cancelled");
+        return new Response(
+          closedStream([sse(1, "turn.started", { turn_id: "t1" }), sse(2, "turn.error", { message: "The model is not available." })]),
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    });
+    vi.stubGlobal("fetch", server.fetch);
+    const h = createTurnStreamHarness({ conversationId: CONV, initial: prior(), persisted: priorHistory() });
+    const { result } = renderHook(() => useTurnStream(h.deps));
+    const onUnsent = vi.fn();
+    await act(async () => {
+      await result.current.submitPrompt(answer, { fromCard: true, onLanded: vi.fn(), onUnsent, onHeld: vi.fn() });
+    });
+    await vi.waitFor(() => expect(onUnsent).toHaveBeenCalledTimes(1), { timeout: 5000, interval: 10 });
+    const row = (h.store.get(CONV) ?? []).find((m) => m.role === "user" && m.content === answer);
+    expect(row?.notSent).toBe(true);
+  });
+});
+
+// agy on f28b2499, P2 useTurnStream.ts:5280: a card send on an idle chat
+// whose response was lost, where /inflight could not name it (its turn had
+// already finished), was reported not sent over an answer that ran.
+describe("a card send on an idle chat whose response was lost", () => {
+  it("is reported sent when the server says it ran", async () => {
+    const server = fakeServer();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === "/api/chat") {
+          // The server took it and ran it; the response never arrived.
+          await server.fetch(input, init);
+          throw new TypeError("Failed to fetch");
+        }
+        return server.fetch(input, init);
+      }),
+    );
+    const h = createTurnStreamHarness({ conversationId: CONV, initial: prior(), persisted: priorHistory() });
+    const { result } = renderHook(() => useTurnStream(h.deps));
+    const onLanded = vi.fn();
+    const onUnsent = vi.fn();
+    let sent: boolean | undefined;
+    await act(async () => {
+      sent = await result.current.submitPrompt(answer, { fromCard: true, onLanded, onUnsent, onHeld: vi.fn() });
+    });
+    expect(sent).toBe(true);
+    expect(server.runs).toBe(1);
+    await vi.waitFor(() => expect(onLanded).toHaveBeenCalledTimes(1), { timeout: 5000, interval: 10 });
+    expect(onUnsent).not.toHaveBeenCalled();
+  });
+});
+
+// agy on f28b2499, P2 useTurnStream.ts:4805/4269: a resend answered "never
+// ran" published the settled id as held before it went out again, so another
+// tab asked about that id, was told "not run", and released the new send.
+describe("a resend under an id the server settled as never run", () => {
+  it("never publishes the settled id as held (direct path)", async () => {
+    const server = fakeServer({ known: { "in-1": "cancelled" } });
+    vi.stubGlobal("fetch", server.fetch);
+    const h = createTurnStreamHarness({ conversationId: CONV, initial: prior(), persisted: priorHistory() });
+    const { result } = renderHook(() => useTurnStream(h.deps));
+    const onHeld = vi.fn();
+    await act(async () => {
+      await result.current.submitPrompt(answer, { fromCard: true, inputId: "in-1", onHeld, onInputId: vi.fn(), onUnsent: vi.fn() });
+    });
+    expect(server.posted).toHaveLength(2);
+    expect(onHeld.mock.calls.map((c) => c[1])).not.toContain("in-1");
+  });
+
+  it("never publishes the settled id as held (queue path)", async () => {
+    const server = fakeServer({ known: { "in-1": "cancelled" } });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const res = await server.fetch(input, init);
+        if (String(input) === "/api/chat" && res.headers.get("content-type")?.includes("event-stream")) {
+          return json({ queued: true, input: { id: "q2", client_input_id: "c-q2", mode: "queued", state: "queued", position: 1 } }, 202);
+        }
+        return res;
+      }),
+    );
+    const h = createTurnStreamHarness({ conversationId: CONV, initial: prior(), persisted: priorHistory() });
+    h.deps.streamingConvsRef.current.add(CONV);
+    const { result } = renderHook(() => useTurnStream(h.deps));
+    const onHeld = vi.fn();
+    await act(async () => {
+      await result.current.submitPrompt(answer, { fromCard: true, inputId: "in-1", onHeld, onInputId: vi.fn(), onUnsent: vi.fn() });
+    });
+    expect(server.posted).toHaveLength(2);
+    expect(onHeld.mock.calls.map((c) => c[1])).not.toContain("in-1");
+    expect(onHeld).toHaveBeenLastCalledWith(CONV, server.posted[1]);
+  });
+});
+
+// agy on f28b2499, P2 useTurnStream.ts:4635: a resumed watch was remembered
+// forever, so a later hold under the same id (Try again of that send, from
+// another tab) was never watched in this tab.
+describe("a held send resumed again after its first watch settled", () => {
+  it("is watched again", async () => {
+    const server = fakeServer({ known: { "in-1": "cancelled" } });
+    vi.stubGlobal("fetch", server.fetch);
+    const h = createTurnStreamHarness({ conversationId: CONV, initial: prior(), persisted: priorHistory() });
+    const { result } = renderHook(() => useTurnStream(h.deps));
+    const firstUnsent = vi.fn();
+    act(() => result.current.resumeHeldCardSend(CONV, "in-1", firstUnsent, () => true, vi.fn()));
+    await vi.waitFor(() => expect(firstUnsent).toHaveBeenCalledTimes(1), { timeout: 5000, interval: 10 });
+    // Try again elsewhere sent it under the same id, and it ran.
+    server.inputs.set("in-1", "completed");
+    const onLanded = vi.fn();
+    act(() => result.current.resumeHeldCardSend(CONV, "in-1", vi.fn(), () => true, onLanded));
+    await vi.waitFor(() => expect(onLanded).toHaveBeenCalledTimes(1), { timeout: 5000, interval: 10 });
+  });
+});
+
+// agy on f28b2499, P3 GenerativeCard.tsx:970: a held send that drained into
+// a turn stayed held (with Unlock) until that whole turn ended, because the
+// server reports its row "running" until then. The turn showing it stored
+// its input ends the hold, as it does for a direct send.
+describe("a held send that drained into the turn streaming here", () => {
+  it("lands when that turn shows it stored its input", async () => {
+    const server = fakeServer({ known: { "in-1": "running" } });
+    const running = {
+      id: "q2",
+      client_input_id: "in-1",
+      mode: "queued",
+      state: "running",
+      position: 0,
+      message_preview: "[UI submission]",
+      has_attachments: false,
+      turn_id: "t-d",
+    };
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (/\/queue$/.test(url)) return json({ items: [running] });
+        if (url.includes("/inflight")) return json({ inflight: true, turn_id: "t-d" });
+        if (url.includes("/stream")) {
+          const enc = new TextEncoder();
+          const body = new ReadableStream<Uint8Array>({
+            async start(c) {
+              c.enqueue(enc.encode(sse(1, "turn.started", { turn_id: "t-d", input_id: "q2", queued: true })));
+              c.enqueue(enc.encode(sse(2, "user.message", { text: stored })));
+              c.enqueue(enc.encode(sse(3, "text.delta", { text: "Connecting" })));
+              // The turn keeps running (an approval, a long tool call).
+              await gate;
+              c.enqueue(enc.encode(sse(4, "turn.completed", {})));
+              c.close();
+            },
+          });
+          return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+        }
+        return server.fetch(input, init);
+      }),
+    );
+    const h = createTurnStreamHarness({ conversationId: CONV, initial: prior(), persisted: priorHistory() });
+    const { result } = renderHook(() => useTurnStream(h.deps));
+    const onLanded = vi.fn();
+    act(() => result.current.resumeHeldCardSend(CONV, "in-1", vi.fn(), () => true, onLanded));
+    let attached: Promise<unknown> = Promise.resolve();
+    await act(async () => {
+      await result.current.refreshQueue(CONV);
+      attached = result.current.reattachToConv(CONV);
+      await new Promise((r) => setTimeout(r, 200));
+    });
+    // Still mid-turn: the server's record still says "running".
+    expect(onLanded).toHaveBeenCalledTimes(1);
+    release();
+    await act(async () => {
+      await attached;
+    });
+  });
+});

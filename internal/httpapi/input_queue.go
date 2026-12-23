@@ -1086,12 +1086,19 @@ func (s *Server) lookupInputByKey(w http.ResponseWriter, r *http.Request, user s
 	}
 	// The key the send was stored under: a participant's keys are scoped to
 	// them in a shared chat, exactly as resolveExistingChatConversation
-	// scopes a send's.
-	key := clientID
+	// scopes a send's. Ownership can move after the send (a transfer makes a
+	// participant the owner, or the reverse), so the other form is tried
+	// too, as handleConversationCancelByInputID does: the sender check below
+	// keeps either from reading another person's input.
+	scoped := effectiveMultiplayerInputID(user, clientID)
+	key, other := clientID, scoped
 	if (conv.UserEmail != "" && !pgtext.SameEmail(conv.UserEmail, user)) || strings.HasPrefix(clientID, multiplayerInputKeyPrefix) {
-		key = effectiveMultiplayerInputID(user, clientID)
+		key, other = scoped, clientID
 	}
 	row, err := s.store.LookupInput(r.Context(), conv.ID, key)
+	if err == nil && row == nil && other != key {
+		row, err = s.store.LookupInput(r.Context(), conv.ID, other)
+	}
 	if err != nil {
 		writeInternalError(w, r, err)
 		return
