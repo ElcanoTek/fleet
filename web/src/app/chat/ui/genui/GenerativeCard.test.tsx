@@ -17,8 +17,15 @@ import { panelBeside } from "@/test/panelBeside";
 
 // What a card hands the chat with each send: its test for a copy of the
 // answer, and how to end the send's hold once it landed.
-const cardOptions = expect.objectContaining({ sameAnswer: expect.any(Function), onLanded: expect.any(Function) });
+const cardOptions = expect.objectContaining({ inputId: expect.any(String), onInputId: expect.any(Function), onLanded: expect.any(Function) });
 
+// A send the chat ran in a turn of its own: the chat reports it landed
+// before the send resolves (its stream showed the turn store the answer).
+const ranDirect = () =>
+  vi.fn(async (_m: string, _u?: () => void, _h?: unknown, _s?: unknown, _model?: string, card?: { onLanded?: () => void }) => {
+    card?.onLanded?.();
+    return true;
+  });
 type Case = { name: string; valid: boolean; card: unknown };
 
 beforeEach(() => {
@@ -1178,7 +1185,7 @@ describe("identical resend with storage full", () => {
     const user = userEvent.setup();
     const s = spec({ title: "I", components: [{ type: "text_input", id: "n", label: "Name" }], actions: [{ id: "go", label: "Go" }] });
     const first = { cardId: "irq", actionId: "go", values: { n: "a" }, messageId: 1 };
-    const view = render(<GenerativeCard cardId="irq" spec={s} submission={first} onSubmit={vi.fn().mockResolvedValue(true)} />);
+    const view = render(<GenerativeCard cardId="irq" spec={s} submission={first} onSubmit={ranDirect()} />);
     await user.click(screen.getByRole("button", { name: "Edit and resend" }));
     const box = screen.getByLabelText(/Name/);
     await user.type(box, "b");
@@ -1436,25 +1443,20 @@ describe("holds and other tabs", () => {
     await user.click(screen.getByRole("button", { name: "Yes" }));
     expect(await screen.findByTestId("genui-awaiting")).toBeTruthy();
     const stored = JSON.parse(window.localStorage.getItem("fleet.genui.pending.w") ?? "{}");
-    expect(stored.watch).toMatchObject({ conv: "conv1", sid: "sub-9" });
-    // A digest of the answer, never the answer itself.
-    expect(stored.watch.text).toBeUndefined();
-    expect(typeof stored.watch.digest).toBe("string");
+    // Where the server is asked about it, never the answer itself.
+    expect(stored.watch).toEqual({ conv: "conv1", sid: "sub-9" });
     cleanupRender();
 
     // A reload: the hold comes back from storage, set by an earlier page load.
     resetPendingHolds();
     window.localStorage.setItem("fleet.genui.pending.w", JSON.stringify({ ...stored, send: "earlier-1" }));
     let release: () => void = () => {};
-    const onResumeHeld = vi.fn((_c: string, _m: (t: string) => boolean, _sid: string, onUnsent: () => void) => {
+    const onResumeHeld = vi.fn((_c: string, _sid: string, onUnsent: () => void) => {
       release = onUnsent;
     });
     render(<GenerativeCard cardId="w" spec={s} onSubmit={() => {}} onResumeHeld={onResumeHeld} />);
     expect(screen.getByTestId("genui-awaiting")).toBeTruthy();
-    expect(onResumeHeld).toHaveBeenCalledWith("conv1", expect.any(Function), "sub-9", expect.any(Function), expect.any(Function), undefined, expect.any(Function));
-    const matches = onResumeHeld.mock.calls[0][1] as (t: string) => boolean;
-    expect(matches(onSubmit.mock.calls[0][0])).toBe(true);
-    expect(matches("something else")).toBe(false);
+    expect(onResumeHeld).toHaveBeenCalledWith("conv1", "sub-9", expect.any(Function), expect.any(Function), expect.any(Function));
     // The server says the row is gone: the card is released.
     await act(async () => release());
     expect(screen.queryByTestId("genui-awaiting")).toBeNull();
@@ -1538,7 +1540,7 @@ describe("holds and other tabs", () => {
     const onResumeHeld = vi.fn();
     render(<GenerativeCard cardId="off" spec={s} onSubmit={() => {}} onResumeHeld={onResumeHeld} />);
     expect(screen.getByTestId("genui-awaiting")).toBeTruthy();
-    expect(onResumeHeld).toHaveBeenCalledWith("c1", expect.any(Function), "s9", expect.any(Function), expect.any(Function), undefined, expect.any(Function));
+    expect(onResumeHeld).toHaveBeenCalledWith("c1", "s9", expect.any(Function), expect.any(Function), expect.any(Function));
     // Taken: the chat no longer holds it.
     expect(retryHoldPending("off", "s9")).toBe(false);
   });
@@ -1740,7 +1742,7 @@ describe("identical resend", () => {
     const user = userEvent.setup();
     const s = spec({ title: "I", components: [{ type: "text_input", id: "n", label: "Name" }], actions: [{ id: "go", label: "Go" }] });
     const first = { cardId: "ir", actionId: "go", values: { n: "a" }, messageId: 1 };
-    const view = render(<GenerativeCard cardId="ir" spec={s} submission={first} onSubmit={vi.fn().mockResolvedValue(true)} />);
+    const view = render(<GenerativeCard cardId="ir" spec={s} submission={first} onSubmit={ranDirect()} />);
     await user.click(screen.getByRole("button", { name: "Edit and resend" }));
     const box = screen.getByLabelText(/Name/);
     await user.type(box, "b");

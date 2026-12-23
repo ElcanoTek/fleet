@@ -7,7 +7,9 @@ import { closedStream, createTurnStreamHarness } from "./turnStreamTestHarness";
 
 // What the chat tells a card about a send it could not simply watch stream
 // to the end: one whose response was lost, one the server queued, one that
-// landed while the page held only part of the history.
+// landed while the page held only part of the history. The server keeps a
+// record of every input by its input_id (GET .../queue/inputs/{id}); the
+// chat asks it, and what the transcript shows never decides it.
 
 const CONV = "conv-o";
 
@@ -30,7 +32,19 @@ const priorHistory = (): HistoryEntry[] => [
   { id: 11, role: "assistant", type: "text", content: { text: "Fill in the card." } },
 ];
 
+// The server's record of the inputs it holds, by input_id (404 for one it
+// never received).
+const inputs = new Map<string, string>();
+const lookup = (url: string): Response | null => {
+  const m = /\/queue\/inputs\/([^/?]+)$/.exec(url);
+  if (!m) return null;
+  const state = inputs.get(decodeURIComponent(m[1]));
+  return state ? json({ input: { state } }) : new Response("no input with this input_id", { status: 404 });
+};
+const inputIdOf = (init?: RequestInit) => (JSON.parse(String(init?.body)) as { input_id?: string }).input_id ?? "";
+
 afterEach(() => {
+  inputs.clear();
   vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -51,9 +65,15 @@ describe("a card send whose response was lost", () => {
     h.deps.streamingConvsRef.current.add(CONV);
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
-        if (url === "/api/chat") throw new TypeError("network error");
+        const known = lookup(url);
+        if (known) return known;
+        if (url === "/api/chat") {
+          // Queued, run and stored before the chat could ask.
+          inputs.set(inputIdOf(init), "completed");
+          throw new TypeError("network error");
+        }
         if (url.includes("/queue")) return json({ items: [] });
         if (url.includes("/api/conversations/")) return json({ history: persisted });
         return new Response("{}", { status: 404 });
@@ -82,8 +102,11 @@ describe("a card send whose response was lost", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
+        const known = lookup(url);
+        if (known) return known;
         if (url === "/api/chat") {
           ours = (JSON.parse(String(init?.body)) as { submission_id?: string }).submission_id ?? "";
+          inputs.set(ours, "queued");
           throw new TypeError("network error");
         }
         if (url.includes("/inflight")) return json({ inflight: true, turn_id: "t-other", submission_id: "sub-other" });
@@ -117,13 +140,14 @@ describe("a card send whose response was lost", () => {
       ).toBe(true);
     });
     expect(ours).not.toBe("");
-    expect(onHeld).toHaveBeenCalledWith(CONV, ours, { after: 11, pending: 0 });
+    expect(onHeld).toHaveBeenCalledWith(CONV, ours);
     expect(onLanded).not.toHaveBeenCalled();
     // The answer is not in until it runs: the card, which reads its answer
     // off the transcript, must not see one yet.
     expect(h.store.get(CONV)?.map((m) => m.content)).toEqual(prior().map((m) => m.content));
     // Stopped from the queue: the card is told it was never sent.
     stillQueued = false;
+    inputs.set(ours, "cancelled");
     await act(async () => {
       await result.current.followQueueDrain(CONV);
     });
@@ -203,9 +227,8 @@ describe("a held password resend after an answer whose turn never got its ids", 
   // The first answer's turn asked the model and then failed, so the server
   // stored it (id 12) but the page never learned its id. A later turn did
   // finish and gave its rows ids above 12. The resend then drained and was
-  // stored as id 16. Measured against the later turn's ids, the first
-  // answer's copy looks older than the send, and the resend alone is not
-  // enough to count it in.
+  // stored as id 16, reading exactly like the first answer's copy. Nothing
+  // on screen can tell the two apart; the server's record of the resend can.
   it("is reported landed", async () => {
     const transcript: Message[] = [
       ...prior(),
@@ -226,9 +249,13 @@ describe("a held password resend after an answer whose turn never got its ids", 
     h.deps.streamingConvsRef.current.add(CONV);
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
+        const known = lookup(url);
+        if (known) return known;
         if (url === "/api/chat") {
+          // Queued; it drains and runs before the chat next asks.
+          inputs.set(inputIdOf(init), "completed");
           return json({ queued: true, input: { id: "q2", client_input_id: "c-q2", mode: "queued", state: "queued", position: 1 } }, 202);
         }
         if (url.includes("/queue")) return json({ items: [] });
@@ -246,7 +273,6 @@ describe("a held password resend after an answer whose turn never got its ids", 
         onHeld: vi.fn(),
         onLanded,
         stillHeld: () => true,
-        sameAnswer: (t) => t === stored || t === answer,
       });
     });
     await vi.waitFor(() => expect(onLanded.mock.calls.length + onUnsent.mock.calls.length).toBe(1), {
@@ -278,6 +304,9 @@ describe("a held card send resumed in a tab with no stream", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
+        inputs.set("sub-1", drained ? "completed" : "queued");
+        const known = lookup(url);
+        if (known) return known;
         if (url.includes("/queue")) {
           const items = drained ? [] : [row];
           return json({ items });
@@ -294,7 +323,7 @@ describe("a held card send resumed in a tab with no stream", () => {
     const onUnsent = vi.fn();
     const onLanded = vi.fn();
     act(() =>
-      result.current.resumeHeldCardSend(CONV, (t) => t === stored, "sub-1", onUnsent, () => true, { after: 13, pending: 0 }, onLanded),
+      result.current.resumeHeldCardSend(CONV, "sub-1", onUnsent, () => true, onLanded),
     );
     await act(async () => {
       await new Promise((r) => setTimeout(r, 100));
@@ -322,9 +351,13 @@ describe("a Retry of a card answer while the card is off screen", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
+        const known = lookup(url);
+        if (known) return known;
         if (url.includes("/truncate")) return new Response(null, { status: 204 });
         if (url === "/api/chat") {
           sid = (JSON.parse(String(init?.body)) as { submission_id?: string }).submission_id ?? "";
+          // It drains and runs before the chat next asks.
+          inputs.set(sid, "completed");
           return json({ queued: true, input: { id: "q2", client_input_id: "c-q2", mode: "queued", state: "queued", position: 1 } }, 202);
         }
         if (url.includes("/queue")) return json({ items: [] });
@@ -415,8 +448,10 @@ describe("the queue follower, when it cannot look", () => {
 describe("a held card send checked against a windowed history", () => {
   // The page loads only the newest turns of a long conversation; the card
   // answers older than that window come in `history_page.earlier.cards`. A
-  // send that landed before many later turns is there, not in `history`.
-  it("finds a copy older than the window", async () => {
+  // send that landed before many later turns is there, not in `history`:
+  // the server's record of it does not depend on the window.
+  it("finds a send older than the window", async () => {
+    inputs.set("sub-1", "completed");
     const later: HistoryEntry[] = [
       { id: 100, role: "user", type: "text", content: { text: "and the weekly report" } },
       { id: 101, role: "assistant", type: "text", content: { text: "Sent." } },
@@ -426,6 +461,8 @@ describe("a held card send checked against a windowed history", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
+        const known = lookup(url);
+        if (known) return known;
         if (url.includes("/queue")) return json({ items: [] });
         if (url.includes("/api/conversations/")) {
           return json({
@@ -444,7 +481,7 @@ describe("a held card send checked against a windowed history", () => {
     const onUnsent = vi.fn();
     const onLanded = vi.fn();
     act(() =>
-      result.current.resumeHeldCardSend(CONV, (t) => t === stored, "sub-1", onUnsent, () => true, { after: 13, pending: 0 }, onLanded),
+      result.current.resumeHeldCardSend(CONV, "sub-1", onUnsent, () => true, onLanded),
     );
     await vi.waitFor(() => expect(onLanded.mock.calls.length + onUnsent.mock.calls.length).toBe(1), {
       timeout: 5000,
@@ -467,51 +504,48 @@ describe("a held card send a drain has claimed", () => {
     turn_id: "t2",
   });
 
-  // The queue still lists the row while its turn runs, but that turn stored
-  // the answer before it first asked the model: the card must not wait for
-  // the turn to end (a reload mid-turn would reopen it as unsent).
-  it("has landed once its stored copy is in, though the row is still listed", async () => {
-    let withCopy = false;
-    const history = () => [
-      ...priorHistory(),
-      ...(withCopy ? [{ id: 14, role: "user" as const, type: "text", content: { text: stored } }] : []),
-    ];
+  // The queue lists the row as running while its turn runs. The server
+  // settles the input only when that turn ends (completed once it stored
+  // the answer; back to queued if it failed first): until then the card
+  // stays held, and it lands once the server says the input ran.
+  it("stays held while its turn runs, and lands once the server settles it", async () => {
+    inputs.set("sub-1", "running");
     const h = createTurnStreamHarness({ conversationId: CONV, initial: prior(), persisted: priorHistory() });
-    let historyReads = 0;
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
-        if (url.includes("/queue")) return json({ items: [claimedRow("sub-1")] });
-        if (url.includes("/api/conversations/")) {
-          historyReads += 1;
-          // The turn commits the answer a moment after the claim.
-          const body = json({ history: history() });
-          withCopy = true;
-          return body;
-        }
+        const known = lookup(url);
+        if (known) return known;
+        if (url.includes("/queue")) return json({ items: inputs.get("sub-1") === "running" ? [claimedRow("sub-1")] : [] });
+        if (url.includes("/api/conversations/")) return json({ history: priorHistory() });
         return new Response("{}", { status: 404 });
       }),
     );
     const { result } = renderHook(() => useTurnStream(h.deps));
     const onUnsent = vi.fn();
     const onLanded = vi.fn();
-    act(() =>
-      result.current.resumeHeldCardSend(CONV, (t) => t === stored, "sub-1", onUnsent, () => true, { after: 13, pending: 0 }, onLanded),
-    );
+    act(() => result.current.resumeHeldCardSend(CONV, "sub-1", onUnsent, () => true, onLanded));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 200));
+    });
+    expect(onLanded).not.toHaveBeenCalled();
+    inputs.set("sub-1", "completed");
     await vi.waitFor(() => expect(onLanded).toHaveBeenCalledTimes(1), { timeout: 5000, interval: 10 });
-    expect(historyReads).toBeGreaterThan(1);
     expect(onUnsent).not.toHaveBeenCalled();
   });
 
   // A claim alone is not proof: a restart puts a claimed row whose input
   // never committed back in the queue.
-  it("is still held while the claimed row's copy is not in", async () => {
+  it("is still held while the server has it running", async () => {
+    inputs.set("sub-1", "running");
     const h = createTurnStreamHarness({ conversationId: CONV, initial: prior(), persisted: priorHistory() });
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
+        const known = lookup(url);
+        if (known) return known;
         if (url.includes("/queue")) return json({ items: [claimedRow("sub-1")] });
         if (url.includes("/api/conversations/")) return json({ history: priorHistory() });
         return new Response("{}", { status: 404 });
@@ -521,7 +555,7 @@ describe("a held card send a drain has claimed", () => {
     const onUnsent = vi.fn();
     const onLanded = vi.fn();
     act(() =>
-      result.current.resumeHeldCardSend(CONV, (t) => t === stored, "sub-1", onUnsent, () => true, { after: 13, pending: 0 }, onLanded),
+      result.current.resumeHeldCardSend(CONV, "sub-1", onUnsent, () => true, onLanded),
     );
     await act(async () => {
       await new Promise((r) => setTimeout(r, 300));
@@ -555,8 +589,11 @@ describe("a password resend after an answer whose turn failed before it asked th
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
+        const known = lookup(url);
+        if (known) return known;
         if (url === "/api/chat") {
           sid = (JSON.parse(String(init?.body)) as { submission_id?: string }).submission_id ?? "";
+          inputs.set(sid, "completed");
           return json({ queued: true, input: { id: "q2", client_input_id: "c-q2", mode: "queued", state: "queued", position: 1 } }, 202);
         }
         if (url.includes("/queue")) return json({ items: [] });
@@ -573,7 +610,6 @@ describe("a password resend after an answer whose turn failed before it asked th
         onUnsent,
         onHeld,
         stillHeld: () => true,
-        sameAnswer: (t) => t === stored || t === answer,
       });
     });
     expect(sid).not.toBe("");
@@ -582,7 +618,7 @@ describe("a password resend after an answer whose turn failed before it asked th
       await new Promise((r) => setTimeout(r, 300));
     });
     expect(onUnsent).not.toHaveBeenCalled();
-    expect(onHeld).toHaveBeenCalledWith(CONV, sid, { after: 11, pending: 0, unsure: 1 });
+    expect(onHeld).toHaveBeenCalledWith(CONV, sid);
   });
 });
 
@@ -601,6 +637,12 @@ describe("a card send held while recovery owned the chat", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
+        if (/\/queue\/inputs\//.test(url)) {
+          // Unreachable until recovery can reach the server again.
+          if (inflightCalls <= 1) return new Response("down", { status: 503 });
+          inputs.set(ours, stillQueued ? "queued" : "cancelled");
+          return lookup(url)!;
+        }
         if (url === "/api/chat") {
           ours = (JSON.parse(String(init?.body)) as { submission_id?: string }).submission_id ?? "";
           throw new TypeError("network error");

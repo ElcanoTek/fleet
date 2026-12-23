@@ -1,15 +1,17 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildSubmissionMessage, storedFormKey } from "./genui/model";
+import { buildSubmissionMessage } from "./genui/model";
 import type { HistoryEntry, Message } from "./history";
 import { useTurnStream } from "./useTurnStream";
 import { closedStream, createTurnStreamHarness } from "./turnStreamTestHarness";
 
 // A card answer with a password field is stored with that field vaulted
 // (vaultUISubmissionSecrets): "$secret:<field>" in place of the value, the
-// JSON re-encoded. These tests pin how the chat tells a resend of such an
-// answer (an edited password, the rest unchanged) apart from the earlier
-// answers it looks like once vaulted.
+// JSON re-encoded. A resend of such an answer (an edited password, the rest
+// unchanged) is stored reading exactly like the answers before it, so
+// nothing in the transcript can tell whether it landed. These tests pin that
+// the chat asks the server about the send's own input_id instead, and that
+// the earlier copies on screen never decide it.
 
 const CONV = "conv-v";
 
@@ -29,15 +31,19 @@ const priorHistory = (): HistoryEntry[] => [
   { id: 11, role: "assistant", type: "text", content: { text: "Fill in the card." } },
 ];
 
-// The card's test for a copy of an answer it sent (GenerativeCard's
-// sameAnswer): both sides compared as the server stores them.
-const PASSWORDS = new Set(["password"]);
-const sameAnswerAs = (sent: string) => {
-  const stored = storedFormKey(sent, PASSWORDS);
-  return (content: string) => content === sent || storedFormKey(content, PASSWORDS) === stored;
+// The server's record of the inputs it holds, by input_id: what GET
+// .../queue/inputs/{id} answers (404 for one it never received).
+const inputs = new Map<string, string>();
+const lookup = (url: string): Response | null => {
+  const m = /\/queue\/inputs\/([^/?]+)$/.exec(url);
+  if (!m) return null;
+  const state = inputs.get(decodeURIComponent(m[1]));
+  return state ? json({ input: { state } }) : new Response("no input with this input_id", { status: 404 });
 };
+const inputIdOf = (init?: RequestInit) => (JSON.parse(String(init?.body)) as { input_id?: string }).input_id ?? "";
 
 afterEach(() => {
+  inputs.clear();
   vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -62,11 +68,14 @@ describe("a password card answer sent from this tab", () => {
     let posts = 0;
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
+        const known = lookup(url);
+        if (known) return known;
         if (url === "/api/chat") {
           posts += 1;
           if (posts === 1) {
+            inputs.set(inputIdOf(init), "completed");
             return new Response(
               closedStream([
                 sse(1, "turn.started", { turn_id: "t1" }),
@@ -112,9 +121,10 @@ describe("a held password resend resumed on a page that loaded after it drained"
   // The tab that sent it closed while it was queued; it drained; this page
   // loaded the transcript with its stored copy already in it. That copy
   // reads exactly like the answer before it (only the password changed),
-  // so counting copies cannot see it land. The watch carries the last stored
-  // message the sending tab knew of: a copy newer than that is this send.
+  // so counting copies cannot see it land: the server's record of the send
+  // says it ran.
   it("reports the send landed, not unsent", async () => {
+    inputs.set("sub-1", "completed");
     const stored = buildSubmissionMessage("pw", "go", { password: "$secret:password", user: "ann" });
     const persisted: HistoryEntry[] = [
       ...priorHistory(),
@@ -129,6 +139,8 @@ describe("a held password resend resumed on a page that loaded after it drained"
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
+        const known = lookup(url);
+        if (known) return known;
         if (url.includes("/queue")) return json({ items: [] });
         if (url.includes("/api/conversations/")) return json({ history: persisted });
         return new Response("{}", { status: 404 });
@@ -138,13 +150,14 @@ describe("a held password resend resumed on a page that loaded after it drained"
     const onUnsent = vi.fn();
     const onLanded = vi.fn();
     act(() =>
-      result.current.resumeHeldCardSend(CONV, (t) => t === stored, "sub-1", onUnsent, () => true, { after: 13, pending: 0 }, onLanded),
+      result.current.resumeHeldCardSend(CONV, "sub-1", onUnsent, () => true, onLanded),
     );
     await vi.waitFor(() => expect(onLanded).toHaveBeenCalledTimes(1), { timeout: 5000, interval: 10 });
     expect(onUnsent).not.toHaveBeenCalled();
   });
 
   it("still reports a send removed from the queue unsent", async () => {
+    inputs.set("sub-1", "cancelled");
     const stored = buildSubmissionMessage("pw", "go", { password: "$secret:password", user: "ann" });
     const persisted: HistoryEntry[] = [
       ...priorHistory(),
@@ -157,6 +170,8 @@ describe("a held password resend resumed on a page that loaded after it drained"
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
+        const known = lookup(url);
+        if (known) return known;
         if (url.includes("/queue")) return json({ items: [] });
         if (url.includes("/api/conversations/")) return json({ history: persisted });
         return new Response("{}", { status: 404 });
@@ -166,7 +181,7 @@ describe("a held password resend resumed on a page that loaded after it drained"
     const onUnsent = vi.fn();
     const onLanded = vi.fn();
     act(() =>
-      result.current.resumeHeldCardSend(CONV, (t) => t === stored, "sub-1", onUnsent, () => true, { after: 13, pending: 0 }, onLanded),
+      result.current.resumeHeldCardSend(CONV, "sub-1", onUnsent, () => true, onLanded),
     );
     await vi.waitFor(() => expect(onUnsent).toHaveBeenCalledTimes(1), { timeout: 5000, interval: 10 });
     expect(onLanded).not.toHaveBeenCalled();
@@ -197,9 +212,12 @@ describe("a password resend sent before the first answer's turn ended", () => {
     h.deps.streamingConvsRef.current.add(CONV);
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
+        const known = lookup(url);
+        if (known) return known;
         if (url === "/api/chat") {
+          inputs.set(inputIdOf(init), "queued");
           return json(
             {
               queued: true,
@@ -223,14 +241,15 @@ describe("a password resend sent before the first answer's turn ended", () => {
           onUnsent: vi.fn(),
           onHeld,
           stillHeld: () => true,
-          sameAnswer: sameAnswerAs(resend),
         }),
       ).toBe(true);
     });
     expect(onHeld).toHaveBeenCalledTimes(1);
-    const [conv, sid, baseline] = onHeld.mock.calls[0];
+    const [conv, sid] = onHeld.mock.calls[0];
     unmount();
     vi.unstubAllGlobals();
+    // It drained and ran after the first answer's turn.
+    inputs.set(sid, "completed");
 
     // The later page load: both answers stored, the queue empty.
     const both: HistoryEntry[] = [
@@ -246,6 +265,8 @@ describe("a password resend sent before the first answer's turn ended", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
+        const known = lookup(url);
+        if (known) return known;
         if (url.includes("/queue")) return json({ items: [] });
         if (url.includes("/api/conversations/")) return json({ history: both });
         return new Response("{}", { status: 404 });
@@ -255,7 +276,7 @@ describe("a password resend sent before the first answer's turn ended", () => {
     const onUnsent = vi.fn();
     const onLanded = vi.fn();
     act(() =>
-      reloaded.result.current.resumeHeldCardSend(conv, sameAnswerAs(resend), sid, onUnsent, () => true, baseline, onLanded),
+      reloaded.result.current.resumeHeldCardSend(conv, sid, onUnsent, () => true, onLanded),
     );
     await vi.waitFor(() => expect(onLanded.mock.calls.length + onUnsent.mock.calls.length).toBe(1), {
       timeout: 5000,
@@ -279,6 +300,8 @@ describe("a password resend sent before the first answer's turn ended", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
+        const known = lookup(url);
+        if (known) return known;
         if (url === "/api/chat") throw new TypeError("network error");
         if (url.includes("/queue")) return json({ items: [] });
         if (url.includes("/api/conversations/")) return json({ history: stored });
@@ -294,7 +317,6 @@ describe("a password resend sent before the first answer's turn ended", () => {
         onUnsent: vi.fn(),
         onHeld,
         stillHeld: () => true,
-        sameAnswer: sameAnswerAs(resend),
       });
     });
     expect(sent).toBe(false);

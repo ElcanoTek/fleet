@@ -39,7 +39,6 @@ import {
   type ToolCallState,
   type TurnOutcome,
 } from "./history";
-import { parseHistoryPage } from "./historyWindow";
 import {
   parseSseChunk,
   stepStreamDedup,
@@ -62,7 +61,6 @@ import {
   RESEND_EVENT,
   retryHoldPending,
   type ResendDetail,
-  type StoredBaseline,
   type UIAutoSubmitState,
 } from "./genui/model";
 import { enabledOptionalMcpServerNames } from "./mcpSelection";
@@ -71,20 +69,31 @@ import {
   type RecoveryElection,
 } from "./recoveryElection";
 
-/**
- * A sent message as a held card answer names it: the text itself, or a test
- * that matches it — the card's own, which compares answers the way the
- * server stores them (password fields vaulted) on both sides, and the only
- * form a hold restored from browser storage has (it keeps a digest, so
- * several large answers cannot fill the quota).
- */
-export type SentText = string | ((text: string) => boolean);
-
-// candidate is a message as the server holds it, which for a card answer may
-// have its password fields vaulted (isStoredCopyOf).
-function isSentText(candidate: string, sent: SentText): boolean {
-  return typeof sent === "string" ? isStoredCopyOf(candidate, sent) : sent(candidate);
+// What the server's record of a send (#785) says became of it, by the state
+// of the input that holds the send's input_id (the POST's acknowledgement, a
+// resend's replay, or GET .../queue/inputs/{input_id}): "queued" while it
+// waits or its turn runs, "yes" once it ran (completed: its user entry is
+// stored; injected: a running turn took it as steering), "no" once the
+// server settled it as never run (cancelled). Anything else is "unknown".
+export function inputOutcome(state: unknown): "queued" | "yes" | "no" | "unknown" {
+  if (state === "queued" || state === "running") return "queued";
+  if (state === "completed" || state === "injected") return "yes";
+  if (state === "cancelled") return "no";
+  return "unknown";
 }
+
+// What streamTurn learned of a POST: accepted (the server took it), queued
+// (it answered with a queue acknowledgement instead of a stream, whose
+// input state is `ack`), and the callback for the first stream frame that
+// shows the turn stored its input (COMMIT_EVIDENCE).
+type AcceptRecord = {
+  value: boolean;
+  queued?: boolean;
+  ack?: "queued" | "yes" | "no" | "unknown";
+  onCommitted?: () => void;
+  // The server took the POST (a stream or a queue acknowledgement started).
+  onAccepted?: () => void;
+};
 
 // What Send now did to the running turn (POST .../send-now's "interrupt").
 export type SendNowInterrupt = "now" | "after_write" | "none";
@@ -593,6 +602,9 @@ export interface TurnStreamDeps {
       // conversation whose slot recovery owns alone; this one is the
       // deliberate swap to the canonical copy (#1584).
       adopt?: boolean;
+      // Called once the load has put its transcript on screen; a load can
+      // end without doing so (a stream attached while it was in flight).
+      onApplied?: () => void;
     },
   ) => Promise<void>;
   loadMemories: () => Promise<void>;
@@ -723,35 +735,37 @@ export interface UseTurnStream {
     opts?: {
       fromCard?: boolean;
       onUnsent?: () => void;
-      // baseline: what this tab knew the history held when it sent
-      // (submissionLanded), kept with the hold for a later page load.
-      onHeld?: (convId: string, submissionId: string, baseline?: StoredBaseline) => void;
+      // Where the server can be asked about this card send (its conversation
+      // and input_id), kept with the hold for a later page load.
+      onHeld?: (convId: string, submissionId: string) => void;
       // Whether the card still holds this send: once it does not (the user
       // pressed Unlock), the server checks for it stop.
       stillHeld?: () => boolean;
       // Send on this model instead of the selected one: a switch made in the
       // same click has not re-rendered selectedModel yet.
       model?: string;
-      // The card's test for a copy of this answer, as sent or as stored.
-      sameAnswer?: (content: string) => boolean;
-      // A held send the server proved landed (a stored copy of it).
+      // The send's input_id (#785). A resend of the same answer passes the
+      // id its first send had, so the server answers with that send instead
+      // of running it twice; absent, a new one is made.
+      inputId?: string;
+      // The server had settled the given input_id as never run, so the send
+      // went out again under this new one (the card keeps it for a resend).
+      onInputId?: (inputId: string) => void;
+      // A held send the server says ran.
       onLanded?: () => void;
     },
   ) => Promise<boolean>;
   /**
    * Re-arms the watch on a card answer held across a page load: the stored
-   * hold names the queue row, and this asks the server (and watches the
-   * queue) until the row lands or is gone, releasing the hold if it is gone
-   * (onUnsent) and ending it if it landed (onLanded). `baseline` is what
-   * the sender knew the history held (see submissionLanded).
+   * hold names the send's conversation and input_id, and the server is asked
+   * about that input until it settles, releasing the hold if it never ran
+   * (onUnsent) and ending it if it ran (onLanded).
    */
   resumeHeldCardSend: (
     convId: string,
-    text: SentText,
     submissionId: string,
     onUnsent: () => void,
     stillHeld?: () => boolean,
-    baseline?: StoredBaseline,
     onLanded?: () => void,
   ) => void;
   regenerateLastAssistant: () => Promise<void>;
@@ -1178,126 +1192,32 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     }
   };
 
-  // What this tab knows the history holds before a send of `sent`
-  // (StoredBaseline): the newest persisted message id before the first copy
-  // of the answer it has no id for yet (a row learns its id only when its
-  // turn ends, history.persisted), and the copies from there on. A copy
-  // without an id cannot be placed against `after`, so it is counted
-  // instead: whatever its id turns out to be, it is not this send's copy. A turn stores its input before it first
-  // asks the model, so a copy whose turn got that far (its reply shows
-  // anything, or it finished) is stored (`pending`); one whose turn ended or
-  // is still starting before that may never be (`unsure`: a model that
-  // cannot be resolved, a prompt that cannot be built, both fail first).
-  const storedBaseline = (convId: string | null, sent: SentText): StoredBaseline => {
-    const list = (convId && messagesByConvRef.current.get(convId)) || [];
-    const isCopy = (m: Message) => m.role === "user" && !m.notSent && isSentText(m.content, sent);
-    // `after` stops short of the first copy with no id: a later turn's ids
-    // can be larger than that copy's own, and it must still count as newer
-    // than `after`. Every copy from there on is counted instead, ids or not.
-    const firstUnplaced = list.findIndex((m) => isCopy(m) && typeof m.dbId !== "number");
-    const placedUpTo = firstUnplaced === -1 ? list.length : firstUnplaced;
-    let after = 0;
-    for (const m of list.slice(0, placedUpTo)) {
-      if (typeof m.dbId === "number" && m.dbId > after) after = m.dbId;
-    }
-    let pending = 0;
-    let unsure = 0;
-    list.forEach((m, i) => {
-      if (i < placedUpTo || !isCopy(m)) return;
-      if (typeof m.dbId === "number") {
-        pending += 1;
-        return;
-      }
-      const reply = list.slice(i + 1).find((r) => r.role === "assistant");
-      // A turn that ended badly writes its error into the reply's text
-      // (turn.error, model_required, a lost outcome), so only reasoning or a
-      // tool call shows that it asked the model; a reply still streaming or
-      // finished cleanly shows it with any text at all.
-      const endedBadly = !!reply && (!!reply.failed || !!reply.cancelled || !!reply.modelRequired);
-      const askedModel =
-        !!reply &&
-        (!!reply.reasoning ||
-          (reply.toolCalls?.length ?? 0) > 0 ||
-          (!endedBadly && (reply.content !== "" || reply.state === "done")));
-      if (askedModel) pending += 1;
-      else unsure += 1;
-    });
-    return unsure > 0 ? { after, pending, unsure } : { after, pending };
-  };
-
-  // submissionLanded answers, for a submission whose POST response was lost:
-  // does the server hold it? A queue row with its submission id says it is
-  // "queued". A persisted copy that is not one the sender already accounted
-  // for says "yes" (it landed) — a queued input can drain and complete before
-  // the queue is read, and a completed row is no longer listed. With the
-  // sender's `baseline` (StoredBaseline) that is more copies newer than its
-  // `after` than the `pending` ones it showed without an id: it holds across
-  // a page load (which counts the landed copy among its own) and for a
-  // resend stored exactly like an earlier answer (a changed password,
-  // vaulted). Without one (a hold stored before baselines were, or a copy
-  // without an id), it is more copies than this tab shows. "no" needs both reads to have answered; a
-  // read that could not be made is "unknown", never "no" — the server may
-  // well hold the input, and a retry would duplicate it.
+  // submissionLanded asks the server what became of a send, by the input_id
+  // it was sent with (GET .../queue/inputs/{input_id}: the read-only form of
+  // the replay a resend of that id gets, so asking never runs anything). A
+  // 404 is a send the server never received (or a chat that is gone): "no",
+  // as for one it settled as never run. A read that could not be made is
+  // "unknown", never "no": the server may well hold the send.
   const submissionLanded = async (
     convId: string,
-    text: SentText,
-    submissionId: string,
-    baseline?: StoredBaseline,
+    inputId: string,
   ): Promise<"queued" | "yes" | "no" | "unknown"> => {
-    // Both reads are bounded like recovery's own: a connection accepted and
-    // then blackholed would otherwise hang the card in Sending… for good. A
-    // timeout is "could not ask", so it reads as unknown.
-    const queued = await refreshQueue(convId, recoveryRequestSignal());
-    const row = queued?.find((q) => q.submission_id === submissionId);
-    if (row && row.state === "queued") return "queued";
-    // A row a drain has claimed ("running") is still listed while its turn
-    // runs, which stores the input before it first asks the model: once the
-    // stored copy is in, it has landed. Until then it is still queued (a
-    // claim can be undone: a restart re-queues a claimed row whose input
-    // never committed).
-    const claimed = !!row;
-    // The same turns the local messages span: a copy of this text in a turn
-    // older than the held part must not read as the submission having landed.
-    const url = conversationApiUrl(convId, heldHistoryQuery(convId));
-    if (!url) return queued ? "no" : "unknown";
+    const url = conversationApiPath(convId, "queue", "inputs", inputId);
+    if (!url) return "unknown";
     try {
+      // Bounded like recovery's own reads: a connection accepted and then
+      // blackholed would otherwise hang the card in Sending… for good.
       const res = await fetch(url, { cache: "no-store", signal: recoveryRequestSignal() });
       if (res.status === 401) {
         notifySessionExpired();
         return "unknown";
       }
+      if (res.status === 404) return "no";
       if (!res.ok) return "unknown";
-      const data = (await res.json()) as { history?: HistoryEntry[] | null; history_page?: unknown };
-      const copiesIn = (entries: HistoryEntry[]) =>
-        entries.filter((e) => {
-          const t = (e.content as { text?: unknown } | undefined)?.text;
-          return e.role === "user" && typeof t === "string" && isSentText(t, text);
-        });
-      const copies = copiesIn(data.history ?? []);
-      // History read from the server carries every entry's id; an entry
-      // without one cannot be placed against the baseline, so it is counted.
-      if (baseline && copies.every((e) => typeof e.id === "number")) {
-        // A windowed read keeps the card answers older than its window in
-        // `earlier` (historyWindow.ts): a send that landed before many later
-        // turns is there, and its id still places it against the baseline.
-        const earlier = copiesIn(parseHistoryPage(data.history_page)?.earlierCards ?? []);
-        const newer = [...earlier, ...copies].filter((e) => typeof e.id === "number" && e.id > baseline.after).length;
-        if (newer > baseline.pending + (baseline.unsure ?? 0)) return "yes";
-        // A claimed row whose copy is not in yet is still on its way.
-        if (claimed) return "queued";
-        // Between the two, a copy may be this send's or the one before it
-        // that a failed turn may or may not have stored: not known.
-        if (newer > baseline.pending) return "unknown";
-        return queued ? "no" : "unknown";
-      }
-      const known = (messagesByConvRef.current.get(convId) ?? []).filter(
-        (m) => m.role === "user" && isSentText(m.content, text) && !m.notSent,
-      ).length;
-      if (copies.length > known) return "yes";
-      if (claimed) return "queued";
-      return queued ? "no" : "unknown";
+      const data = (await res.json()) as { input?: { state?: unknown } } | null;
+      return inputOutcome(data?.input?.state);
     } catch {
-      return claimed ? "queued" : "unknown";
+      return "unknown";
     }
   };
 
@@ -3875,9 +3795,16 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         await new Promise((resolve) => window.setTimeout(resolve, delay));
       }
       if (unseenWork) {
-        await loadConversation(convId, { background: true });
+        // Only a reload that put the transcript on screen has shown the
+        // work. One that stood aside (a stream attached while it was in
+        // flight, a failed read) leaves it owed to the next follow, which
+        // that stream's end runs.
+        let applied = false;
+        await loadConversation(convId, { background: true, onApplied: () => (applied = true) });
+        decided = applied;
+      } else {
+        decided = true;
       }
-      decided = true;
     } finally {
       if (!decided && unseenWork) owedUnseenRef.current.add(convId);
       queueFollowInFlightRef.current.delete(convId);
@@ -4212,7 +4139,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // replay the wrong turn into this slot (#1584). onCommitted runs once
     // the turn shows it stored the input (not when the server starts it:
     // the turn can still fail before it stores anything).
-    accepted?: { value: boolean; queued?: boolean; onCommitted?: () => void },
+    accepted?: AcceptRecord,
     // Set on the one resend a lockdown model refusal is allowed to trigger
     // (#1588), so a server that refuses the very slug it just named cannot
     // bounce the turn between us forever.
@@ -4318,7 +4245,9 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // and let the caller's followQueueDrain put the real turn on screen when
     // the drain runs it.
     if (classifyQueueSubmitResponse(response) === "queued") {
-      void response.body.cancel().catch(() => {});
+      // The acknowledgement names the input's state: a resend's replay can
+      // report one that already ran, or one settled as never run.
+      const ack = (await response.json().catch(() => null)) as { input?: { state?: unknown } } | null;
       attachedConvIdsRef.current.delete(target);
       setConvMessages(target, (current) =>
         current.filter(
@@ -4333,6 +4262,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       if (accepted) {
         accepted.value = true;
         accepted.queued = true;
+        accepted.ack = inputOutcome(ack?.input?.state ?? "queued");
+        accepted.onAccepted?.();
       }
       return;
     }
@@ -4367,7 +4298,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // The server has accepted this submission, so there IS a turn for the
     // recovery chain to recover if the stream dies. A failure before this
     // point started nothing, and recovery must not attach to anything.
-    if (accepted) accepted.value = true;
+    if (accepted) {
+      accepted.value = true;
+      accepted.onAccepted?.();
+    }
 
     // Thread mutable per-turn state through the shared pump. The
     // "conversation" SSE event may rename target from PENDING_CONV_KEY
@@ -4559,9 +4493,9 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     await submitPrompt(lastUser.content, {
       model: retryOpts?.model,
       fromCard: true,
-      onHeld: (conv, submissionId, baseline) => {
+      onHeld: (conv, submissionId) => {
         sid = submissionId;
-        noteRetryHold(answer.cardId, { conv, sid, actionId: answer.actionId, message: lastUser.content, baseline });
+        noteRetryHold(answer.cardId, { conv, sid, actionId: answer.actionId, message: lastUser.content });
       },
       onUnsent: () => dropRetryHold(answer.cardId, sid),
       // Ran: the card has nothing left to take over when it scrolls back.
@@ -4623,172 +4557,97 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
 
   // `fromCard`: a generative-UI card is sending its answer. Said by the
   // caller, never inferred from the text — a user may type anything.
-  // A card answer accepted into the queue holds its card until it reaches the
-  // transcript. If its row leaves the queue some other way (Remove from
-  // queue, a Stop that cancels queued input), nothing would ever release
-  // that hold: so each queued card answer is watched, and when a snapshot no
-  // longer lists it the server is asked once whether it landed.
-  type QueuedCardSend = {
+  // A held card send (queued behind a running turn, running in a turn of its
+  // own, or one whose response was lost) is followed until the server
+  // settles it: the input holding its input_id is asked about
+  // (submissionLanded) on the recovery backoff, and again at once whenever a
+  // queue snapshot shows its row move. "yes" ends the hold (onLanded), "no"
+  // releases it (onUnsent). The server keeps a settled input's record for
+  // days (FLEET_INPUT_QUEUE_RETENTION_DAYS), so the question always has an
+  // answer: nothing is read off the transcript. An unmount, or the card
+  // letting go of the send (stillHeld false: the user pressed Unlock, or the
+  // hold expired), stops it.
+  type HeldCardSend = {
     convId: string;
-    text: SentText;
     onUnsent: () => void;
     stillHeld?: () => boolean;
-    // submissionLanded's baseline for this send.
-    baseline?: StoredBaseline;
-    // The send landed (a stored copy, not just a queue row).
     onLanded?: () => void;
+    // Called once, the first time the server says the send is still waiting
+    // or running.
+    onQueued?: () => void;
   };
-  const queuedCardSendsRef = useRef(new Map<string, QueuedCardSend>());
-  // The watched sends a drain has claimed that are being looked for in the
-  // history (followClaimedCardSend), by submission id.
-  const claimedCardSendsRef = useRef(new Map<string, QueuedCardSend>());
-  const watchQueuedCardSend = (submissionId: string, w: QueuedCardSend) => {
-    queuedCardSendsRef.current.set(submissionId, w);
-    // The snapshot that showed its row may already be in: a row a drain has
-    // claimed is followed now, not at the next snapshot (there may be none
-    // until its turn ends).
-    const row = queuedInputsRef.current.get(w.convId)?.find((q) => q.submission_id === submissionId);
-    if (row && row.state !== "queued") followClaimedCardSend(submissionId, w);
+  type HeldWatch = { w: HeldCardSend; attempt: number; seen?: string; timer?: number; queuedSeen?: boolean };
+  const heldCardSendsRef = useRef(new Map<string, HeldWatch>());
+  const scheduleHeldAsk = (sid: string, entry: HeldWatch, delayMs: number) => {
+    window.clearTimeout(entry.timer);
+    entry.timer = window.setTimeout(() => void askHeldSend(sid, entry), delayMs);
   };
-  // recheckHeldSend: a card send held as "possibly sent" that no recovery
-  // chain will settle. Re-asks the server until it answers; "no" calls
-  // onUnsent, a queue row or a stored copy calls onLanded ("queued" or
-  // "landed"), and an unmount — or the card letting go of the send
-  // (stillHeld false: the user pressed Unlock) — stops it.
-  const recheckHeldSend = (
-    convId: string,
-    text: SentText,
-    submissionId: string,
-    onUnsent: () => void,
-    attempt = 0,
-    now = false,
-    onLanded?: (how: "queued" | "landed") => void,
-    stillHeld?: () => boolean,
-    baseline?: StoredBaseline,
-  ) => {
-    const ask = async () => {
-      if (recoveryUnmountedRef.current || (stillHeld && !stillHeld())) return;
-      const landed = await submissionLanded(convId, text, submissionId, baseline);
-      if (recoveryUnmountedRef.current) return;
-      if (landed === "no") onUnsent();
-      else if (landed === "queued") onLanded?.("queued");
-      else if (landed === "yes") onLanded?.("landed");
-      else recheckHeldSend(convId, text, submissionId, onUnsent, attempt + 1, false, onLanded, stillHeld, baseline);
-    };
-    if (now) void ask();
-    else window.setTimeout(() => void ask(), recoveryDelayFor(attempt));
-  };
-
-  // followClaimedCardSend: a watched send a drain claimed. Its turn stores
-  // it before it first asks the model, a moment after the claim, so the
-  // history is asked a few times on a backoff; once its copy is in, the
-  // watch ends and the card is told it landed. A watch the queue snapshots
-  // ended meanwhile (the row left the list) is the watcher's again.
-  const followClaimedCardSend = (sid: string, w: QueuedCardSend, attempt = 0) => {
-    if (attempt === 0) {
-      if (claimedCardSendsRef.current.get(sid) === w) return;
-      claimedCardSendsRef.current.set(sid, w);
+  const askHeldSend = async (sid: string, entry: HeldWatch) => {
+    const ours = () => !recoveryUnmountedRef.current && heldCardSendsRef.current.get(sid) === entry;
+    if (!ours()) return;
+    if (entry.w.stillHeld && !entry.w.stillHeld()) {
+      heldCardSendsRef.current.delete(sid);
+      return;
     }
-    window.setTimeout(
-      () =>
-        void (async () => {
-          const ours = () =>
-            !recoveryUnmountedRef.current &&
-            queuedCardSendsRef.current.get(sid) === w &&
-            claimedCardSendsRef.current.get(sid) === w;
-          if (!ours() || (w.stillHeld && !w.stillHeld())) return;
-          const landed = await submissionLanded(w.convId, w.text, sid, w.baseline);
-          if (!ours()) return;
-          if (landed === "yes") {
-            queuedCardSendsRef.current.delete(sid);
-            claimedCardSendsRef.current.delete(sid);
-            w.onLanded?.();
-          } else if (attempt < 4) {
-            followClaimedCardSend(sid, w, attempt + 1);
-          }
-          // Out of tries: the row leaving the queue settles it, as for any
-          // queued send.
-        })(),
-      attempt === 0 ? 0 : recoveryDelayFor(attempt),
-    );
+    const landed = await submissionLanded(entry.w.convId, sid);
+    if (!ours()) return;
+    if (landed === "yes" || landed === "no") {
+      heldCardSendsRef.current.delete(sid);
+      if (landed === "yes") entry.w.onLanded?.();
+      else entry.w.onUnsent();
+      return;
+    }
+    if (landed === "queued" && !entry.queuedSeen) {
+      entry.queuedSeen = true;
+      entry.w.onQueued?.();
+    }
+    entry.attempt += 1;
+    scheduleHeldAsk(sid, entry, recoveryDelayFor(entry.attempt));
+  };
+  // now: ask at once (a resumed hold, a lost response); otherwise after the
+  // first backoff step (a send the server just acknowledged as queued).
+  const watchHeldSend = (sid: string, w: HeldCardSend, now = false) => {
+    const prev = heldCardSendsRef.current.get(sid);
+    if (prev) window.clearTimeout(prev.timer);
+    const seen = queuedInputsRef.current.get(w.convId)?.find((q) => q.submission_id === sid)?.state;
+    const entry: HeldWatch = { w, attempt: 0, seen };
+    heldCardSendsRef.current.set(sid, entry);
+    scheduleHeldAsk(sid, entry, now ? 0 : recoveryDelayFor(0));
   };
 
   useEffect(() => {
-    for (const [sid, w] of queuedCardSendsRef.current) {
-      // An unlocked card is no longer waiting: stop watching for it.
-      if (w.stillHeld && !w.stillHeld()) {
-        queuedCardSendsRef.current.delete(sid);
-        continue;
-      }
-      const items = queuedInputs.get(w.convId);
+    for (const [sid, entry] of heldCardSendsRef.current) {
+      const items = queuedInputs.get(entry.w.convId);
       if (!items) continue;
-      const row = items.find((q) => q.submission_id === sid);
-      if (row) {
-        // Claimed by a drain: its turn is running and the row stays listed
-        // until it ends. Look for its stored copy meanwhile, so the card
-        // stops holding an answer that is already in (a remount or reload
-        // during that turn would otherwise reopen it as unsent).
-        if (row.state !== "queued") followClaimedCardSend(sid, w);
-        continue;
-      }
-      queuedCardSendsRef.current.delete(sid);
-      claimedCardSendsRef.current.delete(sid);
-      // Landed (it drained into a turn) ends the hold, and the transcript
-      // shows the answer; a row the server still lists (this snapshot was
-      // behind it) is watched again; "no" releases it; unknown keeps asking.
-      recheckHeldSend(
-        w.convId,
-        w.text,
-        sid,
-        w.onUnsent,
-        0,
-        true,
-        (how) => (how === "queued" ? watchQueuedCardSend(sid, w) : w.onLanded?.()),
-        w.stillHeld,
-        w.baseline,
-      );
+      // The row moved (claimed by a drain, or gone from the list: it ran, or
+      // was removed): ask now rather than at the next backoff step.
+      const state = items.find((q) => q.submission_id === sid)?.state ?? "gone";
+      if (state === entry.seen) continue;
+      entry.seen = state;
+      entry.attempt = 0;
+      scheduleHeldAsk(sid, entry, 0);
     }
-    // recheckHeldSend is stable in behavior; the effect is about snapshots.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queuedInputs]);
 
   const resumedHeldSendsRef = useRef(new Set<string>());
   const resumeHeldCardSend = (
     convId: string,
-    text: SentText,
     submissionId: string,
     onUnsent: () => void,
     stillHeld?: () => boolean,
-    baseline?: StoredBaseline,
     onLanded?: () => void,
   ) => {
-    // Once per row: every remount of the card (a virtualized transcript)
-    // would otherwise start another chain of server checks.
+    // Once per send: every remount of the card (a virtualized transcript)
+    // would otherwise start another watch.
     if (resumedHeldSendsRef.current.has(submissionId)) return;
     resumedHeldSendsRef.current.add(submissionId);
-    // Asked about now (the snapshot this page loaded may already lack the
-    // row); while the server still has it, watched against later snapshots
-    // like any queued card answer. Those snapshots come from a stream or the
-    // queue follower, and a tab that did not send it (another tab's hold, a
-    // reload) may have neither: the follower keeps reading the queue, and
-    // shows the turn when the row drains.
-    recheckHeldSend(
-      convId,
-      text,
+    // A tab that did not send it (another tab's hold, a reload) may have no
+    // stream to show its turn: while it is still waiting, the queue follower
+    // shows the turn when it drains.
+    watchHeldSend(
       submissionId,
-      onUnsent,
-      0,
+      { convId, onUnsent, stillHeld, onLanded, onQueued: () => void followQueueDrain(convId, { unseen: true }) },
       true,
-      (how) => {
-        if (how !== "queued") {
-          onLanded?.();
-          return;
-        }
-        watchQueuedCardSend(submissionId, { convId, text, onUnsent, stillHeld, baseline, onLanded });
-        void followQueueDrain(convId, { unseen: true });
-      },
-      stillHeld,
-      baseline,
     );
   };
 
@@ -4802,17 +4661,24 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     opts?: {
       fromCard?: boolean;
       onUnsent?: () => void;
-      onHeld?: (convId: string, submissionId: string, baseline?: StoredBaseline) => void;
+      onHeld?: (convId: string, submissionId: string) => void;
       // Whether the card still holds this send: once it does not (the user
       // pressed Unlock), the server checks for it stop.
       stillHeld?: () => boolean;
       // Send on this model instead of the selected one: a switch made in the
       // same click has not re-rendered selectedModel yet.
       model?: string;
-      // The card's test for a copy of this answer (see SentText).
-      sameAnswer?: (content: string) => boolean;
-      // A held send the server proved landed.
+      // The send's input_id (#785). A resend of the same answer passes the
+      // id its first send had, so the server answers with that send instead
+      // of running it twice; absent, a new one is made.
+      inputId?: string;
+      // The server had settled the given input_id as never run, so the send
+      // went out again under this new one (the card keeps it for a resend).
+      onInputId?: (inputId: string) => void;
+      // A held send the server says ran.
       onLanded?: () => void;
+      // Internal: this send already replaced a settled input_id once.
+      reminted?: boolean;
     },
   ): Promise<boolean> => {
     const value = submittedPrompt.trim();
@@ -4824,12 +4690,12 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     const convId = activeConversationIdRef.current;
     const composerKey = convId ?? PENDING_CONV_KEY;
     if (!value || sendBlocked(opts?.model)) return false;
-    // How this send's copies are recognised, and what was stored before it
-    // (submissionLanded's baseline). The card's test, when it gives one, is
-    // the only one that sees an answer typed in this tab and its stored copy
-    // as the same answer whichever form each is in.
-    const sentAs: SentText = opts?.sameAnswer ?? value;
-    const storedBefore = storedBaseline(convId, sentAs);
+    // This send's identity: its input_id (#785), the key the server dedupes
+    // on, and its submission_id (#1592), which the queue row and the turn
+    // started for it carry. One value for both, so every record of the send
+    // names it the same way. A card's resend of the same answer reuses the
+    // first send's id.
+    const sendId = opts?.inputId ?? crypto.randomUUID();
     // A generative-UI card's answer is not composer text: it neither clears
     // nor restores what the user is typing, and never takes the composer's
     // pending attachments with it.
@@ -4840,6 +4706,28 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     const restoreComposer = () => {
       if (!fromCard) setPromptForKey(composerKey, value);
     };
+    // Once the server has taken the send, a card's hold names where it can
+    // be asked about (its conversation and input_id), so a page reloaded at
+    // any point after can ask what became of it. Not before: another tab
+    // asking while the POST is still in flight would be told it was never
+    // received.
+    const noteHeld = (target: string) => {
+      if (fromCard && !isPendingKey(target)) opts?.onHeld?.(target, sendId);
+    };
+    // How a card send the server holds is followed until it settles.
+    const cardWatch = (target: string, extra?: Partial<HeldCardSend>): HeldCardSend | null =>
+      fromCard && opts?.onUnsent
+        ? { convId: target, onUnsent: opts.onUnsent, stillHeld: opts.stillHeld, onLanded: opts.onLanded, ...extra }
+        : null;
+    // A resend under an input_id the server had settled as never run is
+    // answered with that settled input, and nothing runs: the send goes out
+    // again under a new id (once), which the card keeps.
+    const mayRemint = !!opts?.inputId && !opts?.reminted;
+    const remint = () => {
+      const fresh = crypto.randomUUID();
+      opts?.onInputId?.(fresh);
+      return submitPrompt(submittedPrompt, { ...opts, inputId: fresh, reminted: true });
+    };
     // Busy conversation (#785): the submission QUEUES server-side instead of
     // being dropped (and instead of the old implicit cancel). The composer
     // clears; the chip strip under it tracks the queued input's lifecycle.
@@ -4847,7 +4735,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       clearComposer();
       // This submission's identity (#1592), stored on the queue row: if the
       // response is lost, the queue snapshot is how we learn it was taken.
-      const queueSubmissionId = crypto.randomUUID();
+      const queueSubmissionId = sendId;
+      // What the acknowledgement says of the send (inputOutcome): a resend's
+      // replay can report one that already settled.
+      let queuedOutcome: ReturnType<typeof inputOutcome> = "queued";
       try {
         const res = await fetch("/api/chat", {
           method: "POST",
@@ -4855,7 +4746,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           body: JSON.stringify({
             message: value,
             conversation_id: convId,
-            input_id: crypto.randomUUID(),
+            input_id: queueSubmissionId,
             submission_id: queueSubmissionId,
             // Typed text steers the running turn (read at its next step, as
             // in Codex); it runs as the next turn if the turn ends first. A
@@ -4874,7 +4765,16 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           restoreComposer(); // give the text back
           return false;
         }
+        if (kind === "queued") {
+          const ack = (await res.json().catch(() => null)) as { input?: { state?: unknown } } | null;
+          queuedOutcome = inputOutcome(ack?.input?.state ?? "queued");
+        }
+        noteHeld(convId);
         if (kind === "stream") {
+          // The turn runs under this send's id, wherever it is shown from:
+          // a card's hold is settled by what the server says of it.
+          const w = cardWatch(convId);
+          if (w) watchHeldSend(queueSubmissionId, w);
           // Stale busy flag (#824): the turn we thought was running had
           // already finished server-side, so the server ignored mode:"queue"
           // and started a direct turn on THIS response. Nobody here is set
@@ -4937,74 +4837,38 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         // have queued the input. Report it sent only if the queue holds a
         // row with this submission's id — otherwise a card would offer a
         // resend and queue a duplicate.
-        const landed = await submissionLanded(convId, sentAs, queueSubmissionId, storedBefore);
-        // Already stored: it ran, so there is nothing to hold or watch (its
-        // row is gone, and no later snapshot would tell the watcher). Its
-        // turn ran unseen here, so the follower reloads it onto the screen.
+        const landed = await submissionLanded(convId, queueSubmissionId);
+        // It ran (the response was lost after the server took it): nothing
+        // to hold. Its turn ran unseen here, so the follower reloads it onto
+        // the screen.
         if (landed === "yes") {
+          if (fromCard) opts?.onLanded?.();
           void followQueueDrain(convId, { unseen: true });
           return true;
         }
-        if (landed === "queued") {
-          // Held like any queued card answer: watched until it leaves the queue.
-          if (fromCard && opts?.onUnsent) {
-            watchQueuedCardSend(queueSubmissionId, {
-              convId,
-              text: sentAs,
-              onUnsent: opts.onUnsent,
-              stillHeld: opts.stillHeld,
-              baseline: storedBefore,
-              onLanded: opts.onLanded,
-            });
-            opts.onHeld?.(convId, queueSubmissionId, storedBefore);
-          }
-          return true;
-        }
-        // Unknown is not refused. A card treats its answer as possibly sent
-        // (it holds, with Unlock, instead of offering a duplicate resend);
-        // typed text goes back to the composer either way, so it is not lost.
-        if (landed === "unknown" && fromCard) {
-          // No recovery chain follows a queued send, so keep asking (on the
-          // recovery backoff) until the server answers either way; a
-          // definitive "not there" releases the card's hold.
-          if (opts?.onUnsent) {
-            const w: QueuedCardSend = {
-              convId,
-              text: sentAs,
-              onUnsent: opts.onUnsent,
-              stillHeld: opts.stillHeld,
-              baseline: storedBefore,
-              onLanded: opts.onLanded,
-            };
-            recheckHeldSend(
-              convId,
-              sentAs,
-              queueSubmissionId,
-              opts.onUnsent,
-              0,
-              false,
-              (how) => (how === "queued" ? watchQueuedCardSend(queueSubmissionId, w) : w.onLanded?.()),
-              opts.stillHeld,
-              storedBefore,
-            );
-            opts.onHeld?.(convId, queueSubmissionId, storedBefore);
-          }
+        // Waiting, or not known yet: a card holds (with Unlock) instead of
+        // offering a resend, and the server is asked until it settles; a
+        // definitive "never ran" releases the hold. Typed text goes back to
+        // the composer either way, so it is not lost.
+        if (landed === "queued" || (landed === "unknown" && fromCard)) {
+          noteHeld(convId);
+          const w = cardWatch(convId);
+          if (w) watchHeldSend(queueSubmissionId, w, landed === "unknown");
           return true;
         }
         restoreComposer();
         return false;
       }
-      if (fromCard && opts?.onUnsent) {
-        watchQueuedCardSend(queueSubmissionId, {
-          convId,
-          text: sentAs,
-          onUnsent: opts.onUnsent,
-          stillHeld: opts.stillHeld,
-          baseline: storedBefore,
-          onLanded: opts.onLanded,
-        });
-        opts.onHeld?.(convId, queueSubmissionId, storedBefore);
+      // A resend's replay may say the send already settled: it ran (nothing
+      // to hold), or it never ran (send it again under a new id).
+      if (queuedOutcome === "yes") {
+        if (fromCard) opts?.onLanded?.();
+        void followQueueDrain(convId, { unseen: true });
+        return true;
       }
+      if (queuedOutcome === "no" && mayRemint) return remint();
+      const w = cardWatch(convId);
+      if (w) watchHeldSend(queueSubmissionId, w);
       // Show the chip, then follow the queue. The turn we queued behind may
       // have ended in the instant this POST was in flight — its terminal
       // frame was out, but the server had not yet unregistered it, so it
@@ -5127,7 +4991,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // already running: the turn id is brand new either way, and the server
     // exposes a turn before committing its user message, so the transcript
     // agrees with both readings.
-    const submissionId = crypto.randomUUID();
+    const submissionId = sendId;
     submissionIdByConvRef.current.set(initialTarget, submissionId);
     setConvMessages(initialTarget, (current) => [...current, ...nextMessages]);
     setSidebarOpen(false);
@@ -5166,6 +5030,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     }
     if (convId && !isPendingKey(convId)) {
       body.conversation_id = convId;
+      // The key the server dedupes on (#785): a direct turn claims it before
+      // it starts, and a send the server queues instead keeps it on its row,
+      // so whatever becomes of this send can be asked about by it.
+      body.input_id = submissionId;
       if (opts?.model === undefined) {
         const baseModel = serverModelByConvRef?.current.get(convId)?.trim();
         if (baseModel && baseModel === trimmedModel) {
@@ -5216,9 +5084,19 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // so the card's hold ends then rather than when the turn finishes. Not
     // when the server merely starts the turn: model resolution and sandbox
     // setup can still fail before the answer is stored.
-    const accepted: { value: boolean; queued?: boolean; onCommitted?: () => void } = {
+    // A card's direct send has landed once its stream shows the turn stored
+    // its input (COMMIT_EVIDENCE); a turn that ends without showing it is
+    // asked about by its input_id instead.
+    let committed = false;
+    const accepted: AcceptRecord = {
       value: false,
-      onCommitted: fromCard ? opts?.onLanded : undefined,
+      onAccepted: () => noteHeld(resolveTarget()),
+      onCommitted: fromCard
+        ? () => {
+            committed = true;
+            opts?.onLanded?.();
+          }
+        : undefined,
     };
     // The response was lost and the server could not be asked whether it
     // holds the submission: a card holds rather than offering a resend.
@@ -5338,7 +5216,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           attachedConvIdsRef.current.delete(target);
           scheduleRecoveryRetry(target, assistantId, false);
           // The input is queued server-side; show its chip while it waits.
-          const landed = await submissionLanded(target, sentAs, submissionId, storedBefore);
+          const landed = await submissionLanded(target, submissionId);
           // A live turn for another submission proves only that the turn is
           // not ours — another tab may have started it while our POST never
           // arrived. Only a queue row carrying our submission id, or a
@@ -5359,6 +5237,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
             setConvMessages(target, (current) => current.filter((m) => m.id !== baseId && m.id !== assistantId));
             accepted.value = true;
             accepted.queued = true;
+            accepted.onAccepted?.();
           } else if (!accepted.value && (landed === "yes" || landed === "queued")) {
             accepted.value = true;
             setConvMessages(target, (current) =>
@@ -5576,71 +5455,61 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       setPendingAutoApproveForKey?.(originPendingKey, true);
       setPendingApprovalModeForKey?.(originPendingKey, submittedApprovalMode);
     }
-    // A direct send the server queued instead (it knew a turn was running).
-    if (accepted.queued && fromCard && opts?.onUnsent) {
-      watchQueuedCardSend(submissionId, {
-        convId: resolveTarget(),
-        text: sentAs,
-        onUnsent: opts.onUnsent,
-        stillHeld: opts.stillHeld,
-        baseline: storedBefore,
-        onLanded: opts.onLanded,
-      });
-      opts.onHeld?.(resolveTarget(), submissionId, storedBefore);
+    if (accepted.queued && fromCard) {
+      // A direct send the server queued instead (it knew a turn was running),
+      // or answered with a replay of the send this id names.
+      if (accepted.ack === "no" && mayRemint) return remint();
+      if (accepted.ack === "yes") opts?.onLanded?.();
+      else {
+        const w = cardWatch(resolveTarget());
+        if (w) watchHeldSend(submissionId, w);
+      }
+    } else if (accepted.value && fromCard && !committed) {
+      // Its turn ended without showing that it stored the input (it failed
+      // first, or its stream was lost and recovery found it): the server
+      // says whether it ran.
+      noteHeld(resolveTarget());
+      const w = cardWatch(resolveTarget());
+      if (w) watchHeldSend(submissionId, w, true);
     }
     const held = !accepted.value && uncertain && fromCard;
-    if (held && opts?.onUnsent) {
-      opts.onHeld?.(resolveTarget(), submissionId, storedBefore);
-      // The card now holds. Once recovery lets go of the conversation, ask
-      // the server once more; a definitive "not there" releases the hold
-      // (an "unknown" keeps it: a resend could duplicate the input).
-      const onUnsent = opts.onUnsent;
-      const stillHeld = opts.stillHeld;
-      const onLanded = opts.onLanded;
+    const heldWatch = held ? cardWatch(resolveTarget()) : null;
+    if (heldWatch) {
+      noteHeld(resolveTarget());
+      // The card now holds. Once recovery lets go of the conversation, the
+      // server is asked about the send until it settles.
       void (async () => {
         await recoveryReleased(resolveTarget());
         if (recoveryUnmountedRef.current) return;
         const target = resolveTarget();
-        // Still unknown after recovery: keep asking, as for a queued send.
-        const markUnsent = () => {
-          setConvMessages(target, (current) =>
-            current.map((m) => (m.id === baseId && m.role === "user" ? { ...m, notSent: true } : m)),
-          );
-          onUnsent();
-        };
-        recheckHeldSend(
-          target,
-          sentAs,
+        watchHeldSend(
           submissionId,
-          markUnsent,
-          0,
-          true,
-          // Stored: the optimistic row stops reading as refused, so the card
-          // counts it as its answer, and its hold ends. Still queued: as on
-          // the queued ack, the optimistic pair goes (the card must not read
-          // an answer that has not run) and the send is watched; the queue
-          // follower shows its turn when it drains.
-          (how) => {
-            if (how === "queued") {
+          {
+            ...heldWatch,
+            convId: target,
+            // Never ran: the optimistic row reads as refused.
+            onUnsent: () => {
+              setConvMessages(target, (current) =>
+                current.map((m) => (m.id === baseId && m.role === "user" ? { ...m, notSent: true } : m)),
+              );
+              heldWatch.onUnsent();
+            },
+            // Still waiting in the queue: as on the queued ack, the optimistic
+            // pair goes (the card must not read an answer that has not run),
+            // and the queue follower shows its turn when it drains.
+            onQueued: () => {
               setConvMessages(target, (current) => current.filter((m) => m.id !== baseId && m.id !== assistantId));
-              watchQueuedCardSend(submissionId, {
-                convId: target,
-                text: sentAs,
-                onUnsent,
-                stillHeld,
-                baseline: storedBefore,
-                onLanded,
-              });
               void followQueueDrain(target, { unseen: true });
-            } else {
+            },
+            // Ran: the optimistic row stops reading as refused.
+            onLanded: () => {
               setConvMessages(target, (current) =>
                 current.map((m) => (m.id === baseId && m.notSent ? { ...m, notSent: false } : m)),
               );
-              onLanded?.();
-            }
+              heldWatch.onLanded?.();
+            },
           },
-          stillHeld,
-          storedBefore,
+          true,
         );
       })();
     }

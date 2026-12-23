@@ -43,6 +43,18 @@ retention guarantee: after a terminal row is purged, reusing its
   downgrades to `queue` (steering is text-only). `input_id` and
   `submission_id` are limited to 256 bytes (400 beyond); the key is indexed.
 - `GET /conversations/{id}/queue` — authoritative pending snapshot.
+- `GET /conversations/{id}/queue/inputs/{input_id}` — read-only lookup of one
+  input by the caller's idempotency key: `200 {"input": {id,
+  client_input_id, submission_id, mode, state}}` in any state, finished ones
+  included (`queued`, `running`, `injected`, `completed`, `cancelled`), or
+  `404` when the conversation holds no input under that key for the caller
+  (it never arrived, or was purged after the retention window). It runs
+  nothing, and applies the same shared-chat key scoping as `POST /chat`. The
+  web chat sends every generative-UI card answer under one `input_id` and asks
+  this lookup whether a send whose response it lost, or that a reloaded page
+  or another tab still holds, ran: a resend of the same answer reuses the id
+  (so the server answers it with the record instead of running it twice), and
+  only a send settled `cancelled` is sent again under a fresh one.
 - `DELETE /conversations/{id}/queue/{inputID}` — remove while still queued
   (409 once it ran).
 - `POST /conversations/{id}/queue/{inputID}/send-now` — promote to the head

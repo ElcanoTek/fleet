@@ -106,7 +106,7 @@ import {
 import { useStickToBottom, requestHoldPosition } from "./stickToBottom";
 import { assistantDisplayContent } from "./turnNarration";
 import { ReplyBubble, SubmissionBubble } from "./genui/SubmissionBubble";
-import type { AutoSubmitPauseResult, StoredBaseline, UIAutoSubmitState } from "./genui/model";
+import type { AutoSubmitPauseResult, UIAutoSubmitState } from "./genui/model";
 import { answerOf, cardSpecOf, deriveGenUiState, GenUiContext, isRenderableCardCall } from "./genui/transcript";
 import { DashboardTranscriptContext } from "./dashboard/context";
 import type { TranscriptModelCatalog } from "./useChatModelCatalog";
@@ -145,21 +145,20 @@ export type ChatTranscriptProps = {
     opts?: {
       fromCard?: boolean;
       onUnsent?: () => void;
-      onHeld?: (convId: string, submissionId: string, baseline?: StoredBaseline) => void;
+      onHeld?: (convId: string, submissionId: string) => void;
       stillHeld?: () => boolean;
       model?: string;
-      sameAnswer?: (content: string) => boolean;
+      inputId?: string;
+      onInputId?: (inputId: string) => void;
       onLanded?: () => void;
     },
   ) => void | Promise<void | boolean>;
   /** Resumes the watch on a card answer held across a page load. */
   resumeHeldCardSend?: (
     convId: string,
-    text: string | ((text: string) => boolean),
     submissionId: string,
     onUnsent: () => void,
     stillHeld?: () => boolean,
-    baseline?: StoredBaseline,
     onLanded?: () => void,
   ) => void;
   setPrompt: Dispatch<SetStateAction<string>>;

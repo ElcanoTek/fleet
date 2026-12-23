@@ -385,6 +385,9 @@ func chatRoutes() []chatRoute {
 		{"POST /api/conversations/{id}/project", func(r *http.Request) string { return conv(r) + "/project" }, jsonBodyIfAny, passthroughJSON},
 		{"POST /api/conversations/{id}/promote-to-task", func(r *http.Request) string { return conv(r) + "/promote-to-task" }, noBody, textJSON},
 		{"GET /api/conversations/{id}/queue", func(r *http.Request) string { return conv(r) + "/queue" }, noBody, jsonForced},
+		{"GET /api/conversations/{id}/queue/inputs/{inputId}", func(r *http.Request) string {
+			return conv(r) + "/queue/inputs/" + p(r, "inputId")
+		}, noBody, jsonForced},
 		{"DELETE /api/conversations/{id}/queue/{inputId}", func(r *http.Request) string {
 			return conv(r) + "/queue/" + p(r, "inputId")
 		}, noBody, jsonForcedOK},

@@ -989,15 +989,19 @@ func (s *Server) terminalizeQueueRowAttempt(convID, id, claimTurnID, state strin
 }
 
 // handleQueueRoutes serves the queue API under /conversations/{id}/queue:
-// GET (snapshot), DELETE {inputID} (remove), POST {inputID}/send-now
-// (promote to the head and interrupt the running turn: see
-// interruptForSendNow and docs/INPUT-QUEUE.md, "Send now interrupts").
+// GET (snapshot), GET inputs/{input_id} (what became of one input, by the
+// caller's idempotency key: lookupInputByKey), DELETE {inputID} (remove),
+// POST {inputID}/send-now (promote to the head and interrupt the running
+// turn: see interruptForSendNow and docs/INPUT-QUEUE.md, "Send now
+// interrupts").
 func (s *Server) handleQueueRoutes(w http.ResponseWriter, r *http.Request, user, convID, subArg string) {
 	conv, ok := s.conversationOr404(w, r, user, convID, true, "conversation not found")
 	if !ok {
 		return
 	}
 	switch {
+	case strings.HasPrefix(subArg, "inputs/") && r.Method == http.MethodGet:
+		s.lookupInputByKey(w, r, user, conv, strings.TrimPrefix(subArg, "inputs/"))
 	case subArg == "" && r.Method == http.MethodGet:
 		items, err := s.store.ListQueuedInputs(r.Context(), user, convID)
 		if err != nil {
@@ -1061,6 +1065,47 @@ func (s *Server) handleQueueRoutes(w http.ResponseWriter, r *http.Request, user,
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+// lookupInputByKey answers GET /conversations/{id}/queue/inputs/{input_id}:
+// the state of the caller's own input that holds this idempotency key in this
+// conversation (#785), whatever that state is: queued, running, injected,
+// completed (its user entry committed: it ran) or cancelled (it never ran,
+// and a send of the same key would be answered with this row, not run). It
+// is the read-only form of a resend's replay (replayAcceptedInput), for a
+// client that must learn what became of a send without sending it again: a
+// page reloaded over a held answer no longer has the message to resend, and
+// a resend of a key the server never received would run it. 404 means no
+// input of the caller's holds the key: never received, or purged after
+// FLEET_INPUT_QUEUE_RETENTION_DAYS.
+func (s *Server) lookupInputByKey(w http.ResponseWriter, r *http.Request, user string, conv *store.Conversation, rawID string) {
+	clientID := strings.TrimSpace(rawID)
+	if clientID == "" || strings.Contains(clientID, "/") || len(clientID) > maxInputIDLen {
+		http.Error(w, "invalid input_id", http.StatusBadRequest)
+		return
+	}
+	// The key the send was stored under: a participant's keys are scoped to
+	// them in a shared chat, exactly as resolveExistingChatConversation
+	// scopes a send's.
+	key := clientID
+	if (conv.UserEmail != "" && !pgtext.SameEmail(conv.UserEmail, user)) || strings.HasPrefix(clientID, multiplayerInputKeyPrefix) {
+		key = effectiveMultiplayerInputID(user, clientID)
+	}
+	row, err := s.store.LookupInput(r.Context(), conv.ID, key)
+	if err != nil {
+		writeInternalError(w, r, err)
+		return
+	}
+	// Another participant's input is not the caller's to read.
+	if row == nil || (row.UserEmail != "" && !pgtext.SameEmail(row.UserEmail, user)) {
+		http.Error(w, "no input with this input_id", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	writeJSON(w, r, map[string]any{"input": map[string]any{
+		"id": row.ID, "client_input_id": externalClientInputID(row.ClientInputID),
+		"submission_id": row.SubmissionID, "mode": row.Mode, "state": row.State,
+	}})
 }
 
 // What a Send now did to the running turn, as its answer's "interrupt" field
