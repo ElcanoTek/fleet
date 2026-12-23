@@ -1444,7 +1444,7 @@ describe("holds and other tabs", () => {
     expect(await screen.findByTestId("genui-awaiting")).toBeTruthy();
     const stored = JSON.parse(window.localStorage.getItem("fleet.genui.pending.w") ?? "{}");
     // Where the server is asked about it, never the answer itself.
-    expect(stored.watch).toEqual({ conv: "conv1", sid: "sub-9" });
+    expect(stored.watch).toEqual({ conv: "conv1", input: "sub-9" });
     cleanupRender();
 
     // A reload: the hold comes back from storage, set by an earlier page load.
@@ -1456,7 +1456,7 @@ describe("holds and other tabs", () => {
     });
     render(<GenerativeCard cardId="w" spec={s} onSubmit={() => {}} onResumeHeld={onResumeHeld} />);
     expect(screen.getByTestId("genui-awaiting")).toBeTruthy();
-    expect(onResumeHeld).toHaveBeenCalledWith("conv1", "sub-9", expect.any(Function), expect.any(Function), expect.any(Function));
+    expect(onResumeHeld).toHaveBeenCalledWith("conv1", "sub-9", expect.any(Function), expect.any(Function), expect.any(Function), false);
     // The server says the row is gone: the card is released.
     await act(async () => release());
     expect(screen.queryByTestId("genui-awaiting")).toBeNull();

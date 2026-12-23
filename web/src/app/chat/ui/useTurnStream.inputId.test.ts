@@ -336,3 +336,101 @@ describe("the queue follower, when its reload does not apply", () => {
     expect(loads).toEqual([false, true]);
   });
 });
+
+// Codex on 73fcd9f2: a send reminted after the server said its id never ran
+// re-read the open conversation, so a user who switched chats while the
+// first POST was in flight had the card's answer posted to the other chat.
+describe("a reminted send after the user switched conversations", () => {
+  it("is not sent to the conversation now open", async () => {
+    const h = createTurnStreamHarness({ conversationId: CONV, initial: prior(), persisted: priorHistory() });
+    const server = fakeServer({ known: { "in-1": "cancelled" } });
+    const targets: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === "/api/chat") {
+          targets.push((JSON.parse(String(init?.body)) as { conversation_id?: string }).conversation_id ?? "");
+          // The user opens another chat while the replay is on its way.
+          h.deps.activeConversationIdRef.current = "conv-other";
+        }
+        return server.fetch(input, init);
+      }),
+    );
+    const { result } = renderHook(() => useTurnStream(h.deps));
+    const onInputId = vi.fn();
+    let sent: boolean | undefined;
+    await act(async () => {
+      sent = await result.current.submitPrompt(answer, { fromCard: true, inputId: "in-1", onInputId, onUnsent: vi.fn() });
+    });
+    expect(targets).toEqual([CONV]);
+    expect(server.runs).toBe(0);
+    // Reported not sent: the card offers Try again in its own chat.
+    expect(sent).toBe(false);
+  });
+});
+
+// Codex on 73fcd9f2: a hold stored by the frontend before this change names
+// its queue row by submission_id, which that frontend generated apart from
+// the input_id. Asked as an input_id it reads as never received.
+describe("a held send resumed from a hold the previous frontend stored", () => {
+  const row = (sid: string, input: string) => ({
+    id: "q2",
+    client_input_id: input,
+    mode: "queued",
+    state: "queued",
+    position: 1,
+    message_preview: "[UI submission]",
+    has_attachments: false,
+    submission_id: sid,
+  });
+
+  it("finds its input_id through the queue and follows that", async () => {
+    const server = fakeServer({ known: { "in-real": "queued" } });
+    let listed = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (/\/queue$/.test(url)) return json({ items: listed ? [row("sub-old", "in-real")] : [] });
+        return server.fetch(input, init);
+      }),
+    );
+    const h = createTurnStreamHarness({ conversationId: CONV, initial: prior(), persisted: priorHistory() });
+    const { result } = renderHook(() => useTurnStream(h.deps));
+    const onUnsent = vi.fn();
+    const onLanded = vi.fn();
+    act(() => result.current.resumeHeldCardSend(CONV, "sub-old", onUnsent, () => true, onLanded, true));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 200));
+    });
+    expect(onUnsent).not.toHaveBeenCalled();
+    listed = false;
+    server.inputs.set("in-real", "completed");
+    await vi.waitFor(() => expect(onLanded).toHaveBeenCalledTimes(1), { timeout: 5000, interval: 10 });
+    expect(onUnsent).not.toHaveBeenCalled();
+  });
+
+  // Gone from the queue already: it ran or was removed, and its input_id is
+  // no longer anywhere this page can read. Held (with Unlock), not "Not sent",
+  // which would invite a duplicate.
+  it("stays held when its row is no longer in the queue", async () => {
+    const server = fakeServer();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (/\/queue$/.test(String(input))) return json({ items: [] });
+        return server.fetch(input, init);
+      }),
+    );
+    const h = createTurnStreamHarness({ conversationId: CONV, initial: prior(), persisted: priorHistory() });
+    const { result } = renderHook(() => useTurnStream(h.deps));
+    const onUnsent = vi.fn();
+    const onLanded = vi.fn();
+    act(() => result.current.resumeHeldCardSend(CONV, "sub-old", onUnsent, () => true, onLanded, true));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 300));
+    });
+    expect(onUnsent).not.toHaveBeenCalled();
+    expect(onLanded).not.toHaveBeenCalled();
+  });
+});

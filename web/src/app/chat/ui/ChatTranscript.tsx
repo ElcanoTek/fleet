@@ -160,6 +160,9 @@ export type ChatTranscriptProps = {
     onUnsent: () => void,
     stillHeld?: () => boolean,
     onLanded?: () => void,
+    // The hold was stored by an earlier frontend, which named the send by
+    // its submission_id (generated apart from its input_id).
+    bySubmission?: boolean,
   ) => void;
   setPrompt: Dispatch<SetStateAction<string>>;
 

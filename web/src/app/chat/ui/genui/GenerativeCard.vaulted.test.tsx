@@ -39,6 +39,7 @@ type OnResumeHeld = (
   onUnsent: () => void,
   stillHeld?: () => boolean,
   onLanded?: () => void,
+  bySubmission?: boolean,
 ) => void;
 
 type OnSubmit = (
@@ -366,7 +367,7 @@ describe("the same card open in a second tab", () => {
     expect(onResumeHeld).not.toHaveBeenCalled();
     write(full);
     expect(onResumeHeld).toHaveBeenCalledTimes(1);
-    expect(onResumeHeld.mock.calls[0][1]).toBe(full.watch.sid);
+    expect(onResumeHeld.mock.calls[0][1]).toBe(full.watch.input);
   });
 });
 
@@ -405,5 +406,33 @@ describe("a landed hold the card's answer has moved past", () => {
     render(<GenerativeCard cardId="pw" spec={portal} submission={answer(1)} onSubmit={() => {}} />);
     expect(screen.queryByTestId("genui-awaiting")).toBeNull();
     expect(window.localStorage.getItem("fleet.genui.pending.pw")).toBeNull();
+  });
+});
+
+// Codex on 73fcd9f2: holds the previous frontend stored name a queue row by
+// submission_id. The card tells the chat which kind of id a hold carries.
+describe("a hold stored by the previous frontend", () => {
+  it("is resumed as a submission id, and a new hold stores an input_id", async () => {
+    window.localStorage.setItem(
+      "fleet.genui.pending.pw",
+      JSON.stringify({ action: "go", at: Date.now(), after: "", send: "earlier-1", watch: { conv: "conv1", sid: "sub-old", text: "x" } }),
+    );
+    const onResumeHeld = vi.fn<OnResumeHeld>();
+    const view = render(<GenerativeCard cardId="pw" spec={portal} onSubmit={() => {}} onResumeHeld={onResumeHeld} />);
+    expect(onResumeHeld).toHaveBeenCalledTimes(1);
+    expect(onResumeHeld.mock.calls[0][1]).toBe("sub-old");
+    expect(onResumeHeld.mock.calls[0][5]).toBe(true);
+    view.unmount();
+    resetPendingHolds();
+    window.localStorage.clear();
+
+    const { inputId } = await resendNewPassword();
+    const hold = JSON.parse(window.localStorage.getItem("fleet.genui.pending.pw") ?? "null");
+    expect(hold.watch).toEqual({ conv: "conv1", input: inputId });
+    reloadWithHold();
+    const resumed = vi.fn<OnResumeHeld>();
+    render(<GenerativeCard cardId="pw" spec={portal} submission={answer(1)} onSubmit={() => {}} onResumeHeld={resumed} />);
+    expect(resumed.mock.calls[0][1]).toBe(inputId);
+    expect(resumed.mock.calls[0][5]).toBeFalsy();
   });
 });

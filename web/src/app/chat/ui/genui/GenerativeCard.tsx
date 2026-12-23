@@ -221,6 +221,9 @@ export type GenerativeCardProps = {
     onUnsent: () => void,
     stillHeld?: () => boolean,
     onLanded?: () => void,
+    // The hold was stored by an earlier frontend, which named the send by
+    // its submission_id (generated apart from its input_id).
+    bySubmission?: boolean,
   ) => void;
   /** Server-owned Autonomous 10s auto-submit state for this card, if any. */
   autoSubmit?: UIAutoSubmitState | null;
@@ -530,9 +533,12 @@ const PENDING_TTL_MS = 6 * 60 * 60 * 1000;
 // `send` names the send that set the hold, so a late verdict about an older
 // send (one the user unlocked and replaced) cannot release a newer hold.
 // `watch` (set once the server has taken the send) names its conversation
-// and input_id (`sid`), so a reloaded page, or another tab, asks the server
-// what became of that send instead of holding the card until the TTL.
-type PendingWatch = { conv: string; sid: string };
+// and input_id (`input`), so a reloaded page, or another tab, asks the server
+// what became of that send instead of holding the card until the TTL. A hold
+// stored by an earlier frontend has `sid` instead: a submission_id, which
+// that frontend generated apart from the input_id, so it is never asked
+// about as one (see pendingWatch).
+type PendingWatch = { conv: string; input: string } | { conv: string; sid: string };
 type Hold = { action: string; at: number; after: string; send?: string; watch?: PendingWatch; heldAs?: string; landed?: boolean };
 const pendingMemory = new Map<string, Hold>();
 
@@ -734,16 +740,25 @@ function notePendingWatch(cardId: string, send: string, watch: PendingWatch) {
   }
 }
 
-/** The stored hold's send id and server watch, if it has one. */
-function pendingWatch(cardId: string): { send: string; watch: PendingWatch } | null {
-  const ok = (w: unknown): w is PendingWatch =>
-    !!w && typeof (w as PendingWatch).conv === "string" && typeof (w as PendingWatch).sid === "string";
+/**
+ * The stored hold's send id and server watch, if it has one: the watch as
+ * stored, the id it names, and whether that id is a submission_id (a hold an
+ * earlier frontend stored) rather than an input_id.
+ */
+function pendingWatch(cardId: string): { send: string; watch: PendingWatch; id: string; bySubmission: boolean } | null {
+  const read = (send: unknown, w: unknown) => {
+    if (typeof send !== "string" || !send || !w || typeof (w as { conv?: unknown }).conv !== "string") return null;
+    const { input, sid } = w as { input?: unknown; sid?: unknown };
+    if (typeof input === "string" && input) return { send, watch: w as PendingWatch, id: input, bySubmission: false };
+    if (typeof sid === "string" && sid) return { send, watch: w as PendingWatch, id: sid, bySubmission: true };
+    return null;
+  };
   const mem = pendingMemory.get(cardId);
-  if (mem) return mem.send && ok(mem.watch) ? { send: mem.send, watch: mem.watch } : null;
+  if (mem) return read(mem.send, mem.watch);
   try {
     const raw = window.localStorage.getItem(PENDING_PREFIX + cardId);
     const v = raw ? (JSON.parse(raw) as { send?: unknown; watch?: unknown }) : null;
-    return typeof v?.send === "string" && ok(v.watch) ? { send: v.send, watch: v.watch } : null;
+    return v ? read(v.send, v.watch) : null;
   } catch {
     return null;
   }
@@ -800,8 +815,8 @@ const LANDED_EVENT = "genui:landed";
  */
 function landedHeld(storeId: string, send: string) {
   if (pendingSend(storeId) !== send) return;
-  const sid = pendingWatch(storeId)?.watch.sid;
-  if (sid) forgetInput(storeId, sid);
+  const held = pendingWatch(storeId);
+  if (held && !held.bySubmission) forgetInput(storeId, held.id);
   const mem = pendingMemory.get(storeId);
   if (mem) pendingMemory.set(storeId, { ...mem, landed: true });
   try {
@@ -1159,7 +1174,7 @@ function CardBody({
   // storage events, the second changing nothing else here, and the resume
   // below must still run for it.
   const [heldWatch, setHeldWatch] = useState<string | null>(() =>
-    readOnly ? null : (pendingWatch(storeId)?.watch.sid ?? null),
+    readOnly ? null : (pendingWatch(storeId)?.id ?? null),
   );
   // Another tab holding (or releasing) this card: storage events reach every
   // other tab, so the same card open twice cannot queue the same answer twice.
@@ -1171,7 +1186,7 @@ function CardBody({
       // This tab's in-memory copy is stale once another tab wrote the key.
       pendingMemory.delete(storeId);
       setAwaitingState(loadPending(storeId, answerKeyRef.current, storedKeyRef.current));
-      setHeldWatch(pendingWatch(storeId)?.watch.sid ?? null);
+      setHeldWatch(pendingWatch(storeId)?.id ?? null);
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
@@ -1190,10 +1205,11 @@ function CardBody({
     const { send, watch } = held;
     onResumeHeld(
       watch.conv,
-      watch.sid,
+      held.id,
       () => releaseHeld(storeId, send),
       () => pendingSend(storeId) === send,
       () => landedHeld(storeId, send),
+      held.bySubmission,
     );
     // The resume is keyed by the held send and its watch (heldWatch);
     // onResumeHeld is re-created every render and dedupes by queue row
@@ -1210,7 +1226,7 @@ function CardBody({
     if (!r) return;
     const send = nextSendId();
     savePending(storeId, r.actionId, answerKeyRef.current, send, heldAsOf(r.message));
-    notePendingWatch(storeId, send, { conv: r.conv, sid: r.sid });
+    notePendingWatch(storeId, send, { conv: r.conv, input: r.sid });
     // The hold was just taken from the chat's retry store (an external
     // system), and the card must show it held in the same commit.
     // oxlint-disable-next-line react/set-state-in-effect
@@ -1485,7 +1501,7 @@ function CardBody({
         if (!readOnly) releaseHeld(storeId, sendId);
       };
       const onHeld = (conv: string, sid: string) => {
-        if (!readOnly) notePendingWatch(storeId, sendId, { conv, sid });
+        if (!readOnly) notePendingWatch(storeId, sendId, { conv, input: sid });
       };
       const stillHeld = () => !readOnly && pendingSend(storeId) === sendId;
       const card = {

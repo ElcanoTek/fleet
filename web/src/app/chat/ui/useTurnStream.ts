@@ -767,6 +767,9 @@ export interface UseTurnStream {
     onUnsent: () => void,
     stillHeld?: () => boolean,
     onLanded?: () => void,
+    // The hold was stored by an earlier frontend, which named the send by
+    // its submission_id (generated apart from its input_id).
+    bySubmission?: boolean,
   ) => void;
   regenerateLastAssistant: () => Promise<void>;
   resendUserMessage: (
@@ -4636,6 +4639,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     onUnsent: () => void,
     stillHeld?: () => boolean,
     onLanded?: () => void,
+    bySubmission?: boolean,
   ) => {
     // Once per send: every remount of the card (a virtualized transcript)
     // would otherwise start another watch.
@@ -4644,11 +4648,35 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // A tab that did not send it (another tab's hold, a reload) may have no
     // stream to show its turn: while it is still waiting, the queue follower
     // shows the turn when it drains.
-    watchHeldSend(
-      submissionId,
-      { convId, onUnsent, stillHeld, onLanded, onQueued: () => void followQueueDrain(convId, { unseen: true }) },
-      true,
-    );
+    const watch = (inputId: string) =>
+      watchHeldSend(
+        inputId,
+        { convId, onUnsent, stillHeld, onLanded, onQueued: () => void followQueueDrain(convId, { unseen: true }) },
+        true,
+      );
+    if (!bySubmission) {
+      watch(submissionId);
+      return;
+    }
+    // A hold the previous frontend stored names the send by submission_id,
+    // which it generated apart from the input_id: asked as an input_id it
+    // would read as never received, and invite a duplicate. While the send
+    // is still in the queue, its row carries both, so the watch follows the
+    // input_id from there. Once the row is gone (it ran, or was removed),
+    // nothing this page can read says which: the card stays held, with
+    // Unlock, rather than guess.
+    const resolve = async (attempt: number) => {
+      if (recoveryUnmountedRef.current || (stillHeld && !stillHeld())) return;
+      const items = await refreshQueue(convId);
+      if (recoveryUnmountedRef.current || (stillHeld && !stillHeld())) return;
+      if (items === null) {
+        window.setTimeout(() => void resolve(attempt + 1), recoveryDelayFor(attempt));
+        return;
+      }
+      const row = items.find((it) => it.submission_id === submissionId);
+      if (row?.client_input_id) watch(row.client_input_id);
+    };
+    void resolve(0);
   };
 
   const submitPrompt = async (
@@ -4723,7 +4751,12 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // answered with that settled input, and nothing runs: the send goes out
     // again under a new id (once), which the card keeps.
     const mayRemint = !!opts?.inputId && !opts?.reminted;
-    const remint = () => {
+    const remint = (): Promise<boolean> => {
+      // submitPrompt sends to the conversation open now. One the user left
+      // while the first POST was out would take the answer to another chat
+      // (with that chat's model and view): it is reported not sent instead,
+      // and the card's Try again, back in its own chat, sends it again.
+      if (activeConversationIdRef.current !== convId) return Promise.resolve(false);
       const fresh = crypto.randomUUID();
       opts?.onInputId?.(fresh);
       return submitPrompt(submittedPrompt, { ...opts, inputId: fresh, reminted: true });
