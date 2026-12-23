@@ -67,13 +67,18 @@ describe("where the note sits in the transcript", () => {
     expect(out[1].autoSavedMemories).toEqual([{ ...memory, undone: true }]);
   });
 
-  it("survives a reload of the transcript, on the reply to the same prompt", () => {
-    const before = [user(1), reply(2, { autoSavedMemories: [memory] }), user(3), reply(4)];
-    const loaded = [user(91), reply(92), user(93), reply(94)];
+  it("survives a reload of the transcript by dbId even if another tab adds or removes turns", () => {
+    const before = [user(1), reply(2, { dbId: 102, autoSavedMemories: [memory] }), user(3), reply(4, { dbId: 104 })];
+    // Another tab added a third turn (dbId 106): the note must stay on dbId 102.
+    const loaded = [user(91), reply(92, { dbId: 102 }), user(93), reply(94, { dbId: 104 }), user(95), reply(96, { dbId: 106 })];
     const out = keepAutoSaved(before, loaded);
     expect(out[1].autoSavedMemories).toEqual([memory]);
     expect(out[3]).toBe(loaded[3]);
-    expect(keepAutoSaved([user(1), reply(2)], loaded)).toBe(loaded);
+    expect(out[5]).toBe(loaded[5]);
+    // If the originating reply is gone, the note is not attached elsewhere.
+    const removed = [user(93), reply(94, { dbId: 104 })];
+    expect(keepAutoSaved(before, removed)).toBe(removed);
+    expect(keepAutoSaved([user(1), reply(2, { dbId: 102 })], loaded)).toBe(loaded);
     expect(keepAutoSaved(before, [])).toEqual([]);
   });
 });

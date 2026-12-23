@@ -124,30 +124,29 @@ export function placeAutoSavedMemory(messages: Message[], assistantId: number, i
 
 // keepAutoSaved carries the auto-saved notes over a reload of the transcript:
 // the server's history does not hold them, and a refresh on returning to the
-// tab must not take the Undo away. A note belongs to the last reply before the
-// same prompt, counted from the end, because live messages and loaded ones
-// share no ids.
+// tab must not take the Undo away. Match by persisted dbId (set by
+// history.persisted) so turns added or removed in another tab never shift a
+// note onto a different reply; if the originating reply is absent, drop it.
 export function keepAutoSaved(before: Message[], loaded: Message[]): Message[] {
-  let out = loaded;
-  let promptsAfter = 0;
-  for (let i = before.length - 1; i >= 0; i--) {
-    if (before[i].role === "user") {
-      promptsAfter++;
-      continue;
-    }
-    const notes = before[i].autoSavedMemories;
-    if (!notes?.length) continue;
-    let prompts = 0;
-    for (let j = out.length - 1; j >= 0 && prompts <= promptsAfter; j--) {
-      if (out[j].role === "user") prompts++;
-      else if (out[j].role === "assistant" && prompts === promptsAfter) {
-        const held = out[j];
-        out = out.with(j, { ...held, autoSavedMemories: [...notes, ...(held.autoSavedMemories ?? [])] });
-        break;
-      }
-    }
+  const byDbId = new Map<number, AutoSavedMemory[]>();
+  for (const m of before) {
+    if (m.role !== "assistant" || !m.autoSavedMemories?.length || m.dbId === undefined) continue;
+    const prev = byDbId.get(m.dbId);
+    byDbId.set(m.dbId, prev ? [...prev, ...m.autoSavedMemories] : [...m.autoSavedMemories]);
   }
-  return out;
+  if (byDbId.size === 0) return loaded;
+  let changed = false;
+  const out = loaded.map((m) => {
+    if (m.role !== "assistant" || m.dbId === undefined) return m;
+    const notes = byDbId.get(m.dbId);
+    if (!notes?.length) return m;
+    changed = true;
+    const existing = m.autoSavedMemories ?? [];
+    const seen = new Set(existing.map((n) => n.id));
+    const merged = [...notes.filter((n) => !seen.has(n.id)), ...existing];
+    return { ...m, autoSavedMemories: merged };
+  });
+  return changed ? out : loaded;
 }
 
 // patchCards applies update to the item id in the list `read` gives on every

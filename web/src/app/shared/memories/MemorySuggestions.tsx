@@ -25,11 +25,17 @@ export function MemorySuggestions({
 }) {
   // Answered here but still in `memories` until the reload lands.
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
-  const [note, setNote] = useState<string | null>(null);
+  // Retain resolution warnings (target_pinned / target_changed) per suggestion
+  // so subsequent or concurrent decisions never erase an unread conflict note.
+  const [notes, setNotes] = useState<readonly { id: string; text: string }[]>([]);
   const { busy, errors, bulkError, save, dismiss, dismissAll } = useMemoryProposalActions({
     onResolved: (ids, outcome) => {
       setAnswered((cur) => new Set([...cur, ...ids]));
-      setNote(outcome.status === "saved" ? (outcome.resolutionNote ?? null) : null);
+      if (outcome.status === "saved" && outcome.resolutionNote) {
+        const key = ids[0] ?? outcome.resolutionNote;
+        const text = outcome.resolutionNote;
+        setNotes((cur) => (cur.some((n) => n.id === key) ? cur : [...cur, { id: key, text }]));
+      }
       onResolved?.(ids, outcome);
     },
     onSettled: onChanged,
@@ -38,11 +44,16 @@ export function MemorySuggestions({
   const suggestions = memories.filter((m) => isSuggestion(m) && !answered.has(m.id));
   // What became of an older memory is said nowhere else, so it outlives the
   // last suggestion.
-  const noteLine = note ? (
-    <p role="status" className="m-0 text-[0.75rem] leading-[1.5] text-[var(--color-text-muted)]">
-      {note}
-    </p>
-  ) : null;
+  const noteLine =
+    notes.length > 0 ? (
+      <div role="status" className="grid gap-1">
+        {notes.map((n) => (
+          <p key={n.id} className="m-0 text-[0.75rem] leading-[1.5] text-[var(--color-text-muted)]">
+            {n.text}
+          </p>
+        ))}
+      </div>
+    ) : null;
   if (suggestions.length === 0) return noteLine;
 
   // An older memory already retired is not replaced by anything.
