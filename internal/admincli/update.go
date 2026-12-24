@@ -28,20 +28,20 @@ import (
 
 // cmdUpdate wraps scripts/update.sh. It forwards every flag verbatim
 // (--tag / --allow-downgrade / --no-pull / --dry-run / --client-config /
-// --service / --branch / --yes / --sandbox-max-age / ...) to the shell script,
-// which owns the in-place update. That is always a SIGNED RELEASE: advance the fleet + client-config checkouts to the
-// release, download and verify the binary (`fleet release fetch`), verify and
+// --service / --yes / --sandbox-max-age / ...) to the shell script, which owns
+// the in-place update. That is always a SIGNED RELEASE: download and verify the
+// binary (`fleet release fetch`), continue from the scripts it carries
+// (`fleet extract-deploy`), advance the client-config checkout, verify and
 // pull the release's sandbox image or build a custom bundle's on top of it, then
 // swap the binary in atomically, restart, wait for /readyz and roll back
-// automatically (`fleet release install`) — no Go or Node on the box
-// (docs/RELEASE-ARTIFACTS.md, ADR-0100). There is no on-box build: the
+// automatically (`fleet release install`) — no fleet source checkout, Go or
+// Node on the box (docs/RELEASE-ARTIFACTS.md, ADR-0100, ADR-0132). There is no on-box build: the
 // --from-source path was removed (ADR-0101) and the script refuses it with a
 // message. Like bootstrap, the CLI runs NO migrations
 // (services self-migrate on restart).
 //
 // `--check` short-circuits to a READ-ONLY report (the release this box runs
-// against the newest published one, how many commits the checkout is behind,
-// and the client bundle's freshness) and mutates nothing.
+// against the newest published one, and the client bundle's freshness) and mutates nothing.
 func cmdUpdate(argv []string) int {
 	for _, a := range argv {
 		if a == "--check" {
@@ -56,7 +56,7 @@ func cmdUpdate(argv []string) int {
 	}
 	script := findScript("update.sh")
 	if script == "" {
-		return errf(5, "scripts/update.sh not found (run from the repo root or set FLEET_ROOT, or `make install` and run from the checkout)")
+		return errf(5, "%s", noScript("update.sh"))
 	}
 	args := append([]string{script}, argv...)
 	// Run under a signal-cancelled context so Ctrl-C / SIGTERM tears the update
@@ -133,48 +133,13 @@ func cmdUpdate(argv []string) int {
 	return 0
 }
 
-// updateCheck reports how many commits the local fleet checkout is behind its
-// tracked upstream — read-only, no fetch-and-build, no service touch. It resolves
-// the checkout from FLEET_ROOT (else the directory holding scripts/update.sh) and
-// runs git there. A box that isn't a git checkout gets a clear, non-fatal note.
+// updateCheck answers "is there anything to update?" read-only: the running
+// release against the newest published one, and the client bundle against its
+// upstream. A box has no fleet source checkout to compare (ADR-0132).
 func updateCheck() int {
-	root := repoRoot()
-	if root == "" {
-		fmt.Fprintln(os.Stderr, "fleet update --check: no fleet checkout found (set FLEET_ROOT or run from the repo).")
-		return 5
-	}
-	git := func(args ...string) (string, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		// The fleet checkout is the operator's own: hostgit keeps its
-		// credential helpers and transports (see the hostgit package doc).
-		out, err := hostgit.Output(ctx, root, args...)
-		return strings.TrimSpace(string(out)), err
-	}
-	if _, err := git("rev-parse", "--is-inside-work-tree"); err != nil {
-		fmt.Fprintf(os.Stderr, "fleet update --check: %s is not a git checkout (a packaged/binary install can't self-check; use your package manager).\n", root)
-		return 5
-	}
-	branch, _ := git("rev-parse", "--abbrev-ref", "HEAD")
-	// Refresh remote refs without touching the working tree, then count
-	// HEAD..upstream. No upstream configured → nothing to compare against.
-	if _, err := git("fetch", "--quiet"); err != nil {
-		fmt.Fprintf(os.Stderr, "fleet update --check: git fetch failed (offline?): %v\n", err)
-		return 5
-	}
-	behind, err := git("rev-list", "--count", "HEAD..@{upstream}")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "fleet update --check: no upstream tracking branch for %q — can't compare.\n", branch)
-		return 5
-	}
-	n, _ := strconv.Atoi(behind)
-	if n == 0 {
-		fmt.Printf("fleet checkout is even with upstream (%s).\n", branch)
-	} else {
-		fmt.Printf("fleet checkout is %s behind upstream on %s — `fleet update` installs the newest RELEASE (below), which may not include the newest commits yet.\n", plural.Count(n, "commit", "commits"), branch)
-	}
+	rc := releaseCheck()
 	bundleStale := clientBundleCheck()
-	if rc := releaseCheck(); rc != 0 {
+	if rc != 0 {
 		return rc
 	}
 	if bundleStale {
@@ -227,12 +192,12 @@ func releaseCheck() int {
 func clientBundleCheck() bool {
 	dir := resolveClientBundleDir()
 	if dir == "" {
-		fmt.Println("client bundle: none configured (running the in-repo generic bundle).")
+		fmt.Println("client bundle: none configured (running the generic bundle).")
 		return false
 	}
 	// A bare service install runs a staged copy of the generic bundle
 	// (scripts/lib/bundle.sh, #1655): not a git checkout, refreshed by
-	// update.sh from the fleet checkout rather than pulled.
+	// update.sh from the release's own copy rather than pulled.
 	if handled, stale := stagedCopyCheck(dir); handled {
 		return stale
 	}
@@ -285,9 +250,10 @@ func clientBundleCheck() bool {
 	return false
 }
 
-// repoRoot resolves the fleet source checkout: FLEET_ROOT if set, else the parent
-// of the directory holding scripts/update.sh (found via findScript). Empty when
-// neither resolves (e.g. a packaged install with no checkout).
+// repoRoot resolves the tree the operator scripts run from: FLEET_ROOT if set,
+// else the parent of the directory holding scripts/update.sh (found via
+// findScript) — /usr/local/lib/fleet on a box, a checkout in development.
+// Empty when neither resolves.
 func repoRoot() string {
 	if root := strings.TrimSpace(envreg.Get("FLEET_ROOT")); root != "" {
 		return root

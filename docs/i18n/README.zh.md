@@ -133,7 +133,7 @@ scripts/run_workflow_live.sh docs/examples/local-task.yaml    # 或：构建沙�
 
 fleet 以**单个** `fleet` 进程运行在**单台纵向扩展的主机**上：同一进程既提供 Web UI（编译进二进制文件的 React SPA）及其 `/api/*` 路由，又在进程内直接调用对话与编排器后端（[ADR-0091](../adr/0091-go-serves-the-browser-tier.md)）；Caddy 位于前端负责 TLS 终止，并将公开的 `/v1` API（以及 `/api-info`、A2A 智能体卡片、`/triggers/*` 和 `/webhooks/*`）直接路由至这些后端。单主机架构是有意为之——崩溃恢复采用单所有者数据库租约，工作并发上限采用进程内信号量，因此 fleet 通过升级更高配置的主机来扩展，而非增加副本数。
 
-在全新的 Fedora 主机上，只需一行命令——它会将 `main` 分支克隆到 `/opt/fleet/src` 并运行交互式引导程序（系统服务、Web UI + TLS 域名、OpenRouter 密钥、SSO 密钥、管理员账号）：
+在全新的 Fedora 主机上，只需一行命令——它会下载最新的签名版本，验证后运行交互式引导程序（系统服务、Web UI + TLS 域名、OpenRouter 密钥、SSO 密钥、管理员账号）：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ElcanoTek/fleet/main/install.sh | sudo bash

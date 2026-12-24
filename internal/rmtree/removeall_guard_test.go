@@ -31,6 +31,8 @@ import (
 // unlinkat), and a dot import of package os. That is a review matter.
 var plainRemoveAllUses = map[string]reviewedRemoval{
 	"cmd/fleet/mcp_broker_runtime.go:startProductionMCPRuntime":  {4, "the broker's attachment-socket directory: a temporary directory the server creates, holding only the socket"},
+	"internal/deployfiles/deployfiles.go:extract":                {1, "the staging directory (or swapped-out previous release tree) beside dst, written only by root"},
+	"internal/deployfiles/deployfiles.go:swapIn":                 {1, "the renamed previous release tree on the non-RENAME_EXCHANGE fallback, written only by root"},
 	"internal/release/fetch.go:Fetch":                            {1, "the release download's private temporary directory, written only by the server"},
 	"internal/release/fetch.go:LoadVerified":                     {1, "the release download's private temporary directory, written only by the server"},
 	"internal/tools/email_materialize.go:snapshotAttachments":    {1, "the outbound email's staging directory: the server creates and fills it for a connector, and no sandbox sees it"},

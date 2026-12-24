@@ -1,27 +1,33 @@
 #!/usr/bin/env bash
 # scripts/update.sh — in-place update for an existing fleet install.
 #
-# DEFAULT: SIGNED RELEASE ARTIFACTS (docs/RELEASE-ARTIFACTS.md, ADR-0100). No Go,
-# no Node and no web build on the box. In order:
+# SIGNED RELEASE ARTIFACTS (docs/RELEASE-ARTIFACTS.md, ADR-0100). No Go, no
+# Node, no web build and no fleet source checkout on the box (ADR-0132). In
+# order:
 #
-#   1. fast-forward the fleet checkout (scripts, units, the generic bundle) to
-#      the release tag being installed — the newest PUBLISHED release, or --tag;
-#   2. pull the client-config bundle checkout;
-#   3. download this box's binary and verify it BEFORE anything uses it
+#   1. download this box's binary of the release being installed — the newest
+#      PUBLISHED one, or --tag — and verify it BEFORE anything uses it
 #      (`fleet release fetch`: signature by fleet's release workflow, checksums,
-#      release tag, architecture, no host executor, no downgrade);
-#   4. sandbox image: a bundle that ships no Containerfile, or the generic one,
+#      release tag, architecture, no host executor, no downgrade). Then extract
+#      the operator files it carries (`fleet extract-deploy`: these scripts, the
+#      systemd units, the generic bundle) to a private staging dir and continue
+#      from THAT release's update.sh, so scripts, units and binary always match;
+#   2. pull the client-config bundle checkout;
+#   3. sandbox image: a bundle that ships no Containerfile, or the generic one,
 #      gets the release's signed image (`fleet release sandbox`, then a podman
 #      pull BY DIGEST and a retag to the bundle's sandbox.tag); a bundle with its
 #      own Containerfile is built on the box, layered FROM that verified image
 #      when it declares `ARG FLEET_SANDBOX_BASE`; a bundle naming sandbox.image
 #      uses that image and nothing is pulled or built here;
+#   4. prepare the host: login banner, unit and Caddyfile drift, timers;
 #   5. swap the binary in atomically (`fleet release install`: the previous one is
 #      kept as fleet.prev), restart — the service runs its own migrations on
 #      start; this script runs none — wait for /readyz, and roll back to
 #      fleet.prev automatically when the new binary does not become ready
 #      (the install first undoes any migration the new binary applied, with
-#      its down migrations, since fleet.prev refuses a newer schema).
+#      its down migrations, since fleet.prev refuses a newer schema). Once it is
+#      live, its operator files replace /usr/local/lib/fleet in one rename; a
+#      release that was rolled back leaves that directory alone.
 #
 # The sandbox step runs BEFORE the install on purpose: its fail-closed abort
 # (missing image, failed build) must leave the box coherent — old binary, old
@@ -31,28 +37,20 @@
 # the migration was removed once every box ran signed releases (ADR-0101). A box
 # that cannot reach a published release stops with a message; it never falls
 # back to building. (A bundle's own sandbox Containerfile is still built on the
-# box — step 4 above; that is the bundle's image, not fleet.)
+# box — step 3 above; that is the bundle's image, not fleet.)
 #
 # Invoked by `fleet update`, but also runnable directly on the host.
 #
-# Patterned after moc's + gig's scripts/update.sh, including the "re-exec the
-# fresh copy when update.sh itself changed during the pull" trick: bash holds the
-# pre-update inode of this file open, so a fix to update.sh would otherwise only
-# take effect on the NEXT update. When the pull changes update.sh we re-exec the
-# new copy with FLEET_UPDATE_REEXEC=1 — the fleet checkout is already
-# fast-forwarded, so the re-exec skips only the SRC fetch + self-update detection
-# (so it can't loop) and then runs the rest normally, INCLUDING the client-config
-# bundle pull. (It is deliberately NOT re-exec'd in --no-pull mode, which would
-# also skip the bundle pull — that was a bug where a self-updating run left the
-# client bundle stale.)
+# The hand-over in step 1 is why a fix to this script reaches a box in the same
+# update that ships it: the copy that started the run only fetches and verifies,
+# and everything after that is the new release's own copy, run with
+# FLEET_UPDATE_STAGED=1 and every setting restated in its environment.
 #
 # Flags / env (flags win over env):
-#   --src <dir>            fleet source checkout   (env SRC_DIR, default this repo)
 #   --client-config <dir>  client bundle checkout  (env FLEET_CLIENT_CONFIG_DIR,
 #                          else the dir bootstrap persisted under the state dir,
-#                          default ./config/default — the in-repo generic bundle,
-#                          which has no separate checkout to pull, so its pull is
-#                          skipped)
+#                          default the release's own generic bundle, which has no
+#                          separate checkout to pull, so its pull is skipped)
 #   --service <name>       systemd unit to restart (env FLEET_SERVICE_NAME, default fleet)
 #   --pin <sha-or-tag>     advance the client bundle ONLY to this ref instead of
 #                          tracking its branch (env FLEET_CLIENT_CONFIG_PIN; else
@@ -69,14 +67,13 @@
 #   --artifact             the only mode; accepted so existing scripts keep working.
 #                          (--from-source and FLEET_UPDATE_FROM_SOURCE=1 were
 #                          removed, ADR-0101: they now stop with a message.)
-#   --no-pull              skip git fetch/ff; reinstall the release the checkout
-#                          is at
+#   --no-pull              do not pull the client bundle, and reinstall the
+#                          release that is installed now (or --tag's)
 #   --sandbox-max-age <d>  rebuild the sandbox image when the installed one is
 #                          <d> or more days old, even if nothing else changed
 #                          (env FLEET_SANDBOX_MAX_AGE_DAYS, default 7; 0 disables).
 #                          An age-triggered rebuild runs with --no-cache so the
 #                          base image AND the package layers actually refresh.
-#   --branch <name>        override the branch fast-forwarded in SRC_DIR (env FLEET_UPDATE_BRANCH)
 #   --adopt-units          adopt a shipped deploy/*.service that differs
 #                          functionally from the installed unit, WITHOUT the
 #                          interactive prompt (env FLEET_UPDATE_ADOPT_UNITS=1).
@@ -88,6 +85,8 @@
 #                          in the env file behind a fleet-managed Caddyfile
 #                          when the key is absent and both backends are on
 #                          loopback (never replaces a value).
+#                          (--src and --branch were removed with the source
+#                          checkout, ADR-0132: they now stop with a message.)
 #   --yes / -y             skip the confirm prompt (env FLEET_UPDATE_YES=1)
 #   --no-timers            don't offer to install a missing fleet-backup /
 #                          fleet-maintenance timer pair, and don't hint about
@@ -119,6 +118,9 @@
 #                          no --check) when you want an answer as an exit code.
 #   -h | --help            this help
 #
+# GITHUB_TOKEN (else GH_TOKEN), when set, is sent to api.github.com for the
+# newest-release lookup. Fleet's releases are public: no token is needed.
+#
 # Exit status: 0 = updated (a bundle held back on purpose — --no-pull, --pin, a
 # chosen branch — is a warning, not a failure); 3 = fleet was installed but the
 # client-config bundle pull failed or left it behind its upstream (the warning
@@ -136,7 +138,7 @@
 
 set -euo pipefail
 
-# ── locate this script + its repo root (default SRC_DIR) ──
+# ── locate this script + the tree it runs from ──
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Signed-release download + verification for a box whose installed fleet
 # predates `fleet release` (ADR-0100).
@@ -150,9 +152,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # implementation bootstrap.sh writes from and doctor.sh repairs against.
 # shellcheck source=lib/caddyfile.sh
 . "$SCRIPT_DIR/lib/caddyfile.sh"
+# The tree this script runs from. In the staged run that is the extracted tree
+# of the release being installed; units, banner and generic bundle come from it.
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=lib/bundle.sh
 . "$SCRIPT_DIR/lib/bundle.sh"
+# Where the operator files and the update state live (ADR-0132).
+# shellcheck source=lib/deploy.sh
+. "$SCRIPT_DIR/lib/deploy.sh"
 # Idempotent safe.directory trust for the root-run git calls below.
 # shellcheck source=lib/git.sh
 . "$SCRIPT_DIR/lib/git.sh"
@@ -167,9 +174,14 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=lib/idle.sh
 . "$SCRIPT_DIR/lib/idle.sh"
 
-SRC_DIR="${SRC_DIR:-$REPO_ROOT}"
+# FLEET_UPDATE_STAGED is an INTERNAL marker, set only by step 1's hand-over:
+# "the release is downloaded and verified, and you are its own update.sh".
+STAGED="${FLEET_UPDATE_STAGED:-0}"
+# The tree the run was STARTED from. The staged run needs it to recognise a
+# generic bundle an older release loaded, or staged, from a source checkout.
+STARTED_FROM="${FLEET_UPDATE_STARTED_FROM:-$REPO_ROOT}"
 # Client bundle dir: env/flag wins; else the dir bootstrap persisted under the
-# state dir (resolved after arg parsing, alongside the pin); else the in-repo
+# state dir (resolved after arg parsing, alongside the pin); else the
 # generic bundle. Without the state-file fallback, an interactive `fleet
 # update` on a box whose FLEET_CLIENT_CONFIG_DIR lives only in the 0600
 # systemd env file (which this script deliberately does NOT source) would
@@ -181,10 +193,10 @@ CLIENT_DIR="${FLEET_CLIENT_CONFIG_DIR:-}"
 # warning), a fallback is corrected to whatever the running service actually
 # reads. Without that reconcile, `fleet update` happily pulls one checkout while
 # fleet loads another and the operator is told the update succeeded.
-# The self-update re-exec ALWAYS exports FLEET_CLIENT_CONFIG_DIR (it has to —
-# the re-exec passes no argv), so the env var alone would read as "explicit" on
-# the re-exec'd run even when the first run merely fell back to that dir. The
-# re-exec therefore carries the original answer in FLEET_CLIENT_CONFIG_EXPLICIT
+# The hand-over to the staged copy ALWAYS exports FLEET_CLIENT_CONFIG_DIR (it
+# has to — it passes no argv), so the env var alone would read as "explicit" on
+# the staged run even when the first run merely fell back to that dir. The
+# hand-over therefore carries the original answer in FLEET_CLIENT_CONFIG_EXPLICIT
 # and it wins over the inference below.
 CLIENT_DIR_EXPLICIT=0
 [[ -n "$CLIENT_DIR" ]] && CLIENT_DIR_EXPLICIT=1
@@ -196,21 +208,11 @@ SERVICE_NAME="${FLEET_SERVICE_NAME:-fleet}"
 # runs the new code (a download alone leaves the live ExecStart untouched).
 INSTALL_DIR="${FLEET_INSTALL_DIR:-}"
 NO_PULL="${FLEET_UPDATE_NO_PULL:-0}"
-# REEXEC is an INTERNAL marker set only by the self-update re-exec below (never a
-# user flag). It means "the fleet checkout is ALREADY fast-forwarded to the
-# target — skip re-fetching it (and the self-update detection, so we don't loop),
-# but otherwise run a NORMAL update: the client-config bundle still pulls, the
-# sandbox-rebuild gate still compares build-context hashes." Distinct from
-# NO_PULL, which is the user's "reinstall the current checkouts, pull NOTHING".
-# Conflating the two used to make the re-exec skip the client-bundle pull too, so
-# an update that changed update.sh itself never advanced the bundle.
-REEXEC="${FLEET_UPDATE_REEXEC:-0}"
-# Skip the SRC (fleet checkout) fetch when the user asked for no-pull OR when we
-# were re-exec'd after already fast-forwarding it.
-SKIP_SRC_FETCH=0
-[[ "$NO_PULL" == "1" || "$REEXEC" == "1" ]] && SKIP_SRC_FETCH=1
 ASSUME_YES="${FLEET_UPDATE_YES:-0}"
-BRANCH_OVERRIDE="${FLEET_UPDATE_BRANCH:-}"
+# Fleet has no source checkout to select a branch in or point at (ADR-0132).
+# The flags are refused by name; FLEET_UPDATE_BRANCH is ignored, because an
+# update.sh from before the removal forwards it into this copy.
+NO_CHECKOUT="boxes no longer keep a fleet source checkout, so there is nothing for it to act on (ADR-0132). Every update installs a signed release — run plain \`sudo fleet update\`, or name one with --tag vYYYY.MM.DD.N."
 # Client-config bundle pin: an explicit env/flag pin wins; otherwise the pin
 # bootstrap persisted under the state dir is used (update.sh does NOT source the
 # 0600 env file, so the state file is the durable bootstrap→update channel).
@@ -239,7 +241,7 @@ ALLOW_DOWNGRADE="${FLEET_UPDATE_ALLOW_DOWNGRADE:-0}"
 # The on-box build is gone (ADR-0101). Refuse a request for it by name rather
 # than quietly installing a release instead: whoever asked expected a build.
 # FLEET_UPDATE_FROM_SOURCE=0 is accepted and ignored — an update.sh from before
-# the removal forwards it on its self-update re-exec into this copy.
+# the removal forwards it on its re-exec into this copy.
 FROM_SOURCE_RETIRED="update.sh no longer builds fleet on the box: --from-source / FLEET_UPDATE_FROM_SOURCE=1 were removed (ADR-0101). Every box installs a signed release — run plain \`sudo fleet update\` (or --tag vYYYY.MM.DD.N). To run unreleased code, build it on a development machine with \`make build\`."
 case "${FLEET_UPDATE_FROM_SOURCE:-0}" in
   0|"") ;;
@@ -263,16 +265,13 @@ DRY_RUN=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --src)            shift; [[ $# -gt 0 ]] || { echo "error: --src needs a dir" >&2; exit 1; }; SRC_DIR="$1" ;;
-    --src=*)          SRC_DIR="${1#*=}" ;;
+    --src|--src=*|--branch|--branch=*) echo "error: ${1%%=*} was removed: ${NO_CHECKOUT}" >&2; exit 1 ;;
     --client-config)  shift; [[ $# -gt 0 ]] || { echo "error: --client-config needs a dir" >&2; exit 1; }; CLIENT_DIR="$1"; CLIENT_DIR_EXPLICIT=1 ;;
     --client-config=*) CLIENT_DIR="${1#*=}"; CLIENT_DIR_EXPLICIT=1 ;;
     --service)        shift; [[ $# -gt 0 ]] || { echo "error: --service needs a name" >&2; exit 1; }; SERVICE_NAME="$1" ;;
     --service=*)      SERVICE_NAME="${1#*=}" ;;
     --install-dir)    shift; [[ $# -gt 0 ]] || { echo "error: --install-dir needs a dir" >&2; exit 1; }; INSTALL_DIR="$1" ;;
     --install-dir=*)  INSTALL_DIR="${1#*=}" ;;
-    --branch)         shift; [[ $# -gt 0 ]] || { echo "error: --branch needs a name" >&2; exit 1; }; BRANCH_OVERRIDE="$1" ;;
-    --branch=*)       BRANCH_OVERRIDE="${1#*=}" ;;
     --pin)            shift; [[ $# -gt 0 ]] || { echo "error: --pin needs a sha-or-tag" >&2; exit 1; }; CLIENT_CONFIG_PIN="$1" ;;
     --pin=*)          CLIENT_CONFIG_PIN="${1#*=}" ;;
     --sandbox-max-age)   shift; [[ $# -gt 0 ]] || { echo "error: --sandbox-max-age needs a day count" >&2; exit 1; }; SANDBOX_MAX_AGE_DAYS="$1" ;;
@@ -296,26 +295,6 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
-
-# --no-pull on the command line skips the fleet fetch too (SKIP_SRC_FETCH was
-# derived above from the env var alone, so the flag used to pull anyway).
-[[ "$NO_PULL" == "1" ]] && SKIP_SRC_FETCH=1
-
-# Fall back to the bootstrap-persisted pin (state file) when none was passed
-# explicitly. SRC_DIR is final here, so the state dir resolves the same way it
-# did at bootstrap time.
-if [[ -z "$CLIENT_CONFIG_PIN" ]]; then
-  _pin_file="${FLEET_STATE_DIR:-$SRC_DIR/.fleet-state}/client-config.pin"
-  [[ -f "$_pin_file" ]] && CLIENT_CONFIG_PIN="$(tr -d '[:space:]' < "$_pin_file")"
-fi
-
-# Fall back to the bootstrap-persisted client bundle dir (state file) when none
-# was passed via env or --client-config, then to the in-repo generic bundle.
-if [[ -z "$CLIENT_DIR" ]]; then
-  _dir_file="${FLEET_STATE_DIR:-$SRC_DIR/.fleet-state}/client-config.dir"
-  [[ -f "$_dir_file" ]] && CLIENT_DIR="$(tr -d '[:space:]' < "$_dir_file")"
-fi
-CLIENT_DIR="${CLIENT_DIR:-$REPO_ROOT/config/default}"
 
 if [[ -t 1 && "${TERM:-}" != "dumb" ]]; then
   c_reset=$'\033[0m'; c_dim=$'\033[2m'; c_red=$'\033[0;31m'
@@ -391,36 +370,79 @@ show_unit_diff() {
 # so cosmetic header churn between releases is not mistaken for a real change.
 unit_functional_body() { grep -vE '^[[:space:]]*(#|$)' "$1" 2>/dev/null || true; }
 
-# -e, not -d: in a git WORKTREE .git is a pointer file, not a directory, and
-# the dry-run smoke test (TestUpdateDryRunSmoke) runs from agent worktrees per
-# the scripts/test-db-setup.sh workflow. Either shape is a valid checkout for
-# the `git -C` operations below.
-[[ -e "$SRC_DIR/.git" ]] || die "no fleet source checkout at $SRC_DIR (run scripts/bootstrap.sh first)"
+resolve_install_dir() {
+  [[ -n "$INSTALL_DIR" ]] && return 0
+  # `systemctl show -p ExecStart --value` prints an exec-command struct
+  # ("{ path=/opt/fleet/fleet ; argv[]=... }"), NOT a bare path — extract the
+  # path= field. `|| true`: a box without systemd as PID 1 falls through to
+  # the /opt/fleet default instead of aborting under set -e + pipefail.
+  local exec_start
+  exec_start="$(systemctl show -p ExecStart --value "${SERVICE_NAME}.service" 2>/dev/null \
+    | sed -n 's/.*path=\([^ ;]*\).*/\1/p' | head -n1 || true)"
+  if [[ "$exec_start" == /* && -x "$(dirname "$exec_start")" ]]; then
+    INSTALL_DIR="$(dirname "$exec_start")"
+  else
+    INSTALL_DIR="/opt/fleet"
+  fi
+}
+resolve_install_dir
 
-# One update at a time: two concurrent runs would race on the checkout, the
-# staging dir and the sandbox image. The self-update re-exec below inherits
-# fd 9, and its `exec 9>` here closes that copy and takes the lock again on a
-# fresh one. That retake works only while no other process still holds the
-# lock: flock belongs to the open file, and every child inherits fd 9 (bash
-# cannot mark it close-on-exec). git is the child that outlives us: fetch,
-# merge and pull start `git maintenance run --auto`, which detaches into the
-# background (maintenance.autoDetach, on by default) still holding fd 9. On a
-# box due for repacking, the re-exec then found its own lock taken and died
-# with "another fleet update is running" (sandbox.reklaimfleet.com,
-# 2026-12-18). So every git this script runs, including those in the sourced
-# helpers, closes fd 9 first; maintenance still runs, just without the lock.
+# ── where the state lives ──
+# Until ADR-0132 it sat in the source checkout (.fleet-state). The first real
+# run copies it out; a dry run only reads it where it still is.
+STATE_DIR="$(fleet_state_dir "$REPO_ROOT")"
+STATE_LEGACY=("$STARTED_FROM/.fleet-state" "$INSTALL_DIR/src/.fleet-state")
+if [[ "$DRY_RUN" == "1" ]]; then
+  STATE_DIR="$(fleet_state_read_dir "$STATE_DIR" "${STATE_LEGACY[@]}")"
+else
+  fleet_state_migrate "$STATE_DIR" "${STATE_LEGACY[@]}" \
+    || die "cannot create the state directory ${STATE_DIR} (need root? run: sudo fleet update) — nothing was changed"
+fi
+
+# The generic bundle, as THIS tree has it, and the trees an installed service
+# or a staged copy may name it from: the live operator tree, and the source
+# checkout an older release ran from.
+GENERIC_BUNDLE="$REPO_ROOT/config/default"
+GENERIC_TREES=("$REPO_ROOT" "$FLEET_DEPLOY_ROOT" "$STARTED_FROM" "$INSTALL_DIR/src")
+# Where REPO_ROOT's files will be once this update is live: what the staged
+# bundle's marker and the hints below name, never the staging dir.
+LIVE_TREE="$REPO_ROOT"
+[[ "$STAGED" == "1" ]] && LIVE_TREE="$FLEET_DEPLOY_ROOT"
+
+# Fall back to the bootstrap-persisted pin (state file) when none was passed
+# explicitly.
+if [[ -z "$CLIENT_CONFIG_PIN" && -f "$STATE_DIR/client-config.pin" ]]; then
+  CLIENT_CONFIG_PIN="$(tr -d '[:space:]' < "$STATE_DIR/client-config.pin")"
+fi
+# Fall back to the bootstrap-persisted client bundle dir (state file) when none
+# was passed via env or --client-config, then to the generic bundle.
+if [[ -z "$CLIENT_DIR" && -f "$STATE_DIR/client-config.dir" ]]; then
+  CLIENT_DIR="$(tr -d '[:space:]' < "$STATE_DIR/client-config.dir")"
+fi
+CLIENT_DIR="${CLIENT_DIR:-$GENERIC_BUNDLE}"
+
+# One update at a time: two concurrent runs would race on the bundle checkout,
+# the staging dirs and the sandbox image. The staged run inherits fd 9, and its
+# `exec 9>` here closes that copy and takes the lock again on a fresh one. That
+# retake works only while no other process still holds the lock: flock belongs
+# to the open file, and every child inherits fd 9 (bash cannot mark it
+# close-on-exec). git is the child that outlives us: fetch and pull start `git
+# maintenance run --auto`, which detaches into the background
+# (maintenance.autoDetach, on by default) still holding fd 9, so the next
+# update found the lock taken and died with "another fleet update is running"
+# (seen on a box due for repacking, 2026-12-18). So every git this script runs,
+# including those in the sourced helpers, closes fd 9 first; maintenance still
+# runs, just without the lock.
 if [[ "$DRY_RUN" != "1" ]] && command -v flock >/dev/null 2>&1; then
-  _lock_dir="${FLEET_STATE_DIR:-$SRC_DIR/.fleet-state}"
-  mkdir -p "$_lock_dir"
-  exec 9>"$_lock_dir/update.lock"
-  flock -n 9 || die "another fleet update is running on this box (${_lock_dir}/update.lock) — wait for it to finish"
+  exec 9>"$STATE_DIR/update.lock"
+  flock -n 9 || die "another fleet update is running on this box (${STATE_DIR}/update.lock) — wait for it to finish"
   git() { command git "$@" 9>&-; }
 fi
 
-if [[ "$REEXEC" == "1" ]]; then
-  step "fleet update (src=${SRC_DIR}, client=${CLIENT_DIR}, service=${SERVICE_NAME}, post-self-update re-exec, dry-run=${DRY_RUN})"
+if [[ "$STAGED" == "1" ]]; then
+  step "fleet update (${RELEASE_TAG}'s own update.sh, client=${CLIENT_DIR}, service=${SERVICE_NAME})"
 else
-  step "fleet update (src=${SRC_DIR}, client=${CLIENT_DIR}, service=${SERVICE_NAME}, no-pull=${NO_PULL}, dry-run=${DRY_RUN})"
+  step "fleet update (client=${CLIENT_DIR}, service=${SERVICE_NAME}, no-pull=${NO_PULL}, dry-run=${DRY_RUN})"
 fi
 
 # The service's env file (the unit's EnvironmentFile=). Never sourced — read
@@ -430,7 +452,7 @@ backend_env_file="${FLEET_ENV_FILE:-/etc/fleet/fleet.env}"
 trap 'fleet_clear_drain "${backend_env_file:-/etc/fleet/fleet.env}"' EXIT
 trap 'fleet_clear_drain "${backend_env_file:-/etc/fleet/fleet.env}"; exit 130' INT TERM
 
-# ── active-work gate (before pulling or building) ──────────────────────────
+# ── active-work gate (before downloading or pulling) ──────────────────────────
 # Refuse to start an update while a scheduled task, chat turn, or detached
 # approval execution is in flight unless --wait or --force was passed.
 if [[ "$DRY_RUN" == "1" ]]; then
@@ -456,208 +478,145 @@ else
   if ! _active_summary="$(fleet_wait_for_idle "$backend_env_file" "$_pre_wait" "${FLEET_UPDATE_POLL_SECONDS:-5}")"; then
     die "refusing to update while work is in flight (${_active_summary}) — wait for it to finish, pass --wait (FLEET_UPDATE_WAIT=1), or pass --force (FLEET_UPDATE_FORCE=1)"
   fi
-  # Release the pre-check drain fence while git fetch and the download run; step 4
+  # Release the pre-check drain fence while the download and the bundle pull run; step 4
   # re-establishes the drain fence before installing the new binary and holds it
   # until step 5 has stopped the old process (it is cleared before the new one
   # starts, so the new process does not come up draining).
   fleet_clear_drain "$backend_env_file"
 fi
 
-# ── 1. pull the fleet checkout ────────────────────────────────────────────
-step "1/5  Updating the fleet checkout"
-cd "$SRC_DIR"
-git_trust_dir "$SRC_DIR"
+# ── 1. fetch + verify the release, hand over to its own scripts ─────────────
+# Before anything on the box changes, so a refusal here leaves it untouched:
+# old binary, old service, old image, bundle not pulled. The binary is verified
+# by the INSTALLED fleet (`fleet release fetch`) — the code doing the trusting
+# is code already trusted — and the install re-verifies the staged files rather
+# than taking that on its word.
+#
+# Staging lives under the root-owned release cache: it must be private — see
+# internal/release CheckPrivateDir — or the verified files could be swapped.
+CACHE_ROOT="${FLEET_RELEASE_CACHE_DIR:-/var/cache/fleet}"
+RELEASE_ROOT="$CACHE_ROOT/release"
+NEW_FLEET=""       # the verified binary this update installs
+RELEASE_DIR=""     # its staging dir (SHA256SUMS, signatures, release.json, binary)
+CARRIES_TREE=1     # 0: a release from before `fleet extract-deploy`
 
-before_sha="$(git rev-parse HEAD)"
+# installed_release — the release tag of the installed binary, or nothing (no
+# binary, or a development build).
+installed_release() {
+  local tag
+  tag="$("$INSTALL_DIR/fleet" version 2>/dev/null | sed -n '1s/^fleet \([0-9][0-9.]*\).*/v\1/p' || true)"
+  [[ "$tag" =~ ^v[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[1-9][0-9]*$ ]] && printf '%s' "$tag"
+  return 0
+}
 
-if [[ "$SKIP_SRC_FETCH" == "1" ]]; then
-  after_sha="$before_sha"
-  # Restored across a self-re-exec so the final summary still shows the real
-  # old → new range (see the re-exec block below).
-  before_sha="${FLEET_UPDATE_BASE_SHA:-$before_sha}"
-  target_branch="$(git rev-parse --abbrev-ref HEAD)"
-  # No fetch: reinstall the release the checkout is at (or --tag, which the
-  # self-update re-exec always carries).
-  if [[ -z "$RELEASE_TAG" ]]; then
-    RELEASE_TAG="$("$SRC_DIR/scripts/version.sh" current 2>/dev/null || true)"
-    [[ -z "$RELEASE_TAG" || "$RELEASE_TAG" == v* ]] || RELEASE_TAG="v${RELEASE_TAG}"
-    if [[ ! "$RELEASE_TAG" =~ ^v[0-9]{4}\. ]]; then
-      RELEASE_TAG=""
-      if [[ "$DRY_RUN" == "1" ]]; then
-        # A shallow or tagless checkout (CI's, a fresh --depth clone): the plan
-        # still prints, and says what the real run would stop on.
-        warn "[dry-run] BLOCKER: no release tag is reachable from ${SRC_DIR}'s HEAD, so --no-pull has no release to reinstall — the real run stops here (name one: --tag vYYYY.MM.DD.N)"
-        DRY_RUN_BLOCKED=1
-      else
-        die "no release tag is reachable from ${SRC_DIR}'s HEAD, so --no-pull has no release to reinstall — name one: fleet update --no-pull --tag vYYYY.MM.DD.N"
-      fi
-    fi
-  fi
-  # --no-pull with an explicit --tag must name the release the checkout is
-  # AT: installing another one would run its binary on this checkout's units,
-  # scripts and generic bundle. (The re-exec carries the tag it just aligned to.)
-  if [[ "$REEXEC" != "1" && -n "$RELEASE_TAG" ]]; then
-    _tag_sha="$(git rev-parse -q --verify "refs/tags/${RELEASE_TAG}^{commit}" 2>/dev/null || true)"
-    if [[ "$_tag_sha" != "$after_sha" ]]; then
-      if [[ "$DRY_RUN" == "1" ]]; then
-        warn "[dry-run] BLOCKER: --no-pull reinstalls the release the checkout is at, and ${SRC_DIR} is not at ${RELEASE_TAG} — the real run stops here (drop --no-pull to move the checkout to it)"
-        DRY_RUN_BLOCKED=1
-      else
-        die "--no-pull reinstalls the release the checkout is at, and ${SRC_DIR} is not at ${RELEASE_TAG} — drop --no-pull so the checkout moves to ${RELEASE_TAG} with its binary"
-      fi
-    fi
-  fi
-  if [[ "$REEXEC" == "1" ]]; then
-    ok "post-self-update re-exec — fleet checkout already at ${after_sha:0:12}; continuing (client bundle still pulls)"
-  else
-    ok "no-pull mode — skipping fetch, reinstalling release ${RELEASE_TAG:-<none reachable>}"
-  fi
+if [[ "$STAGED" == "1" ]]; then
+  step "1/5  Fetching + verifying release ${RELEASE_TAG} (signed artifacts)"
+  RELEASE_DIR="$RELEASE_ROOT/$RELEASE_TAG"
+  NEW_FLEET="$RELEASE_DIR/fleet-linux-$(fleet_release_arch)"
+  [[ -n "$RELEASE_TAG" && -x "$NEW_FLEET" ]] \
+    || die "FLEET_UPDATE_STAGED is set but no verified release is staged at ${RELEASE_DIR} — it is internal to update.sh; run: sudo fleet update"
+  ok "verified and staged: $("$NEW_FLEET" version 2>/dev/null || echo "$NEW_FLEET"); continuing with its own scripts"
 else
+  _installed="$(installed_release)"
+  _wanted="${RELEASE_TAG:-<newest published>}"
+  [[ -z "$RELEASE_TAG" && "$NO_PULL" == "1" ]] && _wanted="${_installed:-<the installed one>}"
+  step "1/5  Fetching + verifying release ${_wanted} (signed artifacts)"
+  if [[ -n "${FLEET_UPDATE_BRANCH:-}" ]]; then
+    warn "FLEET_UPDATE_BRANCH=${FLEET_UPDATE_BRANCH} is ignored: ${NO_CHECKOUT}"
+  fi
+  if [[ -z "$RELEASE_TAG" && "$NO_PULL" == "1" ]]; then
+    RELEASE_TAG="$_installed"
+    if [[ -z "$RELEASE_TAG" ]]; then
+      if [[ "$DRY_RUN" == "1" ]]; then
+        warn "[dry-run] BLOCKER: ${INSTALL_DIR}/fleet is not a released fleet, so --no-pull has no release to reinstall — the real run stops here (name one: --tag vYYYY.MM.DD.N)"
+        DRY_RUN_BLOCKED=1
+      else
+        die "${INSTALL_DIR}/fleet is not a released fleet, so --no-pull has no release to reinstall — name one: fleet update --no-pull --tag vYYYY.MM.DD.N"
+      fi
+    fi
+  fi
+  RELEASE_DIR="$RELEASE_ROOT/${RELEASE_TAG:-latest}"
   if [[ "$DRY_RUN" == "1" ]]; then
-    info "[dry-run] would: git fetch --tags origin, resolve ${RELEASE_TAG:-the newest published release} and fast-forward the checkout to that tag"
-    after_sha="$before_sha"
-    target_branch="$(git rev-parse --abbrev-ref HEAD)"
+    info "[dry-run] installed: ${_installed:-not a released fleet}; would install ${RELEASE_TAG:-the newest published release}"
+    info "[dry-run] would download fleet-linux-$(fleet_release_arch 2>/dev/null || echo '<arch>'), SHA256SUMS and release.json for ${RELEASE_TAG:-the newest release} into ${RELEASE_DIR}"
+    info "[dry-run] would verify them before use: the signature by ${FLEET_RELEASE_IDENTITY}, checksums, the release tag, the architecture, no host executor, no downgrade (fleet release fetch)"
+    info "[dry-run] would continue from that release's own scripts and units (fleet extract-deploy); this plan is printed by the installed ones"
   else
-    # --tags is explicit rather than relying on git's tag-following: the
-    # checkout moves to a release TAG, so a fetch of commits alone would not
-    # find it. A box that cannot reach origin stops here: there is no
-    # on-box build to fall back to (ADR-0101).
-    git fetch --quiet --tags origin \
-      || die "could not fetch ${SRC_DIR}'s origin (offline? GitHub unreachable?) — an update installs a published, signed release and has no on-box build to fall back to (ADR-0101); retry once the network is back. Nothing was changed"
-    target_branch="${BRANCH_OVERRIDE:-$(git rev-parse --abbrev-ref HEAD)}"
-    # Refuse to act on a detached HEAD: we need a named branch both so
-    # origin/$target_branch resolves and so the checkout stays reattached.
-    [[ "$target_branch" != "HEAD" ]] \
-      || die "$SRC_DIR is on a detached HEAD — reattach first: git -C $SRC_DIR checkout main"
-    after_sha="$(git rev-parse "origin/$target_branch" 2>/dev/null)" \
-      || die "origin/$target_branch not found — did the remote branch get renamed or deleted?"
-
-    # Artifact mode: the checkout moves to the RELEASE being installed, not to
-    # the branch tip — its scripts, units and generic bundle then match the
-    # binary exactly. Only a published release has artifacts, and GitHub's
-    # "latest" is published only after its assets are uploaded.
+    # The installed binary verifies the next one. A box whose fleet predates
+    # those verbs — a from-source install that never took a release — is sent
+    # to bootstrap.sh, which installs a first release and converges an
+    # existing box in place (ADR-0101). Checked before anything is asked of
+    # the network.
+    fleet_release_capable "$INSTALL_DIR/fleet" \
+      || die "${INSTALL_DIR}/fleet is missing or predates \`fleet release\`, so it cannot verify a release — install one by running sudo bash ${SCRIPT_DIR}/bootstrap.sh --enable-service with the flags this box was installed with (bootstrap is idempotent and converges an existing install), then use fleet update. Nothing was installed and ${SERVICE_NAME} was not restarted"
     if [[ -z "$RELEASE_TAG" ]]; then
       RELEASE_TAG="$(fleet_release_latest_tag)" \
         || die "could not ask GitHub which release is newest (offline? rate-limited? none published yet?) — an update installs only a published, signed release and has no on-box build to fall back to (ADR-0101); retry, or name one: fleet update --tag vYYYY.MM.DD.N. Nothing was changed"
+      RELEASE_DIR="$RELEASE_ROOT/$RELEASE_TAG"
     fi
-    # The API answer can be newer than the fetch above (a release published
-    # in between): fetch once more before calling the tag missing.
-    _tag_sha="$(git rev-parse -q --verify "refs/tags/${RELEASE_TAG}^{commit}" 2>/dev/null)" \
-      || { git fetch --quiet --tags origin; _tag_sha="$(git rev-parse -q --verify "refs/tags/${RELEASE_TAG}^{commit}" 2>/dev/null)"; } \
-      || die "release ${RELEASE_TAG} is not a tag in ${SRC_DIR} even after fetching tags — is origin ElcanoTek/fleet?"
-    git merge-base --is-ancestor "$_tag_sha" "origin/$target_branch" \
-      || die "release ${RELEASE_TAG} is not on origin/${target_branch} — refusing to move the checkout off its branch"
-    after_sha="$_tag_sha"
-    ok "release to install: ${RELEASE_TAG} (${after_sha:0:12})"
-    # The checkout must BE the release: its units, scripts and generic
-    # bundle ship with the binary. A checkout PAST the tag — a downgrade
-    # (--tag older --allow-downgrade), or a box that tracked the branch tip
-    # before artifacts — is moved BACK to it, which a fast-forward cannot
-    # do. Only commits that are on origin/<branch> may be left behind
-    # (they come back on the next update); local-only commits refuse.
-    _realign=0
-    if [[ "$before_sha" != "$after_sha" ]] && git merge-base --is-ancestor "$after_sha" "$before_sha"; then
-      git merge-base --is-ancestor "$before_sha" "origin/$target_branch" \
-        || die "${SRC_DIR} has commits that are not on origin/${target_branch}; moving it back to ${RELEASE_TAG} would strand them — push or reset them first"
-      _realign=1
-    fi
-    # Nothing from the tag runs (not even a re-exec of its update.sh) until
-    # its SIGNED manifest is checked: SHA256SUMS signed by the release
-    # identity, release.json matching it, naming this tag AND the commit the
-    # tag resolves to here. A tag moved or forged in the local clone fails
-    # here, before the checkout moves. Verified with this (current,
-    # already-trusted) checkout's pinned cosign.
-    if [[ "$before_sha" != "$after_sha" ]]; then
-      fleet_release_verify_manifest "$REPO_ROOT" "$RELEASE_TAG" "$after_sha" "${FLEET_RELEASE_CACHE_DIR:-/var/cache/fleet}" \
-        || die "release ${RELEASE_TAG} could not be verified (above) — the checkout was NOT moved and nothing was installed"
-      ok "the signed release.json names ${RELEASE_TAG} = ${after_sha:0:12}"
-    fi
-
-    if [[ "$before_sha" == "$after_sha" ]]; then
-      ok "already on ${after_sha:0:12} — fleet checkout up to date"
+    if [[ "$_installed" == "$RELEASE_TAG" ]]; then
+      ok "already on ${RELEASE_TAG} — reinstalling it"
     else
-      say
-      if [[ "${_realign:-0}" == "1" ]]; then
-        printf '%s  moving the checkout BACK to %s; these commits leave it (they stay on origin):%s\n' "$c_dim" "$RELEASE_TAG" "$c_reset"
-        git --no-pager log --oneline --no-decorate "${after_sha}..${before_sha}" | sed 's/^/    /'
-        _range="${after_sha}..${before_sha}"
-      else
-        printf '%s  incoming commits:%s\n' "$c_dim" "$c_reset"
-        git --no-pager log --oneline --no-decorate "${before_sha}..${after_sha}" | sed 's/^/    /'
-        _range="${before_sha}..${after_sha}"
-      fi
-      say
-
+      ok "release to install: ${RELEASE_TAG} (installed: ${_installed:-not a released fleet})"
       if [[ "$ASSUME_YES" != "1" ]]; then
-        count="$(git rev-list --count "$_range")"
-        printf '%s?%s Apply %s%d%s commits — %s..%s? %s(y/N)%s ' \
-          "$c_cyan" "$c_reset" "$c_bold" "$count" "$c_reset" \
-          "${before_sha:0:12}" "${after_sha:0:12}" "$c_dim" "$c_reset"
-        read -r answer
+        printf '%s?%s Update fleet %s%s → %s%s? %s(y/N)%s ' \
+          "$c_cyan" "$c_reset" "$c_bold" "${_installed:-unreleased}" "$RELEASE_TAG" "$c_reset" "$c_dim" "$c_reset"
+        read -r answer || answer=""
         case "${answer,,}" in
           y|yes) ;;
           *) warn "cancelled"; exit 1 ;;
         esac
       fi
-
-      # Fast-forward the local branch instead of detaching HEAD. For a
-      # production checkout this is always a clean ff; for a dev-box checkout,
-      # --ff-only refuses on divergence so unpushed commits surface loudly.
-      git checkout --quiet "$target_branch" \
-        || die "cannot switch to $target_branch — uncommitted changes in $SRC_DIR"
-      if [[ "${_realign:-0}" == "1" ]]; then
-        git diff --quiet HEAD -- \
-          || die "cannot move $target_branch back to ${RELEASE_TAG} — uncommitted changes in $SRC_DIR"
-        git checkout --quiet -B "$target_branch" "$after_sha" \
-          || die "cannot move $target_branch back to ${RELEASE_TAG} (${after_sha:0:12})"
-      else
-        git merge --ff-only --quiet "$after_sha" \
-          || die "cannot fast-forward $target_branch to ${after_sha:0:12} — $SRC_DIR has unpushed commits or diverged; push/reset first"
-      fi
-
-      # The shell running this script read the PRE-update file (bash holds the
-      # old inode across the checkout above), so a fix to update.sh itself would
-      # otherwise only take effect on the NEXT update. If this update changed
-      # update.sh, re-exec the fresh copy with FLEET_UPDATE_REEXEC=1: the fleet
-      # checkout is already fast-forwarded, so the new copy skips ONLY the SRC
-      # fetch + self-update detection (no loop) and then runs the rest of the
-      # update normally — crucially still pulling the client-config bundle
-      # (NOT set to NO_PULL, which would skip it).
-      #
-      # The re-exec passes NO argv, so EVERY setting a command-line flag can
-      # change must be restated here as its env equivalent. A flag left out of
-      # this list is silently downgraded to its default on exactly the run that
-      # pulled the fix — the hardest run to notice it on, and one an operator
-      # only gets once. (Flags whose absence is intentional: --no-pull, which
-      # would skip the bundle pull the re-exec exists to preserve, and
-      # --dry-run, which never reaches here because it skips the fast-forward.
-      # --src needs no forwarding: SRC_DIR re-derives from the script path the
-      # exec below names. Env-only knobs — FLEET_ENV_FILE, FLEET_STATE_DIR —
-      # are inherited by `env` without being named.) The helpers under
-      # scripts/lib/ were sourced at the top from the OLD checkout too, so a
-      # change there (a staging fix in lib/bundle.sh, say) re-execs as well.
-      if ! git diff --quiet "$before_sha" "$after_sha" -- scripts/update.sh scripts/lib/; then
-        warn "update.sh or a helper it sources changed in this update — re-executing the new version"
-        exec env FLEET_UPDATE_REEXEC=1 FLEET_UPDATE_YES=1 \
-          FLEET_UPDATE_BASE_SHA="$before_sha" \
-          FLEET_CLIENT_CONFIG_DIR="$CLIENT_DIR" \
-          FLEET_CLIENT_CONFIG_EXPLICIT="$CLIENT_DIR_EXPLICIT" \
-          FLEET_CLIENT_CONFIG_PIN="$CLIENT_CONFIG_PIN" \
-          FLEET_CLIENT_CONFIG_VERIFY="$CLIENT_CONFIG_VERIFY" \
-          FLEET_SERVICE_NAME="$SERVICE_NAME" \
-          FLEET_INSTALL_DIR="$INSTALL_DIR" \
-          FLEET_UPDATE_BRANCH="$BRANCH_OVERRIDE" \
-          FLEET_SANDBOX_MAX_AGE_DAYS="$SANDBOX_MAX_AGE_DAYS" \
-          FLEET_UPDATE_ADOPT_UNITS="$ADOPT_UNITS" \
-          FLEET_UPDATE_OFFER_TIMERS="$OFFER_TIMERS" \
-          FLEET_UPDATE_TAG="$RELEASE_TAG" \
-          FLEET_UPDATE_ALLOW_DOWNGRADE="$ALLOW_DOWNGRADE" \
-          FLEET_UPDATE_WAIT="$WAIT_FOR_IDLE" \
-          FLEET_UPDATE_WAIT_SECONDS="$WAIT_SECONDS" \
-          FLEET_UPDATE_FORCE="$FORCE_UPDATE" \
-          bash "$SRC_DIR/scripts/update.sh"
-      fi
     fi
+    # Only the release being installed is staged: earlier releases' staging
+    # dirs (~100 MB each) are dropped first — the previous binary lives on as
+    # fleet.prev in the install dir, which is all a rollback needs.
+    rm -rf "$RELEASE_ROOT"
+    install -d -m 0700 "$RELEASE_ROOT" "$RELEASE_DIR"
+    _fetch_flags=()
+    [[ "$ALLOW_DOWNGRADE" == "1" ]] && _fetch_flags+=(--allow-downgrade)
+    NEW_FLEET="$("$INSTALL_DIR/fleet" release fetch --tag "$RELEASE_TAG" --dir "$RELEASE_DIR" "${_fetch_flags[@]}")" \
+      || die "release ${RELEASE_TAG} did not verify (above) — nothing was installed and ${SERVICE_NAME} was not restarted"
+    ok "verified ${RELEASE_TAG}: $("$NEW_FLEET" version 2>/dev/null || echo "$NEW_FLEET")"
+
+    # From here on the release's OWN update.sh runs, from the tree inside the
+    # binary that was just verified. It passes NO argv, so EVERY setting a
+    # command-line flag can change must be restated here as its env
+    # equivalent: a flag left out of this list is silently reset to its
+    # default. (--dry-run never reaches here. Env-only knobs — FLEET_ENV_FILE,
+    # FLEET_RELEASE_CACHE_DIR, FLEET_DEPLOY_DIR — are inherited by `env`
+    # without being named. FLEET_STATE_DIR is named: the staged copy must not
+    # derive it from the staging dir it runs in.)
+    if "$NEW_FLEET" extract-deploy --help >/dev/null 2>&1; then
+      rm -rf "$CACHE_ROOT/operator-tree"
+      _tree="$("$NEW_FLEET" extract-deploy "$CACHE_ROOT/operator-tree/$RELEASE_TAG")" \
+        || die "${RELEASE_TAG} could not unpack its operator files (above) — nothing was installed and ${SERVICE_NAME} was not restarted"
+      info "continuing with ${RELEASE_TAG}'s own update.sh"
+      exec env FLEET_UPDATE_STAGED=1 \
+        FLEET_UPDATE_STARTED_FROM="$STARTED_FROM" \
+        FLEET_STATE_DIR="$STATE_DIR" \
+        FLEET_CLIENT_CONFIG_DIR="$CLIENT_DIR" \
+        FLEET_CLIENT_CONFIG_EXPLICIT="$CLIENT_DIR_EXPLICIT" \
+        FLEET_CLIENT_CONFIG_PIN="$CLIENT_CONFIG_PIN" \
+        FLEET_CLIENT_CONFIG_VERIFY="$CLIENT_CONFIG_VERIFY" \
+        FLEET_SERVICE_NAME="$SERVICE_NAME" \
+        FLEET_INSTALL_DIR="$INSTALL_DIR" \
+        FLEET_SANDBOX_MAX_AGE_DAYS="$SANDBOX_MAX_AGE_DAYS" \
+        FLEET_UPDATE_YES="$ASSUME_YES" \
+        FLEET_UPDATE_NO_PULL="$NO_PULL" \
+        FLEET_UPDATE_ADOPT_UNITS="$ADOPT_UNITS" \
+        FLEET_UPDATE_OFFER_TIMERS="$OFFER_TIMERS" \
+        FLEET_UPDATE_TAG="$RELEASE_TAG" \
+        FLEET_UPDATE_ALLOW_DOWNGRADE="$ALLOW_DOWNGRADE" \
+        FLEET_UPDATE_WAIT="$WAIT_FOR_IDLE" \
+        FLEET_UPDATE_WAIT_SECONDS="$WAIT_SECONDS" \
+        FLEET_UPDATE_FORCE="$FORCE_UPDATE" \
+        bash "$_tree/scripts/update.sh"
+    fi
+    # A downgrade to a release from before ADR-0132: it carries no operator
+    # files, so this copy finishes the job and stays where it is.
+    CARRIES_TREE=0
+    warn "${RELEASE_TAG} predates \`fleet extract-deploy\` and carries no scripts or units — continuing with the ones at ${REPO_ROOT}"
   fi
 fi
 
@@ -683,7 +642,7 @@ norm_dir() {
 # Reconcile against the service's configured bundle. fleet reads
 # FLEET_CLIENT_CONFIG_DIR from the 0600 env file; this script deliberately does
 # not source that file, so its own resolution (env → --client-config → state
-# file → the in-repo generic bundle) can land on a DIFFERENT checkout. When it
+# file → the generic bundle) can land on a DIFFERENT checkout. When it
 # does, `fleet update` pulls a bundle nobody loads, prints "✓ client config
 # pulled", and the operator sees stale connector copy in the UI with no error
 # anywhere. Fallback-resolved → adopt what the service reads. Explicitly named →
@@ -703,11 +662,10 @@ if [[ -n "$svc_client_dir" && "$(norm_dir "$svc_client_dir")" != "$(norm_dir "$C
   fi
 fi
 
-# A bare install runs on a staged, service-owned copy of the in-repo default
-# bundle (scripts/lib/bundle.sh, #1655). Refresh it from the checkout as step 1
-# left it (under --no-pull that is the unpulled checkout); and a box installed
-# before staging existed — its service still pointed at the checkout, where the
-# sandbox's relabel fails on an SELinux host — is moved onto a staged copy here,
+# A bare install runs on a staged, service-owned copy of the generic bundle
+# (scripts/lib/bundle.sh, #1655). Refresh it from the release step 1 verified;
+# and a box installed before staging existed — its service still pointed at a
+# source checkout's config/default, where the sandbox's relabel fails on an SELinux host — is moved onto a staged copy here,
 # which is what `fleet update` is for. Only the generic bundle is ever staged,
 # and never over an explicit --client-config (the operator's choice stands).
 # _restaged records what actually happened, so step 2 never reports a refresh
@@ -724,11 +682,11 @@ if [[ -n "$svc_client_dir" && "$CLIENT_DIR_EXPLICIT" != "1" ]]; then
   _state_dir="${_state_dir%% *}"
   _stage="$(default_bundle_stage "/var/lib/${_state_dir:-fleet}")"
   _restage=0
-  if bundle_is_default_in_checkout "$svc_client_dir" "$SRC_DIR"; then
+  if bundle_is_generic "$svc_client_dir" "${GENERIC_TREES[@]}"; then
     _restage=1 # pre-#1655 bare install: the service still loads the checkout
   elif _staged_src="$(bundle_marker_source "$svc_client_dir" "$_stage_owner")" \
-       && bundle_is_default_in_checkout "$_staged_src" "$SRC_DIR"; then
-    _restage=1 # a staged copy of THIS checkout's generic bundle: refresh it
+       && bundle_is_generic "$_staged_src" "${GENERIC_TREES[@]}"; then
+    _restage=1 # a staged copy of this fleet's generic bundle: refresh it
   elif [[ "$(norm_dir "$svc_client_dir")" == "$(norm_dir "$_stage")" && ! -e "$svc_client_dir" ]]; then
     # The service points at the staging path but the copy is gone (deleted by
     # hand, a wiped state dir): nothing there to protect, and leaving it would
@@ -737,7 +695,7 @@ if [[ -n "$svc_client_dir" && "$CLIENT_DIR_EXPLICIT" != "1" ]]; then
   fi
   if [[ "$_restage" == "1" ]]; then
     if [[ "$DRY_RUN" == "1" ]]; then
-      info "[dry-run] would stage ${SRC_DIR}/config/default → ${_stage} (owned by ${_stage_owner}) and point FLEET_CLIENT_CONFIG_DIR at it"
+      info "[dry-run] would stage ${LIVE_TREE}/config/default → ${_stage} (owned by ${_stage_owner}) and point FLEET_CLIENT_CONFIG_DIR at it"
       _restaged=dry
     elif ! id -u "$_stage_owner" >/dev/null 2>&1; then
       warn "service user ${_stage_owner} does not exist on this box — cannot stage the default bundle; ${SERVICE_NAME} keeps loading ${svc_client_dir}"
@@ -747,20 +705,19 @@ if [[ -n "$svc_client_dir" && "$CLIENT_DIR_EXPLICIT" != "1" ]]; then
       # it names the package rather than installing it.
       warn "rsync is not installed, so the default bundle cannot be staged — ${SERVICE_NAME} keeps loading ${svc_client_dir}, where the sandbox's SELinux relabel fails on an enforcing host."
       warn "  fix it:  sudo dnf install rsync   (or: sudo apt-get install rsync), then re-run: sudo fleet update"
-    elif stage_default_bundle "$SRC_DIR/config/default" "$_stage" "$_stage_owner"; then
+    elif stage_default_bundle "$GENERIC_BUNDLE" "$_stage" "$_stage_owner" "$LIVE_TREE/config/default"; then
       if [[ "$(norm_dir "$svc_client_dir")" != "$(norm_dir "$_stage")" ]]; then
         upsert_env_file "$backend_env_file" FLEET_CLIENT_CONFIG_DIR "$_stage"
-        ok "default bundle staged: ${SRC_DIR}/config/default → ${_stage}; ${SERVICE_NAME} now loads it (was ${svc_client_dir}, where the sandbox's SELinux relabel fails)"
+        ok "default bundle staged: ${LIVE_TREE}/config/default → ${_stage}; ${SERVICE_NAME} now loads it (was ${svc_client_dir}, where the sandbox's SELinux relabel fails)"
       else
-        ok "default bundle refreshed: ${SRC_DIR}/config/default → ${_stage}"
+        ok "default bundle refreshed: ${LIVE_TREE}/config/default → ${_stage}"
       fi
       CLIENT_DIR="$_stage"
       svc_client_dir="$_stage"
       _restaged=1
       # Record it where `fleet update --check` and the next update's fallback
       # resolution look, as bootstrap does.
-      _dir_state="${FLEET_STATE_DIR:-$SRC_DIR/.fleet-state}"
-      mkdir -p "$_dir_state" && printf '%s\n' "$_stage" > "$_dir_state/client-config.dir" || true
+      printf '%s\n' "$_stage" > "$STATE_DIR/client-config.dir" || true
     else
       _rc=$?
       if [[ "$_rc" == "2" ]]; then
@@ -774,6 +731,12 @@ if [[ -n "$svc_client_dir" && "$CLIENT_DIR_EXPLICIT" != "1" ]]; then
       fi
     fi
   fi
+fi
+
+# Still on a generic bundle after all that (none configured, or staging was not
+# possible): use this release's copy, not the older one the run started with.
+if [[ "$CLIENT_DIR_EXPLICIT" != "1" ]] && bundle_is_generic "$CLIENT_DIR" "${GENERIC_TREES[@]}"; then
+  CLIENT_DIR="$GENERIC_BUNDLE"
 fi
 
 # Bundle freshness is reported at the END alongside fleet's own SHA. A stale
@@ -799,8 +762,8 @@ if [[ -e "$CLIENT_DIR/.git" ]]; then
 fi
 
 step "2/5  Updating the client-config bundle"
-if [[ "$CLIENT_DIR" == "$SRC_DIR/config/default" || "$CLIENT_DIR" == "config/default" ]]; then
-  info "using the in-repo generic bundle (config/default) — no separate checkout to pull."
+if bundle_is_generic "$CLIENT_DIR" "${GENERIC_TREES[@]}"; then
+  info "using the generic bundle (config/default) — no separate checkout to pull."
   # Only a finding when the box is SUPPOSED to run a client bundle. A generic
   # install legitimately has none; a client box that fell back to it here is
   # about to update against content its service never loads.
@@ -810,16 +773,16 @@ if [[ "$CLIENT_DIR" == "$SRC_DIR/config/default" || "$CLIENT_DIR" == "config/def
   fi
 elif [[ -f "$(bundle_staged_marker "$CLIENT_DIR")" ]]; then
   if [[ "$_restaged" == "1" ]]; then
-    info "staged copy of the in-repo generic bundle — refreshed from ${SRC_DIR}/config/default above."
+    info "staged copy of the generic bundle — refreshed from ${LIVE_TREE}/config/default above."
   elif [[ "$_restaged" == "dry" ]]; then
-    info "[dry-run] staged copy of the in-repo generic bundle — would be refreshed from ${SRC_DIR}/config/default above."
+    info "[dry-run] staged copy of the generic bundle — would be refreshed from ${LIVE_TREE}/config/default above."
   else
-    # The marker names another checkout (fleet was re-cloned elsewhere), or
+    # The marker names a tree this box's fleet never ran from, or
     # staging was refused or failed above: the copy did not move.
     _staged_from="$(bundle_marker_source "$CLIENT_DIR" "${_stage_owner:-fleet}" || true)"
-    info "staged copy of a generic bundle (staged from ${_staged_from:-an unknown checkout}) — NOT refreshed by this update."
+    info "staged copy of a generic bundle (staged from ${_staged_from:-an unknown tree}) — NOT refreshed by this update."
     BUNDLE_STALE=1
-    BUNDLE_STALE_WHY="${CLIENT_DIR} was staged from ${_staged_from:-an unknown checkout} and this update did not refresh it from ${SRC_DIR}/config/default (re-run bootstrap from this checkout to restage it)"
+    BUNDLE_STALE_WHY="${CLIENT_DIR} was staged from ${_staged_from:-an unknown tree} and this update did not refresh it from ${LIVE_TREE}/config/default (re-run bootstrap to restage it)"
   fi
 elif [[ ! -e "$CLIENT_DIR/.git" ]]; then
   info "client config at ${CLIENT_DIR} is not a git checkout — leaving as-is."
@@ -952,10 +915,9 @@ fi
 # (:z), which rootless podman may only apply to files the service user OWNS.
 # One root-owned protocols/*.yaml is enough to kill every container start with
 # `lsetxattr … operation not permitted` (exit 126) until the next chown.
-# Skipped for the in-repo generic bundle (chowning the fleet checkout would be
-# wrong); runs even in no-pull mode to heal a checkout a previous
+# Skipped for the generic bundle (the operator tree stays root's); runs even in no-pull mode to heal a checkout a previous
 # root-run pull broke. Idempotent.
-if [[ -d "$CLIENT_DIR/.git" && "$CLIENT_DIR" != "$SRC_DIR"/* && "$CLIENT_DIR" != "config/default" ]]; then
+if [[ -d "$CLIENT_DIR/.git" && "$CLIENT_DIR" != "$REPO_ROOT"/* && "$CLIENT_DIR" != "config/default" ]]; then
   bundle_owner="${service_user:-fleet}"
   if [[ "$DRY_RUN" == "1" ]]; then
     info "[dry-run] would chown -R ${bundle_owner}: ${CLIENT_DIR} (rootless sandbox relabel needs service-user ownership)"
@@ -985,7 +947,6 @@ fi
 # resolves it (scripts/lib/sandbox-bundle.sh).
 sandbox_cf="$(fleet_sandbox_containerfile "$CLIENT_DIR")"
 hash_file() { [[ -f "$1" ]] && sha256sum "$1" | awk '{print $1}' || printf 'absent'; }
-STATE_DIR="${FLEET_STATE_DIR:-$SRC_DIR/.fleet-state}"
 STAMP_FILE="$STATE_DIR/sandbox-containerfile.sha256"
 REF_FILE="$STATE_DIR/sandbox-image.ref"
 MCP_REQS_STAMP="$STATE_DIR/mcp-requirements.sha256"
@@ -1110,31 +1071,6 @@ sandbox_image_age_days() {
   printf '%s' $(( (now - created) / 86400 ))
 }
 
-# ── release artifacts: download + verify BEFORE anything uses them ──────────
-# Runs after both pulls (the checkout now names the release) and before the
-# sandbox step and the install, so a refusal here leaves the box untouched: old
-# binary, old service, old image. The binary is verified by the INSTALLED fleet
-# (`fleet release fetch`) — the code doing the trusting is code already
-# trusted — and every later step re-verifies the staged files rather than
-# taking that on its word.
-resolve_install_dir() {
-  [[ -n "$INSTALL_DIR" ]] && return 0
-  # `systemctl show -p ExecStart --value` prints an exec-command struct
-  # ("{ path=/opt/fleet/fleet ; argv[]=... }"), NOT a bare path — extract the
-  # path= field. `|| true`: a box without systemd as PID 1 falls through to
-  # the /opt/fleet default instead of aborting under set -e + pipefail.
-  local exec_start
-  exec_start="$(systemctl show -p ExecStart --value "${SERVICE_NAME}.service" 2>/dev/null \
-    | sed -n 's/.*path=\([^ ;]*\).*/\1/p' | head -n1 || true)"
-  if [[ "$exec_start" == /* && -x "$(dirname "$exec_start")" ]]; then
-    INSTALL_DIR="$(dirname "$exec_start")"
-  else
-    INSTALL_DIR="/opt/fleet"
-  fi
-}
-NEW_FLEET=""     # the verified binary this update installs
-RELEASE_DIR=""   # its staging dir (SHA256SUMS, signatures, release.json, binary)
-resolve_install_dir
 # fleet_update_retired_scan — refuse, before anything is installed, when a
 # bundle the restarted service could load uses a removed CHAT_/CUTLASS_
 # variable (ADR-0106), or when the new binary's scan of one fails.
@@ -1149,48 +1085,17 @@ fleet_update_retired_scan() {
   esac
 }
 
-step "Fetching + verifying release ${RELEASE_TAG:-<newest published>} (signed artifacts)"
-# Staging lives under the root-owned release cache, never under the
-# checkout (which another user may own): it must be private — see
-# internal/release CheckPrivateDir — or the verified files could be swapped.
-RELEASE_ROOT="${FLEET_RELEASE_CACHE_DIR:-/var/cache/fleet}/release"
-RELEASE_DIR="${RELEASE_ROOT}/${RELEASE_TAG:-latest}"
-RELEASE_COMMIT="$(git -C "$SRC_DIR" rev-parse -q --verify "refs/tags/${RELEASE_TAG}^{commit}" 2>/dev/null || true)"
-_fetch_flags=()
-[[ "$ALLOW_DOWNGRADE" == "1" ]] && _fetch_flags+=(--allow-downgrade)
+# Removed CHAT_/CUTLASS_ variables (ADR-0106): the NEW binary reads them as
+# unset, so a bundle that still uses one could fail to load after the
+# restart. Ask the new binary's read-only scan (no load, no writes) and
+# refuse BEFORE installing anything (scripts/lib/retired-bundle.sh).
+# Every bundle the restarted service could load is scanned: the one the
+# service env file names (re-read now: step 2 may have repointed it) and
+# the one this run updated when it differs (an explicit --client-config).
 if [[ "$DRY_RUN" == "1" ]]; then
-  info "[dry-run] would download fleet-linux-$(fleet_release_arch 2>/dev/null || echo '<arch>'), SHA256SUMS and release.json for ${RELEASE_TAG:-the newest release} into ${RELEASE_DIR}"
-  info "[dry-run] would verify them before use: the signature by ${FLEET_RELEASE_IDENTITY}, checksums, the release tag, the architecture, no host executor, no downgrade (fleet release fetch)"
   info "[dry-run] would refuse before installing if the client bundle uses a removed CHAT_/CUTLASS_ variable (fleet validate-config --retired-only, ADR-0106)"
 else
-  # Only the release being installed is staged: earlier releases' staging
-  # dirs (~100 MB each) are dropped first — the previous binary lives on as
-  # fleet.prev in the install dir, which is all a rollback needs.
-  [[ -n "$RELEASE_COMMIT" ]] || die "release ${RELEASE_TAG} is not a tag in ${SRC_DIR} — cannot tie the release to a commit"
-  if [[ -d "$RELEASE_ROOT" ]]; then
-    find "$RELEASE_ROOT" -mindepth 1 -maxdepth 1 -type d ! -name "${RELEASE_TAG}" -exec rm -rf {} + 2>/dev/null || true
-  fi
-  rm -rf "$RELEASE_DIR"
-  install -d -m 0700 "$RELEASE_ROOT" "$RELEASE_DIR"
-  # The installed binary verifies the next one (`fleet release fetch`). A box
-  # whose fleet predates those verbs — a from-source install that never took
-  # a release — used to get a shell-verifier fallback here; that went with
-  # the on-box build (ADR-0101). bootstrap.sh is what installs a first
-  # release, and it converges an existing box in place.
-  fleet_release_capable "$INSTALL_DIR/fleet" \
-    || die "${INSTALL_DIR}/fleet is missing or predates \`fleet release\`, so it cannot verify ${RELEASE_TAG} — install the signed release by re-running sudo ${SRC_DIR}/scripts/bootstrap.sh --enable-service with the flags this box was installed with (bootstrap is idempotent and converges an existing install), then use fleet update. Nothing was installed and ${SERVICE_NAME} was not restarted"
-  NEW_FLEET="$("$INSTALL_DIR/fleet" release fetch --tag "$RELEASE_TAG" --dir "$RELEASE_DIR" --commit "$RELEASE_COMMIT" "${_fetch_flags[@]}")" \
-    || die "release ${RELEASE_TAG} did not verify (above) — nothing was installed and ${SERVICE_NAME} was not restarted"
-  ok "verified ${RELEASE_TAG}: $("$NEW_FLEET" version 2>/dev/null || echo "$NEW_FLEET")"
-  # Removed CHAT_/CUTLASS_ variables (ADR-0106): the NEW binary reads them as
-  # unset, so a bundle that still uses one could fail to load after the
-  # restart. Ask the new binary's read-only scan (no load, no writes) and
-  # refuse BEFORE installing anything (scripts/lib/retired-bundle.sh).
-  # Every bundle the restarted service could load is scanned: the one the
-  # service env file names (re-read now: step 2 may have repointed it) and
-  # the one this run updated when it differs (an explicit --client-config).
   fleet_update_retired_scan
-
 fi
 
 # ── 3. rebuild the sandbox image when its gate inputs changed ───────────────
@@ -1204,7 +1109,7 @@ step "3/5  Sandbox image (the release's signed image, or an on-box build for a c
 sandbox_published=0
 # (Not asked with a prebuilt sandbox.image: it wins, and the check would hash
 # both contexts for nothing.)
-if [[ -z "$sandbox_image_ref" ]] && fleet_sandbox_uses_release_image "$CLIENT_DIR" "$SRC_DIR/config/default"; then
+if [[ -z "$sandbox_image_ref" ]] && fleet_sandbox_uses_release_image "$CLIENT_DIR" "$GENERIC_BUNDLE"; then
   sandbox_published=1
 fi
 sandbox_base=""   # the verified release image a custom Containerfile layers on
@@ -1613,11 +1518,11 @@ else
   # every login shell as the logging-in user, so a hook that drifted to 0600 is
   # unreadable to everyone but root and the banner stays broken — while a
   # content-only comparison would report it current and never reinstall it.
-  if [[ -f "$SRC_DIR/deploy/fleet-motd.sh" ]] && [[ -d /etc/profile.d ]]; then
-    if cmp -s "$SRC_DIR/deploy/fleet-motd.sh" /etc/profile.d/fleet-motd.sh \
+  if [[ -f "$REPO_ROOT/deploy/fleet-motd.sh" ]] && [[ -d /etc/profile.d ]]; then
+    if cmp -s "$REPO_ROOT/deploy/fleet-motd.sh" /etc/profile.d/fleet-motd.sh \
       && [[ "$(stat -c '%a' /etc/profile.d/fleet-motd.sh 2>/dev/null)" == "644" ]]; then
       : # already current
-    elif install -D -m 0644 "$SRC_DIR/deploy/fleet-motd.sh" /etc/profile.d/fleet-motd.sh 2>/dev/null; then
+    elif install -D -m 0644 "$REPO_ROOT/deploy/fleet-motd.sh" /etc/profile.d/fleet-motd.sh 2>/dev/null; then
       ok "refreshed /etc/profile.d/fleet-motd.sh (login banner)"
     else
       warn "could not refresh /etc/profile.d/fleet-motd.sh (need root?) — the login banner may be stale or missing"
@@ -1655,7 +1560,8 @@ NEED_DAEMON_RELOAD=0
 if command -v systemctl >/dev/null 2>&1; then
   for unit in fleet.service fleet-backup.service fleet-backup.timer fleet-maintenance.service fleet-maintenance.timer; do
     installed="/etc/systemd/system/$unit"
-    shipped="$SRC_DIR/deploy/$unit"
+    shipped="$REPO_ROOT/deploy/$unit"
+    shown="$LIVE_TREE/deploy/$unit" # where it is once this update is live
     [[ -f "$installed" && -f "$shipped" ]] || continue
     # Adopting a timer-pair unit must not add any restart: each oneshot runs
     # only when its timer fires it, and the step-5 daemon-reload is all systemd
@@ -1730,13 +1636,13 @@ if command -v systemctl >/dev/null 2>&1; then
     else
       # Declined, non-interactive, or --yes: keep the actionable manual hint so
       # nothing is lost and the operator can adopt out of band.
-      warn "  review: diff $installed $shipped"
+      warn "  review: diff $installed $shown"
       if [[ "$is_timer_unit" == "1" ]]; then
         # No restart in this hint: the reload alone re-arms the timer, and
         # restarting the backup oneshot would run a backup immediately.
-        warn "  adopt:  install -m 0644 $shipped $installed && systemctl daemon-reload"
+        warn "  adopt:  install -m 0644 $shown $installed && systemctl daemon-reload"
       else
-        warn "  adopt:  install -m 0644 $shipped $installed && systemctl daemon-reload && systemctl restart ${unit%.service}"
+        warn "  adopt:  install -m 0644 $shown $installed && systemctl daemon-reload && systemctl restart ${unit%.service}"
       fi
       warn "  or re-run: fleet update --adopt-units   (adopts every drifted unit)"
     fi
@@ -1793,7 +1699,7 @@ if command -v systemctl >/dev/null 2>&1; then
             warn "could not rewrite $CADDYFILE (need root?) — previous file left in place"
           fi
         elif [[ "$DRY_RUN" != "1" ]]; then
-          warn "  review: diff $CADDYFILE <(bash -c '. $SRC_DIR/scripts/lib/caddyfile.sh; render_fleet_caddyfile ${caddy_domain}')"
+          warn "  review: diff $CADDYFILE <(bash -c '. $LIVE_TREE/scripts/lib/caddyfile.sh; render_fleet_caddyfile ${caddy_domain}')"
           warn "  adopt:  sudo fleet update --adopt-units   (or: sudo fleet doctor, which rewrites a drifted fleet-managed Caddyfile without asking)"
         fi
       fi
@@ -1855,9 +1761,8 @@ fi
 # just installed — so there is ONE install implementation, shared with the
 # doctor hint, not a second copy here.
 if command -v systemctl >/dev/null 2>&1 && [[ "$OFFER_TIMERS" != "0" ]]; then
-  # The freshly installed binary; on an in-place dev box INSTALL_DIR == SRC_DIR
-  # so this still resolves. PATH fallback covers the dry-run path (INSTALL_DIR
-  # may be unresolved there) — dry-run never executes it anyway.
+  # The verified binary; the installed one (else PATH) in a dry run, which never
+  # executes it anyway.
   fleet_bin="${NEW_FLEET:-${INSTALL_DIR:-/opt/fleet}/fleet}"
   [[ -x "$fleet_bin" ]] || fleet_bin="fleet"
   for _pair in \
@@ -1877,7 +1782,7 @@ if command -v systemctl >/dev/null 2>&1 && [[ "$OFFER_TIMERS" != "0" ]]; then
       read -r answer
       case "${answer,,}" in
         y|yes)
-          if "$fleet_bin" timers install "--${_name}" --src "$SRC_DIR"; then
+          if "$fleet_bin" timers install "--${_name}" --src "$REPO_ROOT"; then
             ok "fleet-${_name}.timer installed + enabled (${_what})"
           else
             warn "could not install the fleet-${_name} pair — try by hand: sudo fleet timers install --${_name}"
@@ -1906,6 +1811,20 @@ if [[ "$NEED_DAEMON_RELOAD" == "1" ]] && command -v systemctl >/dev/null 2>&1; t
   fi
 fi
 INSTALL_STATE=none   # none | swapped (not restarted) | restarted
+TREE_FAILED=0
+# install_operator_tree — once the new binary is the live one, its scripts,
+# units and generic bundle replace FLEET_DEPLOY_ROOT in one rename. Never
+# before: after a rollback the box keeps the scripts of the release it runs.
+# Written by the live binary itself, from its own embedded copy.
+install_operator_tree() {
+  [[ "$CARRIES_TREE" == "1" ]] || return 0
+  if "$INSTALL_DIR/fleet" extract-deploy "$FLEET_DEPLOY_ROOT" >/dev/null; then
+    ok "operator scripts + units of ${RELEASE_TAG} installed at ${FLEET_DEPLOY_ROOT}"
+  else
+    TREE_FAILED=1
+    warn "could not install ${RELEASE_TAG}'s operator scripts at ${FLEET_DEPLOY_ROOT} (above) — fix that, then run: sudo ${INSTALL_DIR}/fleet extract-deploy ${FLEET_DEPLOY_ROOT}"
+  fi
+}
 # artifact_swap_only WHY — install the verified binary with an atomic swap but
 # no restart (no systemd here, or no unit): the supervisor that runs fleet is
 # the operator's, so is the restart. Never reported as a finished update.
@@ -1913,6 +1832,7 @@ artifact_swap_only() {
   if "$NEW_FLEET" release install --tag "$RELEASE_TAG" --dir "$RELEASE_DIR" \
       --install-dir "$INSTALL_DIR" --service "$SERVICE_NAME" --no-restart; then
     INSTALL_STATE=swapped
+    install_operator_tree
     warn "$1 — ${RELEASE_TAG} is installed at ${INSTALL_DIR}/fleet but NOT running: restart fleet with your supervisor now."
     warn "  if it does not come up: sudo fleet release rollback --install-dir ${INSTALL_DIR} --no-restart, then restart it again"
     warn "  (if ${RELEASE_TAG} migrated the database, that rollback refuses and says how: stop fleet, fleet migrate down --to <version> with this binary, then the rollback)"
@@ -1987,8 +1907,9 @@ else
   fleet_clear_drain "$backend_env_file"
   if [[ "$_install_rc" == "0" ]]; then
     INSTALL_STATE=restarted
+    install_operator_tree
     ok "${SERVICE_NAME} is active${RELEASE_TAG:+ and ready on ${RELEASE_TAG}}"
-    fleet_remove_web_tier "$SRC_DIR" || true
+    fleet_remove_web_tier "$STARTED_FROM" || true
     # The restart ended the old process's sandbox containers, so a superseded
     # release image step 3 could not remove (in use then) may be free now.
     # Same rules as there: the current release ref, the tag, a custom
@@ -2017,6 +1938,8 @@ else
     if [[ "$FLEET_WEB_TIER_STOPPED" == "1" && "$_install_rc" != "7" && "$_install_rc" != "10" ]]; then
       warn "the old web tier (fleet-web) was stopped but NOT removed; with fleet back on the previous binary, restore it with: sudo systemctl enable --now fleet-web"
     fi
+    # 7 / 10 keep the new binary live, so its scripts belong with it.
+    if [[ "$_install_rc" == "7" || "$_install_rc" == "10" ]]; then install_operator_tree; fi
     case "$_install_rc" in
       4)
         die "${RELEASE_TAG} did not become ready, so ${SERVICE_NAME} was rolled back to the previous binary (now live again, with any database migration ${RELEASE_TAG} applied undone; the failed one is ${INSTALL_DIR}/fleet.failed) — journalctl -u ${SERVICE_NAME} -n 100"
@@ -2093,9 +2016,15 @@ say
 # bundle — so an update that advanced fleet while the bundle stood still is a
 # half-update, and saying "✓ fleet updated" alone is how that goes unnoticed.
 report_bundle_state
+if [[ "$TREE_FAILED" == "0" && "$CARRIES_TREE" == "1" ]]; then
+  fleet_legacy_src_report "$backend_env_file" "$INSTALL_DIR/src" "$STARTED_FROM"
+fi
 say "  Health:    ${c_dim}fleet status${c_reset}"
 say "  Logs:      ${c_dim}journalctl -u ${SERVICE_NAME} -n 50${c_reset}"
 say "  Roll back: ${c_dim}sudo fleet release rollback${c_reset}   (swaps ${INSTALL_DIR}/fleet.prev back in, restarts, waits for /readyz)"
+if [[ "$TREE_FAILED" == "1" ]]; then
+  die "fleet ${RELEASE_TAG} is live, but its operator scripts could not be installed at ${FLEET_DEPLOY_ROOT} (see above)"
+fi
 if [[ "$BUNDLE_PULL_FAILED" == "1" ]]; then
   say
   warn "exiting ${BUNDLE_PULL_FAILED_EXIT}: fleet ${RELEASE_TAG} is live, but the client-config bundle pull failed (see above)."

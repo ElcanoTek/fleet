@@ -276,8 +276,8 @@ agent card, `/triggers/*` and `/webhooks/*`) straight to those backends. Single-
 DB leases and the worker cap is a per-process semaphore, so fleet scales by
 moving to a bigger box, not more replicas.
 
-On a fresh Fedora box, one line — it clones `main` into `/opt/fleet/src` and
-runs the interactive bootstrap (service, web UI + TLS domain, OpenRouter key,
+On a fresh Fedora box, one line — it downloads the newest signed release,
+verifies it and runs the interactive bootstrap (service, web UI + TLS domain, OpenRouter key,
 SSO key, admins):
 
 ```sh

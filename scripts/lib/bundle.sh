@@ -15,7 +15,9 @@
 # namespace the checkout is read-only, so the relabel fails with EROFS and
 # every Pool.fill exits 126). A `--client-config` checkout is chowned to the
 # service user and lives at /opt/fleet/client, so it works; a bare install on
-# config/default did not, on every SELinux-enforcing host.
+# config/default did not, on every SELinux-enforcing host. (Since ADR-0132 a box
+# has no checkout: the generic bundle sits in the extracted operator tree,
+# /usr/local/lib/fleet/config/default, for which all of the above holds too.)
 #
 # The fix is a service-owned COPY of the default bundle under the state dir,
 # ${SERVICE_HOME}/bundle, staged by bootstrap and refreshed by update (the
@@ -50,12 +52,13 @@ bundle_is_in_checkout() {
 }
 
 # bundle_looks_like_fleet_default DIR — DIR is a config/default inside SOME
-# fleet checkout (the go.mod two levels up names the fleet module). For doctor,
-# which cannot know which checkout the service was installed from.
+# fleet checkout (the go.mod two levels up names the fleet module) or some
+# extracted operator tree (its .fleet-deploy marker is there). For doctor,
+# which cannot know which one the service was installed from.
 bundle_looks_like_fleet_default() {
   [[ -n "${1:-}" ]] || return 1
   [[ "$(basename -- "$1")" == "default" && "$(basename -- "$(dirname -- "$1")")" == "config" ]] || return 1
-  grep -qs '^module github.com/ElcanoTek/fleet$' "$1/../../go.mod"
+  [[ -f "$1/../../.fleet-deploy" ]] || grep -qs '^module github.com/ElcanoTek/fleet$' "$1/../../go.mod"
 }
 
 # _bundle_as OWNER CMD... — run CMD as OWNER: directly when this shell already
@@ -117,8 +120,10 @@ bundle_writable_in_unit() {
   return 1
 }
 
-# stage_default_bundle SRC DST OWNER — make DST a copy of SRC owned by OWNER,
-# with the marker recording SRC. Idempotent.
+# stage_default_bundle SRC DST OWNER [RECORD] — make DST a copy of SRC owned by
+# OWNER, with the marker recording SRC — or RECORD, the path SRC is about to
+# live at: update.sh stages from the verified release's extracted tree before
+# that tree is moved to /usr/local/lib/fleet. Idempotent.
 #
 # Refuses (exit 1) a SRC without manifest.yaml, a DST that is not an absolute
 # path below /, a DST that is a symlink, an OWNER that does not exist, and a
@@ -145,11 +150,13 @@ bundle_writable_in_unit() {
 # would reset an already-relabelled copy under running containers, which then
 # lose read access until they are recycled.
 stage_default_bundle() {
-  local src="$1" dst="$2" owner="$3" marker
+  local src="$1" dst="$2" owner="$3" record="${4:-}" marker
   [[ -f "$src/manifest.yaml" ]] || { echo "stage_default_bundle: no manifest.yaml at $src" >&2; return 1; }
   # The marker records SRC, and its readers accept only an absolute path, so
-  # a relative SRC (update.sh --src .) is resolved here, symlinks included.
+  # a relative SRC is resolved here, symlinks included.
   src="$(cd -P -- "$src" && pwd -P)" || { echo "stage_default_bundle: cannot resolve $1" >&2; return 1; }
+  record="${record:-$src}"
+  [[ "$record" == /* ]] || { echo "stage_default_bundle: '$record' is not an absolute path to record" >&2; return 1; }
   [[ "$dst" == /?* ]] || { echo "stage_default_bundle: refusing destination '$dst' (must be an absolute path below /)" >&2; return 1; }
   [[ -L "$dst" ]] && { echo "stage_default_bundle: $dst is a symlink — not staging onto it" >&2; return 1; }
   id -u "$owner" >/dev/null 2>&1 || { echo "stage_default_bundle: no such user $owner" >&2; return 1; }
@@ -225,7 +232,7 @@ stage_default_bundle() {
     # Swap the prepared marker in by rename: no space needed at this point,
     # and a planted symlink at the marker path is replaced, not followed.
     mv -f -- "$newmarker" "$marker"
-  ' _ "$src" "$dst" "$marker" < "$archive"
+  ' _ "$record" "$dst" "$marker" < "$archive"
   local rc=$?
   rm -f -- "$archive"
   case "$rc" in 0 | 3) return "$rc" ;; *) return 1 ;; esac

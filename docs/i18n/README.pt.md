@@ -295,8 +295,8 @@ backends. Host único é intencional — a recuperação de falhas usa leases de
 de dados de proprietário único e o limite de workers é um semáforo por processo,
 então o fleet escala migrando para uma máquina maior, não adicionando réplicas.
 
-Em um servidor Fedora novo, uma linha — clona `main` em `/opt/fleet/src` e
-executa o bootstrap interativo (serviço, interface web + domínio TLS, chave
+Em um servidor Fedora novo, uma linha — baixa a versão assinada mais recente,
+verifica-a e executa o bootstrap interativo (serviço, interface web + domínio TLS, chave
 OpenRouter, chave SSO, administradores):
 
 ```sh

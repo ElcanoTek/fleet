@@ -107,7 +107,8 @@ databases stay untouched as a fallback and the data moves by export + import
 (step 5) — the supported migration path:
 
 ```sh
-sudo bash /opt/fleet/src/scripts/bootstrap.sh \
+curl -fsSLo /tmp/fleet-install.sh https://raw.githubusercontent.com/ElcanoTek/fleet/main/install.sh
+sudo bash /tmp/fleet-install.sh \
   --postgres=local --enable-web --domain fleet.example.com \
   --client-config <your-bundle-url>
 ```

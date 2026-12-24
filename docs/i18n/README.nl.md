@@ -291,8 +291,8 @@ Single-host is een bewuste ontwerpkeuze — crashherstel gebruikt DB-leases met 
 eigenaar en het worker-plafond is een semafoor per proces, dus fleet schaalt door
 naar een zwaardere machine te gaan, niet door meer replica's.
 
-Op een verse Fedora-machine volstaat één regel — deze kloont `main` naar
-`/opt/fleet/src` en start de interactieve bootstrap (service, web-UI + TLS-domein,
+Op een verse Fedora-machine volstaat één regel — deze downloadt de nieuwste
+ondertekende release, controleert die en start de interactieve bootstrap (service, web-UI + TLS-domein,
 OpenRouter-sleutel, SSO-sleutel, beheerders):
 
 ```sh

@@ -68,6 +68,7 @@ var runDispatch = map[string]func([]string) int{
 	"bootstrap":      cmdBootstrap,
 	"update":         cmdUpdate,
 	"release":        cmdRelease,
+	"extract-deploy": cmdExtractDeploy,
 	"cleanup":        cmdCleanup,
 	"status":         cmdStatus,
 	"cache-stats":    cmdCacheStats,
@@ -167,14 +168,16 @@ Preflight & diagnostics (in-binary; no server needed):
 Operator lifecycle (bootstrap → update → status/doctor):
   fleet bootstrap [--postgres=local|external] [--client-config <url|path>] [--enable-service] [--dry-run]
   fleet update    [--check] [--tag <vYYYY.MM.DD.N> [--allow-downgrade]] [--no-pull] [--client-config <dir>] [--service <name>]
-                  [--branch <name>] [--adopt-units] [--wait] [--force] [--yes] [--dry-run]
+                  [--adopt-units] [--wait] [--force] [--yes] [--dry-run]
                                                              (installs the newest signed release: verify, swap, restart, wait for
                                                               /readyz, roll back automatically — no Go or Node on the box;
-                                                              --check: read-only "running vX, vY is published" + commits/bundle behind;
+                                                              --check: read-only "running vX, vY is published" + whether the client bundle is behind;
                                                               --adopt-units: adopt shipped systemd units that drifted, without the prompt;
                                                               --wait: wait for running tasks/turns to finish; --force: update even if busy)
   fleet release   latest | fetch | sandbox | install | rollback   (the signed-artifact steps fleet update runs — docs/RELEASE-ARTIFACTS.md;
                                                               sudo fleet release rollback: put fleet.prev back, restart, wait for /readyz)
+  fleet extract-deploy [--check] <dir>                 (write this binary's operator scripts, units and generic bundle to <dir>;
+                                                             update and bootstrap keep them at /usr/local/lib/fleet)
   fleet cleanup   [--dry-run] [--deep]                 (reclaim build cruft: dangling podman layers + Go caches)
   fleet status    [--service <name>] [--no-sandbox]    (quick read-only health report; non-zero exit if unhealthy)
   fleet cache-stats [--days 14] [--by all|day|user] [--json]  (prompt cache hit/miss report by date & user; alias: fleet usage)

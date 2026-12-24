@@ -18,3 +18,4 @@ GITLEAKS	gitleaks	-	docs/PR-STEWARDSHIP.md
 GITLEAKS	gitleaks	-	docs/TESTING.md
 ACTIONLINT	actionlint	v	Makefile
 RUFF	ruff	-	Makefile
+COSIGN	cosign	v	install.sh

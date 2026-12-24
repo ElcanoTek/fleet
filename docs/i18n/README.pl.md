@@ -302,8 +302,8 @@ i kieruje publiczne API `/v1` (oraz `/api-info`, kartę agenta A2A, `/triggers/*
 właścicielem, a limit workerów jest semaforem na proces, więc fleet skaluje się
 przez przejście na mocniejszy serwer, a nie dokładanie replik.
 
-Na czystej maszynie z Fedora wystarczy jedna linijka — klonuje `main` do
-`/opt/fleet/src` i uruchamia interaktywny bootstrap (usługa, UI webowe + domena
+Na czystej maszynie z Fedora wystarczy jedna linijka — pobiera najnowsze
+podpisane wydanie, weryfikuje je i uruchamia interaktywny bootstrap (usługa, UI webowe + domena
 TLS, klucz OpenRouter, klucz SSO, administratorzy):
 
 ```sh

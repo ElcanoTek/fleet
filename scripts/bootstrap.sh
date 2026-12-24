@@ -122,10 +122,11 @@
 #                              the caddy package's untouched stock file, which
 #                              is replaced with a copy kept beside it (#1657).
 #   --tag <vYYYY.MM.DD.N>      install this signed release (default: the newest
-#                              PUBLISHED one). The checkout is moved to that
-#                              tag first, and bootstrap re-runs from it, so
-#                              units and scripts match the binary. Verified
-#                              before use:
+#                              PUBLISHED one). Bootstrap verifies it, unpacks the
+#                              scripts and units it carries, and continues from
+#                              those, so they always match the binary; they end
+#                              up at /usr/local/lib/fleet. No source checkout is
+#                              used or kept (ADR-0132). Verified before use:
 #                              signature by fleet's release workflow, checksums,
 #                              tag, architecture, no host executor.
 #                              A published release is REQUIRED: bootstrap never
@@ -152,8 +153,8 @@
 #   FLEET_ENV_FILE          credential env file to write/refresh (default: /etc/fleet/fleet.env
 #                           under --enable-service — matches deploy/fleet.service —
 #                           else .env.local for local/dev runs)
-#   FLEET_CLIENT_CONFIG_DIR client config bundle dir (default ./config/default —
-#                           the generic bundle baked into the repo). Point at a
+#   FLEET_CLIENT_CONFIG_DIR client config bundle dir (default: the
+#                           generic bundle the release carries). Point at a
 #                           checked-out client repo (e.g. /opt/fleet/client) for a
 #                           branded deploy with its own MCP catalog + prompts.
 #                           --client-config is the operator-friendly way to set it.
@@ -190,6 +191,9 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 . "$SCRIPT_DIR/lib/caddyfile.sh"
 # shellcheck source=lib/bundle.sh
 . "$SCRIPT_DIR/lib/bundle.sh"
+# Where the operator files and bootstrap's state live (ADR-0132).
+# shellcheck source=lib/deploy.sh
+. "$SCRIPT_DIR/lib/deploy.sh"
 # shellcheck source=lib/sandbox-bundle.sh
 . "$SCRIPT_DIR/lib/sandbox-bundle.sh"
 # shellcheck source=lib/retired-bundle.sh
@@ -251,7 +255,14 @@ case "${FLEET_BOOTSTRAP_FROM_SOURCE:-0}" in
   0|"") ;;
   *) echo "error: ${FROM_SOURCE_RETIRED}" >&2; exit 1 ;;
 esac
-# The argv as given, for the re-exec after the checkout moves to the release.
+# FLEET_BOOTSTRAP_STAGED is an INTERNAL marker, set by the hand-over below and
+# by install.sh: "the release is downloaded and verified, and you are the
+# bootstrap.sh it carries".
+STAGED="${FLEET_BOOTSTRAP_STAGED:-0}"
+# The tree the run was STARTED from: an older release's source checkout may
+# hold its state and be where the service still loads the generic bundle from.
+STARTED_FROM="${FLEET_BOOTSTRAP_STARTED_FROM:-$REPO_ROOT}"
+# The argv as given, for the hand-over to the release's own copy.
 ORIG_ARGS=("$@")
 
 while [[ $# -gt 0 ]]; do
@@ -327,7 +338,9 @@ env_get() {
 # the answers change which plan is printed, which is exactly what a dry-run
 # preview is for (and nothing is executed either way). This must run BEFORE the
 # ENV_FILE resolution below, which branches on ENABLE_SERVICE.
-if [[ -t 0 ]]; then
+# (FLEET_BOOTSTRAP_ASKED: the copy that handed over to this one already asked,
+# and passed the answers on as flags.)
+if [[ -t 0 && "${FLEET_BOOTSTRAP_ASKED:-0}" != "1" ]]; then
   if [[ "$ENABLE_SERVICE" != "1" ]] && command -v systemctl >/dev/null 2>&1; then
     printf 'Run fleet as a systemd service (build + install + enable now)? [Y/n] '
     read -r _ans
@@ -361,7 +374,7 @@ fi
 # Absolute from the start: the systemd unit runs with WorkingDirectory=
 # /var/lib/fleet, so a RELATIVE dir written into the env file resolves there and
 # the service dies at boot ("client config bundle ... no such file or
-# directory"). The in-repo default anchors to this checkout; a relative env
+# directory"). The generic default anchors to this script's tree; a relative env
 # value resolves against the caller's CWD when it exists, else the repo root.
 CLIENT_CONFIG_DIR="${FLEET_CLIENT_CONFIG_DIR:-$REPO_ROOT/config/default}"
 if [[ "$CLIENT_CONFIG_DIR" != /* ]]; then
@@ -603,7 +616,7 @@ normalize_auth_pubkey() {
 # restored (when it was running) and its files are intact; carrying on would
 # retire it again and report a success that leaves the browser UI down.
 cutover_web_tier_or_die() {
-  fleet_cutover_web_tier "$SERVICE_NAME" "$REPO_ROOT" && return 0
+  fleet_cutover_web_tier "$SERVICE_NAME" "$STARTED_FROM" && return 0
   local kept="left installed"
   systemctl is-active --quiet fleet-web.service 2>/dev/null && kept="restarted, so the browser UI keeps working"
   die "${SERVICE_NAME} did not come up on the new binary — the old web tier (fleet-web) was ${kept}; nothing was removed.
@@ -805,85 +818,64 @@ if [[ -n "$AUTH_PUBKEY_ARG" ]]; then
   unset _apk_raw
 fi
 
-# ── which release, and the checkout at it ──
-# Default: the newest PUBLISHED release (GitHub's "latest" names a release only
-# once its assets are uploaded), never a tag merely present in this checkout —
-# a fresh tag's artifacts may still be building, and an old one's may be past
-# the retention window. --tag picks another. Either way the checkout moves to
-# that tag, so the units, scripts and generic bundle bootstrap installs are the
-# ones the binary was released with; this script then re-runs from the moved
-# checkout (bash reads a script as it goes, so it must not keep running the
-# old copy of itself). A box that cannot reach a published release stops here:
-# there is no on-box build to fall back to (ADR-0101).
-if [[ "${FLEET_BOOTSTRAP_ALIGNED:-0}" != "1" ]]; then
-  [[ -z "$RELEASE_TAG" || "$RELEASE_TAG" =~ ^v[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[1-9][0-9]*$ ]] \
-    || die "--tag must be a release tag like v2026.11.07.3, got: ${RELEASE_TAG}"
-  step "Release: ${RELEASE_TAG:-the newest published one}"
-  if [[ "$DRY_RUN" == "1" ]]; then
-    info "[dry-run] would resolve ${RELEASE_TAG:-the newest published release (GitHub API)}, move ${REPO_ROOT} to that tag and re-run bootstrap from it"
-  else
-    if [[ -z "$RELEASE_TAG" ]]; then
-      RELEASE_TAG="$(fleet_release_latest_tag)" \
-        || die "could not ask GitHub which release is newest (offline? rate-limited? none published yet?) — bootstrap installs only a published, signed release and cannot build fleet on the box (ADR-0101); retry once GitHub is reachable, or name one: --tag vYYYY.MM.DD.N. Nothing was installed"
-    fi
-    git -C "$REPO_ROOT" fetch --quiet --tags origin 2>/dev/null \
-      || warn "could not fetch tags into ${REPO_ROOT}; using the tags it has"
-    _tag_sha="$(git -C "$REPO_ROOT" rev-parse -q --verify "refs/tags/${RELEASE_TAG}^{commit}" 2>/dev/null)" \
-      || die "release ${RELEASE_TAG} is not a tag in ${REPO_ROOT} — is it a clone of ElcanoTek/fleet?"
-    # The SIGNED manifest first: nothing from the tag is checked out, let
-    # alone executed, until SHA256SUMS carries the release identity's
-    # signature and release.json — matching it — names this tag and the
-    # commit it resolves to here. Verified with the pinned cosign of the
-    # checkout the operator cloned and is running now.
-    fleet_release_verify_manifest "$REPO_ROOT" "$RELEASE_TAG" "$_tag_sha" "${FLEET_RELEASE_CACHE_DIR:-/var/cache/fleet}" \
-      || die "release ${RELEASE_TAG} could not be verified (above) — the checkout was NOT moved and nothing was installed"
-    if [[ "$(git -C "$REPO_ROOT" rev-parse HEAD)" != "$_tag_sha" ]]; then
-      git -C "$REPO_ROOT" diff --quiet HEAD -- \
-        || die "${REPO_ROOT} has uncommitted changes — commit or discard them, then re-run (bootstrap moves the checkout to ${RELEASE_TAG})"
-      _branch="$(git -C "$REPO_ROOT" rev-parse --abbrev-ref HEAD)"
-      if [[ "$_branch" == "HEAD" ]]; then
-        git -C "$REPO_ROOT" checkout --quiet --detach "$_tag_sha" || die "cannot check out ${RELEASE_TAG}"
-      else
-        git -C "$REPO_ROOT" merge-base --is-ancestor HEAD "origin/${_branch}" 2>/dev/null \
-          || die "${REPO_ROOT} has commits that are not on origin/${_branch}; moving it to ${RELEASE_TAG} would strand them — push or reset them first (bootstrap installs releases only; run unreleased code on a development machine)"
-        git -C "$REPO_ROOT" checkout --quiet -B "$_branch" "$_tag_sha" || die "cannot move ${_branch} to ${RELEASE_TAG}"
-      fi
-      ok "checkout moved to ${RELEASE_TAG} (${_tag_sha:0:12}) — re-running bootstrap from it"
-      exec env FLEET_BOOTSTRAP_ALIGNED=1 FLEET_RELEASE_TAG="$RELEASE_TAG" bash "$REPO_ROOT/scripts/bootstrap.sh" "${ORIG_ARGS[@]}"
-    fi
-    ok "checkout ${REPO_ROOT} is at ${RELEASE_TAG}"
-  fi
-fi
-
 # ── the fleet release: download + verify BEFORE anything uses it ──
-# The binary every later step runs (`fleet release sandbox` below, the service
-# with --enable-service). Verified by scripts/lib/release.sh with the pinned
-# cosign: signature by fleet's release workflow on main, checksums, the
-# release tag, the architecture — and then by the binary's own build info (no
-# host executor, web bundle embedded). There is no unverified fallback.
+# Default: the newest PUBLISHED release (GitHub's "latest" names a release only
+# once its assets are uploaded); --tag picks another. The binary is what every
+# later step runs (`fleet release sandbox` below, the service with
+# --enable-service). Verified by scripts/lib/release.sh with the pinned cosign:
+# signature by fleet's release workflow on main, checksums, the release tag,
+# the architecture — and then by the binary's own build info (no host executor,
+# web bundle embedded). There is no unverified fallback, and no on-box build to
+# fall back to (ADR-0101).
+#
+# The scripts, units and generic bundle bootstrap installs must be the ones the
+# binary was released with, so once it is verified this script unpacks the tree
+# the binary carries (`fleet extract-deploy`) and hands over to the bootstrap.sh
+# in it. Nothing of that release runs before its signature is checked.
 FLEET_RELEASE_BIN=""
-RELEASE_DIR=""
-# RELEASE_TAG was resolved (and the checkout moved to it) above.
+CACHE_ROOT="${FLEET_RELEASE_CACHE_DIR:-/var/cache/fleet}"
 [[ -z "$RELEASE_TAG" || "$RELEASE_TAG" =~ ^v[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[1-9][0-9]*$ ]] \
   || die "--tag must be a release tag like v2026.11.07.3, got: ${RELEASE_TAG}"
 step "Fetching + verifying the fleet release ${RELEASE_TAG:-(newest published)}"
+RELEASE_DIR="$CACHE_ROOT/release/${RELEASE_TAG:-latest}"
 if [[ "$DRY_RUN" == "1" ]]; then
   info "[dry-run] would download fleet-linux-$(fleet_release_arch 2>/dev/null || echo '<arch>'), SHA256SUMS and release.json for ${RELEASE_TAG:-the newest published release}, and verify them before use: the pinned cosign (internal/release/cosign.lock), the signature by ${FLEET_RELEASE_IDENTITY}, checksums, the release tag, no host executor"
+  info "[dry-run] would continue from the scripts and units that release carries, and install them at ${FLEET_DEPLOY_ROOT} (fleet extract-deploy)"
+elif [[ "$STAGED" == "1" ]]; then
+  FLEET_RELEASE_BIN="$RELEASE_DIR/fleet-linux-$(fleet_release_arch)"
+  [[ -n "$RELEASE_TAG" && -x "$FLEET_RELEASE_BIN" ]] \
+    || die "FLEET_BOOTSTRAP_STAGED is set but no verified release is staged at ${RELEASE_DIR} — it is internal to install.sh and bootstrap.sh; run bootstrap without it"
+  ok "verified and staged: $("$FLEET_RELEASE_BIN" version)"
 else
-  # Private staging under the root-owned release cache (never under the
-  # checkout, which another user may own), the same place `fleet update`
-  # stages.
-  install -d -m 0700 "${FLEET_RELEASE_CACHE_DIR:-/var/cache/fleet}" "${FLEET_RELEASE_CACHE_DIR:-/var/cache/fleet}/release"
-  RELEASE_DIR="${FLEET_RELEASE_CACHE_DIR:-/var/cache/fleet}/release/${RELEASE_TAG}"
+  if [[ -z "$RELEASE_TAG" ]]; then
+    RELEASE_TAG="$(fleet_release_latest_tag)" \
+      || die "could not ask GitHub which release is newest (offline? rate-limited? none published yet?) — bootstrap installs only a published, signed release and cannot build fleet on the box (ADR-0101); retry once GitHub is reachable, or name one: --tag vYYYY.MM.DD.N. Nothing was installed"
+    RELEASE_DIR="$CACHE_ROOT/release/$RELEASE_TAG"
+  fi
+  # Private staging under the root-owned release cache, the same place `fleet
+  # update` stages.
+  install -d -m 0700 "$CACHE_ROOT" "$CACHE_ROOT/release"
   rm -rf "$RELEASE_DIR"
-  _rel_commit="$(git -C "$REPO_ROOT" rev-parse -q --verify "refs/tags/${RELEASE_TAG}^{commit}" 2>/dev/null)" \
-    || die "release ${RELEASE_TAG} is not a tag in ${REPO_ROOT}"
-  FLEET_RELEASE_BIN="$(fleet_release_fetch "$REPO_ROOT" "$RELEASE_TAG" "$RELEASE_DIR" "${FLEET_RELEASE_CACHE_DIR:-/var/cache/fleet}" "$_rel_commit")" \
+  FLEET_RELEASE_BIN="$(fleet_release_fetch "$REPO_ROOT" "$RELEASE_TAG" "$RELEASE_DIR" "$CACHE_ROOT")" \
     || die "release ${RELEASE_TAG} could not be downloaded and verified (above) — nothing was installed, and bootstrap has no on-box build to fall back to (ADR-0101). (A --tag older than the newest ten releases has no downloadable assets any more.)"
+  ok "verified ${RELEASE_TAG}: $("$FLEET_RELEASE_BIN" version)"
+  "$FLEET_RELEASE_BIN" extract-deploy --help >/dev/null 2>&1 \
+    || die "release ${RELEASE_TAG} predates \`fleet extract-deploy\` (ADR-0132) and carries no scripts or units, so bootstrap cannot install it — use a newer one (no --tag installs the newest). Nothing was installed"
+  rm -rf "$CACHE_ROOT/operator-tree"
+  _tree="$("$FLEET_RELEASE_BIN" extract-deploy "$CACHE_ROOT/operator-tree/$RELEASE_TAG")" \
+    || die "release ${RELEASE_TAG} could not unpack its operator files (above) — nothing was installed"
+  # The answers given at the prompts above travel as the flags they stand for.
+  [[ "$ENABLE_SERVICE" == "1" ]] && ORIG_ARGS+=(--enable-service)
+  [[ "$ENABLE_WEB" == "1" ]] && ORIG_ARGS+=(--enable-web)
+  [[ -n "$WEB_DOMAIN" ]] && ORIG_ARGS+=(--domain "$WEB_DOMAIN")
+  info "continuing with ${RELEASE_TAG}'s own bootstrap.sh"
+  exec env FLEET_BOOTSTRAP_STAGED=1 FLEET_BOOTSTRAP_ASKED=1 FLEET_BOOTSTRAP_STARTED_FROM="$STARTED_FROM" \
+    FLEET_RELEASE_TAG="$RELEASE_TAG" bash "$_tree/scripts/bootstrap.sh" "${ORIG_ARGS[@]}"
+fi
+if [[ -n "$FLEET_RELEASE_BIN" ]]; then
   "$FLEET_RELEASE_BIN" version --build-info | grep -Eq '"host_executor":[[:space:]]*false' \
     || die "the verified binary reports the host executor compiled in — refusing it"
   "$FLEET_RELEASE_BIN" version --web >/dev/null || die "the verified binary carries no web bundle — refusing it"
-  ok "verified ${RELEASE_TAG}: $("$FLEET_RELEASE_BIN" version)"
 fi
 
 # ── removed CHAT_/CUTLASS_ variables (ADR-0106): refuse BEFORE any host change ──
@@ -924,6 +916,29 @@ if [[ -n "${FLEET_RELEASE_BIN:-}" ]]; then
     fleet_bootstrap_scan_bundle "$CLIENT_CONFIG_ARG"
     BUNDLE_SCANNED_EARLY=1
   fi
+fi
+
+# ── the operator files + state directory ──
+# The release is verified and its bundle scan passed, so its scripts, units and
+# generic bundle go where `fleet update`, `fleet doctor` and `fleet timers` look
+# for them (one rename), and the rest of this run installs from there. A run
+# that is not root (a development machine) keeps using the staged tree.
+INSTALL_DIR="${FLEET_INSTALL_DIR:-/opt/fleet}"
+GENERIC_TREES=("$REPO_ROOT" "$FLEET_DEPLOY_ROOT" "$STARTED_FROM" "$INSTALL_DIR/src")
+if [[ -n "$FLEET_RELEASE_BIN" && $EUID -eq 0 ]]; then
+  REPO_ROOT="$("$FLEET_RELEASE_BIN" extract-deploy "$FLEET_DEPLOY_ROOT")" \
+    || die "could not install the operator scripts at ${FLEET_DEPLOY_ROOT} (above) — nothing else was changed"
+  ok "operator scripts + units of ${RELEASE_TAG} installed at ${REPO_ROOT}"
+fi
+if bundle_is_generic "$CLIENT_CONFIG_DIR" "${GENERIC_TREES[@]}"; then
+  CLIENT_CONFIG_DIR="$REPO_ROOT/config/default"
+fi
+# What update.sh reads back: the bundle dir and pin, the sandbox image stamps.
+# It sat in the source checkout until ADR-0132; copied out once.
+STATE_DIR="$(fleet_state_dir "$STARTED_FROM")"
+if [[ "$DRY_RUN" != "1" ]]; then
+  fleet_state_migrate "$STATE_DIR" "$STARTED_FROM/.fleet-state" "$INSTALL_DIR/src/.fleet-state" \
+    || die "cannot create the state directory ${STATE_DIR}"
 fi
 
 # ── system dependencies: the runtime + sandbox toolchain ──
@@ -1055,9 +1070,8 @@ if [[ -n "$CLIENT_CONFIG_ARG" ]]; then
     # 0600 env file). A no-pin bootstrap clears any stale pin so the checkout
     # returns to branch-tracking on the next update.
     if [[ "$DRY_RUN" != "1" ]]; then
-      STATE_DIR="${FLEET_STATE_DIR:-$REPO_ROOT/.fleet-state}"
       if [[ -n "$CLIENT_CONFIG_REF" ]]; then
-        mkdir -p "$STATE_DIR" && printf '%s\n' "$CLIENT_CONFIG_REF" > "$STATE_DIR/client-config.pin"
+        printf '%s\n' "$CLIENT_CONFIG_REF" > "$STATE_DIR/client-config.pin"
       else
         rm -f "$STATE_DIR/client-config.pin" 2>/dev/null || true
       fi
@@ -1081,14 +1095,13 @@ fi
 # ── persist the resolved client dir for `fleet update` ──
 # The env file is 0600 root-only and read ONLY by systemd; update.sh never
 # sources it (by design), so without this an interactive `fleet update` would
-# silently fall back to the in-repo GENERIC bundle and skip pulling the client
+# silently fall back to the GENERIC bundle and skip pulling the client
 # checkout. Mirror the client-config.pin channel: record the dir under the
 # state dir; a generic-bundle bootstrap clears it so re-runs converge.
 if [[ "$DRY_RUN" != "1" ]]; then
-  STATE_DIR="${FLEET_STATE_DIR:-$REPO_ROOT/.fleet-state}"
   if [[ "$CLIENT_CONFIG_DIR" != "config/default" && "$CLIENT_CONFIG_DIR" != "$REPO_ROOT/config/default" ]]; then
     _abs_client_dir="$(cd "$CLIENT_CONFIG_DIR" 2>/dev/null && pwd || printf '%s' "$CLIENT_CONFIG_DIR")"
-    mkdir -p "$STATE_DIR" && printf '%s\n' "$_abs_client_dir" > "$STATE_DIR/client-config.dir"
+    printf '%s\n' "$_abs_client_dir" > "$STATE_DIR/client-config.dir"
   else
     rm -f "$STATE_DIR/client-config.dir" 2>/dev/null || true
   fi
@@ -1099,7 +1112,7 @@ step "Checking client config bundle (FLEET_CLIENT_CONFIG_DIR=${CLIENT_CONFIG_DIR
 if [[ -f "${CLIENT_CONFIG_DIR}/manifest.yaml" ]]; then
   ok "client bundle manifest found at ${CLIENT_CONFIG_DIR}/manifest.yaml"
   # CLIENT_CONFIG_DIR was absolutized above, so compare against the absolute
-  # in-repo default (the relative form never matched, and this notice never
+  # generic default (the relative form never matched, and this notice never
   # printed).
   if [[ "${CLIENT_CONFIG_DIR}" == "${REPO_ROOT}/config/default" ]]; then
     info "using the GENERIC default bundle (neutral branding, no MCP connectors)."
@@ -1110,10 +1123,10 @@ else
   warn "FLEET_CLIENT_CONFIG_DIR points at a valid bundle (a dir with manifest.yaml)."
 fi
 
-# ── bare install: stage the in-repo default bundle where the service can use it (#1655) ──
+# ── bare install: stage the generic bundle where the service can use it (#1655) ──
 # The sandbox relabels bundle dirs (:z) on mount, which needs a source the
 # service user owns AND can write under the unit's ProtectSystem=strict mount
-# namespace. The checkout is neither (root-owned, read-only there), so a bare
+# namespace. The operator tree is neither (root-owned, read-only there), so a bare
 # --enable-service install runs on a service-owned copy under the state dir,
 # refreshed by every bootstrap and update run. See scripts/lib/bundle.sh.
 if [[ "$ENABLE_SERVICE" == "1" ]] && bundle_is_default_in_checkout "$CLIENT_CONFIG_DIR" "$REPO_ROOT"; then
@@ -1129,11 +1142,10 @@ if [[ "$ENABLE_SERVICE" == "1" ]] && bundle_is_default_in_checkout "$CLIENT_CONF
     # The state-file step above cleared client-config.dir for the generic
     # bundle; the service now runs the staged copy, so record that instead —
     # it is what `fleet update --check` and update's fallback resolution read.
-    _dir_state="${FLEET_STATE_DIR:-$REPO_ROOT/.fleet-state}"
-    mkdir -p "$_dir_state" && printf '%s\n' "$_stage" > "$_dir_state/client-config.dir" || warn "could not record ${_stage} in ${_dir_state}/client-config.dir"
+    printf '%s\n' "$_stage" > "$STATE_DIR/client-config.dir" || warn "could not record ${_stage} in ${STATE_DIR}/client-config.dir"
   else
     # Fatal, before the env file or the unit is written: carrying on would
-    # persist the checkout as the bundle and start a service whose sandbox
+    # persist the operator tree as the bundle and start a service whose sandbox
     # cannot mount it on an enforcing host — the failure staging exists to end.
     _rc=$?
     if [[ "$_rc" == "2" ]]; then
@@ -1142,16 +1154,17 @@ if [[ "$ENABLE_SERVICE" == "1" ]] && bundle_is_default_in_checkout "$CLIENT_CONF
       die "could not stage the default bundle to ${_stage} (see the error above) — without it the sandbox's SELinux relabel of ${CLIENT_CONFIG_DIR} fails (EROFS) on an enforcing host. Fix the cause and re-run."
     fi
   fi
-elif [[ "$ENABLE_SERVICE" == "1" ]] && bundle_is_in_checkout "$CLIENT_CONFIG_DIR" "$REPO_ROOT"; then
-  warn "client bundle ${CLIENT_CONFIG_DIR} is inside the fleet checkout: root-owned and read-only to the unit, so the sandbox's SELinux relabel will fail (EROFS) on an enforcing host."
-  warn "  check it out outside the repo (--client-config <git-url>, which lands at /opt/fleet/client) — only the generic config/default is staged automatically."
+elif [[ "$ENABLE_SERVICE" == "1" ]] \
+  && { bundle_is_in_checkout "$CLIENT_CONFIG_DIR" "$REPO_ROOT" || bundle_is_in_checkout "$CLIENT_CONFIG_DIR" "$INSTALL_DIR/src"; }; then
+  warn "client bundle ${CLIENT_CONFIG_DIR} is inside fleet's own files, which are root-owned and replaced by updates: the sandbox's SELinux relabel will fail (EROFS) on an enforcing host."
+  warn "  check it out somewhere else (--client-config <git-url>, which lands at /opt/fleet/client) — only the generic config/default is staged automatically."
 fi
 
 # ── bundle ownership for the rootless sandbox (--enable-service path) ──
 # The sandbox bind-mounts bundle dirs (protocols/ personas/ skills/ system_prompts/)
 # into the container with SELinux relabeling (:z); the rootless service user can
 # only relabel files it OWNS. Chown the CHECKOUT to the service user — skip the
-# in-repo default bundle (chowning the repo would be wrong, and the service can't
+# generic bundle (the operator tree stays root's, and the service can't
 # read a bundle under /root anyway given ProtectHome).
 if [[ "$ENABLE_SERVICE" == "1" && "$DRY_RUN" != "1" && -d "$CLIENT_CONFIG_DIR" \
       && "$CLIENT_CONFIG_DIR" != "config/default" && "$CLIENT_CONFIG_DIR" != "$REPO_ROOT"/* ]]; then
@@ -1236,9 +1249,8 @@ elif [[ "$sandbox_published" == "1" ]]; then
   if ! SANDBOX_PUB_REF="$("$FLEET_RELEASE_BIN" release sandbox --tag "$RELEASE_TAG" --dir "$RELEASE_DIR")"; then
     die "the release's sandbox image did not verify (above) — refusing to set up an unverified sandbox"
   elif sandbox_podman pull "$SANDBOX_PUB_REF" && sandbox_podman tag "$SANDBOX_PUB_REF" "$SANDBOX_TAG"; then
-    STATE_DIR_B="${FLEET_STATE_DIR:-$REPO_ROOT/.fleet-state}"
-    mkdir -p "$STATE_DIR_B" && printf '%s\n' "$SANDBOX_PUB_REF" > "$STATE_DIR_B/sandbox-image.digest" \
-      && printf '%s\n' "$SANDBOX_TAG" > "$STATE_DIR_B/sandbox-image.ref" || true
+    printf '%s\n' "$SANDBOX_PUB_REF" > "$STATE_DIR/sandbox-image.digest" \
+      && printf '%s\n' "$SANDBOX_TAG" > "$STATE_DIR/sandbox-image.ref" || true
     ok "sandbox image ${SANDBOX_TAG} = ${SANDBOX_PUB_REF} (verified, pulled by digest)"
   else
     warn "pulling ${SANDBOX_PUB_REF} failed — fleet will have no runnable sandbox image; retry: sudo fleet update --no-pull"
@@ -1268,12 +1280,12 @@ else
       # every tool call fails: stop here instead.
       die "rootless sandbox build (as ${SERVICE_USER}) of ${SANDBOX_BUILD_CF} failed — not enabling ${SERVICE_NAME} without a runnable sandbox image"
     fi
-  elif FLEET_CLIENT_CONFIG_DIR="${CLIENT_CONFIG_DIR}" FLEET_SANDBOX_BASE="$sandbox_base" "$(dirname "$0")/build-sandbox-image.sh"; then
+  elif FLEET_CLIENT_CONFIG_DIR="${CLIENT_CONFIG_DIR}" FLEET_SANDBOX_BASE="$sandbox_base" "$REPO_ROOT/scripts/build-sandbox-image.sh"; then
     ok "sandbox image built from ${SANDBOX_BUILD_CF}"
   elif [[ "$ENABLE_SERVICE" == "1" ]]; then
     die "sandbox image build failed — not enabling ${SERVICE_NAME} without a runnable sandbox image"
   else
-    warn "sandbox image build failed — run scripts/build-sandbox-image.sh manually before starting fleet."
+    warn "sandbox image build failed — run ${REPO_ROOT}/scripts/build-sandbox-image.sh manually before starting fleet."
   fi
 fi
 
@@ -1285,14 +1297,12 @@ fi
 # PEP-668 externally-managed python; harmless to drop on other distros.
 if [[ "$ENABLE_SERVICE" == "1" && -f "${CLIENT_CONFIG_DIR}/mcp/requirements.txt" ]]; then
   step "Installing the bundle's host-side MCP Python deps (${CLIENT_CONFIG_DIR}/mcp/requirements.txt)"
-  _mcp_state_dir="${FLEET_STATE_DIR:-$REPO_ROOT/.fleet-state}"
   if [[ "$DRY_RUN" == "1" ]]; then
     info "[dry-run] would run: python3 -m pip install --break-system-packages -r ${CLIENT_CONFIG_DIR}/mcp/requirements.txt"
-    info "[dry-run] would record the mcp/requirements.txt hash under ${_mcp_state_dir}/mcp-requirements.sha256"
+    info "[dry-run] would record the mcp/requirements.txt hash under ${STATE_DIR}/mcp-requirements.sha256"
   elif command -v python3 >/dev/null 2>&1; then
     if python3 -m pip install --break-system-packages -r "${CLIENT_CONFIG_DIR}/mcp/requirements.txt"; then
-      mkdir -p "$_mcp_state_dir"
-      sha256sum "${CLIENT_CONFIG_DIR}/mcp/requirements.txt" | awk '{print $1}' > "$_mcp_state_dir/mcp-requirements.sha256" 2>/dev/null || true
+      sha256sum "${CLIENT_CONFIG_DIR}/mcp/requirements.txt" | awk '{print $1}' > "$STATE_DIR/mcp-requirements.sha256" 2>/dev/null || true
       ok "bundle MCP Python deps installed (host-side servers can start)"
     else
       warn "pip install of ${CLIENT_CONFIG_DIR}/mcp/requirements.txt failed — host-side MCP servers may not start."
@@ -1598,9 +1608,8 @@ fi
 
 # ── optionally install the binary + unit, then enable + start it ──
 # The verified release binary goes to FLEET_INSTALL_DIR (default /opt/fleet) —
-# the location deploy/fleet.service's ExecStart points at. The checkout still
-# supplies the units, scripts and the generic bundle.
-INSTALL_DIR="${FLEET_INSTALL_DIR:-/opt/fleet}"
+# the location deploy/fleet.service's ExecStart points at. The units come from
+# the operator files the same release carries.
 if [[ "$ENABLE_SERVICE" == "1" ]]; then
   step "Installing the fleet binary, then enabling ${SERVICE_NAME}"
   if [[ "$DRY_RUN" == "1" ]]; then
@@ -1644,7 +1653,7 @@ if [[ "$ENABLE_SERVICE" == "1" ]]; then
       install -D -m 0644 "$REPO_ROOT/deploy/fleet-motd.sh" /etc/profile.d/fleet-motd.sh \
         && info "installed /etc/profile.d/fleet-motd.sh (login banner)" || true
     fi
-    # 2. Install the unit file from this checkout if not already present.
+    # 2. Install the shipped unit file if not already present.
     if [[ -f "$REPO_ROOT/deploy/fleet.service" ]] && ! systemctl cat fleet.service >/dev/null 2>&1; then
       install -D -m 0644 "$REPO_ROOT/deploy/fleet.service" /etc/systemd/system/fleet.service
       info "installed /etc/systemd/system/fleet.service"
@@ -1855,4 +1864,7 @@ info "Set MCP account secrets post-bootstrap: fleet mcp account set <server> <ac
 info "Check health any time:  fleet status     (also: fleet logs, fleet motd, fleet chat)"
 info "Update in place later:  fleet update      (installs the newest signed release; --check is read-only)"
 info "Roll back an update:    fleet release rollback   (restores the previous binary, fleet.prev)"
+if [[ "$DRY_RUN" != "1" && -n "$FLEET_RELEASE_BIN" && "$ENABLE_SERVICE" == "1" ]]; then
+  fleet_legacy_src_report "$ENV_FILE" "$INSTALL_DIR/src" "$STARTED_FROM"
+fi
 ok "bootstrap complete (postgres=${POSTGRES_MODE}, dry-run=${DRY_RUN})"

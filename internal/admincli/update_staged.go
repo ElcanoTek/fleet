@@ -31,7 +31,7 @@ func stagedCopyCheck(dir string) (handled, stale bool) {
 		// stale, not a bundle someone chose to manage by hand.
 		if stage := expectedStagePath(); stage != "" && canonicalPath(dir) == canonicalPath(stage) {
 			fmt.Printf("client bundle at %s is the service's staging path but carries no staging marker — `fleet update` will not recognise or refresh it.\n", dir)
-			fmt.Println("  restage it: move it aside and re-run scripts/bootstrap.sh --enable-service from this checkout")
+			fmt.Println("  restage it: move it aside and re-run sudo fleet bootstrap --enable-service")
 			return true, true
 		}
 		return false, false
@@ -43,7 +43,7 @@ func stagedCopyCheck(dir string) (handled, stale bool) {
 		return true, true
 	case markerInvalid:
 		fmt.Printf("client bundle at %s has a staging marker that is not a readable regular file naming an absolute path — `fleet update` will not recognise or refresh it.\n", dir)
-		fmt.Println("  restage it: move it aside and re-run scripts/bootstrap.sh --enable-service from this checkout")
+		fmt.Println("  restage it: move it aside and re-run sudo fleet bootstrap --enable-service")
 		return true, true
 	case markerOK:
 		// Checked against this checkout below.
@@ -57,8 +57,13 @@ func stagedCopyCheck(dir string) (handled, stale bool) {
 		return true, false
 	}
 	if canonicalPath(src) != canonicalPath(want) {
-		fmt.Printf("client bundle at %s is a staged copy of %s, not of this checkout's %s — `fleet update` will not refresh it.\n", dir, src, want)
-		fmt.Println("  restage it: re-run scripts/bootstrap.sh --enable-service from this checkout")
+		if legacyGenericBundle(src) {
+			// Staged from the source checkout boxes had before ADR-0132.
+			fmt.Printf("client bundle at %s is a staged copy of %s, from the old source checkout — the next `fleet update` restages it from %s.\n", dir, src, want)
+			return true, true
+		}
+		fmt.Printf("client bundle at %s is a staged copy of %s, not of this fleet's %s — `fleet update` will not refresh it.\n", dir, src, want)
+		fmt.Println("  restage it: re-run sudo fleet bootstrap --enable-service")
 		return true, true
 	}
 	if rel, err := stagedCopyDiff(want, dir); err != nil || rel != "" {
@@ -71,6 +76,13 @@ func stagedCopyCheck(dir string) (handled, stale bool) {
 	}
 	fmt.Printf("client bundle at %s is the staged copy of %s — `fleet update` refreshes it from there (and says so if it could not).\n", dir, src)
 	return true, false
+}
+
+// legacyGenericBundle reports whether src is the generic bundle of the source
+// checkout an older release kept beside the binary (<install dir>/src).
+func legacyGenericBundle(src string) bool {
+	exe, err := os.Executable()
+	return err == nil && canonicalPath(src) == canonicalPath(filepath.Join(filepath.Dir(exe), "src", "config", "default"))
 }
 
 // expectedStagePath is where bootstrap/update stage the generic bundle: the

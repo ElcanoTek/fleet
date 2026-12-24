@@ -283,6 +283,15 @@ systemd units + Caddyfile for the single-box install and the
 `deploy/helm/fleet` chart for the Kubernetes one), and `config/default/` (the
 generic client bundle baked in so fleet runs bare).
 
+A production box keeps no checkout of this repo
+([ADR-0132](docs/adr/0132-a-box-keeps-no-source-checkout.md)): `embed.go` puts
+the operator scripts, units and generic bundle inside the binary, and
+`fleet extract-deploy` (`internal/deployfiles`) writes them to
+`/usr/local/lib/fleet`. A new file that `scripts/{bootstrap,update,doctor}.sh`
+needs on a box must be added to `embed.go`, and none of those scripts may run git
+on fleet's own source; the client bundle at `/opt/fleet/client` is a separate
+checkout they do pull.
+
 ## Non-negotiable invariants — do NOT weaken these
 
 These are the security and design guarantees the whole project rests on. A change

@@ -7,10 +7,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
-
-	"github.com/ElcanoTek/fleet/internal/config/envreg"
 )
 
 // cmdBootstrap wraps scripts/bootstrap.sh. It forwards --postgres / --dry-run /
@@ -20,7 +17,7 @@ import (
 func cmdBootstrap(argv []string) int {
 	script := findScript("bootstrap.sh")
 	if script == "" {
-		return errf(5, "scripts/bootstrap.sh not found (run from the repo root or set FLEET_ROOT)")
+		return errf(5, "%s", noScript("bootstrap.sh"))
 	}
 	args := append([]string{script}, argv...)
 	// scripts/bootstrap.sh already defaults POSTGRES_MODE=local, so forward argv
@@ -44,24 +41,11 @@ func cmdBootstrap(argv []string) int {
 	return 0
 }
 
-// findScript locates a repo script by basename. It probes, in order:
-// $FLEET_ROOT/scripts/<name>, ./scripts/<name>, the binary's own
-// scripts/<name>, and the binary's src/scripts/<name> (the bootstrap deploy
-// layout: binaries in FLEET_INSTALL_DIR, e.g. /opt/fleet, with the source
-// checkout alongside at <install-dir>/src — so `fleet update` works from any
-// cwd without FLEET_ROOT). Shared by the bootstrap and update wrappers.
+// findScript locates an operator script by basename in the first of toolRoots
+// that has it. Shared by the bootstrap, update and doctor wrappers.
 func findScript(name string) string {
-	candidates := []string{}
-	if root := strings.TrimSpace(envreg.Get("FLEET_ROOT")); root != "" {
-		candidates = append(candidates, filepath.Join(root, "scripts", name))
-	}
-	candidates = append(candidates, filepath.Join("scripts", name))
-	if exe, err := os.Executable(); err == nil {
-		candidates = append(candidates,
-			filepath.Join(filepath.Dir(exe), "scripts", name),
-			filepath.Join(filepath.Dir(exe), "src", "scripts", name))
-	}
-	for _, c := range candidates {
+	for _, root := range toolRoots() {
+		c := filepath.Join(root, "scripts", name)
 		if _, err := os.Stat(c); err == nil {
 			return c
 		}

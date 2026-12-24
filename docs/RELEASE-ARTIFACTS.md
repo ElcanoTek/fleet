@@ -97,21 +97,19 @@ the sigstore-go library or `gh attestation verify` is in ADR-0100.
 ## Install (a new box)
 
 ```sh
-git clone https://github.com/ElcanoTek/fleet.git && cd fleet
-sudo scripts/bootstrap.sh --postgres=local --enable-web --domain fleet.example.com
+curl -fsSLo /tmp/fleet-install.sh https://raw.githubusercontent.com/ElcanoTek/fleet/main/install.sh
+sudo bash /tmp/fleet-install.sh --postgres=local --enable-web --domain fleet.example.com
 ```
 
-bootstrap installs runtime packages only (git, curl, jq, rsync, python3, pip,
+`install.sh` downloads and verifies the release ([INSTALLER.md](INSTALLER.md))
+and hands over to the `bootstrap.sh` inside it, which installs runtime packages only (git, curl, jq, rsync, python3, pip,
 chromium-headless, gcc, podman, slirp4netns — no Go, no Node). It installs the
 newest **published** release — GitHub's "latest", which names a release only
 once its assets are uploaded — or the one `--tag vYYYY.MM.DD.N` names; never a
-tag that merely exists in the clone, whose artifacts may still be building or
-already pruned. It moves the checkout to that tag first and re-runs itself from
-it, so the units and scripts it installs are the release's; it refuses when the
-checkout has uncommitted changes or commits origin does not have. It then
-downloads and verifies the release with `scripts/lib/release.sh` (every
-download size-capped, no partial files left behind), installs it to
-`/opt/fleet/fleet`, and sets up the sandbox image as described below. It needs outbound HTTPS to
+draft or a prerelease. The release is verified with `scripts/lib/release.sh`
+(every download size-capped, no partial files left behind) before anything in
+it runs. bootstrap then installs the binary to `/opt/fleet/fleet` and its
+operator files to `/usr/local/lib/fleet` (below), and sets up the sandbox image as described below. It needs outbound HTTPS to
 github.com, ghcr.io and Sigstore's TUF CDN.
 
 **A published release is required.** Nothing builds fleet on a box any more
@@ -120,38 +118,62 @@ with no published release to install, stops with a message naming that and
 installs nothing; there is no build fallback. `--from-source` and
 `FLEET_BOOTSTRAP_FROM_SOURCE=1` are refused with the same explanation.
 
+## What a box keeps
+
+| Path | What |
+| --- | --- |
+| `/opt/fleet/fleet`, `fleet.prev` | the signed binary and the one before it; `/usr/local/bin/fleet` links to the first |
+| `/usr/local/lib/fleet` | the operator files extracted from that binary: `scripts/`, `deploy/` (units, Caddyfile, login banner), `config/default`, `cosign.lock` |
+| `/opt/fleet/client` | the client config bundle, a git checkout of its own |
+| `/etc/fleet/fleet.env`, `/etc/fleet/state` | settings; what update remembers between runs |
+| `/var/lib/fleet`, `/var/cache/fleet` | service state; the private release cache |
+
+There is no fleet source checkout, no Go and no Node
+([ADR-0132](adr/0132-a-box-keeps-no-source-checkout.md)). `fleet extract-deploy
+<dir>` writes the operator files; update and bootstrap run it, and `fleet
+doctor` compares the tree with the binary (`fleet extract-deploy --check`) and
+repairs a difference. Do not edit files there: the next update replaces the
+tree.
+
+The release list is public, so no token is needed. `GITHUB_TOKEN`, else
+`GH_TOKEN`, is sent when set, to `https://api.github.com` only.
+
+**Moving off `/opt/fleet/src`.** Run `sudo fleet update` once. It starts from
+the old checkout, installs the release and `/usr/local/lib/fleet`, copies the
+update state out, and prints `sudo rm -rf /opt/fleet/src` when nothing points
+into the checkout any more. It never deletes the checkout itself. A box already
+on the newest release makes the move with `sudo fleet update` too: the same
+release is reinstalled.
+
 ## Update
 
 ```sh
 sudo fleet update                       # the newest published release
 sudo fleet update --tag v2026.11.07.3   # a specific one (older: add --allow-downgrade)
-sudo fleet update --no-pull             # reinstall the release the checkout is at
+sudo fleet update --no-pull             # reinstall the installed release; do not pull the bundle
 sudo fleet update --dry-run             # the plan, touching nothing
-fleet update --check                    # "running vX, vY is published" + checkout/bundle freshness
+fleet update --check                    # "running vX, vY is published" + bundle freshness
 ```
 
 What it does, in order (`scripts/update.sh`):
 
 1. drain gate (unchanged: refuses while work is in flight unless `--wait` /
    `--force`);
-2. move the fleet checkout to the release **tag** — units, scripts and the
-   generic bundle then match the binary. Usually a fast-forward; a checkout
-   PAST the tag (a downgrade, or a box that tracked the branch tip) is moved
-   back to it, which update announces and asks about like any other range. It
-   refuses with uncommitted changes, or when moving back would strand commits
-   origin does not have. `--no-pull --tag <other release>` refuses (it would
-   pair that binary with this checkout's content). If GitHub names a release
-   the tag fetch just missed, tags are fetched once more. (The client-config
-   bundle is its own checkout and is not moved back on a downgrade.)
-   Only one update runs per box at a time (a lock under the state dir), and
-   earlier releases' staging dirs are removed before a download;
-3. pull the client-config bundle (unchanged);
-4. `fleet release fetch` — download and verify (above), using the
-   **installed** fleet;
-5. sandbox image (below);
-6. host preparation (MCP Python deps, chromium, login banner, retired-shim and
+2. `fleet release fetch` — download and verify (above), using the
+   **installed** fleet, after asking (`--yes` skips the question). The verified
+   binary then extracts its operator files into the private release cache and
+   that release's own `update.sh` does the rest, so an update always runs with
+   scripts matching what it installs. Nothing on the box has changed yet. Only
+   one update runs per box at a time (a lock under the state dir), and earlier
+   releases' staging dirs are removed before a download. A release from before
+   ADR-0132 carries no operator files: with `--allow-downgrade` it installs,
+   and the current scripts stay. `--no-pull --tag <other release>` refuses;
+3. pull the client-config bundle (unchanged). It is its own checkout and is not
+   moved back on a downgrade;
+4. sandbox image (below);
+5. host preparation (MCP Python deps, chromium, login banner, retired-shim and
    web-tier housekeeping — unchanged);
-7. `fleet release install`, run by the verified new binary, which re-verifies
+6. `fleet release install`, run by the verified new binary, which re-verifies
    the staged files, stages the binary on the install filesystem, keeps the
    running one as `fleet.prev` (hard link), renames the new one over `fleet`
    atomically, restarts the service as `systemctl stop`, remove the update
@@ -276,6 +298,11 @@ What it does, in order (`scripts/update.sh`):
    | 9 | rollback refused: needs `--migrate-down` (or, with `--no-restart`, a manual `fleet migrate down`) |
    | 10 | install NOT rolled back: the new binary was kept and restarted, and is not ready |
 
+7. swap `/usr/local/lib/fleet` for the new release's files, once the new
+   binary is live. After an automatic rollback the old files stay. If the swap
+   itself fails, update says so and exits non-zero with the new binary running;
+   `sudo fleet doctor` puts the files in place.
+
 **No systemd, or no fleet unit (a custom supervisor).** Update still installs
 the verified binary — the same atomic swap, `fleet.prev` kept — but cannot
 restart it: `fleet release install --no-restart`. It says so and does not
@@ -283,18 +310,15 @@ print the success banner; restart fleet with your supervisor, and if it does
 not come up, `fleet release rollback --no-restart` then restart again.
 
 **Where nothing unverified can run.** The release's staging dir lives under
-the root-owned release cache (`/var/cache/fleet/release/<tag>`), never under
-the checkout, and must be private — owned by root, mode 0700, every parent
+the root-owned release cache (`/var/cache/fleet/release/<tag>`) and must be private — owned by root, mode 0700, every parent
 closed to other writers or sticky — or fetch, sandbox and install refuse it.
 Every staged file is opened without following links and must be a private
 regular file; `SHA256SUMS` and its signature are verified on a private copy of
 the exact bytes that are then parsed; the binary is hashed from an open
 descriptor and installed by copying from that same descriptor (hashed again
-while copying) — it is never reopened by name after it was verified. Before
-the checkout moves to a release tag, update and bootstrap check the tag's
-signed manifest (with the cosign pinned in the checkout already running) and
-require `release.json` to name the commit the tag resolves to locally, so a
-moved or locally created tag cannot get its code checked out, let alone run.
+while copying) — it is never reopened by name after it was verified. The
+operator scripts come out of that verified binary, so no script of a release
+runs before its signature was checked, and none comes from a git tag.
 The pinned cosign itself runs only from a private cache (an operator-supplied
 `FLEET_COSIGN_BIN` is copied in from the bytes that were hashed), and the
 install dir must be writable by root alone.
@@ -309,9 +333,9 @@ sudo fleet update --tag <older> --allow-downgrade   # any release still publishe
 `rollback` swaps the two binaries, so running it twice undoes itself, and
 gates on the address the deployment listens on (`FLEET_SERVER_ADDR` /
 `FLEET_TLS_MODE` from the env file, unless `--server-addr` or `--health-url`
-says otherwise). The checkout and bundle are not moved by `rollback`; `fleet doctor` reports the
-mismatch, and `fleet update --tag <that release> --allow-downgrade` realigns
-everything when you mean to stay back.
+says otherwise). `rollback` also puts that binary's operator files back at `/usr/local/lib/fleet`
+(a release from before ADR-0132 has none, so the current ones stay). It does not
+move the client bundle.
 
 **Rolling back past a migration.** When the database holds migrations above
 the versions `fleet.prev.schema` records (the release you are leaving

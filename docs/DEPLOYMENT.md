@@ -148,8 +148,8 @@ API client ─TLS──▶ Caddy ──▶ /v1/*, /api-info, /.well-known/agent-
 webhooks ───TLS──▶ Caddy ──▶ /webhooks/* ──▶ chat :8080
 ```
 
-**One-liner.** On a fresh Fedora box, this does steps 1–3 below (installs git,
-clones `main` into `/opt/fleet/src`, runs `bootstrap.sh` — interactively with no
+**One-liner.** On a fresh Fedora box, this does steps 1–2 below (downloads and
+verifies the newest signed release, runs its `bootstrap.sh` — interactively with no
 flags on a terminal, or unattended with whatever flags you pass after `-s --`;
 `--dry-run` changes nothing). Design note: [`INSTALLER.md`](INSTALLER.md).
 
@@ -160,8 +160,7 @@ curl -fsSL https://raw.githubusercontent.com/ElcanoTek/fleet/main/install.sh | s
   --client-config https://github.com/ElcanoTek/example-config.git
 ```
 
-Re-running it fast-forwards a clean `main` checkout and re-runs the idempotent
-bootstrap. For a private config bundle, the clone runs as **root**, so cache the
+Re-running it installs the newest release and re-runs the idempotent bootstrap. For a private config bundle, the clone runs as **root**, so cache the
 credential for root, not your user: `sudo git config --global credential.helper store`,
 then `sudo git clone <bundle-url> /tmp/probe && sudo rm -rf /tmp/probe` once. Don't put a
 token in the `--client-config` URL: bootstrap echoes that argument and git stores it in the
@@ -169,7 +168,7 @@ bundle checkout's `.git/config`. In automation, download the script to a file
 and run it (`curl -fsSLo /tmp/fleet-install.sh … && sudo bash /tmp/fleet-install.sh … </dev/null`)
 so a failed download fails the step instead of piping nothing into `bash`.
 
-On a bare Fedora/RHEL box this is **four steps** — the bootstrap script installs
+On a bare Fedora/RHEL box this is **three steps** — the bootstrap script installs
 the runtime packages (podman, python3, git, … — no Go, no Node), provisions
 Postgres, downloads and **verifies** the signed release binary (the web UI is
 compiled into it — [RELEASE-ARTIFACTS.md](RELEASE-ARTIFACTS.md)), and installs +
@@ -183,31 +182,30 @@ enables the systemd units:
 sudo dnf install -y git
 sudo git config --global credential.helper store   # then `sudo git clone` your private bundle once to cache the PAT
 
-# 2. Clone fleet.
-sudo git clone https://github.com/ElcanoTek/fleet.git /opt/fleet/src
-
-# 3. Bootstrap. Point --client-config at your bundle (a git URL or a path);
+# 2. Install. The script verifies the signed release before running anything
+#    from it; no fleet source checkout is left on the box (ADR-0132). Point --client-config at your bundle (a git URL or a path);
 #    omit it to run bare on config/default (under --enable-service the script
 #    stages a service-owned copy at /var/lib/fleet/bundle and points the env
 #    file at it — the sandbox's SELinux relabel needs a source the unit can
-#    write, which the root-owned checkout is not; `fleet update` refreshes the
+#    write, which the root-owned /usr/local/lib/fleet is not; `fleet update` refreshes the
 #    copy), or use the public template
 #    https://github.com/ElcanoTek/example-config to start from.
 #    Under --enable-service the script writes credentials to /etc/fleet/fleet.env
 #    (the path the systemd unit reads) by default, and installs + enables the
 #    daily database-backup timer (--no-backup-timer opts out; docs/BACKUP_RESTORE.md
 #    covers what a same-host dump does and does not protect against).
-sudo bash /opt/fleet/src/scripts/bootstrap.sh \
+curl -fsSLo /tmp/fleet-install.sh https://raw.githubusercontent.com/ElcanoTek/fleet/main/install.sh
+sudo bash /tmp/fleet-install.sh \
   --postgres=local --enable-service \
   --client-config https://github.com/ElcanoTek/example-config.git
 
 #    …or stand up the full browser-facing stack (web sign-in settings + Caddy TLS) in
 #    ONE command — swap --enable-service for --enable-web --domain <your-domain>:
-# sudo bash /opt/fleet/src/scripts/bootstrap.sh \
+# sudo bash /tmp/fleet-install.sh \
 #   --postgres=local --enable-web --domain fleet.example.com \
 #   --client-config https://github.com/ElcanoTek/example-config.git
 
-# 4. Add your OpenRouter key + connector secrets to the env file, then restart.
+# 3. Add your OpenRouter key + connector secrets to the env file, then restart.
 sudo "$EDITOR" /etc/fleet/fleet.env       # set OPENROUTER_API_KEY=… (+ MCP creds)
 #    If the bundle's default persona isn't "assistant", also set both defaults
 #    here: FLEET_PERSONA_DEFAULT=<name> for chat (e.g. victoria) and
@@ -226,7 +224,7 @@ sudo fleet restart                         # serves the web UI too (127.0.0.1:30
 > fast-forward the bundle.
 
 The first run is always the **shell script** — the `fleet` binary doesn't exist
-until it's built. Once installed, `fleet bootstrap`/`update`/`status` wrap the
+until it's installed. After that, `fleet bootstrap`/`update`/`status` wrap the
 same scripts for day-2 ops. The server runs via `fleet serve` (bare `fleet` also
 serves, for back-compat); all other verbs are the operator CLI. (The
 `fleet-admin` shim was removed —
@@ -327,7 +325,7 @@ each piece yourself):
    `config/default` bundle; to run bare by hand, copy `config/default`
    somewhere the service user owns and the unit can write — bootstrap uses
    `/var/lib/fleet/bundle` — because the sandbox's SELinux relabel cannot
-   touch the root-owned checkout under `ProtectSystem=strict`):
+   touch root-owned files under `ProtectSystem=strict`):
 
    ```
    install -D -m 0755 fleet            /opt/fleet/fleet
@@ -337,8 +335,8 @@ each piece yourself):
    systemctl daemon-reload && systemctl enable --now fleet
    ```
 
-   (`fleet bootstrap --enable-service` automates this build → install →
-   unit-install → enable from a source checkout — see **Operating fleet** below.)
+   (`fleet bootstrap --enable-service` automates this: verify the signed
+   release → install → unit-install → enable — see **Operating fleet** below.)
 
    > **One command for the web tier + TLS.** `bootstrap.sh --enable-web
    > [--domain <fqdn>]` automates everything in the rest of this section: it

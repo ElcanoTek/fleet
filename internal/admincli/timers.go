@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ElcanoTek/fleet/internal/config/envreg"
+	"github.com/ElcanoTek/fleet/internal/deployfiles"
 )
 
 // `fleet timers` manages the scheduled-maintenance systemd pairs fleet ships in
@@ -222,12 +222,12 @@ func runTimersInstall(opts timersInstallOpts, h timersHost) int {
 
 	deployDir := findDeployDir(opts.src)
 	if deployDir == "" {
-		return fail("timers install: no deploy/ directory found (set FLEET_ROOT, pass --src <checkout>, or run from the repo) — the shipped units live in <checkout>/deploy")
+		return fail("timers install: the shipped units were not found — put this release's operator files back with: sudo fleet extract-deploy " + deployfiles.Dir() + " (or pass --src <dir>, a tree with deploy/ in it)")
 	}
 	for _, p := range selected {
 		for _, unit := range []string{p.service, p.timer} {
 			if _, err := os.Stat(filepath.Join(deployDir, unit)); err != nil {
-				return fail("timers install: %s missing under %s — is this a fleet checkout?", unit, deployDir)
+				return fail("timers install: %s missing under %s — that is not a complete fleet operator tree", unit, deployDir)
 			}
 		}
 	}
@@ -313,26 +313,16 @@ func selectedTimerPairs(opts timersInstallOpts) []timerPair {
 	return out
 }
 
-// findDeployDir locates the checkout's deploy/ directory holding the shipped
-// units. Same probe order as findScript (FLEET_ROOT, cwd, the binary's dir,
-// the bootstrap layout's <install-dir>/src), keyed on fleet-backup.timer being
-// present so a random dir named deploy/ never matches.
+// findDeployDir locates the deploy/ directory holding the shipped units: --src
+// when given, else the first of toolRoots that has one — keyed on
+// fleet-backup.timer being present so a random dir named deploy/ never matches.
 func findDeployDir(flagSrc string) string {
-	candidates := []string{}
+	roots := toolRoots()
 	if src := strings.TrimSpace(flagSrc); src != "" {
-		candidates = append(candidates, filepath.Join(src, "deploy"))
-	} else {
-		if root := strings.TrimSpace(envreg.Get("FLEET_ROOT")); root != "" {
-			candidates = append(candidates, filepath.Join(root, "deploy"))
-		}
-		candidates = append(candidates, "deploy")
-		if exe, err := os.Executable(); err == nil {
-			candidates = append(candidates,
-				filepath.Join(filepath.Dir(exe), "deploy"),
-				filepath.Join(filepath.Dir(exe), "src", "deploy"))
-		}
+		roots = []string{src}
 	}
-	for _, c := range candidates {
+	for _, root := range roots {
+		c := filepath.Join(root, "deploy")
 		if _, err := os.Stat(filepath.Join(c, "fleet-backup.timer")); err == nil {
 			return c
 		}

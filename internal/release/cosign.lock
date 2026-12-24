@@ -1,9 +1,10 @@
 # The cosign build fleet verifies releases with (ADR-0100).
 #
-# One file, three readers: internal/release embeds it (fleet update), and
-# scripts/lib/release.sh (bootstrap, and the first artifact update on a box
-# whose installed fleet predates `fleet release`) and .github/workflows/release.yml
-# (the signer) read it from the checkout. So the signer and every verifier run
+# One file, three readers: internal/release embeds it (fleet update),
+# scripts/lib/release.sh (bootstrap) reads it from the tree it runs in, and
+# .github/workflows/release.yml (the signer) from the checkout. install.sh, which
+# runs before any of those exist on a box, carries a copy of these three values
+# that scripts/install_sh_test.go keeps equal and scripts/update-pins.sh moves. So the signer and every verifier run
 # the same cosign, and the bytes are pinned by digest, not by a tag on GitHub.
 #
 # Digests are cosign's own published checksums (cosign_checksums.txt of the

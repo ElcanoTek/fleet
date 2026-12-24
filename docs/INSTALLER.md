@@ -8,48 +8,41 @@
 curl -fsSL https://raw.githubusercontent.com/ElcanoTek/fleet/main/install.sh | sudo bash
 ```
 
-It installs git if it's missing, clones `main` into `/opt/fleet/src` (`FLEET_SRC_DIR`
-overrides it), `cd`s into the checkout, and `exec`s `scripts/bootstrap.sh`. Everything
-the box ends up with — Postgres, the build, systemd units, the web tier, TLS — is
-bootstrap's work; the installer only gets a checkout in place and hands over.
+It downloads the newest signed release (or the one `--tag` names), verifies it,
+has the verified binary unpack its operator files, and `exec`s the
+`scripts/bootstrap.sh` among them. Everything the box ends up with (Postgres,
+systemd units, the web UI, TLS) is bootstrap's work. No git clone is made: a box
+keeps no fleet source ([ADR-0132](adr/0132-a-box-keeps-no-source-checkout.md)).
 
+- **What is verified, and with what.** The script pins one cosign build by
+  SHA-256 and the identity of fleet's release workflow. It checks the signature
+  on `SHA256SUMS`, the checksums of the binary and `release.json`, the binary's
+  own signature, and that `release.json` names the requested tag. Anything
+  missing or different stops the install before a downloaded file runs.
+  When bootstrap puts the binary in place, `fleet release install` verifies the
+  staged files once more. The pins are copies of
+  `internal/release/cosign.lock` and `scripts/lib/release.sh`:
+  `scripts/install_sh_test.go` fails when they differ, and
+  `scripts/update-pins.sh` moves them together.
+- **No token needed.** Releases are public. `GITHUB_TOKEN`, else `GH_TOKEN`, is
+  sent when set, to `https://api.github.com` only.
 - **Interactive vs unattended.** With no arguments, the installer reattaches
   `/dev/tty` (the `curl | bash` pipe owns stdin) so bootstrap's prompts reach the
   operator. With arguments (`| sudo bash -s -- --postgres=local …`), it leaves stdin
   alone, so bootstrap sees no terminal and runs on its flags and defaults without
   prompting.
-- **`--dry-run` changes nothing the install uses.** Both paths act on one decision,
-  `checkout_state` (absent / clean-main / keep / occupied), so the preview can't drift from
-  a real run:
-  - A **kept** checkout (dirty or not on `main`) is previewed in place, because a real run
-    builds it unchanged.
-  - A **clean `main`** checkout is rehearsed on an exact copy (`cp -a --reflink=auto`, placed
-    beside it and removed on exit). The copy has the same commits, the same git config
-    (including the branch's real upstream, whatever remote that is), and the same ignored
-    state bootstrap reads, such as `.env.local`. An ahead checkout previews its own
-    commits, and a diverged one fails the same `--ff-only` pull.
-  - An **absent** target is rehearsed in a temp clone.
-  - An **occupied** non-checkout path is refused, as a real run would.
-
-  Bootstrap's dry run gets the same stdin as a real run, so a terminal-attached dry run is
-  asked the same questions. If git itself is missing, the dry run says so and stops. On a
-  filesystem without reflinks (ext4), the copy is a full copy of the checkout, so it needs
-  that much free space for the duration of the dry run.
-- **Reruns.** A clean checkout on `main` (no modified *or untracked* files) is
-  fast-forwarded, and bootstrap runs again; it's idempotent. A checkout that's dirty or on
-  another branch is left alone with a pointer to `sudo fleet update`. A path that
-  exists but isn't a git checkout is refused.
+- **`--dry-run` changes nothing on the host.** It downloads and verifies the same
+  release into a temporary directory, removed on exit, and runs that release's
+  bootstrap as a dry run with the same stdin as a real run.
+- **Reruns.** Running it again installs the newest release and runs bootstrap
+  again, which is idempotent. For a plain upgrade use `sudo fleet update`.
 - **Argument handling.** The installer parses flags the way bootstrap does (value-taking
   flags consume the next word), so `--client-config --dry-run` is a bad client-config
-  value, not a dry run. A relative local `--client-config` path, or an `--auth-pubkey @file`,
-  is made absolute against the caller's directory before the installer `cd`s into the
-  checkout, and so are relative path-valued environment settings (`FLEET_ENV_FILE`,
-  `FLEET_BACKUP_DIR`, `FLEET_INSTALL_DIR`, `FLEET_STATE_DIR`, `FLEET_CLIENT_CONFIG_CHECKOUT`, and `FLEET_CLIENT_CONFIG_DIR`
-  when it exists relative to the caller; otherwise bootstrap's checkout-relative
-  fallback applies). `FLEET_SRC_DIR` itself is made absolute and normalized (no `.`/`..`, no trailing `/`).
-- **Interrupted clones.** The first clone goes to `$src.partial.<pid>` and is renamed into
-  place only on success, so an aborted download never leaves a half-populated
-  checkout that blocks the next run.
+  value, not a dry run. A relative local `--client-config` path, an `--auth-pubkey @file`
+  and relative path-valued environment settings are made absolute against the
+  caller's directory, because bootstrap runs from the install dir.
+- **`FLEET_SRC_DIR` and `FLEET_REPO_URL` are refused.** They chose a checkout that
+  no longer exists.
 - **Truncated downloads.** The body is functions only, and the final call is
   `{ main "$@"; }`. A download cut off anywhere before the closing brace is a syntax
   error: an unterminated function, or an unterminated group. A bare trailing `main`
@@ -74,7 +67,6 @@ bootstrap's work; the installer only gets a checkout in place and hands over.
 
 ## Deliberately deferred
 
-- No checksum or signature check on the downloaded script. The trust root is the TLS
-  fetch from `raw.githubusercontent.com` of a named branch, the same as `git clone`.
-- No pinned-release install (`FLEET_REF=<tag>`). `main` is the release line (ADR-0062);
-  bootstrap's `--client-config <url>#<ref>` pins the bundle, not fleet.
+- No checksum or signature check on `install.sh` itself. The trust root is the TLS
+  fetch from `raw.githubusercontent.com` of a named branch; everything it
+  downloads after that is verified.

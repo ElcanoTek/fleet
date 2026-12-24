@@ -314,8 +314,8 @@ base de datos de propietario único y el límite de workers es un semáforo por
 proceso, por lo que fleet escala pasando a un servidor más grande, no añadiendo
 más réplicas.
 
-En un servidor Fedora recién instalado, una sola línea —clona `main` en
-`/opt/fleet/src` y ejecuta el bootstrap interactivo (servicio, interfaz web +
+En un servidor Fedora recién instalado, una sola línea —descarga la última
+versión firmada, la verifica y ejecuta el bootstrap interactivo (servicio, interfaz web +
 dominio TLS, clave de OpenRouter, clave de SSO, administradores)—:
 
 ```sh

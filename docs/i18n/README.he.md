@@ -135,7 +135,7 @@ scripts/run_workflow_live.sh docs/examples/local-task.yaml    # or: build the sa
 
 fleet רצה כתהליך `fleet` **יחיד** על **שרת אחד המורחב אנכית**: אותו תהליך מגיש את ממשק הווב — אפליקציית React SPA המקומפלת לתוך הקובץ הבינארי — ואת נתיבי `/api/*` שלו, הקוראים לשירותי הצ'אט והמתזמן בתוך אותו התהליך ([ADR-0091](../adr/0091-go-serves-the-browser-tier.md)); Caddy יושב בחזית עם TLS ומנתב את ה-API הציבורי `/v1` (בנוסף ל-`/api-info`, כרטיס הסוכן של A2A, `/triggers/*` ו-`/webhooks/*`) ישירות אל אותם שירותים. תצורת השרת היחיד היא מכוונת — שחזור מקריסה מבוסס על חכירות DB בבעלות יחידה ומגבלת העובדים היא סמפור ברמת התהליך, כך ש-fleet גדלה על ידי מעבר לשרת חזק יותר, לא על ידי ריבוי עותקים.
 
-על שרת Fedora נקי, שורה אחת — משכפלת את `main` אל `/opt/fleet/src` ומריצה את ה-bootstrap האינטראקטיבי (שירות, ממשק ווב + דומיין TLS, מפתח OpenRouter, מפתח SSO ומנהלים):
+על שרת Fedora נקי, שורה אחת — מורידה את הגרסה החתומה העדכנית, מאמתת אותה ומריצה את ה-bootstrap האינטראקטיבי (שירות, ממשק ווב + דומיין TLS, מפתח OpenRouter, מפתח SSO ומנהלים):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ElcanoTek/fleet/main/install.sh | sudo bash

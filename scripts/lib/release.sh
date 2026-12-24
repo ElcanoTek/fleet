@@ -2,13 +2,12 @@
 # scripts/lib/release.sh — the shell half of fleet's signed release artifacts
 # (docs/RELEASE-ARTIFACTS.md, ADR-0100). Sourced by bootstrap.sh and update.sh.
 #
-# Its jobs: the FIRST verified binary on a box (bootstrap has no fleet yet),
-# and the signed-manifest check both scripts run before moving a checkout to a
-# release tag. Every binary after the first is fetched by the installed
-# binary's `fleet release` verbs (internal/release), which implement the same
-# checks with tests. (update.sh's shell fallback for a from-source fleet that
-# predated `fleet release` was removed with the on-box build, ADR-0101.) The two pin the same trust — the identity and issuer
-# below, and the cosign digests in internal/release/cosign.lock —
+# Its job is the FIRST verified binary on a box: bootstrap has no fleet yet.
+# (install.sh, which runs with nothing of fleet on the box at all, carries its
+# own copy of the same checks.) Every binary after the first is fetched by the
+# installed binary's `fleet release` verbs (internal/release), which implement
+# the same checks with tests. All three pin the same trust — the identity and
+# issuer below, and the cosign digests in internal/release/cosign.lock —
 # and scripts/check_release_artifacts_test.go keeps them equal.
 #
 # Checks, in order, before the binary is used (it is not even chmod +x until
@@ -17,7 +16,7 @@
 # match the signed sums, release.json names the requested tag, and the binary
 # itself carries a valid signature. There is no unverified fallback.
 #
-# Needs: curl, sha256sum, awk, and git (tag resolution). Not Go, not Node.
+# Needs: curl, sha256sum, awk. Not git, not Go, not Node.
 
 FLEET_RELEASE_REPO="ElcanoTek/fleet"
 FLEET_RELEASE_IDENTITY="https://github.com/ElcanoTek/fleet/.github/workflows/release.yml@refs/heads/main"
@@ -60,13 +59,26 @@ fleet_release_base_url() {
   printf '%s' "${FLEET_RELEASE_BASE_URL:-https://github.com/${FLEET_RELEASE_REPO}/releases/download}"
 }
 
+# fleet_release_api_auth URL — a curl config line carrying GITHUB_TOKEN (else
+# GH_TOKEN) when URL is the GitHub API, else nothing. Fleet's releases are
+# public, so no token is needed; one raises the API's anonymous rate limit. It
+# is never sent to a mirror (curl drops the header on a redirect to another
+# host too), and it reaches curl through a file descriptor, not argv, where
+# any user on the box could read it.
+fleet_release_api_auth() {
+  local tok="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+  [[ "$1" == https://api.github.com/* && "$tok" =~ ^[A-Za-z0-9_.-]+$ ]] || return 0
+  printf 'header = "Authorization: Bearer %s"\n' "$tok"
+}
+
 # fleet_release_latest_tag — the newest PUBLISHED release (its assets are
 # uploaded before the release object is published, so this never names a
 # release that is still building). Same question `fleet release latest` asks.
 fleet_release_latest_tag() {
-  local json tag
+  local json tag url
+  url="${FLEET_RELEASE_LATEST_URL:-https://api.github.com/repos/${FLEET_RELEASE_REPO}/releases/latest}"
   json="$(curl -fsSL --retry 3 --max-filesize "$FLEET_RELEASE_MAX_META" -H 'Accept: application/vnd.github+json' \
-    "${FLEET_RELEASE_LATEST_URL:-https://api.github.com/repos/${FLEET_RELEASE_REPO}/releases/latest}")" || return 1
+    -K <(fleet_release_api_auth "$url") "$url")" || return 1
   # Pretty-printed or compact JSON alike (no jq dependency for bootstrap).
   tag="$(printf '%s' "$json" | grep -o '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n1 | sed 's/.*"\([^"]*\)"$/\1/')"
   [[ "$tag" =~ ^v[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[1-9][0-9]*$ ]] || { echo "unexpected latest release tag: ${tag:-none}" >&2; return 1; }
@@ -144,43 +156,6 @@ fleet_release_private_dir() {
       return 1
     fi
   done
-}
-
-# fleet_release_verify_manifest ROOT TAG COMMIT CACHE — fetch TAG's
-# SHA256SUMS (+ signature) and release.json into a private temp dir and
-# require: the signature by the release identity, release.json matching the
-# signed sums, naming TAG, and naming COMMIT — the commit the tag resolves to
-# in the local checkout. Run BEFORE the checkout is moved to the tag, so no
-# code from a tag that was moved (or forged locally) runs unverified.
-fleet_release_verify_manifest() {
-  local root="$1" tag="$2" commit="$3" cache="$4" tmp cosign base name want got rc=0
-  [[ "$tag" =~ ^v[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[1-9][0-9]*$ ]] || { echo "not a release tag: $tag" >&2; return 1; }
-  [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "not a commit: $commit" >&2; return 1; }
-  cosign="$(fleet_release_cosign "$root" "$cache")" || return 1
-  tmp="$(mktemp -d)" || return 1
-  base="$(fleet_release_base_url)/${tag}"
-  for name in SHA256SUMS SHA256SUMS.sigstore.json release.json; do
-    fleet_release_get "$base/$name" "$tmp/$name" "$FLEET_RELEASE_MAX_META" \
-      || { echo "could not download ${name} for ${tag}" >&2; rc=1; break; }
-  done
-  if [[ "$rc" == 0 ]]; then
-    fleet_release_verify_blob "$cosign" "$tmp/SHA256SUMS" || rc=1
-  fi
-  if [[ "$rc" == 0 ]]; then
-    want="$(awk '$2=="release.json" || $2=="*release.json" {print $1}' "$tmp/SHA256SUMS")"
-    got="$(sha256sum "$tmp/release.json" | awk '{print $1}')"
-    [[ ${#want} -eq 64 && "$want" == "$got" ]] || { echo "release.json does not match the signed SHA256SUMS — refusing it" >&2; rc=1; }
-  fi
-  if [[ "$rc" == 0 ]]; then
-    grep -Eq "\"tag\"[[:space:]]*:[[:space:]]*\"${tag//./\\.}\"" "$tmp/release.json" \
-      || { echo "release.json does not name ${tag} — refusing a release served under another tag" >&2; rc=1; }
-  fi
-  if [[ "$rc" == 0 ]]; then
-    grep -Eq "\"commit\"[[:space:]]*:[[:space:]]*\"${commit}\"" "$tmp/release.json" \
-      || { echo "the signed release.json does not name commit ${commit} for ${tag} — the tag in this checkout was moved; refusing it" >&2; rc=1; }
-  fi
-  rm -rf "$tmp"
-  return "$rc"
 }
 
 # fleet_release_fetch ROOT TAG DIR CACHE [COMMIT] — download and verify TAG's

@@ -31,11 +31,18 @@
 { set +x; } 2>/dev/null
 set -euo pipefail
 
-# ── locate this script + its repo root (default SRC_DIR) ──
+# ── locate this script + the operator files it compares the box with ──
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-
-SRC_DIR="${SRC_DIR:-$REPO_ROOT}"
+# Where the operator files live on a box (ADR-0132).
+# shellcheck source=lib/deploy.sh
+. "$SCRIPT_DIR/lib/deploy.sh"
+# SRC_DIR holds the shipped units, login banner and generic bundle: the tree
+# extracted from the installed binary, else the tree this script runs from.
+if [[ -z "${SRC_DIR:-}" ]]; then
+  SRC_DIR="$REPO_ROOT"
+  [[ -f "$FLEET_DEPLOY_ROOT/deploy/fleet.service" ]] && SRC_DIR="$FLEET_DEPLOY_ROOT"
+fi
 # These MUST match deploy/fleet.service and scripts/bootstrap.sh
 # (SERVICE_USER/SERVICE_HOME there).
 SERVICE_USER="${FLEET_SERVICE_USER:-fleet}"
@@ -112,8 +119,10 @@ retired Next.js fleet-web tier (retired when still installed), service health
 breaker is open, read from /healthz, is advised) and https://<domain>/api-info THROUGH
 caddy, the scheduled-backup and host-maintenance
 timers, free disk on the data dir + image store, and a sandbox smoke (podman run
-as the fleet user). Reports when the source checkout is behind upstream but never
-pulls or installs — that stays `fleet update`.
+as the fleet user), the operator files at /usr/local/lib/fleet (rewritten from
+the installed binary when they differ from it), and that the box is binary-only
+(no leftover fleet source checkout, no Go or Node). Reports when a newer release
+is published but never installs one — that stays `fleet update`.
 
 `fleet status` is the quick read-only in-process report; doctor is the deep
 box-level pass with repairs.
@@ -236,20 +245,20 @@ if [[ "$DRY_RUN" == "1" ]]; then
   step "fleet doctor --dry-run (src=${SRC_DIR}, service=${SERVICE_NAME}, install=${INSTALL_DIR})"
   info "[dry-run] 1/9 Toolchain: git/curl/jq/podman/psql/python3 present (dnf install) — no Go or Node: the box installs signed release binaries"
   info "[dry-run] 2/9 Package currency: disable broken dnf repos; dnf upgrade fleet-critical packages (podman crun passt conmon containers-common caddy)"
-  info "[dry-run] 3/9 Rootless podman: ${SERVICE_USER} user + subuid/subgid ranges, ${SERVICE_HOME} + ~/.config/containers ownership, the client bundle service-owned and outside the checkout (a bare install runs on the staged copy under ${SERVICE_HOME}/bundle), containers.conf (cgroupfs), /run/${SERVICE_USER}, podman info as ${SERVICE_USER} (a stale pause process is reported with what to do — doctor never runs podman system migrate, which deletes a live fleet's sandbox pool)"
-  info "[dry-run] 4/9 Installed artifacts: ${SERVICE_NAME}.service + the fleet-backup and fleet-maintenance service/timer pairs' functional drift vs ${SRC_DIR}/deploy (reinstall + daemon-reload), the retired Next.js tier (fleet-web.service, its drop-in, start shim and /opt/fleet/web — stopped, disabled and removed when present; ADR-0091), /etc/profile.d/fleet-motd.sh (login banner hook), removal of the retired fleet-admin shim, /usr/local/bin/fleet symlink → ${INSTALL_DIR}/fleet, the binary present with no host executor and a web bundle (fleet version --build-info), fleet.prev kept for \`fleet release rollback\`"
+  info "[dry-run] 3/9 Rootless podman: ${SERVICE_USER} user + subuid/subgid ranges, ${SERVICE_HOME} + ~/.config/containers ownership, the client bundle service-owned and outside fleet's own files (a bare install runs on the staged copy under ${SERVICE_HOME}/bundle), containers.conf (cgroupfs), /run/${SERVICE_USER}, podman info as ${SERVICE_USER} (a stale pause process is reported with what to do — doctor never runs podman system migrate, which deletes a live fleet's sandbox pool)"
+  info "[dry-run] 4/9 Installed artifacts: the operator files at ${FLEET_DEPLOY_ROOT} match the installed binary (fleet extract-deploy --check; rewritten from it when they do not), ${SERVICE_NAME}.service + the fleet-backup and fleet-maintenance service/timer pairs' functional drift vs ${SRC_DIR}/deploy (reinstall + daemon-reload), the retired Next.js tier (fleet-web.service, its drop-in, start shim and /opt/fleet/web — stopped, disabled and removed when present; ADR-0091), /etc/profile.d/fleet-motd.sh (login banner hook), removal of the retired fleet-admin shim, /usr/local/bin/fleet symlink → ${INSTALL_DIR}/fleet, the binary present with no host executor and a web bundle (fleet version --build-info), fleet.prev kept for \`fleet release rollback\`"
   info "[dry-run] 5/9 Configuration: ${ENV_FILE} exists root-owned 0600 with OPENROUTER_API_KEY + DB DSNs; APP_SESSION_SECRET set (carried over from ${WEB_ENV_FILE}, else generated, when absent and the web UI is on); ${FLEET_CADDYFILE:-/etc/caddy/Caddyfile} (when fleet-managed) matches scripts/lib/caddyfile.sh — /v1/*, /api-info, agent card, /triggers/* → orchestrator, /webhooks/* → chat (rewrite from the renderer, backup kept, caddy reload) and FLEET_TRUSTED_PROXIES in ${ENV_FILE} (added as ${CADDY_TRUSTED_PROXIES} when absent behind that front and both backends are on loopback; an advisory otherwise; an operator's value is left alone); an operator-managed Caddyfile only gets an advisory when it routes no /v1; an advisory when sshd -T says passwordauthentication/permitrootlogin yes (never edits sshd)"
   info "[dry-run] 6/9 Services: ${SERVICE_NAME} active; postgresql/caddy active when enabled (systemctl start), then /livez + /readyz respond (a model with an open circuit breaker on /healthz is advised, not failed), then https://<caddy domain>/api-info answers THROUGH caddy (--resolve pinned to 127.0.0.1) when caddy is active, then the running server's record of MCP tool schema findings (fleet mcp schema-issues: invalid = withheld from the model, rewritten = older JSON Schema draft translated) is read and each finding advised"
   info "[dry-run] 7/9 Scheduled maintenance: ${BACKUP_TIMER} installed + enabled + active (advisory when absent) and ${BACKUP_SERVICE}'s last run succeeded; ${MAINT_TIMER} likewise; free space on the data dir + the podman image store above the disk floor; disk hygiene: the root package cache (dnf — filled as root, never reached by the maintenance timer) reclaimed above 1 GiB, the journal capped at 1G via journald.conf.d/60-fleet-journal-cap.conf (persistent + volatile) unless the operator set a limit in journald's merged config, and images left in root's podman store reported"
   info "[dry-run] 8/9 Sandbox smoke: podman run --rm --network=none <sandbox image> true as ${SERVICE_USER}"
-  info "[dry-run] 9/9 Release + checkout: the installed release vs the newest published one (fleet release latest), the checkout's release vs the installed binary's, and the paths that make the checkout read '.dirty' (fix stays 'fleet update' — doctor never pulls or installs)"
+  info "[dry-run] 9/9 Release + binary-only box: the installed release vs the newest published one (fleet release latest; fix stays 'fleet update' — doctor never installs one), no leftover source checkout at ${INSTALL_DIR}/src and no go/node on the box (advisories — doctor removes neither)"
   info "[dry-run] would restart ${SERVICE_NAME} after a package upgrade, an app-unit reinstall, the web-tier retirement or a new APP_SESSION_SECRET above — a reinstalled fleet-backup unit does not bounce the app (unless --no-restart)"
   exit 0
 fi
 
 [[ $EUID -eq 0 ]] || die "run as root: sudo fleet doctor (or --dry-run to preview)"
-[[ -x "$INSTALL_DIR/fleet" || -d "$SRC_DIR/.git" || -f "$SRC_DIR/go.mod" ]] \
-  || die "no fleet install at $INSTALL_DIR and no checkout at $SRC_DIR (run scripts/bootstrap.sh first)"
+[[ -x "$INSTALL_DIR/fleet" || -f "$SRC_DIR/deploy/fleet.service" ]] \
+  || die "no fleet install at $INSTALL_DIR and no operator files at $SRC_DIR (install fleet first: docs/INSTALLER.md)"
 
 HAVE_DNF=0
 command -v dnf >/dev/null 2>&1 && HAVE_DNF=1
@@ -409,7 +418,7 @@ if id "$SERVICE_USER" >/dev/null 2>&1; then
 
   # The client bundle the service loads must be one the rootless sandbox can
   # relabel (:z) on mount: owned by the service user, and writable under the
-  # unit's ProtectSystem=strict namespace. The fleet checkout is neither, so a
+  # unit's ProtectSystem=strict namespace. Fleet's own files are neither, so a
   # bare install pointed at config/default fails every Pool.fill with
   # `lsetxattr … read-only file system` (#1655). bootstrap/update stage a copy
   # under $SERVICE_HOME/bundle; doctor reports, `fleet update` repairs.
@@ -423,13 +432,13 @@ if id "$SERVICE_USER" >/dev/null 2>&1; then
     bundle_report=fail
   fi
   if [[ -z "$bundle_dir" ]]; then
-    fail "FLEET_CLIENT_CONFIG_DIR not set in $ENV_FILE — the service resolves the relative default config/default against its working directory (${SERVICE_HOME}) and fails at boot; fix: re-run scripts/bootstrap.sh --enable-service (it stages the generic bundle under ${SERVICE_HOME}/bundle), or set the variable to a bundle the service user owns"
-  elif bundle_is_default_in_checkout "$bundle_dir" "$SRC_DIR" || bundle_looks_like_fleet_default "$bundle_dir"; then
+    fail "FLEET_CLIENT_CONFIG_DIR not set in $ENV_FILE — the service resolves the relative default config/default against its working directory (${SERVICE_HOME}) and fails at boot; fix: re-run sudo fleet bootstrap --enable-service (it stages the generic bundle under ${SERVICE_HOME}/bundle), or set the variable to a bundle the service user owns"
+  elif bundle_is_generic "$bundle_dir" "$SRC_DIR" "$FLEET_DEPLOY_ROOT" "$INSTALL_DIR/src" || bundle_looks_like_fleet_default "$bundle_dir"; then
     _fix="sudo fleet update"
     command -v rsync >/dev/null 2>&1 || _fix="sudo dnf install rsync (or apt-get install rsync), then sudo fleet update"
-    "$bundle_report" "client bundle $bundle_dir is the generic bundle inside a fleet checkout — root-owned and read-only to the unit, so the sandbox's SELinux relabel fails (podman exit 126, lsetxattr EROFS); fix: ${_fix} (stages it under ${SERVICE_HOME}/bundle)"
-  elif bundle_is_in_checkout "$bundle_dir" "$SRC_DIR"; then
-    "$bundle_report" "client bundle $bundle_dir is inside the fleet checkout — read-only to the unit, so the sandbox's SELinux relabel fails (EROFS); check it out outside the repo (scripts/bootstrap.sh --client-config <git-url> lands it at /opt/fleet/client)"
+    "$bundle_report" "client bundle $bundle_dir is the generic bundle inside fleet's own files — root-owned and read-only to the unit, so the sandbox's SELinux relabel fails (podman exit 126, lsetxattr EROFS); fix: ${_fix} (stages it under ${SERVICE_HOME}/bundle)"
+  elif bundle_is_in_checkout "$bundle_dir" "$SRC_DIR" || bundle_is_in_checkout "$bundle_dir" "$INSTALL_DIR/src"; then
+    "$bundle_report" "client bundle $bundle_dir is inside fleet's own files — read-only to the unit, so the sandbox's SELinux relabel fails (EROFS); check it out somewhere else (sudo fleet bootstrap --enable-service --client-config <git-url> lands it at /opt/fleet/client)"
   elif [[ ! -d "$bundle_dir" ]]; then
     fail "client bundle $bundle_dir (FLEET_CLIENT_CONFIG_DIR) does not exist"
   elif [[ ! -f "$bundle_dir/manifest.yaml" ]]; then
@@ -514,6 +523,29 @@ fi
 # ── 4. installed artifacts vs repo ───────────────────────────────────────────
 step "4/9  Systemd units + binaries"
 
+# The operator files (these scripts, the units, the generic bundle) are the
+# installed binary's own, extracted. A tree that differs was edited by hand, is
+# another release's, or is missing; the binary can always write it again.
+tree_ok=0
+if [[ ! -x "$INSTALL_DIR/fleet" ]]; then
+  : # reported below
+elif ! "$INSTALL_DIR/fleet" extract-deploy --help >/dev/null 2>&1; then
+  advise "$INSTALL_DIR/fleet predates \`fleet extract-deploy\`, so $FLEET_DEPLOY_ROOT cannot be checked against it — the next \`sudo fleet update\` installs a release that carries its own scripts and units"
+elif _tree_diff="$("$INSTALL_DIR/fleet" extract-deploy --check "$FLEET_DEPLOY_ROOT" 2>&1)"; then
+  tree_ok=1
+  pass "operator files at $FLEET_DEPLOY_ROOT match the installed binary"
+elif [[ "$CHECK_ONLY" == "1" ]]; then
+  fail "operator files: ${_tree_diff} — a doctor run without --check rewrites them (or: sudo fleet extract-deploy $FLEET_DEPLOY_ROOT)"
+elif _tree_err="$("$INSTALL_DIR/fleet" extract-deploy "$FLEET_DEPLOY_ROOT" 2>&1)"; then
+  tree_ok=1
+  fixed "operator files at $FLEET_DEPLOY_ROOT rewritten from the installed binary (was: ${_tree_diff})"
+else
+  fail "operator files: ${_tree_err}"
+fi
+# From here on compare the box with the files just verified, unless the caller
+# named another tree.
+if [[ "$tree_ok" == "1" && "$SRC_DIR" == "$REPO_ROOT" ]]; then SRC_DIR="$FLEET_DEPLOY_ROOT"; fi
+
 units_changed=0
 if ! command -v systemctl >/dev/null 2>&1; then
   advise "no systemd on this host — skipping unit checks"
@@ -535,7 +567,7 @@ else
       # here as well would double-count one gap as two advisories.
       case "$unit" in
         "$BACKUP_SERVICE"|"$BACKUP_TIMER"|"$MAINT_SERVICE"|"$MAINT_TIMER") ;;
-        *) advise "$unit not installed (scripts/bootstrap.sh --enable-service installs it)" ;;
+        *) advise "$unit not installed (sudo fleet bootstrap --enable-service installs it)" ;;
       esac
       continue
     fi
@@ -649,7 +681,7 @@ if [[ -x "$INSTALL_DIR/fleet" ]]; then
     pass "previous binary kept at $INSTALL_DIR/fleet.prev (\`sudo fleet release rollback\` restores it)"
   fi
 else
-  fail "$INSTALL_DIR/fleet missing — run: fleet update (or scripts/update.sh)"
+  fail "$INSTALL_DIR/fleet missing — install a signed release: sudo bash ${SCRIPT_DIR}/bootstrap.sh --enable-service with the flags this box was installed with"
 fi
 # bootstrap symlinks /usr/local/bin/fleet → $INSTALL_DIR/fleet so updates are
 # picked up without re-linking; a stale copied binary here shadows every update.
@@ -907,7 +939,7 @@ else
     if systemctl restart "${SERVICE_NAME}.service" 2>/dev/null \
        && { [[ "$web_tier_cutover" == "0" ]] || fleet_web_tier_wait_active "${SERVICE_NAME}.service"; }; then
       fixed "services restarted to pick up fixes"
-      if [[ "$web_tier_cutover" == "1" ]] && fleet_remove_web_tier "$SRC_DIR"; then
+      if [[ "$web_tier_cutover" == "1" ]] && fleet_remove_web_tier "$INSTALL_DIR/src"; then
         fixed "retired the Next.js web tier (fleet-web) — fleet serves the web UI on 127.0.0.1:3000"
       fi
     else
@@ -1511,11 +1543,11 @@ elif run_as_fleet podman image exists "$sandbox_img" 2>/dev/null; then
 elif [[ "$sandbox_img_prebuilt" == "1" ]]; then
   fail "sandbox image $sandbox_img (the bundle's sandbox.image) is not in fleet's rootless store — pull it as $SERVICE_USER: cd $SERVICE_HOME && sudo -u $SERVICE_USER HOME=$SERVICE_HOME XDG_RUNTIME_DIR=/run/$SERVICE_USER podman pull $sandbox_img"
 else
-  fail "sandbox image $sandbox_img missing from ${SERVICE_USER}'s rootless store — build it: sudo fleet update (or sudo FLEET_CLIENT_CONFIG_DIR=<bundle> scripts/build-sandbox-image.sh; a root run builds into ${SERVICE_USER}'s store)"
+  fail "sandbox image $sandbox_img missing from ${SERVICE_USER}'s rootless store — build it: sudo fleet update (or sudo FLEET_CLIENT_CONFIG_DIR=<bundle> ${SRC_DIR}/scripts/build-sandbox-image.sh; a root run builds into ${SERVICE_USER}'s store)"
 fi
 
-# ── 9. source freshness + build identity ─────────────────────────────────────
-step "9/9  Release + checkout"
+# ── 9. release freshness + binary-only box ───────────────────────────────────
+step "9/9  Release + binary-only box"
 
 # Report-only in every mode: installing a release is `fleet update`'s job, and
 # doctor silently kicking off a deploy would be a surprise.
@@ -1534,37 +1566,32 @@ if [[ -x "$INSTALL_DIR/fleet" ]]; then
     advise "could not ask GitHub for the newest release (offline, or ${INSTALL_DIR}/fleet predates \`fleet release\`)"
   fi
 fi
-if [[ -e "$SRC_DIR/.git" ]]; then
-  git_trust_dir "$SRC_DIR"
-  # The checkout carries the units, scripts and generic bundle the binary was
-  # released with; `fleet update` moves it to the release it installs. A
-  # mismatch means one of the two was changed by hand.
-  if [[ -f "$SRC_DIR/scripts/version.sh" && -n "$installed_stamp" ]]; then
-    checkout_release="$(cd "$SRC_DIR" && bash scripts/version.sh current 2>/dev/null || echo unknown)"
-    if [[ "$installed_stamp" == "$checkout_release" ]]; then
-      pass "checkout ${SRC_DIR} is at the installed release (${checkout_release})"
-    else
-      advise "installed fleet is ${installed_stamp} but ${SRC_DIR} is at release ${checkout_release} — run: sudo fleet update --no-pull (reinstalls the checkout's release) or sudo fleet update"
-    fi
-  fi
-
-  # A modified tree stamps `.dirty` into every build. On a deployed box that is
-  # almost never an operator edit — it is a tracked file some build step rewrote
-  # (web/next-env.d.ts, until it was gitignored) — so the paths are named rather
-  # than leaving the operator to guess what "dirty" means. Untracked files count:
-  # they are build inputs too (same rule as scripts/version.sh).
-  dirty_paths="$(git -C "$SRC_DIR" status --porcelain --untracked-files=normal 2>/dev/null || true)"
-  if [[ -n "$dirty_paths" ]]; then
-    n_dirty="$(printf '%s\n' "$dirty_paths" | wc -l | tr -d ' ')"
-    dirty_sample="$(printf '%s\n' "$dirty_paths" | head -3 | awk '{print $NF}' | paste -sd ' ' -)"
-    [[ "$n_dirty" -gt 3 ]] && dirty_sample="${dirty_sample} …"
-    advise "checkout has $(plural "$n_dirty" "modified/untracked path") — the units, scripts and generic bundle it ships may not be the release's: ${dirty_sample} (inspect: git -C ${SRC_DIR} status)"
+# A production box holds a signed binary, the operator files extracted from it,
+# the client bundle and state — no fleet source checkout and no build toolchain
+# (ADR-0132). Both are leftovers of older releases: advisories, never removed
+# here (something other than fleet may use them). The client bundle's checkout
+# (/opt/fleet/client) is not one of them and is never mentioned.
+binary_only=1
+old_src="$INSTALL_DIR/src"
+if [[ -e "$old_src" ]]; then
+  binary_only=0
+  old_src_users="$(fleet_legacy_src_users "$old_src" "$ENV_FILE")"
+  if [[ -n "$old_src_users" ]]; then
+    advise "leftover fleet source checkout at ${old_src}, and something still points into it ($(printf '%s\n' "$old_src_users" | paste -sd ';' -)) — run: sudo fleet update, then sudo fleet doctor again before removing it"
+  elif [[ "$tree_ok" != "1" ]]; then
+    advise "leftover fleet source checkout at ${old_src} — keep it until ${FLEET_DEPLOY_ROOT} is in place (above): sudo fleet update"
   else
-    pass "checkout is clean"
+    advise "leftover fleet source checkout at ${old_src} — fleet no longer uses it; remove it: sudo rm -rf ${old_src}"
   fi
-else
-  advise "no git checkout at $SRC_DIR — 'fleet update' will not work on this box"
 fi
+for tool in go node; do
+  _tool_path="$(command -v "$tool" 2>/dev/null || true)"
+  [[ -z "$_tool_path" && -x "/usr/local/go/bin/$tool" ]] && _tool_path="/usr/local/go/bin/$tool"
+  [[ -n "$_tool_path" ]] || continue
+  binary_only=0
+  advise "$tool is installed (${_tool_path}) — fleet neither builds nor runs anything with it on the box; remove it if nothing else here needs it"
+done
+[[ "$binary_only" == "1" ]] && pass "binary-only box: no fleet source checkout, no go, no node"
 
 # ── summary ──────────────────────────────────────────────────────────────────
 echo

@@ -130,7 +130,7 @@ func doctorNotes(detail string) string {
 func cmdDoctorChecks(argv []string) int {
 	script := findScript("doctor.sh")
 	if script == "" {
-		fmt.Fprintln(os.Stderr, "fleet doctor: scripts/doctor.sh not found (no checkout — set FLEET_ROOT or run from the repo); falling back to the read-only `fleet status` checks.")
+		fmt.Fprintln(os.Stderr, "fleet doctor: "+noScript("doctor.sh")+"; falling back to the read-only `fleet status` checks.")
 		// The fallback cannot honor doctor's flags, so say which ones it is
 		// dropping instead of silently running a different pass — and keep
 		// --dry-run's "touch nothing" promise: status's sandbox probe launches
