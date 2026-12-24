@@ -226,6 +226,23 @@ func muxText(ctx context.Context, s *Server, tool, text string) (string, error) 
 	return res.Content[0].Text, nil
 }
 
+// muxDirect makes a call past the server's slots, for a test that needs the
+// fixture to act while every slot is taken.
+func muxDirect(t *testing.T, mux *muxStdioTransport, tool, text string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	raw, err := mux.Call(ctx, "tools/call", map[string]any{"name": tool, "arguments": map[string]any{"text": text}})
+	if err != nil {
+		t.Fatalf("%s: %v", tool, err)
+	}
+	var res ToolResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		t.Fatal(err)
+	}
+	return res.Content[0].Text
+}
+
 type muxAnswer struct {
 	text string
 	err  error
@@ -297,16 +314,13 @@ func TestMuxStdio_BoundAndCancel(t *testing.T) {
 		t.Fatalf("cancelled call = %+v, want cancelled and possibly delivered", got)
 	}
 	waitFor(t, "the cancellation to reach the server", func() bool {
-		got, err := muxText(bg, s, "cancels", "")
-		return err == nil && got != "[]"
+		return muxDirect(t, mux, "cancels", "") != "[]"
 	})
 	if mux.reusable() {
 		t.Error("a server still working on an abandoned call must not be reused")
 	}
 	for _, text := range []string{"doomed", "sibling", "third"} { // doomed's answer is now late
-		if _, err := muxText(bg, s, "free", text); err != nil {
-			t.Fatal(err)
-		}
+		muxDirect(t, mux, "free", text)
 	}
 	if got := <-sibling; got.err != nil || got.text != "sibling" {
 		t.Fatalf("sibling = %+v", got)
@@ -317,6 +331,136 @@ func TestMuxStdio_BoundAndCancel(t *testing.T) {
 	waitFor(t, "the late answer to be dropped", mux.reusable)
 	if s.transport != Transport(mux) {
 		t.Error("the cancelled call restarted the server under its siblings")
+	}
+}
+
+// TestMuxStdio_AbandonedCallKeepsItsSlot pins the bound on what the PROCESS
+// works on. With two slots, one call running and one cancelled but still being
+// worked on, a third call waits until the cancelled one is answered or the
+// process is replaced.
+func TestMuxStdio_AbandonedCallKeepsItsSlot(t *testing.T) {
+	t.Parallel()
+	bg := context.Background()
+	setup := func(t *testing.T) (s *Server, mux *muxStdioTransport, one, three <-chan muxAnswer, cancelOne func()) {
+		s = startMux(t, 2)
+		mux = s.transport.(*muxStdioTransport)
+		oneCtx, cancelOne := context.WithCancel(bg)
+		t.Cleanup(cancelOne)
+		one = muxGo(oneCtx, s, "hold", "one")
+		twoCtx, cancelTwo := context.WithCancel(bg)
+		two := muxGo(twoCtx, s, "hold", "two")
+		waitFor(t, "both calls to run", func() bool { return muxDirect(t, mux, "held", "") == "2" })
+		cancelTwo()
+		if got := <-two; !errors.Is(got.err, context.Canceled) {
+			t.Fatalf("call two = %+v, want cancelled", got)
+		}
+
+		short, stop := context.WithTimeout(bg, 50*time.Millisecond)
+		defer stop()
+		if _, err := muxText(short, s, "hold", "early"); !errors.Is(err, context.DeadlineExceeded) || !RequestNotSent(err) {
+			t.Fatalf("a call beside the running and the abandoned one = %v, want it to wait, unsent", err)
+		}
+		three = muxGo(bg, s, "held", "")
+		select {
+		case got := <-three:
+			t.Fatalf("call three ran beside the running and the abandoned one: %+v", got)
+		case <-time.After(50 * time.Millisecond):
+		}
+		return s, mux, one, three, cancelOne
+	}
+	answer := func(t *testing.T, c <-chan muxAnswer) muxAnswer {
+		t.Helper()
+		select {
+		case got := <-c:
+			return got
+		case <-time.After(20 * time.Second):
+			t.Fatal("the call is stuck")
+			return muxAnswer{}
+		}
+	}
+	noSlotsLeft := func(t *testing.T, s *Server) {
+		t.Helper()
+		waitFor(t, "every slot to be free", func() bool { return len(s.slots) == 0 })
+	}
+
+	t.Run("until its answer arrives", func(t *testing.T) {
+		t.Parallel()
+		s, mux, one, three, _ := setup(t)
+		muxDirect(t, mux, "free", "two")
+		if got := answer(t, three); got.err != nil || got.text != "1" {
+			t.Fatalf("call three = %+v, want it to run beside call one alone", got)
+		}
+		muxDirect(t, mux, "free", "one")
+		if got := answer(t, one); got.err != nil || got.text != "one" {
+			t.Fatalf("call one = %+v", got)
+		}
+		if s.transport != Transport(mux) {
+			t.Error("the process was replaced")
+		}
+		noSlotsLeft(t, s)
+	})
+	t.Run("until the process dies", func(t *testing.T) {
+		t.Parallel()
+		s, mux, one, three, _ := setup(t)
+		if err := mux.proc.cmd.Process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		if got := answer(t, one); got.err == nil || RequestNotSent(got.err) {
+			t.Errorf("call one = %+v, want an outcome-unknown failure", got)
+		}
+		if got := answer(t, three); got.err != nil || got.text != "0" {
+			t.Fatalf("call three = %+v, want it to run on a new process", got)
+		}
+		noSlotsLeft(t, s)
+	})
+	t.Run("until every slot is abandoned", func(t *testing.T) {
+		t.Parallel()
+		s, mux, one, three, cancelOne := setup(t)
+		cancelOne()
+		if got := answer(t, one); !errors.Is(got.err, context.Canceled) {
+			t.Fatalf("call one = %+v, want cancelled", got)
+		}
+		if got := answer(t, three); got.err != nil || got.text != "0" {
+			t.Fatalf("call three = %+v, want it to run on a new process", got)
+		}
+		if s.transport == Transport(mux) {
+			t.Error("the process with nothing but abandoned calls was kept")
+		}
+		noSlotsLeft(t, s)
+	})
+	t.Run("until the server is closed", func(t *testing.T) {
+		t.Parallel()
+		s, mux, one, three, _ := setup(t)
+		closed := make(chan error, 1)
+		go func() { closed <- s.Close() }()
+		muxDirect(t, mux, "free", "one") // Close waits for the running call
+		if got := answer(t, one); got.err != nil {
+			t.Errorf("call one = %+v, want its answer", got)
+		}
+		<-closed
+		if got := answer(t, three); !errors.Is(got.err, errServerRetired) && got.err != nil {
+			t.Errorf("call three = %+v, want it answered or refused as retired", got)
+		}
+		noSlotsLeft(t, s)
+	})
+}
+
+// TestCallSlot_ReleasedOnce: a slot's release reasons can coincide, and only
+// the first may give a place back.
+func TestCallSlot_ReleasedOnce(t *testing.T) {
+	t.Parallel()
+	slots := make(chan struct{}, 2)
+	slots <- struct{}{}
+	slots <- struct{}{}
+	slot := &callSlot{slots: slots}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(slot.release)
+	}
+	wg.Wait()
+	slot.done()
+	if len(slots) != 1 {
+		t.Fatalf("%d slots taken, want 1: one release must free one slot", len(slots))
 	}
 }
 

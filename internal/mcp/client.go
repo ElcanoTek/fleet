@@ -726,29 +726,30 @@ func CallTimeout(ctx context.Context) (time.Duration, bool) {
 
 // admit waits until this call may use the server: for a free slot when the
 // server bounds its concurrent calls, then for the lock, shared or exclusive.
-// It gives up when ctx ends, holding nothing. release undoes both.
-func (s *Server) admit(ctx context.Context) (release func(), err error) {
-	freeSlot := func() {}
+// It gives up when ctx ends, holding nothing. The caller ends its use of the
+// slot (nil when there is no bound) with done, and releases the lock.
+func (s *Server) admit(ctx context.Context) (*callSlot, error) {
+	var slot *callSlot
 	if s.slots != nil {
 		select {
 		case s.slots <- struct{}{}:
-			freeSlot = func() { <-s.slots }
+			slot = &callSlot{slots: s.slots}
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
 	}
 	if s.concurrent {
 		if err := rlockWithContext(ctx, &s.mu); err != nil {
-			freeSlot()
+			slot.done()
 			return nil, err
 		}
-		return freeSlot, nil
+		return slot, nil
 	}
 	if err := lockWithContext(ctx, &s.mu); err != nil {
-		freeSlot()
+		slot.done()
 		return nil, err
 	}
-	return freeSlot, nil
+	return slot, nil
 }
 
 func (s *Server) callTool(ctx context.Context, name string, arguments map[string]interface{}) (*ToolResult, error) {
@@ -760,11 +761,13 @@ func (s *Server) callTool(ctx context.Context, name string, arguments map[string
 	// a multi-MiB base64 workspace-file window charged until this returns
 	// (ADR-0088) — when it is cancelled.
 	queued := time.Now()
-	freeSlot, err := s.admit(ctx)
+	slot, err := s.admit(ctx)
 	if err != nil {
 		return nil, MarkNotSent(fmt.Errorf("MCP server %s: %s was not sent; the call was cancelled while it waited for the server's previous call: %w", s.name, name, err))
 	}
-	defer freeSlot()
+	// Unless the call is abandoned: its request then keeps the slot.
+	defer slot.done()
+	ctx = withCallSlot(ctx, slot)
 	unlock := s.mu.Unlock
 	if s.concurrent {
 		unlock = s.mu.RUnlock

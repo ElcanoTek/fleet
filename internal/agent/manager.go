@@ -1712,7 +1712,9 @@ func (m *Manager) ReleaseChatSession(convID string) {
 			ctx, cancel := context.WithTimeout(context.Background(), mcpScopeCloseTimeout)
 			defer cancel()
 			if err := release(ctx, convID); err != nil {
-				logging.From(ctx).Warn("release conversation connector processes failed", "conv_id", convID, "err", err)
+				// The id comes from the request path: no line breaks reach the log.
+				id := strings.ReplaceAll(strings.ReplaceAll(convID, "\n", ""), "\r", "")
+				logging.From(ctx).Warn("release conversation connector processes failed", "conv_id", id, "err", err)
 			}
 		})
 	}

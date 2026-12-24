@@ -53,12 +53,48 @@ type muxStdioTransport struct {
 	// have not arrived. The process may still be working on them (or be
 	// wedged), so the first call to find the server otherwise idle restarts
 	// it: the serial transport's rule for a cancelled call, without killing
-	// the siblings.
-	abandoned map[int]struct{}
+	// the siblings. Each keeps its call's concurrency slot, because the
+	// process is still doing the work the slot bounds (callSlot).
+	abandoned map[int]*callSlot
 	broken    bool
 	killTimer *time.Timer
 
 	readerDone chan struct{}
+}
+
+// callSlot is one call's place under max_concurrent_calls (Server.slots). It
+// has one owner at a time: the call that took it, or, once that call is
+// abandoned, the transport. sync.Once makes a second release harmless, since
+// the owner's several reasons to let go can coincide.
+type callSlot struct {
+	slots chan struct{}
+	once  sync.Once
+	// handedOver is set by abandon and read by done, both on the call's own
+	// goroutine.
+	handedOver bool
+}
+
+// done ends the call's own use of the slot. A slot handed to the transport is
+// not the call's to release.
+func (c *callSlot) done() {
+	if c != nil && !c.handedOver {
+		c.release()
+	}
+}
+
+func (c *callSlot) release() {
+	if c != nil {
+		c.once.Do(func() { <-c.slots })
+	}
+}
+
+type callSlotKey struct{}
+
+func withCallSlot(ctx context.Context, slot *callSlot) context.Context {
+	if slot == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, callSlotKey{}, slot)
 }
 
 // muxCall is one request waiting for its response.
@@ -76,7 +112,7 @@ func newMuxStdioTransport(proc *StdioTransport) *muxStdioTransport {
 	t := &muxStdioTransport{
 		proc:       proc,
 		pending:    map[int]*muxCall{},
-		abandoned:  map[int]struct{}{},
+		abandoned:  map[int]*callSlot{},
 		readerDone: make(chan struct{}),
 	}
 	go t.readLoop()
@@ -112,10 +148,12 @@ func (t *muxStdioTransport) readLoop() {
 }
 
 // deliver hands a result to the call waiting under id. A response nobody
-// waits for is a late answer to an abandoned call, or a stray: dropped.
+// waits for is a late answer to an abandoned call, whose slot it frees, or a
+// stray: dropped.
 func (t *muxStdioTransport) deliver(id int, res muxResult) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.abandoned[id].release()
 	delete(t.abandoned, id)
 	if c, ok := t.pending[id]; ok {
 		delete(t.pending, id)
@@ -139,12 +177,24 @@ func (t *muxStdioTransport) offerProgress(n stdioResponse) {
 	}
 }
 
+// breakLocked marks the transport unusable. No request is sent to this process
+// again: the next call replaces it first. So the slots its abandoned requests
+// hold are freed, or that next call could never get in.
+func (t *muxStdioTransport) breakLocked() {
+	t.broken = true
+	for _, slot := range t.abandoned {
+		slot.release()
+	}
+}
+
 // failAll fails every call in flight with err. dead marks the transport
 // unusable, so the next call restarts the server.
 func (t *muxStdioTransport) failAll(err error, dead bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.broken = t.broken || dead
+	if dead {
+		t.breakLocked()
+	}
 	for id, c := range t.pending {
 		delete(t.pending, id)
 		c.done <- muxResult{err: err}
@@ -154,14 +204,15 @@ func (t *muxStdioTransport) failAll(err error, dead bool) {
 // failOversized fails the call an over-long response line answers. The id
 // normally precedes the result, so it survives in the kept prefix; when it
 // does not, the response cannot be attributed, and every call in flight is
-// failed rather than leaving one of them to wait out its deadline.
+// failed rather than leaving one of them to wait out its deadline. The process
+// may still be working on all but one of them, so it is replaced.
 func (t *muxStdioTransport) failOversized(prefix []byte, discarded int64) {
 	err := fmt.Errorf("MCP stdio: response line exceeded %d bytes (%d bytes discarded) and was dropped — narrow the query or page the tool's results", stdioResponseCaptureCap, discarded)
 	if id, ok := leadingResponseID(prefix); ok {
 		t.deliver(id, muxResult{err: err})
 		return
 	}
-	t.failAll(err, false)
+	t.failAll(err, true)
 }
 
 // leadingResponseID reads the id of a truncated JSON-RPC message, when it
@@ -198,7 +249,7 @@ func (t *muxStdioTransport) usable() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if len(t.abandoned) > 0 && len(t.pending) == 0 {
-		t.broken = true
+		t.breakLocked()
 	}
 	if t.broken {
 		return MarkNotSent(errTransportDesynced)
@@ -243,7 +294,8 @@ func (t *muxStdioTransport) Call(ctx context.Context, method string, params inte
 	for {
 		select {
 		case <-ctx.Done():
-			t.abandon(id)
+			slot, _ := ctx.Value(callSlotKey{}).(*callSlot)
+			t.abandon(id, slot)
 			return nil, ctx.Err()
 		case <-stop:
 			stop = nil
@@ -316,20 +368,36 @@ func (t *muxStdioTransport) send(ctx context.Context, id int, c *muxCall, line [
 func (t *muxStdioTransport) poison() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.broken = true
+	t.breakLocked()
 	if t.killTimer == nil && t.proc.cmd.Process != nil {
 		t.killTimer = time.AfterFunc(stdioCloseGrace, func() { _ = t.proc.cmd.Process.Kill() })
 	}
 }
 
 // abandon gives up on a call: its response, if one still comes, is dropped,
-// and the server is told to stop working on it.
-func (t *muxStdioTransport) abandon(id int) {
+// and the server is told to stop working on it. Until then the request keeps
+// its slot, so the process never works on more than max_concurrent_calls.
+//
+// When every slot is held this way no call is left to notice, and none could
+// get in to restart the process, so it is given up on here.
+func (t *muxStdioTransport) abandon(id int, slot *callSlot) {
 	t.mu.Lock()
 	_, waiting := t.pending[id]
 	if waiting {
 		delete(t.pending, id)
-		t.abandoned[id] = struct{}{}
+		t.abandoned[id] = slot
+		if slot != nil {
+			slot.handedOver = true
+			held := 0
+			for _, s := range t.abandoned {
+				if s != nil {
+					held++
+				}
+			}
+			if t.broken || held == cap(slot.slots) {
+				t.breakLocked()
+			}
+		}
 	}
 	t.mu.Unlock()
 	if waiting {
@@ -382,7 +450,7 @@ func (t *muxStdioTransport) Notify(ctx context.Context, method string, params in
 // waiting on a transport that will never answer.
 func (t *muxStdioTransport) Close() error {
 	t.mu.Lock()
-	t.broken = true
+	t.breakLocked()
 	if t.killTimer != nil {
 		t.killTimer.Stop()
 	}

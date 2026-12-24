@@ -42,7 +42,11 @@ With a value above 1, one reader matches each answer to its call by JSON-RPC id,
 in whatever order answers arrive.
 
 - **A cancelled call** sends `notifications/cancelled` and stops waiting. The
-  other calls go on, and the late answer is dropped.
+  other calls go on, and the late answer is dropped. The call keeps counting
+  against the limit until that answer arrives or the process is replaced,
+  because the server may still be working on it. A server that never answers a
+  cancelled call therefore has one place fewer until the next call finds no
+  other in flight, or every place is taken this way: fleet then restarts it.
 - **A crash** or a closed stdout fails every call in flight. A call that had been
   sent is reported as *outcome unknown* and never sent again by fleet. The
   process is restarted once, however many calls saw it die.
