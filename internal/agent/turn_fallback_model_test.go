@@ -74,16 +74,25 @@ func TestRunTurnReportsTheModelAPatrolFellBackTo(t *testing.T) {
 	}
 }
 
-// TestScheduledRunReportsTheModelItFellBackTo (F-209): a scheduled run on a
-// zero-rated model whose provider rejects the request is served by the task's
-// paid fallback model, and the agent names that model so the runner files the
-// run's spend under it. A run its own model serves names none. The scripted
-// model never confirms its audit, so both runs end at the round cap: a failed
-// run's spend still counts, so the attribution must hold whatever the outcome.
-func TestScheduledRunReportsTheModelItFellBackTo(t *testing.T) {
+// TestScheduledRunReportsTheRouteThatServedIt (F-209): a scheduled run on a
+// zero-rated model whose provider rejects the request is served by the
+// task's paid fallback model, and the agent names that route so the runner
+// files the run's spend under it, whether the run completes or fails. A run
+// its own model serves names its own route.
+func TestScheduledRunReportsTheRouteThatServedIt(t *testing.T) {
 	const freeModel, paidFallback = "meta-llama/llama-4-maverick:free", "anthropic/claude-opus-4.8"
+	audit := fakellm.ToolStep(fakellm.ToolCall{ID: "audit-1", Name: "confirm_audit", Arguments: `{"success":true,` +
+		`"reasoning":"no-op task: nothing produced, nothing to verify",` +
+		`"artifacts_checked":["n/a"],"workflow_sections_checked":["task"],` +
+		`"critical_actions":[{"tool":"none"}],"send_contract_checked":false,` +
+		`"attachments_checked":[],"remaining_risks":[]}`})
 	fake := fakellm.New()
-	fake.SetDefault(fakellm.Scenario{Steps: []fakellm.Step{fakellm.TextStep("pacing checked")}})
+	// The end-of-run completion verifier asks non-streaming for its verdict.
+	verdict := fakellm.TextStep(`{"missing_actions":[],"reasoning":"scripted verdict"}`)
+	fake.SetDefault(fakellm.Scenario{NonStreaming: &verdict, Steps: []fakellm.Step{audit, fakellm.TextStep("pacing checked")}})
+	// The scripted model never confirms its audit: the run ends at the round
+	// cap, a failure whose spend still counts.
+	fake.Scenario("never-audits", fakellm.Scenario{Steps: []fakellm.Step{fakellm.TextStep("pacing checked")}})
 	mgr := newFakeLLMManagerWithHandler(t, rejectModel(freeModel, fake.Handler()), nil)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -96,18 +105,29 @@ func TestScheduledRunReportsTheModelItFellBackTo(t *testing.T) {
 		return m
 	}
 
-	a := newTestScheduledAgent(t, resolve(freeModel))
-	a.fallbackModel = resolve(paidFallback)
-	if err := a.Execute(ctx, "check the pacing"); err == nil {
-		t.Fatal("the scripted run unexpectedly passed its finish check; the test no longer covers a failed run")
+	completed := newTestScheduledAgent(t, resolve(freeModel))
+	completed.fallbackModel = resolve(paidFallback)
+	if err := completed.Execute(ctx, "check the pacing"); err != nil {
+		t.Fatalf("Execute: %v", err)
 	}
-	if got := a.FellBackTo(); got != paidFallback {
-		t.Fatalf("FellBackTo = %q after a run its free model's provider rejected; want %q", got, paidFallback)
+	if got := completed.ServedModel(); !agentcore.SameModelRoute(got, resolve(paidFallback)) {
+		t.Fatalf("completed run ServedModel = %v, want the paid fallback %q", got, paidFallback)
+	}
+
+	failed := newTestScheduledAgent(t, resolve(freeModel))
+	failed.fallbackModel = resolve(paidFallback)
+	if err := failed.Execute(ctx, "check the pacing [[scenario:never-audits]]"); err == nil {
+		t.Fatal("the never-audits run passed its finish check; the test no longer covers a failed run")
+	}
+	if got := failed.ServedModel(); !agentcore.SameModelRoute(got, resolve(paidFallback)) {
+		t.Fatalf("failed run ServedModel = %v, want the paid fallback %q", got, paidFallback)
 	}
 
 	own := newTestScheduledAgent(t, resolve(paidFallback))
-	_ = own.Execute(ctx, "check the pacing")
-	if got := own.FellBackTo(); got != "" {
-		t.Fatalf("FellBackTo = %q for a run its own model served; want none", got)
+	if err := own.Execute(ctx, "check the pacing"); err != nil {
+		t.Fatalf("Execute on the paid model: %v", err)
+	}
+	if got := own.ServedModel(); !agentcore.SameModelRoute(got, resolve(paidFallback)) {
+		t.Fatalf("own-model run ServedModel = %v, want its own route", got)
 	}
 }

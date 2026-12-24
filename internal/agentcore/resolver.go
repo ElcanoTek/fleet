@@ -146,6 +146,38 @@ func (r *ModelResolver) Resolve(ctx context.Context, slug string) (fantasy.Langu
 	return mdl, nil
 }
 
+// RouteSlug names the route a resolved model takes (its configured provider
+// and model) as a model setting would: the bare model slug when that slug
+// already routes to the same provider, else "<provider>/<model>", the
+// explicit form selectProvider honors. Usage attribution uses it to label
+// spend a provider-chain failover served, so the label resolves back to the
+// route that billed it (F-209). A model this resolver did not resolve keeps
+// its bare slug; nil names nothing.
+func (r *ModelResolver) RouteSlug(m fantasy.LanguageModel) string {
+	if m == nil {
+		return ""
+	}
+	slug := m.Model()
+	provider := fleetProviderName(m)
+	if r == nil || provider == "" {
+		return slug
+	}
+	known := false
+	for i := range r.providers {
+		if r.providers[i].Name == provider {
+			known = true
+			break
+		}
+	}
+	if !known {
+		return slug
+	}
+	if pc, routed, err := selectProvider(r.providers, slug); err == nil && pc.Name == provider && routed == slug {
+		return slug
+	}
+	return provider + "/" + slug
+}
+
 // ResolveWithFallback resolves the normal primary plus the next eligible
 // provider in the configured cross-provider chain. Explicit provider-prefixed
 // slugs are isolation pins and therefore never acquire an implicit fallback.

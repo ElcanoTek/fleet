@@ -1984,7 +1984,7 @@ func (r *roundState) stream(ctx context.Context, ag fantasy.Agent, activeModel f
 	var pendingUsage []reportedUsage
 	meterPending := func() {
 		for _, u := range pendingUsage {
-			r.orch.updateUsage(modelSlug, u.usage, u.metadata)
+			r.orch.meterStep(activeModel, u.usage, u.metadata)
 		}
 		pendingUsage = pendingUsage[:0]
 	}

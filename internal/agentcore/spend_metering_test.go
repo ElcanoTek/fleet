@@ -227,8 +227,78 @@ func TestFailedRunAfterAFallbackSwapNamesTheServingModel(t *testing.T) {
 	if res.ModelSlug != "fallback-model" {
 		t.Fatalf("failed run ModelSlug = %q, want the serving fallback-model", res.ModelSlug)
 	}
+	if res.ServedModel != fallback {
+		t.Fatalf("failed run ServedModel = %v, want the fallback that billed its step", res.ServedModel)
+	}
 	if res.Usage.PromptTokens != 1000 || res.Usage.CompletionTokens != 50 {
 		t.Fatalf("failed run usage = %d/%d, want 1000/50", res.Usage.PromptTokens, res.Usage.CompletionTokens)
+	}
+}
+
+// TestPromotedFallbackThatNeverAnsweredDidNotServeTheRun (F-209): the primary
+// bills a tool step and then refuses; the fallback is promoted and refuses its
+// first call before reporting any usage. The engine was last driving the
+// fallback (ModelSlug names it), but every billed step was the primary's, so
+// ServedModel names the primary: the run's spend must not be filed under a
+// model that never answered. A run in which no call reported usage has no
+// served model at all.
+func TestPromotedFallbackThatNeverAnsweredDidNotServeTheRun(t *testing.T) {
+	t.Setenv("FLEET_RETRY_MAX_ATTEMPTS", "0")
+	refuse := func(context.Context, fantasy.Call) (fantasy.StreamResponse, error) {
+		return nil, &fantasy.ProviderError{StatusCode: 400, Message: "bad request"}
+	}
+	primary := &namedMockModel{name: "primary-model"}
+	var primaryCalls atomic.Int32
+	primary.streamFunc = func(ctx context.Context, call fantasy.Call) (fantasy.StreamResponse, error) {
+		if primaryCalls.Add(1) == 1 {
+			return toolThenFinishModel("quick_tool", fantasy.Usage{InputTokens: 1000, OutputTokens: 50}).streamFunc(ctx, call)
+		}
+		return refuse(ctx, call)
+	}
+	fallback := &namedMockModel{name: "fallback-model"}
+	var fallbackCalls atomic.Int32
+	fallback.streamFunc = func(ctx context.Context, call fantasy.Call) (fantasy.StreamResponse, error) {
+		fallbackCalls.Add(1)
+		return refuse(ctx, call)
+	}
+	tool := fantasy.NewAgentTool("quick_tool", "returns at once",
+		func(context.Context, blockToolInput, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			return fantasy.NewTextResponse("done"), nil
+		})
+	res, err := Run(context.Background(), ModeInteractive, RunConfig{NativeTools: []fantasy.AgentTool{tool}}, Deps{
+		Input:         stubInput{system: "sys", user: "use the tool", label: "bill-then-swap-to-a-dead-fallback"},
+		Policy:        NewInteractivePolicy(0, 0, nil, nil),
+		Model:         primary,
+		FallbackModel: fallback,
+	})
+	if err == nil {
+		t.Fatal("Run succeeded, want the fallback's refusal")
+	}
+	if fallbackCalls.Load() == 0 {
+		t.Fatal("the fallback was never tried; the test does not cover a promoted fallback")
+	}
+	if res.ModelSlug != "fallback-model" {
+		t.Fatalf("ModelSlug = %q, want the promoted fallback-model (the engine's last model)", res.ModelSlug)
+	}
+	if res.ServedModel != primary {
+		t.Fatalf("ServedModel = %v, want the primary that billed every step", res.ServedModel)
+	}
+	if res.Usage.PromptTokens != 1000 || res.Usage.CompletionTokens != 50 {
+		t.Fatalf("usage = %d/%d, want the primary's 1000/50", res.Usage.PromptTokens, res.Usage.CompletionTokens)
+	}
+
+	dead := &namedMockModel{name: "dead-model"}
+	dead.streamFunc = refuse
+	res, err = Run(context.Background(), ModeInteractive, RunConfig{}, Deps{
+		Input:  stubInput{system: "sys", user: "hello", label: "nothing-answered"},
+		Policy: NewInteractivePolicy(0, 0, nil, nil),
+		Model:  dead,
+	})
+	if err == nil {
+		t.Fatal("Run succeeded, want the refusal")
+	}
+	if res.ServedModel != nil {
+		t.Fatalf("ServedModel = %v for a run no call answered, want nil", res.ServedModel)
 	}
 }
 

@@ -287,6 +287,15 @@ type Result struct {
 	// fallback slug after a swap).
 	ModelSlug string
 
+	// ServedModel is the model route (provider and model) that produced the
+	// run's last main-loop step with any usage reported, or nil when no step
+	// reported any. It is the model a run's spend belongs to: unlike
+	// ModelSlug it never names a fallback that was promoted but failed
+	// before answering, and it keeps the provider, so the same model slug on
+	// another provider is told apart (F-209). A run whose steps were split
+	// across models is named by its last one.
+	ServedModel fantasy.LanguageModel
+
 	// Cancelled is true when the run ended because the caller's ctx was
 	// cancelled (Stop button, client disconnect, idle timeout). Partial
 	// Entries / FinalText / usage are still returned.
@@ -1236,7 +1245,7 @@ func cancelledResult(sink *streamSink, orch *orchestrationState, label string, a
 	}
 }
 
-// stampRunUsage sets result.Usage from the run's orchestration state, if Run
+// stampRunUsage sets result.Usage and result.ServedModel from the run's orchestration state, if Run
 // got as far as resolving one (an earlier exit made no provider call), and
 // result.ModelSlug from the model the engine was last driving. The engine
 // notes every fallback swap, including one inside a round that then failed,
@@ -1246,6 +1255,9 @@ func cancelledResult(sink *streamSink, orch *orchestrationState, label string, a
 func stampRunUsage(result *Result, orch **orchestrationState, eng **engine) {
 	if *orch != nil {
 		result.Usage = usageSnapshot(*orch)
+		(*orch).mu.Lock()
+		result.ServedModel = (*orch).servedModel
+		(*orch).mu.Unlock()
 	}
 	if *eng != nil {
 		if slug := slugOf((*eng).currentModel()); slug != "" {
@@ -1378,7 +1390,7 @@ func finalizeInputFor(mode Mode, finalText string, messages []fantasy.Message, r
 		StopWhen: stepStopConditions(maxIterations),
 		RecordUsage: func(u fantasy.Usage, md fantasy.ProviderMetadata) {
 			if usageOrch != nil {
-				usageOrch.updateUsage(slugOf(activeModel), u, md)
+				usageOrch.meterStep(activeModel, u, md)
 			}
 		},
 	}

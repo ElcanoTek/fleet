@@ -361,6 +361,14 @@ type orchestrationState struct {
 	// route. Kept on the run state so an Observer can surface it next to cost.
 	LastServedUpstream string
 	ServedFallback     bool
+
+	// servedModel is the model route (provider and model) that produced the
+	// run's last main-loop step with any usage reported (meterStep). Unlike
+	// the engine's active model, which moves to a fallback the moment it is
+	// promoted, it moves only once that model has answered, so a fallback
+	// that is promoted and then fails before reporting any usage never
+	// becomes the model the run's spend is filed under (F-209).
+	servedModel fantasy.LanguageModel
 }
 
 // pendingCriticalAction tracks a critical tool call blocked by audit gating.
@@ -1699,6 +1707,30 @@ func hasUnresolvedToolPlaceholder(rawInput string) bool {
 // i.e. byte-identical to the prior behavior.
 func (o *orchestrationState) updateUsage(modelSlug string, usage fantasy.Usage, metadata fantasy.ProviderMetadata) {
 	o.accumulateUsage(modelSlug, usage, metadata, false)
+}
+
+// meterStep records a main-loop step produced by model: its usage and cost
+// (updateUsage) and, when the provider reported any usage for it, model as
+// the route that served the run (servedModel). A call that reports nothing
+// did not serve the run: an attempt that failed before its finish part never
+// reaches here, and an empty report bills nothing.
+func (o *orchestrationState) meterStep(model fantasy.LanguageModel, usage fantasy.Usage, metadata fantasy.ProviderMetadata) {
+	o.updateUsage(slugOf(model), usage, metadata)
+	if model == nil || !usageReported(usage, metadata) {
+		return
+	}
+	o.mu.Lock()
+	o.servedModel = model
+	o.mu.Unlock()
+}
+
+// usageReported reports whether a step's report carries any tokens or cost.
+func usageReported(usage fantasy.Usage, metadata fantasy.ProviderMetadata) bool {
+	if usage.InputTokens != 0 || usage.OutputTokens != 0 || usage.CacheReadTokens != 0 || usage.CacheCreationTokens != 0 {
+		return true
+	}
+	cost := OpenRouterCost(metadata)
+	return cost != nil && *cost != 0
 }
 
 // updateAuxUsage records an AUXILIARY model call made on behalf of the run

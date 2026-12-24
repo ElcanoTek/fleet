@@ -1913,10 +1913,11 @@ type LogSession struct {
 	// (#797) from the driver to the runner, redacted like every other session
 	// field before it leaves the process boundary.
 	OutputJSON string `json:"output_json,omitempty"`
-	// FallbackModel hands the runner the model the run fell back to and
-	// finished on (agent.Agent.FellBackTo), empty when the task's own model
-	// served it, so the iteration's spend is filed under the model that
-	// billed it (F-209). Never serialized: the run log keeps its shape.
+	// FallbackModel names the model other than the task's own that served
+	// the run (scheduledrun.fallbackSpendModel, from agent.Agent.ServedModel),
+	// empty when the task's own model served it, so the iteration's spend is
+	// filed under the model that billed it (F-209). Never serialized: the run
+	// log keeps its shape.
 	FallbackModel string `json:"-"`
 	// RunOutcome / RunOutcomeDetail hand a successful run's declared outcome
 	// (RunOutcomeBlocked, from completion.blocked_when) from the driver to the
