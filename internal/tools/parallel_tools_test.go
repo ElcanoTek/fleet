@@ -12,11 +12,11 @@ import (
 )
 
 // parallelNativeTools are the only native tools fantasy may run at the same
-// time: each only reads, and holds no state a second call could disturb.
-// Everything else keeps the model's order.
+// time: each only reads, makes no paid model calls, and holds no state a second
+// call could disturb. Paid metadata tools (suggest_*) stay sequential so each
+// call is metered against the run's cost/token ceilings before the next starts.
 var parallelNativeTools = map[string]bool{
 	"view_file": true, "web_search": true, "web_fetch": true,
-	SuggestBranchNameToolName: true, SuggestCommitMessageToolName: true, SuggestPRDescriptionToolName: true,
 }
 
 func TestNativeTools_OnlyReadOnlyOnesAreParallel(t *testing.T) {
