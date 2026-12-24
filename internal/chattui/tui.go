@@ -116,6 +116,13 @@ type pendingApproval struct {
 	expiresAt      int64
 	executing      bool
 	autoBlocked    bool // automatic resolve already failed; reset on reload/retry
+	// noSessionApproval is the server's no_session_approval: this call needs
+	// its own decision (critical_tool_no_session_approval, an argument-
+	// sensitive floor call, or the Autonomous hard-block floor). The server
+	// refuses session and pattern scope for it, but handler-only cards reach
+	// the server as one-off decisions, so the terminal enforces it too: no
+	// session or pattern scope, no policy recorded, no automatic settlement.
+	noSessionApproval bool
 }
 
 func newModel(cfg Config) *model {
@@ -494,6 +501,7 @@ func (m *model) applyEvent(ev Event) {
 			patternArgs: parsePatternArgs(ev.Data["pattern_args"]),
 		}
 		ap.details, _ = ev.Data["summary"].(map[string]any)
+		ap.noSessionApproval, _ = ev.Data["no_session_approval"].(bool)
 		ap.frozenArgs, ap.frozenComplete, ap.frozenPresent = parseFrozenArgs(ev.Data["frozen_args"])
 		if expiry, ok := ev.Data["expires_at"].(float64); ok {
 			ap.expiresAt = int64(expiry)
@@ -542,7 +550,7 @@ func (m *model) finishApproval(msg approvalResolvedMsg) {
 	// authorized action succeeded. A transport error with no authoritative
 	// status must not install a policy.
 	consentRecorded := (msg.approved && msg.status == "approved") || (!msg.approved && msg.status == "rejected")
-	if consentRecorded && handlerOnlyCard(msg.tool) && msg.decision.Scope != "" {
+	if consentRecorded && handlerOnlyCard(msg.tool) && msg.decision.Scope != "" && !msg.card.noSessionApproval {
 		if m.cardPolicies == nil {
 			m.cardPolicies = map[string]map[string][]ApprovalDecision{}
 		}

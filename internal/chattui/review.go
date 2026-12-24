@@ -3,6 +3,7 @@ package chattui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -200,6 +201,7 @@ func (c *Client) loadApprovals(ctx context.Context, conversation string, approva
 		ExpiresAt   int64           `json:"expires_at"`
 		Executing   bool            `json:"executing"`
 		Status      string          `json:"status"`
+		NoSession   bool            `json:"no_session_approval"`
 	}
 	var body struct {
 		Approvals []approvalWire `json:"pending_approvals"`
@@ -232,17 +234,18 @@ func (c *Client) loadApprovals(ctx context.Context, conversation string, approva
 		}
 		args, complete, present := parseFrozenArgs(a.FrozenArgs)
 		pending = append(pending, pendingApproval{
-			id:             a.ID,
-			settled:        a.Status == "approved" || a.Status == "rejected",
-			tool:           a.Tool,
-			summary:        approvalSummaryLine(a.Tool, a.Summary),
-			details:        a.Summary,
-			patternArgs:    parsePatternArgs(a.PatternArgs),
-			frozenArgs:     args,
-			frozenComplete: complete,
-			frozenPresent:  present,
-			expiresAt:      a.ExpiresAt,
-			executing:      a.Executing,
+			id:                a.ID,
+			settled:           a.Status == "approved" || a.Status == "rejected",
+			tool:              a.Tool,
+			summary:           approvalSummaryLine(a.Tool, a.Summary),
+			details:           a.Summary,
+			patternArgs:       parsePatternArgs(a.PatternArgs),
+			frozenArgs:        args,
+			frozenComplete:    complete,
+			frozenPresent:     present,
+			expiresAt:         a.ExpiresAt,
+			executing:         a.Executing,
+			noSessionApproval: a.NoSession,
 		})
 	}
 	return pending, nil
@@ -288,7 +291,11 @@ func (m *model) showApprovals() tea.Cmd {
 		}
 		b.WriteString(frozenApprovalReview(a))
 		b.WriteByte('\n')
-		b.WriteString("\n/approve [id] [session|pattern arg=glob] · /deny [id]\n")
+		if a.noSessionApproval {
+			b.WriteString("\nThis action needs its own decision each time: /approve " + a.id + " · /deny " + a.id + "\n")
+		} else {
+			b.WriteString("\n/approve [id] [session|pattern arg=glob] · /deny [id]\n")
+		}
 	}
 	return m.reviewNote(b.String())
 }
@@ -377,6 +384,13 @@ func (m *model) editApproval(text string) tea.Cmd {
 }
 
 func (m *model) decideApproval(fields []string, approve bool) tea.Cmd {
+	return m.resolveApproval(fields, approve, false)
+}
+
+// resolveApproval settles one card. viaPolicy marks a decision the terminal
+// takes on its own from an earlier session or pattern decision
+// (autoResolveCard), as opposed to one the person just typed.
+func (m *model) resolveApproval(fields []string, approve, viaPolicy bool) tea.Cmd {
 	if len(m.pending) == 0 {
 		return m.reviewNote("— no pending approvals —")
 	}
@@ -445,6 +459,25 @@ func (m *model) decideApproval(fields []string, approve bool) tea.Cmd {
 		// These tools execute only inside the approval handler. A server-side
 		// preapproval sentinel cannot call their deliberately inert Run methods.
 		if handlerOnlyCard(a.tool) {
+			// The scope stays in the terminal, so the server cannot refuse
+			// it: before a session or pattern decision is taken, or applied
+			// to this card automatically, ask the server whether this call
+			// still allows one. Its answer follows the conversation's current
+			// mode (switching to Autonomous makes schedule_task per-call), so
+			// the flag read when the card was staged is not enough.
+			if d.Scope != "" || viaPolicy {
+				refused, err := client.liveNoSessionApproval(context.Background(), conv, a.id)
+				if err == nil && refused {
+					err = errors.New(noSessionApprovalRefusal(a.id))
+				}
+				if err != nil {
+					// Fail closed: nothing is posted and the card returns
+					// for a person to decide.
+					a.noSessionApproval = a.noSessionApproval || refused
+					return approvalResolvedMsg{tool: a.tool, approved: approve, err: err, card: a, decision: d, conversation: conv}
+				}
+				a.noSessionApproval = false
+			}
 			wire.Scope = ""
 			wire.Pattern = ""
 		}
@@ -473,6 +506,28 @@ func approvalCommandFields(text string) []string {
 	return fields
 }
 
+// liveNoSessionApproval re-reads one card's no_session_approval from the
+// server, which derives it from the conversation's current approval mode. A
+// card the server no longer has is an error: the caller then decides nothing.
+func (c *Client) liveNoSessionApproval(ctx context.Context, conversation, approvalID string) (bool, error) {
+	cards, err := c.loadApprovals(ctx, conversation, approvalID)
+	if err != nil {
+		return false, fmt.Errorf("could not confirm with the server that this card allows a decision for the rest of the chat: %w", err)
+	}
+	for _, card := range cards {
+		if card.id == approvalID {
+			return card.noSessionApproval, nil
+		}
+	}
+	return false, errors.New("approval " + approvalID + " is no longer pending on the server; /approvals reload refreshes the list")
+}
+
+// noSessionApprovalRefusal mirrors the server's refusal of session and
+// pattern scope on a no_session_approval card.
+func noSessionApprovalRefusal(id string) string {
+	return "This action needs its own decision for each call, so it cannot be approved or denied for the rest of the chat. Use /approve " + id + " or /deny " + id + "."
+}
+
 func patternKeyUnavailable(key string) string {
 	return "Pattern key " + key + " is unavailable; this card has no handler pattern_args. Older servers cannot match patterns. Available keys: none."
 }
@@ -489,7 +544,9 @@ func (m *model) autoResolveCard() tea.Cmd {
 	}
 	now := time.Now().Unix()
 	for _, a := range m.pending {
-		if a.autoBlocked || a.executing {
+		// A per-call card waits for a human even when an earlier card's
+		// session or pattern decision would match it.
+		if a.autoBlocked || a.executing || a.noSessionApproval {
 			continue
 		}
 		if a.expiresAt > 0 && now >= a.expiresAt {
@@ -503,7 +560,7 @@ func (m *model) autoResolveCard() tea.Cmd {
 			continue
 		}
 		m.reviewNote("Applying terminal session decision to " + a.tool + " · " + a.id)
-		return m.decideApproval([]string{"/approve", a.id}, d.Approved)
+		return m.resolveApproval([]string{"/approve", a.id}, d.Approved, true)
 	}
 	return nil
 }

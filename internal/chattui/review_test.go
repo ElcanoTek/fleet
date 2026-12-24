@@ -154,6 +154,9 @@ func TestParallelToolResultsMatchCallIDs(t *testing.T) {
 func TestTerminalSessionResolvesNewScheduledCardsThroughEndpoint(t *testing.T) {
 	calls := 0
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveLiveCard(w, r, "schedule_task", false) {
+			return
+		}
 		var d ApprovalDecision
 		if err := json.NewDecoder(r.Body).Decode(&d); err != nil {
 			t.Error(err)
@@ -189,6 +192,9 @@ func TestTerminalSessionResolvesNewScheduledCardsThroughEndpoint(t *testing.T) {
 func TestCardPoliciesAccumulateAndDenyWins(t *testing.T) {
 	var approved []bool
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveLiveCard(w, r, "schedule_task", false) {
+			return
+		}
 		var d ApprovalDecision
 		if err := json.NewDecoder(r.Body).Decode(&d); err != nil {
 			t.Error(err)
@@ -274,7 +280,10 @@ func TestPatternMatchesMergedLocalEdits(t *testing.T) {
 }
 
 func TestPatternJoinPreservesSpaces(t *testing.T) {
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveLiveCard(w, r, "schedule_task", false) {
+			return
+		}
 		fmt.Fprint(w, `{"status":"approved","result_text":"ok"}`)
 	}))
 	defer s.Close()
@@ -306,7 +315,10 @@ func TestHandlerPatternKeyUnavailable(t *testing.T) {
 }
 
 func TestOptionalPatternKeyRegistersForFutureCards(t *testing.T) {
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveLiveCard(w, r, "schedule_task", false) {
+			return
+		}
 		fmt.Fprint(w, `{"status":"approved","result_text":"ok"}`)
 	}))
 	defer s.Close()
@@ -379,6 +391,9 @@ func TestAutoResolveOnReloadAndExpiredChain(t *testing.T) {
 func TestAutoBlockedIsPerCardAndResetsOnRetry(t *testing.T) {
 	calls := 0
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveLiveCard(w, r, "schedule_task", false) {
+			return
+		}
 		if strings.HasSuffix(r.URL.Path, "/approvals/bad") {
 			http.Error(w, "temporary", http.StatusServiceUnavailable)
 			return
@@ -530,7 +545,10 @@ func TestApplyEventParsesPatternArgs(t *testing.T) {
 }
 
 func TestPoliciesAccumulatePerTool(t *testing.T) {
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveLiveCard(w, r, "schedule_task", false) {
+			return
+		}
 		fmt.Fprint(w, `{"status":"approved","result_text":"ok"}`)
 	}))
 	defer s.Close()
