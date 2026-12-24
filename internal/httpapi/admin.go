@@ -75,6 +75,7 @@ type userStat struct {
 	TotalPromptTokens        int64   `json:"total_prompt_tokens"`
 	TotalCachedTokens        int64   `json:"total_cached_tokens"`
 	TotalCacheCreationTokens int64   `json:"total_cache_creation_tokens"`
+	TotalReasoningTokens     int64   `json:"total_reasoning_tokens"`
 	// UncachedPromptTokens is max(0, total_prompt_tokens - total_cached_tokens) —
 	// input tokens that missed the prompt cache.
 	UncachedPromptTokens int64 `json:"uncached_prompt_tokens"`
@@ -163,6 +164,7 @@ func (s *Server) handleAdminStats(w http.ResponseWriter, r *http.Request) {
 			TotalPromptTokens:        row.TotalPromptTokens,
 			TotalCachedTokens:        row.TotalCachedTokens,
 			TotalCacheCreationTokens: row.TotalCacheCreationTokens,
+			TotalReasoningTokens:     row.TotalReasoningTokens,
 			UncachedPromptTokens:     uncached,
 			CacheHitRatePct:          hitRate,
 			FrustratedMessages:       row.FrustratedMessages,

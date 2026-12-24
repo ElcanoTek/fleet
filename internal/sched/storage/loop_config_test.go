@@ -82,6 +82,7 @@ func TestTaskIterationsRoundTrip(t *testing.T) {
 	it.CostUSD = 0.25
 	it.PromptTokens = 1000
 	it.CompletionTokens = 200
+	it.ReasoningTokens = 150
 	if err := store.AddTaskIteration(ctx, it); err != nil {
 		t.Fatalf("finalize iteration: %v", err)
 	}
@@ -107,7 +108,7 @@ func TestTaskIterationsRoundTrip(t *testing.T) {
 	}
 	first := got[0]
 	if first.Status != models.IterationStatusPassed || first.ExitConditionResult != "regex:matched" ||
-		first.CostUSD != 0.25 || first.PromptTokens != 1000 || first.CompletionTokens != 200 || first.CompletedAt == nil {
+		first.CostUSD != 0.25 || first.PromptTokens != 1000 || first.CompletionTokens != 200 || first.ReasoningTokens != 150 || first.CompletedAt == nil {
 		t.Errorf("iteration 1 finalize did not persist: %#v", first)
 	}
 }

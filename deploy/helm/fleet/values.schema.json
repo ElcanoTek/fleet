@@ -190,6 +190,7 @@
             "FLEET_CHAT_DB_MIN_CONNS": { "type": ["string", "number", "boolean"], "description": "Chat pool: maximum idle connections kept. Default: 5." },
             "FLEET_CHAT_RATE_LIMIT_CONCURRENT": { "type": ["string", "number", "boolean"], "description": "Concurrent chat turns per user. Default: 5." },
             "FLEET_CHAT_RATE_LIMIT_ENABLED": { "type": ["string", "number", "boolean"], "description": "Chat rate limiting. Default: true." },
+            "FLEET_CHAT_TURN_CHECKPOINT_USD": { "type": ["string", "number", "boolean"], "description": "Spend at which one chat turn a person sent is told, once, to report its findings and ask whether to continue; 0 disables. Default: 5.0." },
             "FLEET_CLEANUP_HOUR": { "type": ["string", "number", "boolean"], "description": "Hour of day (server time) of the retention cleanup. Default: 4." },
             "FLEET_CLIENT_CONFIG_DIR": { "type": ["string", "number", "boolean"], "description": "Client-config bundle directory (branding, MCP catalog, personas, sandbox Containerfile). Set by the systemd unit; not read from the env file. Default: the built-in config/default bundle." },
             "FLEET_CONNECTOR_RECOMMENDATIONS_ENABLED": { "type": ["string", "number", "boolean"], "description": "Connector auto-recommendation. Also an admin setting. Default: true." },

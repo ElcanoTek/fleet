@@ -25,9 +25,9 @@ func TestRecordTurn_PersistsCacheCreationTokens(t *testing.T) {
 	// Two turns: a cache-write turn then a cache-hit turn.
 	turns := []TurnMetric{
 		{ConversationID: conv.ID, UserEmail: "alice@example.com", CompletedAt: 1, CostUSD: 0.5,
-			PromptTokens: 1000, CompletionTokens: 100, CachedTokens: 0, CacheCreationTokens: 1000},
+			PromptTokens: 1000, CompletionTokens: 100, CachedTokens: 0, CacheCreationTokens: 1000, ReasoningTokens: 70},
 		{ConversationID: conv.ID, UserEmail: "alice@example.com", CompletedAt: 2, CostUSD: 0.1,
-			PromptTokens: 1000, CompletionTokens: 100, CachedTokens: 900, CacheCreationTokens: 0},
+			PromptTokens: 1000, CompletionTokens: 100, CachedTokens: 900, CacheCreationTokens: 0, ReasoningTokens: 5},
 	}
 	for _, m := range turns {
 		if err := s.RecordTurn(ctx, m); err != nil {
@@ -57,6 +57,9 @@ func TestRecordTurn_PersistsCacheCreationTokens(t *testing.T) {
 	}
 	if got.TotalCachedTokens != 900 {
 		t.Errorf("TotalCachedTokens = %d, want 900", got.TotalCachedTokens)
+	}
+	if got.TotalReasoningTokens != 75 {
+		t.Errorf("TotalReasoningTokens = %d, want 75", got.TotalReasoningTokens)
 	}
 	if got.TotalCacheCreationTokens != 1000 {
 		t.Errorf("TotalCacheCreationTokens = %d, want 1000", got.TotalCacheCreationTokens)
