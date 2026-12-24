@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
-	"github.com/ElcanoTek/fleet/internal/config"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
 
@@ -83,13 +82,13 @@ func TestHandleApproval_NoSessionRefusalKeepsSettledOutcome(t *testing.T) {
 // no-session tool, and still does for any other.
 func TestMaybeRegisterSessionPolicy_SkipsNoSessionTool(t *testing.T) {
 	noSessionPolicy(t)
-	s := New(&config.Config{}, &fakeEngine{}, nil)
-	s.maybeRegisterSessionPolicy(context.Background(), "c1", "u@e.com", "mcp_deals_create_deal", approvalRequest{Approved: true, Scope: "session"})
-	if _, ok := s.sessionApprovals.MatchForUser("c1", "u@e.com", "mcp_deals_create_deal", `{}`); ok {
+	s, c1 := sessionPolicyFixture(t, "u@e.com")
+	s.maybeRegisterSessionPolicy(context.Background(), c1, "u@e.com", "mcp_deals_create_deal", approvalRequest{Approved: true, Scope: "session"})
+	if _, ok := s.sessionApprovals.MatchForUser(c1, "u@e.com", "mcp_deals_create_deal", `{}`); ok {
 		t.Fatal("a session policy was registered for a no-session tool")
 	}
-	s.maybeRegisterSessionPolicy(context.Background(), "c1", "u@e.com", "mcp_pages_deploy_page", approvalRequest{Approved: true, Scope: "session"})
-	if _, ok := s.sessionApprovals.MatchForUser("c1", "u@e.com", "mcp_pages_deploy_page", `{}`); !ok {
+	s.maybeRegisterSessionPolicy(context.Background(), c1, "u@e.com", "mcp_pages_deploy_page", approvalRequest{Approved: true, Scope: "session"})
+	if _, ok := s.sessionApprovals.MatchForUser(c1, "u@e.com", "mcp_pages_deploy_page", `{}`); !ok {
 		t.Fatal("apply-all must keep working for a tool without the rule")
 	}
 }
