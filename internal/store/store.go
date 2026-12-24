@@ -2791,25 +2791,51 @@ func (s *Store) MaxMessageIDForRole(ctx context.Context, convID, role string) (i
 	return id, nil
 }
 
-// SecondMaxMessageIDForRole returns the DB row id of the SECOND-to-last
-// message for this conversation + role. Used by the edit flow: to replace
-// the latest user message, we truncate after the user BEFORE it (if any)
-// so both the old user text and its assistant tail are removed.
-func (s *Store) SecondMaxMessageIDForRole(ctx context.Context, convID, role string) (int64, error) {
-	row := s.db.QueryRowContext(ctx,
-		`SELECT id FROM messages
-		 WHERE conversation_id = $1 AND role = $2
-		 ORDER BY id DESC LIMIT 1 OFFSET 1`,
-		convID, role,
-	)
-	var id int64
-	if err := row.Scan(&id); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return 0, nil
-		}
-		return 0, err
+// TruncateLastUserTurn deletes the conversation's latest stored user turn and
+// everything after it: what Edit and Retry replace with the prompt they
+// re-send. keepThrough is the newest row id the client still shows ABOVE that
+// prompt (0 when it shows none, or knows no ids). A latest user row at or
+// below it is a turn the client keeps, which means the prompt being re-sent
+// was never stored (the server refused it, or its turn failed before it
+// committed the input), so nothing is deleted. The client cannot tell those
+// apart from a stored prompt reliably, and Postgres can: the row ids decide.
+//
+// The lookup and the delete run under the conversation row lock
+// (lockConversationForAppend), so a turn that commits its input in between
+// is either seen as the latest user turn or not deleted at all.
+func (s *Store) TruncateLastUserTurn(ctx context.Context, userEmail, convID string, keepThrough int64) error {
+	owned, err := s.Get(ctx, userEmail, convID)
+	if err != nil {
+		return err
 	}
-	return id, nil
+	if owned == nil {
+		return ErrConversationNotFound
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockConversationForAppend(ctx, tx, convID, time.Now().Unix()); err != nil {
+		return err
+	}
+	var lastUser int64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(id), 0) FROM messages WHERE conversation_id = $1 AND role = 'user'`,
+		convID,
+	).Scan(&lastUser); err != nil {
+		return fmt.Errorf("truncate: last user turn: %w", err)
+	}
+	if lastUser == 0 || lastUser <= keepThrough {
+		return tx.Commit()
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM messages WHERE conversation_id = $1 AND id >= $2`,
+		convID, lastUser,
+	); err != nil {
+		return fmt.Errorf("truncate: %w", err)
+	}
+	return tx.Commit()
 }
 
 // TurnMetric is a single completed-turn row for the admin dashboard.

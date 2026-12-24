@@ -1581,9 +1581,8 @@ export function adminMessageBody(text: string): string {
  * isResendablePrompt answers: may Retry or Edit re-send this user-role row as
  * a new prompt from the chat's owner?
  *
- * Both delete the turn (`/truncate?mode=edit_last`, unless the server never
- * stored it: a notSent row) and post the row's text to /api/chat as an
- * ordinary turn, which carries no kind. That is honest only
+ * Both delete the turn (`/truncate?mode=edit_last`) and post the row's text to
+ * /api/chat as an ordinary turn, which carries no kind. That is honest only
  * for words a person typed or sent from a card. A turn fleet started itself
  * (approval_resume, chat_patrol) or a message an administrator sent
  * (admin_message, ADR-0115) would lose its kind on the way: fleet's wrapper

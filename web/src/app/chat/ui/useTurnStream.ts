@@ -4499,18 +4499,23 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   const resendBlocked = isStreaming || sendBlocked();
 
   // The /truncate?mode=edit_last URL that deletes, on the server, the turn
-  // Edit or Retry is about to re-send, or null when there is nothing there to
-  // delete. edit_last deletes the conversation's LAST STORED user turn, so it
-  // is right only when that turn is this prompt. A prompt the server refused
-  // before taking it (notSent: a 429, a spend limit, a payload too large) was
-  // never stored, and the last stored user turn is the one BEFORE it:
-  // truncating would delete that earlier turn and its reply for good
-  // (F-110). Its re-send only replaces it on screen and posts it again. A
-  // chat the server has not created yet (no id) has nothing stored either.
-  const storedTurnTruncateUrl = (prompt: Message): string | null => {
+  // Edit or Retry is about to re-send (null for a chat the server has not
+  // created yet). keep is the newest stored row the transcript keeps above
+  // that prompt (Message.dbId; 0 when it knows none). The server deletes its
+  // latest stored user turn and everything after it only when that turn is
+  // newer than keep, so a prompt it never stored deletes nothing. Whether the
+  // prompt was stored is not something this side can know reliably (a refused
+  // send, a turn that failed before it committed its input and a recovered
+  // turn look alike here), and guessing wrong deleted the turn before it for
+  // good (F-110). The row ids decide it on the server instead.
+  const lastTurnTruncateUrl = (kept: Message[]): string | null => {
     const convId = activeConversationIdRef.current;
-    if (!convId || prompt.notSent) return null;
-    return conversationApiUrl(convId, "/truncate?mode=edit_last");
+    if (!convId) return null;
+    const keep = kept.reduce(
+      (max, m) => (Number.isSafeInteger(m.dbId) ? Math.max(max, m.dbId as number) : max),
+      0,
+    );
+    return conversationApiUrl(convId, `/truncate?mode=edit_last&keep=${encodeURIComponent(String(keep))}`);
   };
 
   const resendUserMessage = async (
@@ -4538,7 +4543,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     const trimmed = history.slice(0, idx);
     setConvMessages(targetKey, trimmed);
 
-    const truncateUrl = storedTurnTruncateUrl(history[idx]);
+    const truncateUrl = lastTurnTruncateUrl(trimmed);
     if (truncateUrl) {
       try {
         // mode=edit_last drops the previous user turn AND its assistant
@@ -4588,7 +4593,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     const trimmed = history.slice(0, idx);
     setConvMessages(targetKey, trimmed);
 
-    const truncateUrl = storedTurnTruncateUrl(lastUser);
+    const truncateUrl = lastTurnTruncateUrl(trimmed);
     if (truncateUrl) {
       try {
         // mode=edit_last drops the last user turn AND its assistant tail

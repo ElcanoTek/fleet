@@ -6,8 +6,8 @@ import { createTurnStreamHarness } from "./turnStreamTestHarness";
 
 // Retry, Regenerate, "Retry with <model>" and Switch & retry all run
 // retryLastUserMessage, and Edit runs resendUserMessage. Both delete the last
-// turn (locally, and with /truncate?mode=edit_last when the server stored it)
-// and post its text to /api/chat as an ordinary turn from the chat's owner.
+// turn (locally and with /truncate?mode=edit_last) and post its text to
+// /api/chat as an ordinary turn from the chat's owner.
 //
 // A turn fleet started itself (an approval resume, an in-chat patrol) or a
 // message an administrator sent (ADR-0115) is not the owner's prompt. Re-sent
@@ -97,7 +97,7 @@ describe("retrying a turn that is not the owner's prompt", () => {
       await result.current.retryLastUserMessage();
     });
 
-    expect(resends(calls)).toEqual([`/api/conversations/${CONV}/truncate?mode=edit_last`, "/api/chat"]);
+    expect(resends(calls)).toEqual([`/api/conversations/${CONV}/truncate?mode=edit_last&keep=0`, "/api/chat"]);
   });
 });
 
@@ -159,7 +159,7 @@ describe("retrying a teammate's turn in a Multiplayer chat", () => {
       await result.current.retryLastUserMessage();
     });
 
-    expect(resends(calls)).toEqual([`/api/conversations/${CONV}/truncate?mode=edit_last`, "/api/chat"]);
+    expect(resends(calls)).toEqual([`/api/conversations/${CONV}/truncate?mode=edit_last&keep=0`, "/api/chat"]);
   });
 });
 
@@ -211,7 +211,7 @@ describe("retrying or editing while the send gate is closed", () => {
       await result.current.retryLastUserMessage({ model: "advanced/model" });
     });
 
-    expect(resends(calls)).toEqual([`/api/conversations/${CONV}/truncate?mode=edit_last`, "/api/chat"]);
+    expect(resends(calls)).toEqual([`/api/conversations/${CONV}/truncate?mode=edit_last&keep=0`, "/api/chat"]);
   });
 
   it("still edits and re-sends the owner's prompt when the gate is open", async () => {
@@ -223,7 +223,7 @@ describe("retrying or editing while the send gate is closed", () => {
       await result.current.resendUserMessage(1, "Summarize the report in French");
     });
 
-    expect(resends(calls)).toEqual([`/api/conversations/${CONV}/truncate?mode=edit_last`, "/api/chat"]);
+    expect(resends(calls)).toEqual([`/api/conversations/${CONV}/truncate?mode=edit_last&keep=0`, "/api/chat"]);
   });
 });
 
@@ -254,16 +254,19 @@ describe("editing a prompt that is no longer the last one", () => {
   });
 });
 
-// A follow-up the server refused before taking it (a 429 rate limit, a spend
-// limit, a payload too large) is never written to the conversation: its
-// bubble reads "not sent" (notSent) and its slot "Turn failed.", and both
-// still offer Retry and Edit. /truncate?mode=edit_last deletes the
-// conversation's LAST STORED user turn, which for an unsent prompt is the
-// previous, completed one. So a re-send of an unsent prompt only replaces it
-// on screen and posts it again: asking the server to truncate would delete
-// that earlier turn and its reply from Postgres for good.
-describe("retrying or editing a prompt the server refused", () => {
-  const earlier: Message[] = [{ id: 1, role: "user", content: "Summarize the report", state: "done" }, reply];
+// /truncate?mode=edit_last deletes the conversation's latest STORED user turn
+// and its tail, but only when that turn is newer than keep: the newest stored
+// row the transcript keeps above the prompt being re-sent. Whether that prompt
+// was stored is not something the client can know reliably (a refused send is
+// notSent, but a turn that failed before committing its input is not, and a
+// recovered turn that was stored can still be), so keep comes from the rows
+// kept on screen, never from the prompt's own flags. A wrong guess here
+// deleted the turn before it for good (F-110).
+describe("the keep a re-send sends with its truncate", () => {
+  const earlier: Message[] = [
+    { id: 1, role: "user", content: "Summarize the report", state: "done", dbId: 11 },
+    { id: 2, role: "assistant", content: "Done.", state: "done", dbId: 13 },
+  ];
 
   // /api/chat refuses every post with 429; the conversation has no turn in
   // flight, so the client settles the follow-up as failed and unsent.
@@ -301,36 +304,69 @@ describe("retrying or editing a prompt the server refused", () => {
       await hook.result.current.submitPrompt("Now in French");
     });
     const unsent = h.store.get(CONV)?.find((m) => m.role === "user" && m.content === "Now in French");
-    // The precondition the bug needs: the refused prompt is on screen,
-    // marked unsent, after the earlier turn, which is untouched.
+    // The F-110 precondition: the refused prompt is on screen, marked
+    // unsent, after the earlier turn, which is untouched.
     expect(unsent?.notSent).toBe(true);
     expect(h.store.get(CONV)?.slice(0, 2)).toEqual(earlier);
     calls.length = 0;
     return { h, calls, hook, unsent: unsent! };
   }
 
-  it("Retry re-sends the refused prompt without deleting the earlier turn", async () => {
+  // keep=13 is the earlier turn's last stored row: the server's latest user
+  // turn (11) is not newer, so it deletes nothing.
+  const keepEarlier = `/api/conversations/${CONV}/truncate?mode=edit_last&keep=13`;
+
+  it("Retry of a refused prompt keeps the earlier turn's rows", async () => {
     const { h, calls, hook } = await refusedFollowUp();
 
     await act(async () => {
       await hook.result.current.retryLastUserMessage();
     });
 
-    expect(resends(calls)).toEqual(["/api/chat"]);
+    expect(resends(calls)).toEqual([keepEarlier, "/api/chat"]);
     expect(h.store.get(CONV)?.slice(0, 2)).toEqual(earlier);
     expect(h.store.get(CONV)?.filter((m) => m.content === "Now in French")).toHaveLength(1);
   });
 
-  it("Edit re-sends the edited prompt without deleting the earlier turn", async () => {
+  it("Edit of a refused prompt keeps the earlier turn's rows", async () => {
     const { h, calls, hook, unsent } = await refusedFollowUp();
 
     await act(async () => {
       await hook.result.current.resendUserMessage(unsent.id, "Now in German");
     });
 
-    expect(resends(calls)).toEqual(["/api/chat"]);
+    expect(resends(calls)).toEqual([keepEarlier, "/api/chat"]);
     expect(h.store.get(CONV)?.slice(0, 2)).toEqual(earlier);
     const prompts = h.store.get(CONV)?.filter((m) => m.role === "user").map((m) => m.content);
     expect(prompts).toEqual(["Summarize the report", "Now in German"]);
+  });
+
+  // The same keep whatever the prompt's own flags say: a stored prompt still
+  // marked notSent (a recovered turn), and an unstored one that is not (a
+  // turn that failed before committing its input), both send the earlier
+  // turn's last row, and the server's ids decide what goes.
+  it.each([
+    ["a stored prompt still marked unsent", { dbId: 20, notSent: true }],
+    ["an unstored prompt not marked unsent", {}],
+  ] as const)("Retry and Edit of %s send the kept rows' keep", async (_why, flags) => {
+    const turn: Message[] = [
+      ...earlier,
+      { id: 3, role: "user", content: "Now in French", state: "done", ...flags },
+      { id: 4, role: "assistant", content: "", state: "done", failed: true },
+    ];
+    for (const run of [
+      (r: ReturnType<typeof useTurnStream>) => r.retryLastUserMessage(),
+      (r: ReturnType<typeof useTurnStream>) => r.resendUserMessage(3, "Now in German"),
+    ]) {
+      const h = createTurnStreamHarness({ conversationId: CONV, initial: turn });
+      const calls = recordFetches();
+      const { result } = renderHook(() => useTurnStream(h.deps));
+
+      await act(async () => {
+        await run(result.current);
+      });
+
+      expect(resends(calls)).toEqual([keepEarlier, "/api/chat"]);
+    }
   });
 });

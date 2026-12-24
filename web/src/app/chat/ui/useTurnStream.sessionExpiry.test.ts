@@ -186,7 +186,7 @@ describe("useTurnStream session expiry (401)", () => {
 
     expect(isSessionExpired()).toBe(true);
     expect(h.store.get(CONV)).toEqual(turn);
-    expect(calls).toEqual([`/api/conversations/${CONV}/truncate?mode=edit_last`]);
+    expect(calls).toEqual([`/api/conversations/${CONV}/truncate?mode=edit_last&keep=0`]);
 
     __resetSessionExpiryForTests();
     calls.length = 0;
@@ -197,6 +197,6 @@ describe("useTurnStream session expiry (401)", () => {
 
     expect(isSessionExpired()).toBe(true);
     expect(h.store.get(CONV)).toEqual(turn);
-    expect(calls).toEqual([`/api/conversations/${CONV}/truncate?mode=edit_last`]);
+    expect(calls).toEqual([`/api/conversations/${CONV}/truncate?mode=edit_last&keep=0`]);
   });
 });
