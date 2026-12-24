@@ -6583,6 +6583,7 @@
   "the account changed while it was being deleted; nothing was deleted": "削除中にアカウントが変更されたため、何も削除されませんでした",
   "the account's files could not be moved aside before the deletion, so nothing was deleted; the server log has the reason": "削除前にアカウントのファイルを退避できなかったため、何も削除されませんでした。理由はサーバーログを確認してください",
   "the account's user API keys could not be updated before the deletion; nothing was deleted": "削除前にアカウントのユーザー API キーを更新できなかったため、何も削除されませんでした",
+  "the approver no longer has access to this conversation": "承認者はこの会話にアクセスできなくなりました",
   "the address {0}": "アドレス「{0}」",
   "the advanced settings": "詳細設定",
   "the approval was narrowed, but its record {0}; nothing was run": "承認の範囲が限定されましたが、その記録が {0} のため何も実行されませんでした",

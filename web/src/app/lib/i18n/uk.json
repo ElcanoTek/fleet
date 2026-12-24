@@ -6720,6 +6720,7 @@
   "the account changed while it was being deleted; nothing was deleted": "обліковий запис змінився під час видалення; нічого не видалено",
   "the account's files could not be moved aside before the deletion, so nothing was deleted; the server log has the reason": "файли облікового запису не вдалося відкласти перед видаленням, тому нічого не видалено; причину записано в журналі сервера",
   "the account's user API keys could not be updated before the deletion; nothing was deleted": "API-ключі користувача облікового запису не вдалося оновити перед видаленням; нічого не видалено",
+  "the approver no longer has access to this conversation": "людина, яка схвалила, більше не має доступу до цієї розмови",
   "the address {0}": "адреса {0}",
   "the advanced settings": "розширені налаштування",
   "the approval was narrowed, but its record {0}; nothing was run": "схвалення було звужено, але його запис {0}; нічого не запущено",

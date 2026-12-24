@@ -6583,6 +6583,7 @@
   "the account changed while it was being deleted; nothing was deleted": "삭제하는 동안 계정이 변경되어 아무것도 삭제되지 않았습니다",
   "the account's files could not be moved aside before the deletion, so nothing was deleted; the server log has the reason": "삭제 전 계정 파일을 이동할 수 없어 아무것도 삭제되지 않았습니다. 서버 로그에서 원인을 확인하세요",
   "the account's user API keys could not be updated before the deletion; nothing was deleted": "삭제 전 계정의 사용자 API 키를 업데이트할 수 없어 아무것도 삭제되지 않았습니다",
+  "the approver no longer has access to this conversation": "승인한 사람이 더 이상 이 대화에 액세스할 수 없습니다",
   "the address {0}": "주소 {0}",
   "the advanced settings": "고급 설정",
   "the approval was narrowed, but its record {0}; nothing was run": "승인 범위가 축소되었지만 해당 기록이 {0} 상태이므로 아무것도 실행되지 않았습니다",

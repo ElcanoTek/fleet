@@ -6720,6 +6720,7 @@
   "the account changed while it was being deleted; nothing was deleted": "खाते को हटाए जाने के दौरान उसमें बदलाव हो गया; कुछ भी हटाया नहीं गया",
   "the account's files could not be moved aside before the deletion, so nothing was deleted; the server log has the reason": "हटाने से पहले खाते की फ़ाइलों को अलग नहीं किया जा सका, इसलिए कुछ भी हटाया नहीं गया; सर्वर लॉग में इसका कारण दर्ज है",
   "the account's user API keys could not be updated before the deletion; nothing was deleted": "हटाने से पहले खाते की उपयोगकर्ता API कुंजियों को अपडेट नहीं किया जा सका; कुछ भी हटाया नहीं गया",
+  "the approver no longer has access to this conversation": "स्वीकृति देने वाले व्यक्ति के पास अब इस बातचीत की पहुँच नहीं है",
   "the address {0}": "पता {0}",
   "the advanced settings": "उन्नत सेटिंग्स",
   "the approval was narrowed, but its record {0}; nothing was run": "अनुमोदन का दायरा सीमित किया गया था, लेकिन उसका रिकॉर्ड {0}; कुछ भी चलाया नहीं गया",

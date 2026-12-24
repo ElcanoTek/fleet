@@ -6583,6 +6583,7 @@
   "the account changed while it was being deleted; nothing was deleted": "hesap silinirken değişti; hiçbir şey silinmedi",
   "the account's files could not be moved aside before the deletion, so nothing was deleted; the server log has the reason": "silme işleminden önce hesabın dosyaları kenara taşınamadığı için hiçbir şey silinmedi; neden sunucu günlüğünde yer alıyor",
   "the account's user API keys could not be updated before the deletion; nothing was deleted": "silme işleminden önce hesabın kullanıcı API anahtarları güncellenemedi; hiçbir şey silinmedi",
+  "the approver no longer has access to this conversation": "onaylayan kişinin artık bu sohbete erişimi yok",
   "the address {0}": "{0} adresi",
   "the advanced settings": "gelişmiş ayarlar",
   "the approval was narrowed, but its record {0}; nothing was run": "onay daraltıldı ancak kaydı {0}; hiçbir şey çalıştırılmadı",

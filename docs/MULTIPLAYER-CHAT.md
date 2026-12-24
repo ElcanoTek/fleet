@@ -172,11 +172,12 @@ When an allowed participant submits `POST /chat` on a multiplayer conversation:
     or file-reference read waits for any running turn (the approver's own
     included) and stops waiting the same way, or when its timeout ends or its
     account is being deleted; a card's Stop (critical_tool_stop) ends the wait
-    of its own attachment copies and file-reference reads too. Nothing is
-    swapped in once a wait has ended, and an approver who lost access to the
-    chat during the wait is refused and their view put back
-    (`activateApproverWorkspace`), even when the revocation's cancel never
-    reached the approval. The connector itself
+    of its own attachment copies, file-reference reads and seat opening too.
+    Nothing is swapped in once a wait has ended, and access is read again
+    under the workspace lock before anything is swapped
+    (`activateApproverWorkspace`), so an approver who lost access during the
+    wait is refused even when the revocation's cancel never reached the
+    approval. The connector itself
     still receives the conversation directory as `${FLEET_WORKSPACE}` without
     that isolation, so a connector that reads files there by path during a
     participant's approved call sees the owner's.

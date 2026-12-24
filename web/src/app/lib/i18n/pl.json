@@ -6583,6 +6583,7 @@
   "the account changed while it was being deleted; nothing was deleted": "konto zmieniło się podczas usuwania; nic nie zostało usunięte",
   "the account's files could not be moved aside before the deletion, so nothing was deleted; the server log has the reason": "nie udało się przenieść plików konta na bok przed usunięciem, więc nic nie zostało usunięte; przyczyna znajduje się w logu serwera",
   "the account's user API keys could not be updated before the deletion; nothing was deleted": "nie udało się zaktualizować kluczy API użytkownika konta przed usunięciem; nic nie zostało usunięte",
+  "the approver no longer has access to this conversation": "osoba zatwierdzająca nie ma już dostępu do tej rozmowy",
   "the address {0}": "adres {0}",
   "the advanced settings": "ustawienia zaawansowane",
   "the approval was narrowed, but its record {0}; nothing was run": "zatwierdzenie zostało zawężone, ale jego wpis {0}; nic nie zostało uruchomione",

@@ -558,6 +558,7 @@
     "the account changed while it was being deleted; nothing was deleted",
     "the account's files could not be moved aside before the deletion, so nothing was deleted; the server log has the reason",
     "the account's user API keys could not be updated before the deletion; nothing was deleted",
+    "the approver no longer has access to this conversation",
     "the assistant could not draft this patrol; try again or edit the draft yourself",
     "the assistant could not review your memories; try again",
     "the authorization server no longer recognizes this client — reconnect required",

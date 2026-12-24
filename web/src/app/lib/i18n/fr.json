@@ -6720,6 +6720,7 @@
   "the account changed while it was being deleted; nothing was deleted": "le compte a été modifié pendant sa suppression ; rien n'a été supprimé",
   "the account's files could not be moved aside before the deletion, so nothing was deleted; the server log has the reason": "les fichiers du compte n'ont pas pu être déplacés avant la suppression, rien n'a donc été supprimé ; le journal du serveur en indique la raison",
   "the account's user API keys could not be updated before the deletion; nothing was deleted": "les clés API utilisateur du compte n'ont pas pu être mises à jour avant la suppression ; rien n'a été supprimé",
+  "the approver no longer has access to this conversation": "la personne qui a approuvé n'a plus accès à cette conversation",
   "the address {0}": "l'adresse {0}",
   "the advanced settings": "les paramètres avancés",
   "the approval was narrowed, but its record {0}; nothing was run": "l'approbation a été restreinte, mais son enregistrement {0} ; rien n'a été exécuté",

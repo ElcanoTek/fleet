@@ -16,6 +16,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -26,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/sandbox"
 	"github.com/ElcanoTek/fleet/internal/store"
@@ -207,6 +209,20 @@ func TestBashApprovalRefusedWhenItsApproverLostAccessDuringTheWait(t *testing.T)
 	pool := sandbox.NewPool(sandbox.PoolConfig{Mode: sandbox.ModeHost, EgressProxy: sandbox.NewEgressProxy()})
 	t.Cleanup(pool.Close)
 	f.srv.agent = &sandboxApprovalEngine{approvalEngine: f.srv.agent.(*approvalEngine), pool: pool}
+	// Every access lookup for Bob notes whether his view was already in the
+	// workspace: it must never be, so the re-check runs before the swap.
+	var swappedBeforeCheck atomic.Bool
+	f.srv.store = &accessLookupWitness{multiplayerCardStore: f.st, onLookup: func(user string) {
+		if user != "bob@reklaim.com" {
+			return
+		}
+		f.srv.inflightMu.Lock()
+		published := f.srv.activeParticipantWorkspaces[f.conv.ID] != ""
+		f.srv.inflightMu.Unlock()
+		if _, err := os.Stat(f.bobFile); err == nil || published {
+			swappedBeforeCheck.Store(true)
+		}
+	}}
 	if err := f.srv.activateTurnPrivateWorkspace(f.conv, "alice@reklaim.com"); err != nil {
 		t.Fatalf("activateTurnPrivateWorkspace: %v", err)
 	}
@@ -250,6 +266,21 @@ func TestBashApprovalRefusedWhenItsApproverLostAccessDuringTheWait(t *testing.T)
 	if f.broker.calls != 0 {
 		t.Fatalf("connector called %d times, want none", f.broker.calls)
 	}
+	if swappedBeforeCheck.Load() {
+		t.Fatal("the removed participant's files were swapped in (or their view published) before their access was read again")
+	}
+}
+
+// accessLookupWitness calls onLookup with the user of every Multiplayer
+// access lookup before answering it.
+type accessLookupWitness struct {
+	*multiplayerCardStore
+	onLookup func(user string)
+}
+
+func (w *accessLookupWitness) GetMultiplayerConversation(ctx context.Context, user, convID string) (*store.Conversation, error) {
+	w.onLookup(user)
+	return w.multiplayerCardStore.GetMultiplayerConversation(ctx, user, convID)
 }
 
 // A Stop pressed on a stoppable card (critical_tool_stop) whose call reads a
@@ -301,5 +332,134 @@ func TestStoppedFileReferenceApprovalStopsWaitingForTheWorkspace(t *testing.T) {
 	}
 	if f.broker.tool != "" {
 		t.Fatalf("the stopped call was sent to %s", f.broker.tool)
+	}
+}
+
+// blockingScopeEngine holds every approval scope open until its context ends,
+// as a seat server that is slow to spawn does.
+type blockingScopeEngine struct {
+	*approvalEngine
+	entered chan struct{}
+	once    sync.Once
+}
+
+func (e *blockingScopeEngine) OpenApprovalMCPScope(ctx context.Context, _ agentcore.MCPSelection, _ string, _ agentcore.MCPUserIdentity) (*agent.MCPScope, error) {
+	e.once.Do(func() { close(e.entered) })
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// A Stop pressed while a stoppable card's seat server is still being opened
+// ends the open: nothing was sent, and it does not wait out the open's own
+// allowance (approvalScopeOpenTimeout, 30 s) first.
+func TestStoppedApprovalStopsWaitingForItsScopeToOpen(t *testing.T) {
+	f := newFileReferenceFixture(t)
+	t.Cleanup(func() { agentcore.ConfigureAgentPolicy(agentcore.AgentPolicy{}) })
+	agentcore.ConfigureAgentPolicy(agentcore.AgentPolicy{
+		CriticalToolSuffixes: []string{"create_job"},
+		CriticalToolStop:     []string{"create_job"},
+	})
+	engine := &blockingScopeEngine{approvalEngine: f.srv.agent.(*sandboxApprovalEngine).approvalEngine, entered: make(chan struct{})}
+	f.srv.agent = engine
+	approval := f.approval(t, 0, len(f.data))
+	approval.ID = "appr-stop-open"
+	approval.MCPServer = "lens"
+	h := f.srv.armApprovalStop(approval.ID)
+	defer f.srv.disarmApprovalStop(approval.ID)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.srv.runStagedTool(context.Background(), approval)
+		done <- err
+	}()
+	select {
+	case <-engine.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the approval never began opening its scope")
+	}
+	h.stop()
+	select {
+	case err := <-done:
+		if !errors.Is(err, errStoppedBeforeSend) {
+			t.Fatalf("approval err = %v, want errStoppedBeforeSend", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stopped approval kept waiting for its scope to open")
+		<-done
+	}
+	if f.broker.tool != "" {
+		t.Fatalf("the stopped call was sent to %s", f.broker.tool)
+	}
+}
+
+// A Stop that closed before the context was derived cancels it at once, not
+// whenever the watcher goroutine first runs: a caller reading ctx.Err() right
+// away must already see it.
+func TestStopCancelsContextAlreadyStopped(t *testing.T) {
+	stop := make(chan struct{})
+	close(stop)
+	for range 1000 {
+		ctx, cancel := stopCancelsContext(context.Background(), stop)
+		if ctx.Err() == nil {
+			cancel()
+			t.Fatal("a context derived after the Stop was not cancelled yet")
+		}
+		cancel()
+	}
+	open := make(chan struct{})
+	ctx, cancel := stopCancelsContext(context.Background(), open)
+	defer cancel()
+	if ctx.Err() != nil {
+		t.Fatal("a context with no Stop yet is cancelled")
+	}
+	close(open)
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("a later Stop did not cancel the context")
+	}
+}
+
+// An approval whose context has ended (a Stop already accepted) does not join
+// a turn that holds the workspace with the approver's own view: joining never
+// waits, so it would otherwise never look at the context and go on to copy
+// the files.
+func TestCancelledApprovalDoesNotJoinAHeldView(t *testing.T) {
+	f := newMultiplayerApprovalFixture(t)
+	if err := f.srv.activateTurnPrivateWorkspace(f.conv, "alice@reklaim.com"); err != nil {
+		t.Fatalf("activateTurnPrivateWorkspace: %v", err)
+	}
+	defer f.srv.restoreTurnPrivateWorkspace(f.conv, "alice@reklaim.com")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	restore, err := f.srv.isolateApprovalWorkspace(ctx, f.emailApproval(t, "alice@reklaim.com", f.ownerFile))
+	if err == nil {
+		restore()
+		t.Fatal("a cancelled approval joined the owner's running turn")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+}
+
+// Only the approval's own end and a lost access are returned as they are; a
+// filesystem failure (which names host paths) is redacted even when it is
+// returned while the approval's context is being cancelled.
+func TestPassApprovalWorkspaceError(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		pass bool
+	}{
+		{context.Canceled, true},
+		{context.DeadlineExceeded, true},
+		{fmt.Errorf("wrapped: %w", context.Canceled), true},
+		{errApproverLostAccess, true},
+		{&os.PathError{Op: "rename", Path: "/var/lib/fleet/workspaces/c1/attachments", Err: os.ErrPermission}, false},
+		{tools.ErrWorkspaceDirLink, false},
+		{errors.New("invalid conversation id"), false},
+	} {
+		if got := passApprovalWorkspaceError(tc.err); got != tc.pass {
+			t.Errorf("passApprovalWorkspaceError(%v) = %v, want %v", tc.err, got, tc.pass)
+		}
 	}
 }
