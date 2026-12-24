@@ -707,6 +707,7 @@ func emitTurnRetry(sink *streamSink, providerErr *fantasy.ProviderError, delay t
 		payload["prompt_tokens"] = promptTokens
 	}
 	sink.emit("turn.retry", payload)
+	sink.progress.noteRetry()
 }
 
 func fleetProviderName(model fantasy.LanguageModel) string {

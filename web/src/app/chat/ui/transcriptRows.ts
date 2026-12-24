@@ -117,6 +117,19 @@ export function canRetryTurn(
 }
 
 /**
+ * sentRunningTurn answers: is the turn now running the viewer's own? Its
+ * prompt is the last user message that was not steered into it. A Multiplayer
+ * chat stamps every user turn with its sender; one without a sender is the
+ * viewer's own message, not yet echoed by the server.
+ */
+export function sentRunningTurn(messages: readonly Message[], viewerEmail: string | undefined): boolean {
+  const prompt = messages.findLast((m) => m.role === "user" && !m.steered);
+  if (!prompt) return false;
+  const sender = (prompt.senderEmail ?? "").trim().toLowerCase();
+  return sender === "" || sender === (viewerEmail ?? "").trim().toLowerCase();
+}
+
+/**
  * Maps each assistant message id to the senderEmail of the user turn it
  * answers (or undefined when the preceding user turn was unattributed, i.e.
  * sent by the conversation owner).

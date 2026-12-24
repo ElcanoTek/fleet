@@ -779,6 +779,7 @@ var conversationSubroutes = map[conversationSubroute]conversationSubrouteHandler
 	{sub: "mcp-servers", method: http.MethodPost}: withOwnedOrMultiplayerConversation("conversation not found", (*Server).handleConversationMCPServersSet),
 	{sub: "export", method: http.MethodGet}:       withOwnedOrMultiplayerConversation("not found", (*Server).handleConversationExport),
 	{sub: "cancel", method: http.MethodPost}:      withOwnedOrMultiplayerConversation("conversation not found", (*Server).handleConversationCancel),
+	{sub: "finish", method: http.MethodPost}:      withOwnedOrMultiplayerConversation("conversation not found", (*Server).handleConversationFinish),
 	{sub: "summarize", method: http.MethodPost}: func(s *Server, w http.ResponseWriter, r *http.Request, user, id string) {
 		s.handleSummarize(w, r, user, id)
 	},

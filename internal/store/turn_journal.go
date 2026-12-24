@@ -604,7 +604,7 @@ func unansweredOrNotRun(answers map[string]bool, callID string) bool {
 // flagged not run by the same rule as a never-dispatched call: the ledger
 // shows no answer for it, or only the not-run one.
 func journaledNotRun(r TurnJournalRow, answers map[string]bool) bool {
-	return r.IsErr && r.Content == agentcore.NotRunRefusal && unansweredOrNotRun(answers, r.CallID)
+	return r.IsErr && agentcore.IsNotRunRefusal(r.Content) && unansweredOrNotRun(answers, r.CallID)
 }
 
 func buildRecoveredEntries(journal []TurnJournalRow, events []TurnEvent) ([]agent.HistoryEntry, []synthesizedResult) {

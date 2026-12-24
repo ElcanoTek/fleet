@@ -373,6 +373,7 @@ func chatRoutes() []chatRoute {
 		{"POST /api/chat/conversations/{id}/autosubmit/pause", func(r *http.Request) string { return conv(r) + "/autosubmit/pause" }, jsonBodyIfAny, textJSON},
 		{"POST /api/conversations/{id}/branch", func(r *http.Request) string { return conv(r) + "/branch" }, jsonBodyIfAny, textJSON},
 		{"POST /api/conversations/{id}/cancel", func(r *http.Request) string { return conv(r) + "/cancel" }, noBody, textOK},
+		{"POST /api/conversations/{id}/finish", func(r *http.Request) string { return conv(r) + "/finish" }, jsonBodyIfAny, textJSON},
 		{"GET /api/conversations/{id}/inflight", func(r *http.Request) string { return conv(r) + "/inflight" }, noBody, textJSON},
 		{"GET /api/conversations/{id}/mcp-servers", func(r *http.Request) string { return conv(r) + "/mcp-servers" }, noBody, textJSON},
 		{"POST /api/conversations/{id}/mcp-servers", func(r *http.Request) string { return conv(r) + "/mcp-servers" }, jsonBodyIfAny, textJSON},

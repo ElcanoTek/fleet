@@ -95,8 +95,10 @@ func runGovernedToolCall(ctx context.Context, f toolCallFraming, params fantasy.
 	// refuseAfterRunEnded says why the check sits here, first. The refusal is
 	// the call's paired in-band result, not a Go error, which would abort the
 	// step instead.
-	if ctx.Err() != nil {
-		return refuseAfterRunEnded(ctx, f.name, params.ID), nil
+	// A run the user asked to finish starts no further call either
+	// (finish_signal.go): same gates, same treatment, its own text.
+	if refusal, stopped := notDispatched(ctx); stopped {
+		return refuseNotRun(ctx, f.name, params.ID, refusal), nil
 	}
 	// pre_tool_use hooks (#788) run BEFORE fleet's own gates, on the
 	// unmodified input. A block short-circuits without executing the tool or
@@ -111,8 +113,8 @@ func runGovernedToolCall(ctx context.Context, f toolCallFraming, params fantasy.
 	// decided: a hook the end cut short reads as a hook failure, which would
 	// refuse an enforce hook's call as a hook failure, and let an advisory
 	// hook's call go on to run on the ended context.
-	if ctx.Err() != nil {
-		return refuseAfterRunEnded(ctx, f.name, params.ID), nil
+	if refusal, stopped := notDispatched(ctx); stopped {
+		return refuseNotRun(ctx, f.name, params.ID, refusal), nil
 	}
 	if blocked {
 		return governedToolRefusal(ctx, f.name, params.ID, reason), nil
@@ -172,10 +174,11 @@ func runGovernedToolCall(ctx context.Context, f toolCallFraming, params fantasy.
 	// records no result: the call did nothing. Its intent is durable (unless
 	// its write is what the run's end cut short), so the refusal is journaled
 	// as its outcome; without it crash recovery would pair the intent with an
-	// unknown outcome, "may have run".
-	if ctx.Err() != nil {
-		resp := refuseAfterRunEnded(ctx, f.name, params.ID)
-		releaseAdmittedCall(f.policy, f.name, params.ID, params.Input, resp.Content, true)
+	// unknown outcome, "may have run". A finish request that landed while the
+	// gates ran is settled the same way.
+	if refusal, stopped := notDispatched(ctx); stopped {
+		resp := refuseNotRun(ctx, f.name, params.ID, refusal)
+		releaseAdmittedCall(f.policy, f.name, params.ID, params.Input, resp.Content, refusal == NotRunRefusal)
 		journalToolOutcome(ctx, f.journal, f.name, params.ID, resp.Content, true)
 		return resp, nil
 	}
@@ -357,7 +360,13 @@ const NotRunRefusal = "Not run: the run ended before this call started, so it di
 // marked governed like any other refusal, so the outer model-output boundary
 // leaves it as it is.
 func refuseAfterRunEnded(ctx context.Context, name, callID string) fantasy.ToolResponse {
-	resp := boundModelVisibleToolResponse(ctx, name, callID, fantasy.NewTextErrorResponse(NotRunRefusal))
+	return refuseNotRun(ctx, name, callID, NotRunRefusal)
+}
+
+// refuseNotRun answers a call that was not run with one of fleet's fixed
+// not-run texts (IsNotRunRefusal), recorded as refuseAfterRunEnded describes.
+func refuseNotRun(ctx context.Context, name, callID, refusal string) fantasy.ToolResponse {
+	resp := boundModelVisibleToolResponse(ctx, name, callID, fantasy.NewTextErrorResponse(refusal))
 	markOutputGoverned(ctx)
 	markNotRun(ctx, callID)
 	return resp

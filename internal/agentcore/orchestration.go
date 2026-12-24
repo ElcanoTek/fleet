@@ -862,11 +862,12 @@ func isBudgetWindDownNotice(m fantasy.Message) bool {
 	return userMessageHasPrefix(m, budgetWindDownNoticePrefix)
 }
 
-// isBudgetNotice reports whether m is either request-local spend notice, the
-// wind-down's or the checkpoint's. Neither is in the next call's input, so the
-// prompt-cache step keeps both out of its breakpoints.
+// isBudgetNotice reports whether m is a request-local notice of the run's end:
+// the spend wind-down's, the checkpoint's, or the user's finish request. None is
+// in the next call's input, so the prompt-cache step keeps them out of its
+// breakpoints.
 func isBudgetNotice(m fantasy.Message) bool {
-	return isBudgetWindDownNotice(m) || userMessageHasPrefix(m, spendCheckpointNoticePrefix)
+	return isBudgetWindDownNotice(m) || userMessageHasPrefix(m, spendCheckpointNoticePrefix) || isFinishNotice(m)
 }
 
 func userMessageHasPrefix(m fantasy.Message, prefix string) bool {

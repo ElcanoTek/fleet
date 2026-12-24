@@ -125,6 +125,8 @@ import { DialogShell } from "@/app/shared/ui/DialogShell";
 import { StatusChip } from "@/app/shared/ui/StatusChip";
 import { Icon } from "./Icon";
 import { QueuedInputs } from "./QueuedInputs";
+import { RunningTurnBar } from "./RunningTurnBar";
+import { sentRunningTurn } from "./transcriptRows";
 import {
   PatrolBanner,
   formatScheduleCadence,
@@ -6924,8 +6926,19 @@ export function ChatExperience({
     refreshQueue,
     removeQueuedInput,
     sendNowQueuedInput,
+    liveTurns,
+    finishTurn,
     followApprovalResume,
   } = useTurnStream(turnStreamDeps);
+  const liveTurn = activeConversationId ? liveTurns.get(activeConversationId) : undefined;
+  // Who may ask the running turn to finish, as the server decides it: the
+  // chat's owner, or whoever sent the turn.
+  const finishableConvId =
+    activeConversationId &&
+    !isPendingKey(activeConversationId) &&
+    (isActiveConversationOwner || sentRunningTurn(messages, userEmail))
+      ? activeConversationId
+      : null;
   useLayoutEffect(() => {
     reattachToConvRef.current = reattachToConv;
     refreshQueueRef.current = refreshQueue;
@@ -9937,6 +9950,24 @@ export function ChatExperience({
                   }}
                 />
               ) : null}
+              {/* The running turn's numbers are details: the default view shows
+                  the outcome. The control to finish early is in the composer
+                  either way. */}
+              {showStats && isStreaming && liveTurn?.progress ? (
+                <RunningTurnBar progress={liveTurn.progress} finishing={liveTurn.finishing} />
+              ) : null}
+              {/* On a phone the finish button is an icon, so its state is said
+                  here (the button itself announces it to screen readers). */}
+              {!showStats && isStreaming && liveTurn?.finishing ? (
+                <p aria-hidden="true" className="mb-1 px-1 text-xs text-[var(--color-text-muted)] sm:hidden">
+                  {tr("Finishing with gathered results…")}
+                </p>
+              ) : null}
+              {isStreaming && liveTurn?.finishFailed ? (
+                <p role="alert" className="mx-auto mb-1 w-full max-w-[53rem] px-1 text-xs text-[var(--color-danger)]">
+                  {tr("Couldn’t ask the assistant to finish. Try again.")}
+                </p>
+              ) : null}
               {activeConversationId ? (
                 <QueuedInputs
                   items={queuedInputs.get(activeConversationId) ?? []}
@@ -10065,6 +10096,11 @@ export function ChatExperience({
                 onOpenMemories={memories.openMemoryManager}
                 showDetails={showStats}
                 onToggleShowDetails={toggleShowStats}
+                onFinishTurn={
+                  finishableConvId ? () => void finishTurn(finishableConvId) : undefined
+                }
+                finishingTurn={liveTurn?.finishing ?? false}
+                finishTurnReady={liveTurn?.turnId !== undefined}
               />
             </section>
           </div>

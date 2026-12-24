@@ -23,6 +23,7 @@ import { useDisabledKeepsFocus } from "@/hooks/use-disabled-keeps-focus";
 import { PENDING_CONV_KEY } from "./workspaceHref";
 import { conversationApiUrl } from "@/app/lib/conversationApiUrl";
 import { menuPeekHeight, menuShiftLeft } from "./menuPeek";
+import { FinishTurnButton } from "./RunningTurnBar";
 import { Icon } from "./Icon";
 import { ComposerCapacityNotice } from "./ComposerCapacityNotice";
 import { PatrolHiddenHint } from "./PatrolBanner";
@@ -336,6 +337,12 @@ export type ComposerProps = {
   onOpenMemories?: () => void;
   showDetails?: boolean;
   onToggleShowDetails?: () => void;
+  // "Finish with what you have" for the running turn. Absent: this person
+  // cannot ask it to (another person's turn), or it has no id yet.
+  onFinishTurn?: () => void;
+  finishingTurn?: boolean;
+  // The server has named the running turn, so it can be asked to finish.
+  finishTurnReady?: boolean;
 };
 
 export function Composer({
@@ -422,6 +429,9 @@ export function Composer({
   shareBusy = false,
   onOpenMemories,
   showDetails = false,
+  onFinishTurn,
+  finishingTurn = false,
+  finishTurnReady = false,
   onToggleShowDetails,
 }: ComposerProps) {
   const {
@@ -2418,6 +2428,9 @@ export function Composer({
           </div>
 
           <div className="flex shrink-0 items-center gap-[0.35rem]">
+            {isStreaming && onFinishTurn ? (
+              <FinishTurnButton finishing={finishingTurn} ready={finishTurnReady} onFinish={onFinishTurn} />
+            ) : null}
             {isStreaming ? (
               <button
                 ref={stopButtonRef}

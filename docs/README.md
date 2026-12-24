@@ -128,6 +128,10 @@ there) and [`../.agents/skills/steward/SKILL.md`](../.agents/skills/steward/SKIL
   model's between-tool-call narration in the default view, the Working notes
   under Show details, and the paragraph break between model steps):
   [`docs/CHAT-WORKING-STATUS.md`](CHAT-WORKING-STATUS.md)
+- **The running turn bar and "Finish with what you have"** (live time, tool
+  calls, context and credits under Show details; the button beside Stop that
+  ends tool use and asks for the answer):
+  [`docs/LIVE-TURN-BAR.md`](LIVE-TURN-BAR.md)
 - **What became of one turn** (the per-turn outcome endpoint the client reads
   instead of inferring from a liveness probe plus a transcript, and why a
   pre-answer failure now offers Retry): [`docs/TURN-OUTCOME.md`](TURN-OUTCOME.md)
@@ -361,6 +365,7 @@ above fails otherwise.
 - [`keyboard-shortcuts.md`](keyboard-shortcuts.md) — Keyboard shortcuts
 - [`KUBERNETES-LIVE-TEST.md`](KUBERNETES-LIVE-TEST.md) — Real-cluster sandbox integration test
 - [`LEGACY-IMPORT.md`](LEGACY-IMPORT.md) — Legacy import — migrating chat + moc data into fleet
+- [`LIVE-TURN-BAR.md`](LIVE-TURN-BAR.md) — The running turn bar (Show details) and "Finish with what you have"
 - [`LENS.md`](LENS.md) — Lens jobs from fleet: the bundle-declared connector and the two generic seams it uses (#1506)
 - [`LIVE-RUNS.md`](LIVE-RUNS.md) — Live run visibility & take-over
 - [`LLM-PROVIDERS.md`](LLM-PROVIDERS.md) — Admin-managed LLM providers

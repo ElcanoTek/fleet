@@ -87,6 +87,8 @@ func conversationRoutePairs() []routePairProbe {
 		{sub: "mcp-servers", method: http.MethodPost, body: map[string][]string{"enabled_optional": {}}, want: http.StatusOK},
 		{sub: "export", method: http.MethodGet, body: nil, want: http.StatusOK},
 		{sub: "cancel", method: http.MethodPost, body: nil, want: http.StatusNoContent},
+		// Nothing is running: finish says so.
+		{sub: "finish", method: http.MethodPost, body: nil, want: http.StatusConflict},
 		// Conversation created with no stored model → the summarize handler's
 		// own "model required" 400, before any engine call.
 		{sub: "summarize", method: http.MethodPost, body: nil, want: http.StatusBadRequest},

@@ -139,6 +139,10 @@ type RunConfig struct {
 	// person sent; a patrol, webhook or scheduled run leaves it false and is
 	// governed by the wind-down and the ceiling alone.
 	SpendCheckpoint bool
+	// LiveProgress makes the run emit EventTurnProgress to its Observer after
+	// each provider step, tool call and tool result. The chat server sets it
+	// for a turn people watch; everything else leaves it off.
+	LiveProgress bool
 	// LoaderTools are extra always-registered tools (scheduled mcp_list/load).
 	LoaderTools []fantasy.AgentTool
 	// NativeTools are the mode's native tools (bash/run_python over the run's
@@ -274,6 +278,11 @@ type Deps struct {
 	// with the conversation's durable input queue; scheduled runs leave it
 	// nil. Driver-supplied data, not a Mode branch (see TestSeamPurity).
 	SteerSource SteerSource
+
+	// Finish, when set, is the user's "finish with what you have" request
+	// (finish_signal.go). nil: the run cannot be asked. Driver-supplied data,
+	// not a Mode branch.
+	Finish *FinishSignal
 
 	// HealthRegistry, when set, is the cross-run provider circuit-breaker (#267).
 	// The interactive Manager owns one long-lived registry and passes it on every
@@ -537,6 +546,7 @@ func Run(ctx context.Context, mode Mode, cfg RunConfig, deps Deps) (result Resul
 	// The gates tell a stage the run's end cut short from a stage that failed
 	// by this run's context (noteStageFailure).
 	usageOrch.setRunContext(ctx)
+	ctx = withFinishSignal(ctx, deps.Finish)
 	// Fail before the first provider/tool side effect if a direct caller or a
 	// legacy database row bypassed the enqueue-time schema gate.
 	if err := validateDeclaredOutputSchema(cfg.OutputSchema); err != nil {
@@ -717,6 +727,7 @@ func Run(ctx context.Context, mode Mode, cfg RunConfig, deps Deps) (result Resul
 	sink.logSession = logSession
 	sink.outOfRoster = eng.outOfRoster
 	sink.classifyCriticalBy(usageOrch)
+	sink.progress = newTurnProgress(cfg, sink, usageOrch)
 	// Auxiliary model-call metering (#1118). Two seams, both capability
 	// closures over usageOrch (the state itself never escapes Run), so every
 	// model call an aux path makes on behalf of this run lands in the SAME
@@ -1214,7 +1225,8 @@ func newRunEngine(ctx context.Context, cfg RunConfig, deps Deps, logSession *Log
 		onRetry:                newRetryLogger(ctx, logSession),
 		temperature:            cfg.Temperature,
 		compactionSummarizer:   deps.CompactionSummarizer,
-		steerSource:            deps.SteerSource,
+		steerSource:            steersUntilFinish(deps.SteerSource, deps.Finish),
+		finish:                 deps.Finish,
 		maxIterations:          cfg.MaxIterations,
 		healthRegistry:         deps.HealthRegistry,
 		requireCompactionOptIn: cfg.RequireCompactionOptIn,

@@ -840,8 +840,9 @@ your eye lands on the answer and then on anything that needs you:
 
 | Part | What it is |
 | --- | --- |
-| Execution trail | A row of chips, one per tool the assistant used: a file it read, a connector it called, code it ran. Click a chip to see exactly what went in and what came back. This is how you check the work. A chip in the danger colour is a call that failed; the chip of an action that went to an approval card is not: it is marked **sent for approval**, and the card says whether it ran. Nor is the chip of a call that never started because the turn ended first (you stopped it, it reached a limit, or the server restarted): it is marked **not run**, and the call did nothing. Shown only when **Show details** is on (for turns run under another person's account in a multiplayer or shared chat, **Turn details hidden for other users' turns** appears instead of their private tool calls, reasoning, and per-turn cost figures). |
+| Execution trail | A row of chips, one per tool the assistant used: a file it read, a connector it called, code it ran. Click a chip to see exactly what went in and what came back. This is how you check the work. A chip in the danger colour is a call that failed; the chip of an action that went to an approval card is not: it is marked **sent for approval**, and the card says whether it ran. Nor is the chip of a call that never started because the turn ended first (you stopped it, asked it to finish with what it had, it reached a limit, or the server restarted): it is marked **not run**, and the call did nothing. Shown only when **Show details** is on (for turns run under another person's account in a multiplayer or shared chat, **Turn details hidden for other users' turns** appears instead of their private tool calls, reasoning, and per-turn cost figures). |
 | Reasoning | The assistant's narrated thinking. Also shown only when **Show details** is on. |
+| Running turn bar | While the assistant works, a line above the composer with how long the turn has taken, what it is doing now, its tool calls (with errors and retries, if any), how full the context window is, and the credits spent so far, against the turn's cost ceiling when there is one. Press the context figure for the token counts: what is in the window now, and separately what every step of the turn has sent to the model added up, how much of that was read from cache, and what the model wrote. Shown only when **Show details** is on, and only for a turn you sent yourself. |
 | Working notes | While a reply is in progress, the short notes the assistant writes between steps ("Let me look up the deal first."). Shown only when **Show details** is on, and only until you reload the page: the saved conversation keeps the answer, not the notes. With details off, a status line takes their place: **Thinking**, or the step under way, such as **Running shell** or the plan item it is working on. |
 | The answer | Text, tables, charts, and images. Code and data come in copyable blocks. When the assistant produces an HTML report, it renders as an **HTML preview** with a **Show source** toggle. |
 | Interactive cards | A form, picker, checklist, comparison, chart or small calculator the assistant built for this answer. Fill it in and press its button; your answers go back as your next message. See [Interactive cards](#interactive-cards). |
@@ -875,7 +876,7 @@ The toolbar beneath the message box keeps everyday controls upfront and groups s
 | Attach files | Add files to your next message. Dragging a file anywhere onto the conversation does the same. |
 | Tools | The wrench. Its badge counts the connectors on in this conversation, **Always on** ones included; hover it for "Tools, N on". See [Connectors in a conversation](#5-connectors-in-a-conversation). |
 | More options (`•••`) | Opens a labeled menu organized into three groups: **Prompt library**, **Email templates** (only when your deployment has any), **Persona** (active on any new or empty chat before the first message is sent, and shown disabled with *"Personas can only be changed in a new chat"* once chatting has started), and **Memories**; **Share this chat**, **Patrol & schedule**, **Approval mode** (**Manual**, **Auto-approve**, or **Autonomous**), and **Summarize earlier messages** (once a conversation has messages, showing how full the chat is); and **Show details**, **Dashboard view**, and **Send on Enter**. When a non-default persona, a patrol schedule, sharing (**Multiplayer**, team sharing, or a public link), **Auto-approve**, or **Autonomous** is active, **More options** shows an accent dot, and on desktop screens a quick status pill or indicator also appears directly on the toolbar so you can see or change it in one click. |
-| Send | At the far right. While the assistant is working it becomes **Stop**. |
+| Send | At the far right. While the assistant is working it becomes **Stop**, with **Finish with what you have** beside it (an icon on a narrow screen). See [While a turn is running](#while-a-turn-is-running). |
 
 While a chat you picked is still opening (from the sidebar, **New chat** in a project, or **Branch** under a reply), the message box is read-only and its controls are off until that chat is on screen. Anything typed, pasted or dragged in meanwhile is not kept, so nothing goes to the chat you are leaving.
 
@@ -2181,6 +2182,15 @@ not started yet are not run: their chips are marked **not run**.
 So are actions Fleet records as run without asking (in Autonomous mode, or ones
 your deployment only reports): the card of one that had not started says **not
 run** (an email's says **Not sent**), not that it ran.
+**Finish with what you have**, beside **Stop**, ends the work but not the answer.
+A tool call already running is left to end; the assistant starts no more, and
+writes its best answer from what it has gathered, saying what it did not get
+to. The button reads **Finishing with gathered results…** until the answer is
+done. Calls it asked for that had not started are marked **not run**. Use
+**Stop** when you want no answer at all. The button is there whether or not
+**Show details** is on, for the chat's owner and for whoever sent the running
+turn. A message you send while it is finishing waits and runs as the next turn.
+
 Typing and sending while a turn is running does not stop it: the assistant
 reads your message at its next step and takes it into account, and the message
 appears in the conversation where it was read. Until then it waits under the

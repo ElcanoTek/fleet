@@ -70,6 +70,9 @@ retention guarantee: after a terminal row is purged, reusing its
   and the turn stops right after it, or there was nothing the caller may stop
   (the row only moved to the head and, when steerable, is offered to the
   running turn at its next boundary).
+- `POST /conversations/{id}/finish` does not touch the queue: it asks the
+  running turn to answer from what it has ([LIVE-TURN-BAR.md](LIVE-TURN-BAR.md)).
+  Once asked, the turn takes no more steers; they run as the next turn.
 - `POST /conversations/{id}/cancel` gains `{"scope":"turn"|"all"}` — default
   **all**: Stop cancels the active turn AND every still-queued input. An
   optional `turn_id` (from `turn.started`) targets one turn: it is cancelled

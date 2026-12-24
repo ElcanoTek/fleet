@@ -305,6 +305,11 @@ func TestBodyRules(t *testing.T) {
 	if got := e.chat.last(t); got.Body != "" || got.Header.Get("Content-Type") != "" {
 		t.Errorf("cancel forwarded a body: %q", got.Body)
 	}
+	// finish forwards the turn the browser named.
+	e.do(signedIn(t, req("POST", "/api/conversations/c1/finish", `{"turn_id":"t1"}`, origin...)))
+	if got := e.chat.last(t); got.URI != "/conversations/c1/finish" || got.Body != `{"turn_id":"t1"}` {
+		t.Errorf("finish: %q %q", got.URI, got.Body)
+	}
 	// An empty DELETE /api/conversations body stays absent (legacy delete-all).
 	e.do(signedIn(t, req("DELETE", "/api/conversations", "", origin...)))
 	if got := e.chat.last(t); got.Body != "" || got.Header.Get("Content-Type") != "" {

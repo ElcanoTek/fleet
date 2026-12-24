@@ -1125,6 +1125,7 @@ func (s *Server) registerTurnChecked(convID, owner string, cancel context.Cancel
 	token = s.inflightCounter
 	turnID = uuid.NewString()
 	buf = newTurnBuffer(convID, turnID)
+	buf.sender = sender
 	s.inflight[convID] = inflightEntry{
 		cancel:       cancel,
 		token:        token,

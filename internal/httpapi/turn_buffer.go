@@ -139,6 +139,18 @@ type turnBuffer struct {
 	// so a write running inside the turn (Auto-approve / Autonomous) is never
 	// cut off mid-flight (docs/INPUT-QUEUE.md, "Send now interrupts").
 	criticalCalls map[string]struct{}
+
+	// The live running-turn snapshot (turn_progress.go, guarded by mu):
+	// progress is the engine's newest one, ended is set by the turn's terminal
+	// frame, and startedAt is what its elapsed time counts from. sender is the
+	// turn's sender ("" when unknown), whom the snapshot is for.
+	progress  map[string]any
+	ended     bool
+	startedAt time.Time
+	sender    string
+	// finish is the turn's "finish with what you have" request, shared with
+	// the engine (agentcore.Deps.Finish).
+	finish *agentcore.FinishSignal
 }
 
 // bufferedEvent is one already-serialized SSE frame. Data is the
@@ -148,6 +160,10 @@ type bufferedEvent struct {
 	ID   uint64
 	Name string
 	Data []byte
+	// Transient marks a frame that is not in the event log: it is written
+	// without an id line, so it neither moves the client's Last-Event-ID nor
+	// looks like an event the client already has.
+	Transient bool
 }
 
 func newTurnBuffer(convID, turnID string) *turnBuffer {
@@ -159,6 +175,8 @@ func newTurnBuffer(convID, turnID string) *turnBuffer {
 		evictedSubs: make(map[uint64]bool),
 		revokedSubs: make(map[uint64]bool),
 		subViewers:  make(map[uint64]string),
+		startedAt:   time.Now(),
+		finish:      &agentcore.FinishSignal{},
 		maxBytes:    sseMaxBytesPerTurn,
 	}
 }
@@ -288,7 +306,13 @@ func (b *turnBuffer) subscriberCount() int {
 // whose channel is full are evicted — they can reattach and replay
 // from their Last-Event-ID. Must NOT block; fantasy's streaming
 // callbacks hold other locks behind us.
+//
+// The live progress snapshot is not part of the log: see emitProgress.
 func (b *turnBuffer) Emit(event string, payload any) {
+	if event == agentcore.EventTurnProgress {
+		b.emitProgress(payload)
+		return
+	}
 	data, err := json.Marshal(payload)
 	if err != nil {
 		data = []byte(fmt.Sprintf(`{"marshal_error":%q}`, err.Error()))
@@ -310,8 +334,11 @@ func (b *turnBuffer) Emit(event string, payload any) {
 	b.noteToolDuration(event, payload)
 	b.noteStagedCard(event, payload)
 	b.noteCriticalCall(event, payload)
-	if event == "fleet.context_compacted" {
+	switch event {
+	case "fleet.context_compacted":
 		b.compactions++
+	case "turn.completed", "turn.cancelled", "turn.error", "turn.model_required":
+		b.ended = true
 	}
 	b.totalBytes += len(data)
 
@@ -726,7 +753,7 @@ func sanitizeTurnEventForViewerWithCards(name string, data []byte, viewerEmail, 
 		return sanitizeQueueUpdatedEvent(data, viewerEmail)
 	case "turn.completed", "turn.cancelled", "turn.error", "turn.model_required":
 		return sanitizeTerminalTurnEvent(name, data, viewerEmail, convOwnerEmail)
-	case "tool.approval_required", "tool.approval_card_fallback", "tool.approval_superseded", "tool.action_recorded", "tool.action_record_card", "tool.action_record_settled", "tool.action_record_ran", "tool.auto_resolved", "tool.call", "tool.result", "reasoning.start", "reasoning.delta", "reasoning.end", "memory.proposed", "memory.auto_saved", agent.ConnectorReauthEvent, "patrol.updated":
+	case "tool.approval_required", "tool.approval_card_fallback", "tool.approval_superseded", "tool.action_recorded", "tool.action_record_card", "tool.action_record_settled", "tool.action_record_ran", "tool.auto_resolved", "tool.call", "tool.result", "reasoning.start", "reasoning.delta", "reasoning.end", "memory.proposed", "memory.auto_saved", agent.ConnectorReauthEvent, "patrol.updated", agentcore.EventTurnProgress:
 		if len(data) == 0 {
 			return data, true
 		}
@@ -979,6 +1006,12 @@ func (b *turnBuffer) AttachForViewerChecked(ctx context.Context, lastEventID uin
 		ch = make(chan bufferedEvent, 256)
 		b.subscribers[subID] = ch
 		b.subViewers[subID] = pgtext.EmailKey(viewerEmail)
+		// The snapshot is not in the log, so a viewer who joins mid-turn is
+		// given the newest one after the replay. Taken under the lock that
+		// registers the subscription: every later one reaches ch.
+		if progress, ok := b.progressFrameLocked(); ok {
+			replay = append(replay, progress)
+		}
 	}
 	b.mu.Unlock()
 
@@ -1005,7 +1038,7 @@ func (b *turnBuffer) AttachForViewerChecked(ctx context.Context, lastEventID uin
 	// surviving event is newer than its next-expected id), tell it up front so the
 	// UI can surface a non-intrusive "some events may be missing" notice. Omitted
 	// on a clean reconnect within the full buffer.
-	if lastEventID > 0 && len(replay) > 0 && replay[0].ID > lastEventID+1 {
+	if lastEventID > 0 && len(replay) > 0 && !replay[0].Transient && replay[0].ID > lastEventID+1 {
 		missed := replay[0].ID - (lastEventID + 1)
 		if err := writeReconnectFrame(w, flusher, missed, replay[0].ID); err != nil {
 			b.unsubscribe(subID)
@@ -1205,6 +1238,13 @@ func (b *turnBuffer) isSubRevoked(subID uint64) bool {
 // writeSSEFrame formats one event as an SSE frame and flushes. Any
 // write error (client disconnect) propagates so Attach can unsubscribe.
 func writeSSEFrame(w http.ResponseWriter, flusher http.Flusher, e bufferedEvent) error {
+	if e.Transient {
+		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e.Name, string(e.Data)); err != nil {
+			return err
+		}
+		flusher.Flush()
+		return nil
+	}
 	if _, err := fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", e.ID, e.Name, string(e.Data)); err != nil {
 		return err
 	}

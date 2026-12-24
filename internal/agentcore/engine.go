@@ -114,6 +114,13 @@ type engine struct {
 
 	// spendCheckpoint is RunConfig.SpendCheckpoint (spendCheckpointStep).
 	spendCheckpoint bool
+	// finish is Deps.Finish. finishSteps counts the completed provider steps
+	// that carried the finish notice, and finishStepOpen says the step in
+	// progress does (finishStep). Only fantasy's stream goroutine and the run
+	// loop between streams touch the two.
+	finish         *FinishSignal
+	finishSteps    int
+	finishStepOpen bool
 	// resendCheckpoints counts the resend-budget pauses this run has taken
 	// (see resendBudgetCheckpoint); at maxResendCheckpoints the checkpoint
 	// stop condition goes inert so the loop cannot end every round after one
@@ -1454,6 +1461,9 @@ func budgetWindDownStep(orch *orchestrationState, sink *streamSink) fantasy.Prep
 		return nil
 	}
 	return func(ctx context.Context, opts fantasy.PrepareStepFunctionOptions) (context.Context, fantasy.PrepareStepResult, error) {
+		if endsWithFinishNotice(opts.Messages) {
+			return ctx, fantasy.PrepareStepResult{}, nil
+		}
 		st := orch.checkBudgetWindDown(budgetWindDownFraction())
 		if !st.active {
 			return ctx, fantasy.PrepareStepResult{}, nil
@@ -1485,7 +1495,7 @@ func spendCheckpointStep(orch *orchestrationState, enabled bool, sink *streamSin
 		return nil
 	}
 	return func(ctx context.Context, opts fantasy.PrepareStepFunctionOptions) (context.Context, fantasy.PrepareStepResult, error) {
-		if n := len(opts.Messages); n > 0 && isBudgetWindDownNotice(opts.Messages[n-1]) {
+		if n := len(opts.Messages); n > 0 && (isBudgetWindDownNotice(opts.Messages[n-1]) || isFinishNotice(opts.Messages[n-1])) {
 			return ctx, fantasy.PrepareStepResult{}, nil
 		}
 		threshold := chatTurnCheckpointUSD()
@@ -1981,6 +1991,11 @@ func (e *engine) consumeResendCheckpoint(result *fantasy.AgentResult, roundSteps
 	if result == nil || e.resendCheckpoints >= maxResendCheckpoints {
 		return false
 	}
+	// So does the finish request's allowance: a pause must not buy a run that
+	// has had its finishing steps another round.
+	if e.finishExhausted() {
+		return false
+	}
 	threshold := e.checkpointThreshold(activeModel)
 	if threshold <= 0 {
 		return false
@@ -2012,7 +2027,7 @@ func (e *engine) roundEndedOnItsOwn() {
 // checkpointThreshold). fantasy stops on the FIRST condition that holds. input
 // is the round's input history (see resendBudgetCheckpoint).
 func (e *engine) roundStopConditions(stepLimit int, input []fantasy.Message, activeModel fantasy.LanguageModel) []fantasy.StopCondition {
-	stops := stepStopConditions(stepLimit)
+	stops := e.finishAwareStop(stepStopConditions(stepLimit))
 	if cp := e.compactionCheckpoint(input, activeModel); cp != nil {
 		stops = append(stops, cp)
 	}
@@ -2122,6 +2137,9 @@ func (r *roundState) stream(ctx context.Context, ag fantasy.Agent, activeModel f
 	// crash. The prompt itself is NEVER attached — only the model slug. No-op
 	// when FLEET_SENTRY_DSN is unset (the SDK checks internally).
 	observability.AddBreadcrumb(ctx, "llm", "llm request: "+modelSlug, nil)
+	if sink != nil {
+		sink.progress.noteModel(activeModel)
+	}
 	result, err := ag.Stream(streamCtx, fantasy.AgentStreamCall{
 		Messages:        messages,
 		MaxOutputTokens: &maxOutputTokens,
@@ -2228,6 +2246,10 @@ func (r *roundState) stream(ctx context.Context, ag fantasy.Agent, activeModel f
 		OnStepFinish: func(step fantasy.StepResult) error {
 			sink.onStepFinish()
 			meterPending()
+			r.engine.noteFinishStep()
+			if sink != nil {
+				sink.progress.emit()
+			}
 			r.engine.noteResendFloor(step.Usage)
 			r.engine.noteTokenCalibration(modelSlug, step.Usage)
 			return nil
@@ -2252,6 +2274,9 @@ func (r *roundState) stream(ctx context.Context, ag fantasy.Agent, activeModel f
 			// queued->injected flip landed. nil-safe (nil when no source).
 			steeringStep(r.engine.steerSource, &r.engine.steerState, sink),
 			r.checkpointStep,
+			// The user's finish request (finish_signal.go), ahead of the spend
+			// notices, which yield to it.
+			r.engine.finishStep,
 			// Budget wind-down (#990) appends its request-local wrap-up notice
 			// after steering (so a steer lands before it) and before the
 			// reducers + cache markers, which must see the final slice. The
