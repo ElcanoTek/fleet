@@ -162,6 +162,7 @@ var preRegistryAllowedEnvVars = map[string]bool{
 	"FLEET_CONTEXT_RESEND_BUDGET_TOKENS":    true,
 	"FLEET_CONTEXT_ELIDE_BEFORE_SUMMARY":    true,
 	"FLEET_BUDGET_WINDDOWN_FRACTION":        true,
+	"FLEET_CHAT_TURN_CHECKPOINT_USD":        true,
 	"FLEET_SSE_BUFFER_DURATION":             true,
 	"FLEET_SSE_BUFFER_MAX_BYTES_PER_TURN":   true,
 	"FLEET_SSE_HEARTBEAT_INTERVAL":          true,
@@ -659,6 +660,9 @@ var preRegistryEnvKnobs = []envKnob{
 	// 1 disables in practice (the hard ceiling fires first at 100%).
 	{key: "FLEET_BUDGET_WINDDOWN_FRACTION", kind: kindFloat,
 		scope: scopeExternal, readBy: "internal/agentcore (budget wind-down notice)"},
+	// One-time soft spend checkpoint of an attended chat turn; 0 disables.
+	{key: "FLEET_CHAT_TURN_CHECKPOINT_USD", kind: kindFloat, min: bound(0),
+		scope: scopeExternal, readBy: "internal/agentcore (chat spend checkpoint)"},
 	// First-chunk watchdog (#1537): base deadline (default 75 s since #1585 —
 	// a reasoning model's hidden thinking can pass 30 s before its first
 	// visible token, and a route that does not stream reasoning shows the

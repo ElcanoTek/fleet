@@ -416,8 +416,10 @@ work. The live count can exceed the limit while those turns run; it just no
 longer stays over it afterwards.
 
 At boot, fleet warns when `FLEET_PYTHON_REPL_MAX × FLEET_SANDBOX_MEMORY` claims
-more than two thirds of host RAM. The defaults multiply out to 32 × 512 MiB =
-16 GiB before the fleet process, Postgres, or the warm pool have taken a byte.
+more than two thirds of host RAM. When `FLEET_PYTHON_REPL_MAX` is unset, the
+Podman backend picks the cap itself: 64, or as many sessions as fit in two thirds
+of host RAM if that is fewer (never below 1), so an 8 GiB box with 512 MiB
+sandboxes keeps 10. A value you set is used as it is, `0` included.
 The warning is advisory — a box may legitimately be sized for it, and containers
 rarely reach their cap — it just makes the number visible at boot rather than at
 3am.
@@ -441,7 +443,7 @@ rarely reach their cap — it just makes the number visible at boot rather than 
 | `FLEET_TURN_EVENT_RETENTION_DAYS` | `14` | Age before finished turns' SSE ledgers are swept. `0` disables. |
 | `FLEET_PAUSED_TASK_EXPIRY_MINUTES` | `0` (off) | Fail a task awaiting input longer than this. |
 | `FLEET_TASK_WALL_TIMEOUT` | `4h` | Per-run wall-clock ceiling. `0` disables. |
-| `FLEET_PYTHON_REPL_MAX` | `32` | Persistent sandbox session cap (soft). `0` = unbounded. |
+| `FLEET_PYTHON_REPL_MAX` | `64`, or fewer on a small box | Persistent sandbox session cap (soft). `0` = unbounded. |
 | `FLEET_PYTHON_REPL_IDLE_TTL` | `2h` | Idle time before a persistent sandbox is reaped. |
 
 ## Honest scope

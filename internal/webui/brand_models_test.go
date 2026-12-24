@@ -252,6 +252,115 @@ func TestModelRankingsAddNextNewestForRelabelledPins(t *testing.T) {
 	}
 }
 
+// OpenAI's newest listing can be a model with no tool support (live
+// 2026-12-23: openai/gpt-6.2-cyber), which 404s on every turn. Neither it nor a
+// ":batch" variant may be offered or stand for its lab, but an operator's pin
+// stays.
+func TestModelsAChatCannotRunOnAreNotOffered(t *testing.T) {
+	params := func(m agentcore.ModelInfo, p ...string) agentcore.ModelInfo {
+		m.SupportedParameters = append([]string{}, p...)
+		return m
+	}
+	catalog := fixedCatalog{entries: []agentcore.ModelInfo{
+		params(entry("openai/cyber", 0.00009, 900), "temperature"),
+		params(entry("openai/astra:batch", 0.00008, 800), "tools"),
+		params(entry("openai/astra", 0.00004, 700), "temperature", "tools"),
+		params(entry("openai/empty", 0.00003, 950)),
+		entry("openai/unlisted", 0.00001, 100),
+	}}
+	slugs := func(e *testEnv, path string) string {
+		t.Helper()
+		var body struct {
+			Models []struct {
+				Slug string `json:"slug"`
+			} `json:"models"`
+		}
+		_ = json.NewDecoder(e.do(signedIn(t, req("GET", path, ""))).Body).Decode(&body)
+		ids := make([]string, 0, len(body.Models))
+		for _, m := range body.Models {
+			ids = append(ids, m.Slug)
+		}
+		return strings.Join(ids, ",")
+	}
+	check := func(e *testEnv, slug string) map[string]any {
+		t.Helper()
+		e.chat.respond = func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"allowed":true,"provider_type":"openrouter"}`)
+		}
+		var m map[string]any
+		_ = json.NewDecoder(e.do(signedIn(t, req("GET", "/api/model-check?slug="+slug, ""))).Body).Decode(&m)
+		return m
+	}
+
+	e := newTestEnv(t)
+	e.g.models.openrouter = catalog
+	if got := slugs(e, "/api/model-catalog"); got != "openai/astra,openai/unlisted" {
+		t.Errorf("catalog = %s", got)
+	}
+	if got := slugs(e, "/api/model-rankings"); got != "openai/astra" {
+		t.Errorf("rankings = %s", got)
+	}
+	for slug, reason := range map[string]string{"openai/cyber": "no_tool_support", "openai/astra:batch": "batch_only"} {
+		if m := check(e, slug); m["allowed"] != false || m["reason"] != reason || m["message"] == "" {
+			t.Errorf("check %s = %v", slug, m)
+		}
+	}
+	if m := check(e, "openai/astra"); m["allowed"] != true {
+		t.Errorf("check astra = %v", m)
+	}
+
+	pinned := newTestEnv(t, func(c *Config, _ *Options) { c.PinnedSlugs = []string{"openai/cyber"} })
+	pinned.g.models.openrouter = catalog
+	if got := slugs(pinned, "/api/model-catalog"); got != "openai/cyber,openai/astra,openai/unlisted" {
+		t.Errorf("pinned catalog = %s", got)
+	}
+	// A pin has its own row; it never stands for the lab.
+	if got := slugs(pinned, "/api/model-rankings"); got != "openai/astra" {
+		t.Errorf("pinned rankings = %s", got)
+	}
+	if m := check(pinned, "openai/cyber"); m["allowed"] != true {
+		t.Errorf("pinned check = %v", m)
+	}
+}
+
+// A ":batch" slug is refused by its suffix when the catalog does not list it,
+// unless pinned, and a dated slug its base shares with ":batch" means the base.
+func TestModelCheckBatchSlugs(t *testing.T) {
+	dated := func(id string) agentcore.ModelInfo {
+		m := entry(id, 0.00001, 100)
+		m.CanonicalSlug, m.SupportedParameters = "openai/astra-20261201", []string{"tools"}
+		return m
+	}
+	e := newTestEnv(t, func(c *Config, _ *Options) { c.PinnedSlugs = []string{"openai/pinned:batch"} })
+	e.chat.respond = func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"allowed":true,"provider_type":"openrouter"}`)
+	}
+	for _, order := range [][]agentcore.ModelInfo{
+		{dated("openai/astra"), dated("openai/astra:batch")},
+		{dated("openai/astra:batch"), dated("openai/astra")},
+	} {
+		e.g.models.openrouter = fixedCatalog{entries: order}
+		for slug, allowed := range map[string]bool{
+			"openai/unlisted:batch": false,
+			"openai/unlisted:BATCH": false,
+			"openai/astra:batch":    false,
+			"openai/pinned:batch":   true,
+			"openai/unlisted":       true,
+			"openai/astra-20261201": true,
+		} {
+			var m map[string]any
+			_ = json.NewDecoder(e.do(signedIn(t, req("GET", "/api/model-check?slug="+slug, ""))).Body).Decode(&m)
+			if m["allowed"] != allowed || (!allowed && m["reason"] != "batch_only") {
+				t.Errorf("check %s = %v, want allowed %v", slug, m, allowed)
+			}
+		}
+	}
+	base := dated("openai/astra")
+	if !isPinned(base, []string{"openai/astra-20261201"}) || isPinned(dated("openai/astra:batch"), []string{"openai/astra-20261201"}) {
+		t.Error("pinning a dated slug must pin the base model only")
+	}
+}
+
 func TestModelCheck(t *testing.T) {
 	e := newTestEnv(t)
 	e.g.models.openrouter = fixedCatalog{entries: []agentcore.ModelInfo{{ID: "x/known", CanonicalSlug: "x/known-2026", CompletionPerToken: 0.000002, HasCompletionPrice: true}}}

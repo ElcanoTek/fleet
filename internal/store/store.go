@@ -2822,7 +2822,10 @@ type TurnMetric struct {
 	CompletionTokens    int
 	CachedTokens        int
 	CacheCreationTokens int
-	Cancelled           bool
+	// ReasoningTokens is the hidden-thinking subset of CompletionTokens
+	// (migration 0226; NULL on rows from before it).
+	ReasoningTokens int
+	Cancelled       bool
 	// Model is the conversation's model when the turn ran ('' for the
 	// deployment default, as conversations.model has it). The usage report
 	// names the turn's model by it, so switching the chat's model later does
@@ -2844,10 +2847,10 @@ func (s *Store) RecordTurn(ctx context.Context, m TurnMetric) error {
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO turn_metrics
 		   (conversation_id, user_email, completed_at, cost_usd,
-		    prompt_tokens, completion_tokens, cached_tokens, cache_creation_tokens, cancelled, model)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		    prompt_tokens, completion_tokens, cached_tokens, cache_creation_tokens, reasoning_tokens, cancelled, model)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
 		m.ConversationID, normalizeEmail(m.UserEmail), m.CompletedAt,
-		m.CostUSD, m.PromptTokens, m.CompletionTokens, m.CachedTokens, m.CacheCreationTokens, m.Cancelled, m.Model,
+		m.CostUSD, m.PromptTokens, m.CompletionTokens, m.CachedTokens, m.CacheCreationTokens, m.ReasoningTokens, m.Cancelled, m.Model,
 	)
 	return err
 }
@@ -2864,6 +2867,7 @@ type AdminRow struct {
 	TotalPromptTokens        int64
 	TotalCachedTokens        int64
 	TotalCacheCreationTokens int64
+	TotalReasoningTokens     int64
 	// Struggle counts (docs/CHAT-ESCALATION.md), from escalation_events and
 	// approvals. FrustratedMessages counts messages the decision-model
 	// classifier scored as pushback on the assistant; StruggleSignals counts
@@ -2965,7 +2969,8 @@ func (s *Store) AdminStats(ctx context.Context) ([]AdminRow, error) {
 		        COUNT(*),
 		        COALESCE(SUM(prompt_tokens), 0),
 		        COALESCE(SUM(cached_tokens), 0),
-		        COALESCE(SUM(cache_creation_tokens), 0)
+		        COALESCE(SUM(cache_creation_tokens), 0),
+		        COALESCE(SUM(reasoning_tokens), 0)
 		 FROM turn_metrics
 		 GROUP BY user_email`,
 	)
@@ -2977,8 +2982,8 @@ func (s *Store) AdminStats(ctx context.Context) ([]AdminRow, error) {
 		var email string
 		var cost float64
 		var turns int
-		var promptTokens, cachedTokens, cacheCreationTokens int64
-		if err := metricRows.Scan(&email, &cost, &turns, &promptTokens, &cachedTokens, &cacheCreationTokens); err != nil {
+		var promptTokens, cachedTokens, cacheCreationTokens, reasoningTokens int64
+		if err := metricRows.Scan(&email, &cost, &turns, &promptTokens, &cachedTokens, &cacheCreationTokens, &reasoningTokens); err != nil {
 			return nil, err
 		}
 		if row, ok := byEmail[email]; ok {
@@ -2987,11 +2992,13 @@ func (s *Store) AdminStats(ctx context.Context) ([]AdminRow, error) {
 			row.TotalPromptTokens = promptTokens
 			row.TotalCachedTokens = cachedTokens
 			row.TotalCacheCreationTokens = cacheCreationTokens
+			row.TotalReasoningTokens = reasoningTokens
 		} else {
 			byEmail[email] = &AdminRow{
 				Email: email, TotalCostUSD: cost, TotalTurns: turns,
 				TotalPromptTokens: promptTokens, TotalCachedTokens: cachedTokens,
 				TotalCacheCreationTokens: cacheCreationTokens,
+				TotalReasoningTokens:     reasoningTokens,
 			}
 		}
 	}

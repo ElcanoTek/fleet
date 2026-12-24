@@ -1019,8 +1019,8 @@ provider-prefixed route.
 The assistant will sometimes suggest a switch itself: a card offering **Switch &
 retry** when a question is heavier than the current model handles well, or a
 one-line banner when you attach a large spreadsheet to the fast model. Fleet can
-show the same card on its own after a reply that clearly struggled (several tool
-calls failing in a row, the same step repeated, or a very long turn) and, if your
+show the same card on its own after a reply that clearly struggled (it ended with
+several tool steps failing in a row, or kept repeating the same step) and, if your
 admin hasn't turned it off, when your message reads as pushback on a wrong answer.
 All of these are suggestions. Nothing changes unless you accept. If an answer is
 wrong and you don't want to wait for a suggestion, **Retry with** under the latest
@@ -1616,9 +1616,12 @@ if an administrator has made team chats Multiplayer by default. See
 **Model suggestions.** When a question is heavier than the current model handles
 well, or a reply clearly struggled, a card offers **Switch & retry** (when the latest turn was your own
 message), **Just switch**, or **Dismiss** (unless the reply is already waiting on an action
-approval card). Declining costs nothing, and after you dismiss one you
-won't see another for a few messages. If you switch and later move back to the
-fast model, a suggestion can appear again.
+approval card). Declining costs nothing. Once you dismiss one, Fleet doesn't offer
+another on its own for the rest of that chat, and if you dismiss two of Fleet's own
+suggestions within 14 days, it stops offering them in all your chats for 14 days.
+The assistant can still ask for a switch itself, but not until you have sent a few
+more messages. You can always change the model yourself or use **Retry with**. If you
+switch and later move back to the fast model, a suggestion can appear again.
 
 ### Interactive cards
 
@@ -2134,6 +2137,18 @@ for the current answer to finish). A message the turn has not read when it ends
 runs as the next turn, and waiting messages survive a reload or a switch to
 another chat.
 
+By default, once a single turn has spent about 5 credits, the assistant is told to
+pause: it sums up what it has found so far, says what is still open, and asks
+whether you want it to go deeper. Reply to continue (a plain "yes, go on" is
+enough); it picks up in the same chat as a new turn, with its own 5 credits before it
+checks in again. If the work is already finished, you just get the answer. This
+is a nudge to the assistant, not a hard stop: it happens at most once a turn, the
+total can land somewhat above 5 credits, and an assistant that carries on anyway is
+still bound by the turn's cost ceiling. It applies only to turns a person sends.
+Patrols, timers, scheduled tasks and other runs that start by themselves never
+pause to ask, since nobody may be there to answer; their cost ceilings still
+apply. Your operator can change the amount or turn the check-in off.
+
 **Send now** on a waiting message stops the current answer and sends that
 message right away ("Sending now…"); whatever the assistant already found or
 wrote stays on screen. If the assistant is in the middle of an approved change
@@ -2200,8 +2215,10 @@ from another tab, say, or a reply is retried), the summary is not saved and the
 chat says *"The conversation changed while it was being summarized, so the
 summary was not saved. Summarize again."* Summarize again to cover the
 conversation as it is now.
-You do not have to watch for it: by default, once a request reaches about 90% of
-the model's limit, the platform summarizes the oldest part of that working view
+You do not have to watch for it: by default, once a request reaches about
+200,000 tokens (90,000 on Claude Haiku 5.5, which costs more per token on long
+requests), or about 90% of the model's limit where that is lower, the platform
+summarizes the oldest part of that working view
 by itself — between turns, or in the middle of a long turn that keeps pulling in
 data — and a note in the reply says so (it is still there when you reload the
 chat). If the assistant had read a skill before that point, the summary keeps

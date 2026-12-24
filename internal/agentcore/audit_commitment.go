@@ -3,6 +3,7 @@ package agentcore
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -903,9 +904,10 @@ func unregisteredActionsRefusal(field string, tools []string) string {
 //
 // Returns the number of commitment units the declaration accounted for —
 // newly registered plus restated (an unbound create entry a re-audit
-// re-declared, see restateUnboundEntry). 0 means the whole typed declaration
-// was unusable — the caller MUST refuse to grant the audit token. Callers must
-// hold o.mu.
+// re-declared, see restateUnboundEntry). 0 means the declaration unlocks
+// nothing: the caller refuses the audit when an entry was a malformed name for
+// a critical tool, and accepts it when every entry was an ungated tool
+// (isUngatedServerTool) or an explicit no-op. Callers must hold o.mu.
 func (o *orchestrationState) registerCommittedActionsTyped(actions []criticalActionStruct) int {
 	if o.committedCriticalActions == nil {
 		o.committedCriticalActions = make(map[string]int)
@@ -943,6 +945,10 @@ func (o *orchestrationState) registerCommittedActionsTyped(actions []criticalAct
 		// of the suffix. A bare suffix (tool == suffix) or an unrecognized
 		// name is dropped fail-closed.
 		suffix := o.criticalSuffixFor(tool)
+		if o.isUngatedServerTool(tool) {
+			o.log().Info("Enforcement: typed critical_action names a tool that needs no audit approval; nothing to register", "tool", tool)
+			continue
+		}
 		if suffix == "" || tool == suffix {
 			o.log().Warn("WARNING: dropping typed critical_action — not a full server-qualified MCP tool name (a bare suffix would wildcard across every server sharing it). Copy the literal tool name verbatim, e.g. \"mcp_myserver_create_record\".", "tool", tool, "audit_protocol_clause", o.auditProtocolClause())
 			continue
@@ -1105,10 +1111,36 @@ func (o *orchestrationState) registerCommittedActionsTyped(actions []criticalAct
 		o.typedCommitments = append(o.typedCommitments, tc)
 		o.log().Info("Enforcement: registered committed critical action", "suffix", suffix, "tool", tool, "outstanding", o.committedCriticalActions[suffix])
 	}
-	if len(actions) > 0 && registered+restated == 0 {
-		o.log().Warn("WARNING: confirm_audit supplied typed critical_actions but NONE resolved to a full server-qualified critical tool — the audit will be REFUSED (fail closed). Use the literal MCP tool name in each entry's `tool` field.", "actions", len(actions), "audit_protocol_clause", o.auditProtocolClause())
-	}
 	return registered + restated
+}
+
+// serverQualifiedToolName matches a literal mcp_<server>_<tool> name: one token
+// with a server segment, so neither a bare suffix nor prose.
+var serverQualifiedToolName = regexp.MustCompile(`^mcp_[A-Za-z0-9-]+_[A-Za-z0-9_-]+$`)
+
+// isUngatedServerTool reports whether tool is a well-formed server-qualified
+// name the audit gate does not cover. Declaring one is harmless, not malformed:
+// the model audited a write the bundle never marked critical, and it may simply
+// call it. It is no authorization either; the typed gate still refuses every
+// critical tool that was not registered. Callers must hold o.mu.
+func (o *orchestrationState) isUngatedServerTool(tool string) bool {
+	return o.criticalSuffixFor(tool) == "" && serverQualifiedToolName.MatchString(tool)
+}
+
+// ungatedTypedActions returns the distinct declared tools that need no audit
+// approval (isUngatedServerTool) and that the run can call: a narrowed run's
+// roster (#1603) leaves out the rest. Callers must hold o.mu.
+func (o *orchestrationState) ungatedTypedActions(actions []criticalActionStruct) []string {
+	var out []string
+	for _, a := range actions {
+		tool := strings.TrimSpace(a.Tool)
+		if !o.isUngatedServerTool(tool) || slices.Contains(out, tool) ||
+			o.narrowedMCPRoster != nil && !o.narrowedMCPRoster[tool] {
+			continue
+		}
+		out = append(out, tool)
+	}
+	return out
 }
 
 // markTypedExecuted discharges the best-matching outstanding typed commitment

@@ -46,7 +46,10 @@ type TurnConfig struct {
 	// EnableResendBudget opts an unattended recurring patrol turn into
 	// cost-aware resend-budget compaction (#1534).
 	EnableResendBudget bool
-	Label              string
+	// SpendCheckpoint is agentcore.RunConfig.SpendCheckpoint: a person sent
+	// this turn and can answer the question the checkpoint asks.
+	SpendCheckpoint bool
+	Label           string
 	// ConversationID is operator-only panic attribution for the governed run.
 	// It is never added to the model prompt or tool arguments.
 	ConversationID string
@@ -229,6 +232,7 @@ func RunInteractiveTurn(ctx context.Context, tc TurnConfig, obs agentcore.Observ
 		ThinkingConfig:     tc.ThinkingConfig,
 		RuntimeDateInInput: tc.RuntimeDateInMessages,
 		EnableResendBudget: tc.EnableResendBudget,
+		SpendCheckpoint:    tc.SpendCheckpoint,
 	}
 	return agentcore.Run(ctx, agentcore.ModeInteractive, cfg, deps)
 }

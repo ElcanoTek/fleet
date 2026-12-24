@@ -623,6 +623,22 @@ func (p *loadParser) getenvFleetInt(suffix string, def int) int {
 	return p.getenvInt(canonicalPrefix+strings.TrimLeft(suffix, "_"), def)
 }
 
+// fleetIntSet reports whether the operator gave an int knob a value, for the
+// few whose default depends on the host. A malformed value counts as unset
+// here; getenvFleetInt is what refuses the boot over it.
+func (p *loadParser) fleetIntSet(suffix string) bool {
+	k := p.knob(canonicalPrefix+strings.TrimLeft(suffix, "_"), kindInt)
+	if k == nil {
+		return false
+	}
+	raw, ok := k.lookup()
+	if !ok {
+		return false
+	}
+	_, set, err := k.parseInt(raw)
+	return set && err == nil
+}
+
 func (p *loadParser) getenvFleetBool(suffix string, def bool) bool {
 	return p.getenvBool(canonicalPrefix+strings.TrimLeft(suffix, "_"), def)
 }

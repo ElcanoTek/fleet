@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/store"
@@ -19,6 +20,11 @@ type reofferStore struct {
 	staged       int
 	countedSince int64
 	countedCall  string
+	dismissals   store.SuggestionDismissals
+}
+
+func (s *reofferStore) SuggestionDismissals(context.Context, string, string, time.Time, time.Duration) (store.SuggestionDismissals, error) {
+	return s.dismissals, nil
 }
 
 func (s *reofferStore) Get(context.Context, string, string) (*store.Conversation, error) {
@@ -58,7 +64,6 @@ func TestSuggestionReofferedAfterSwitchingBack(t *testing.T) {
 		{"accepted, still on advanced", "approved", adv, 10, false},
 		{"accepted, switched back, inside cooldown", "approved", "fast/model", int64(agentcore.SuggestAdvancedCooldownTurns) - 1, false},
 		{"accepted, switched back, cooldown passed", "approved", "fast/model", int64(agentcore.SuggestAdvancedCooldownTurns), true},
-		{"dismissed, cooldown passed", "rejected", "fast/model", int64(agentcore.SuggestAdvancedCooldownTurns), true},
 		{"pending", "pending", "fast/model", 10, false},
 	}
 	for _, c := range cases {
@@ -76,6 +81,33 @@ func TestSuggestionReofferedAfterSwitchingBack(t *testing.T) {
 				t.Errorf("args = %s, want the source recorded", st.approval.ArgsJSON)
 			}
 		})
+	}
+}
+
+// A dismissal ends fleet's own cards for the conversation (or, after two, for
+// the user) however many turns pass. The assistant's requests only wait out the
+// turn cooldown.
+func TestDismissedSuggestionQuietsHostCardsOnly(t *testing.T) {
+	t.Parallel()
+
+	for name, dismissals := range map[string]store.SuggestionDismissals{
+		"in this conversation": {InConversation: true},
+		"twice recently":       {UserMuted: true},
+	} {
+		st := &reofferStore{prior: &store.Approval{Status: "rejected", ResultText: store.SuggestionDismissedText}, userTurns: 50, convModel: "fast/model", dismissals: dismissals}
+		a := &approvalStager{ctx: context.Background(), store: st, conversationID: "c", userEmail: "u", sink: &recordingSink{}}
+		for _, source := range []string{suggestionSourceSignal, suggestionSourceClassifier} {
+			if staged, err := a.StageHostSuggestion(source, "r"); err != nil || staged {
+				t.Errorf("%s, %s: staged = %v, err = %v; want suppressed", name, source, staged, err)
+			}
+		}
+		if id, msg, err := a.StageSuggestion("model asked"); err != nil || id == "" {
+			t.Errorf("%s: the assistant's request was suppressed: %q, %v", name, msg, err)
+		}
+		st.userTurns = int64(agentcore.SuggestAdvancedCooldownTurns) - 1
+		if id, _, err := a.StageSuggestion("model asked"); err != nil || id != "" {
+			t.Errorf("%s: the assistant's request skipped the turn cooldown (%q, %v)", name, id, err)
+		}
 	}
 }
 

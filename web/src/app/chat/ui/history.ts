@@ -1357,17 +1357,19 @@ export function applyModelRequired(message: Message, payload: ModelRequiredEvent
     reason === "credits_exhausted"
       ? CREDITS_EXHAUSTED_MESSAGE
       : tr("Pick a different model to continue.");
-  const humanMessage =
-    !remappedLegacy402 && typeof payload.message === "string" && payload.message.length > 0
-      ? payload.message
-      : defaultMessage;
+  const reported = typeof payload.message === "string" ? payload.message : "";
+  const humanMessage = !remappedLegacy402 && reported ? localizeError(reported) : defaultMessage;
+  // The server stores its sentence as the reply's text when nothing streamed.
+  // Show the same words there as on the card, so the card does not repeat them
+  // in a second language.
+  const isServerSentence = reported.trim() !== "" && message.content.trim() === reported.trim();
   const { retrying: _retrying, ...rest } = message;
   return {
     ...rest,
     // Keep any streamed content so the user can still read whatever
     // the model produced before it gave up; fall back to the human
     // message when nothing came through.
-    content: message.content || humanMessage,
+    content: isServerSentence ? humanMessage : message.content || humanMessage,
     state: "done",
     failed: true,
     modelRequired: {

@@ -138,3 +138,43 @@ func TestCardDescribers(t *testing.T) {
 		t.Errorf("no declaration must describe nothing, got %q", got)
 	}
 }
+
+// critical_tools matches by suffix, so a broad critical entry covers narrower
+// no-session entries; only an entry no critical suffix can reach is reported.
+func TestNoSessionApprovalProblems_SuffixCoverage(t *testing.T) {
+	t.Cleanup(func() { ConfigureAgentPolicy(AgentPolicy{}) })
+	p := AgentPolicy{
+		CriticalToolSuffixes: []string{"execute_plan", "create_deal"},
+		CriticalToolNoSessionApproval: []string{
+			"ix_execute_plan", "magnite_execute_plan", // narrower than execute_plan
+			"mcp_openx_ox_execute_plan", // a full namespaced name
+			"deal",                      // broader than create_deal: still refuses session scope for it
+			"preexecute_plan",           // no "_" boundary: not covered
+			"delete_page",
+		},
+	}
+	problems := strings.Join(NoSessionApprovalProblems(p), "\n")
+	for _, s := range p.CriticalToolNoSessionApproval {
+		want := s == "preexecute_plan" || s == "delete_page"
+		if got := strings.Contains(problems, `"`+s+`"`); got != want {
+			t.Errorf("%s reported = %v, want %v:\n%s", s, got, want, problems)
+		}
+	}
+
+	ConfigureAgentPolicy(p)
+	for tool, want := range map[string]bool{
+		"mcp_ix_ix_execute_plan":           false,
+		"mcp_magnite_magnite_execute_plan": false,
+		"mcp_openx_ox_execute_plan":        false,
+		"mcp_deals_create_deal":            false,
+		// Critical through execute_plan, but the bundle left it apply-all.
+		"mcp_magnite_mgpub_execute_plan": true,
+	} {
+		if !IsCriticalTool(tool) {
+			t.Errorf("%s: want critical", tool)
+		}
+		if got := SessionApprovalAllowed(tool); got != want {
+			t.Errorf("SessionApprovalAllowed(%s) = %v, want %v", tool, got, want)
+		}
+	}
+}

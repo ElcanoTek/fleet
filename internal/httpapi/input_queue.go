@@ -918,6 +918,7 @@ func (s *Server) launchQueuedTurn(convID string, row *store.InputQueueRow) bool 
 	// direct send gets (docs/DASHBOARD-VIEW.md).
 	vc := decodeQueuedViewContext(row.ViewContext)
 	req.View, req.Board, req.showsAutoSaveNotice = vc.View, vc.Board, vc.Web
+	req.autoSubmitted = strings.HasPrefix(row.ClientInputID, store.UIAutoSubmitClientInputPrefix)
 	switch row.Mode {
 	case store.InputModeResume:
 		// The turn fleet starts after a settled approval card

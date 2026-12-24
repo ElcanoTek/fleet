@@ -137,6 +137,9 @@ type chatRequest struct {
 	// memory.auto_saved with an Undo (clientShowsAutoSaveNotice). False asks
 	// about every memory instead. Server-set only.
 	showsAutoSaveNotice bool
+	// autoSubmitted: the server's countdown submitted this show_ui card, not
+	// a person (store.UIAutoSubmitClientInputPrefix). Server-set only.
+	autoSubmitted bool
 }
 
 // typedByUser reports a turn whose message a signed-in person wrote for the
@@ -146,6 +149,14 @@ type chatRequest struct {
 func (r *chatRequest) typedByUser() bool {
 	return r.inputKind == "" && r.adminSender == "" &&
 		!strings.HasPrefix(strings.TrimSpace(r.Message), uiSubmissionPrefix)
+}
+
+// attended reports a turn a person sent and can answer a question about: one
+// they typed (directly or from their queue) or a card they submitted
+// themselves. Not one fleet or an administrator started (a patrol or timer, a
+// resume, an admin message), and not a card the server's countdown submitted.
+func (r *chatRequest) attended() bool {
+	return r.inputKind == "" && r.adminSender == "" && !r.autoSubmitted
 }
 
 // conversationIDHeaderName names the conversation a POST /chat response is
@@ -1085,7 +1096,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, user string, 
 		// and sent this turn, so their identity reaches the turn's MCP scope
 		// for ${FLEET_USER_EMAIL} (ADR-0087). Conversations have exactly one
 		// owner and store.Get is owner-scoped, so this is also the owner.
-		s.runTurnAsync(turnCtx, turnCancel, buf, turnToken, convSnapshot, user, req.Message, injected, req.inputKind, req.typedByUser(), req.showsAutoSaveNotice, history, memories, projectInstructions, toAgentImageAttachments(imageAttachments), steer, agentcore.NewMCPUserIdentity(user))
+		s.runTurnAsync(turnCtx, turnCancel, buf, turnToken, convSnapshot, user, req.Message, injected, req.inputKind, req.typedByUser(), req.attended(), req.showsAutoSaveNotice, history, memories, projectInstructions, toAgentImageAttachments(imageAttachments), steer, agentcore.NewMCPUserIdentity(user))
 		// The turn (and its deferred finishTurn) is done: settle this turn's
 		// queue rows against the durable #798 record — the drained row
 		// completes only if its user entry committed (a pre-commit failure
@@ -1308,6 +1319,7 @@ func (s *Server) recordTurnSpend(turnCtx context.Context, convID, user, model st
 		CompletionTokens:    res.CompletionTokens,
 		CachedTokens:        res.CachedTokens,
 		CacheCreationTokens: res.CacheCreationTokens,
+		ReasoningTokens:     res.ReasoningTokens,
 		Cancelled:           res.Cancelled,
 		Model:               model,
 	}); err != nil {
@@ -1349,6 +1361,9 @@ func (s *Server) runTurnAsync(
 	// memory auto-indexer may look in it for facts about them. Each caller
 	// states it: inputKind alone does not (a webhook's payload has none).
 	mineMemories bool,
+	// attended is agent.TurnInput.Attended. Each caller states it, for the
+	// same reason: a webhook turn's inputKind is empty too.
+	attended bool,
 	// showsAutoSaveNotice is chatRequest's: whether what is mined may be
 	// saved without a card.
 	showsAutoSaveNotice bool,
@@ -1492,6 +1507,7 @@ func (s *Server) runTurnAsync(
 		CommitTerminal: commits.commitTerminal,
 		SteerSource:    steerSourceOrNil(steer),
 		InputKind:      inputKind,
+		Attended:       attended,
 		SenderEmail:    senderEmail,
 		AdminEmail:     adminEmailForTurn(turnCtx, inputKind),
 		MCPUser:        mcpUser,

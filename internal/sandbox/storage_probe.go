@@ -106,7 +106,10 @@ func ProbeStorageOptSupport(ctx context.Context, podmanBin, image string) (suppo
 			logging.From(ctx).Warn("sandbox: --storage-opt size probe did not complete — no determination made", "err", probeCtx.Err(), "detail", detail)
 			return false, false
 		}
-		logging.From(ctx).Error("sandbox: --storage-opt size probe failed", "err", err, "detail", detail)
+		// Info, not Error: this is the normal answer on an ext4 graphroot
+		// (overlay size quotas need xfs with pquota), and the pool simply runs
+		// without the writable-layer quota.
+		logging.From(ctx).Info("sandbox: --storage-opt size probe failed; running without a writable-layer quota (normal on ext4)", "err", err, "detail", detail)
 		return false, true
 	}
 	return true, true

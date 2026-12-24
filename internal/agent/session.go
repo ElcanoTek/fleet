@@ -288,8 +288,11 @@ type TurnSummaryContent struct {
 	CompletionTokens     int     `json:"completion_tokens"`
 	CachedTokens         int     `json:"cached_tokens"`
 	CacheCreationTokens  int     `json:"cache_creation_tokens"`
-	DurationMs           int     `json:"duration_ms"`
-	Cancelled            bool    `json:"cancelled,omitempty"`
+	// ReasoningTokens is the hidden-thinking subset of CompletionTokens;
+	// omitted when none was reported.
+	ReasoningTokens int  `json:"reasoning_tokens,omitempty"`
+	DurationMs      int  `json:"duration_ms"`
+	Cancelled       bool `json:"cancelled,omitempty"`
 	// Failure is set when the turn ended on a provider failure after a tool
 	// had already run (ADR-0035): the executed calls commit, and this is the
 	// only durable record that the turn failed rather than finished. It

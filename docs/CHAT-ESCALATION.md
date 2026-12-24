@@ -11,12 +11,13 @@ cost close to zero.
 
 Four ways a chat on the everyday model reaches the advanced one. All of them
 except **Retry with** use the same card (**Switch & retry**, **Just switch**,
-**Dismiss**), the same gate, and the same cooldown.
+**Dismiss**) and the same gate. Cards fleet stages itself (the signals and the
+frustration check) are held back further once a user has dismissed one.
 
 | Source | What triggers it | Cost |
 |---|---|---|
 | The assistant | It calls `suggest_advanced_model` (unchanged; the tool description now also names repeated failures, and the generic chat prompt says when to hand up) | none |
-| Struggle signals | End of turn: 3+ tool calls failed in a row (a call held for the user's approval, or a staged memory, note or skill proposal or email preview card, is not a failure), the loop guard blocked a repeated call, the context was compacted (only when the fallback model has a larger context window than the current model), or 45+ tool calls in the turn (schema lookups, `tool_describe` / `tool_search`, are not counted) | none: read from the turn's own history and stream |
+| Struggle signals | The turn ended with its last 3+ tool rounds all failed, or the loop guard blocked 2+ repeated calls. See [Struggle signals](#struggle-signals) | none: read from the turn's own history and stream |
 | Frustration check | A decision model (Jev by default) scores the user's latest message as pushback on a wrong or incomplete answer | ~$0.00002 per message (measured: ~460 input tokens on Jev 1.14) |
 | **Retry with** | The user presses it under a reply (hidden in a lockdown chat whose allow-list does not name the advanced model) | none: it is a normal retry on the advanced model |
 
@@ -30,6 +31,13 @@ except **Retry with** use the same card (**Switch & retry**, **Just switch**,
   advanced model, no new card until the user has sent 3 more messages since
   answering it (counted from the card's resolution, so time it sat pending
   does not count);
+- **fleet's own cards only:** once any card has been dismissed in a
+  conversation, none for the rest of that conversation; and once a user has
+  dismissed two of fleet's cards within 14 days, none in any of their chats for
+  14 days after the second. Only a real **Dismiss** counts
+  (`store.SuggestionDismissals`): a card that expired or was superseded does
+  not. The assistant's own `suggest_advanced_model` keeps the 3-message rule,
+  and changing the model by hand or **Retry with** never passes this gate;
 - at most one card per turn.
 
 Accepting used to suppress a conversation for good, so a user who moved back to
@@ -43,6 +51,24 @@ pressed before it closes is held by the client and sent once it does
 in which case it is dropped. The card's `args_json` records who
 asked (`source`: `model`, `signal`, `classifier`), and the reason it shows
 comes from the signal ("3 tool calls in a row failed on this request…").
+
+### Struggle signals
+
+In production 66 of 82 signal cards were rejected. So a card now needs a turn that
+*ended* badly or kept hitting the loop guard; the rest is recorded in
+`escalation_events` with `suggested = false`.
+
+| Signal | Card | Recorded only |
+|---|---|---|
+| `loop_guard` | 2+ blocked calls in the turn | 1 blocked call |
+| `tool_errors` | the turn's last 3+ tool rounds all failed | a run of 3+ the turn recovered from |
+| `compaction` | never | the context was compacted, and the fallback model has a larger window |
+| `long_turn` | never | 45+ tool calls (schema lookups, `tool_describe` / `tool_search`, are not counted) |
+
+- **A round is one model step.** Calls the model makes in parallel count as one
+  failure, not one each, and a round where any call succeeded is not a failed one.
+- A call held for the user's approval, or a staged memory, note or skill proposal
+  or email preview card, is not a failure.
 
 ### The frustration check
 
@@ -176,9 +202,10 @@ comes from the signal ("3 tool calls in a row failed on this request…").
 
 - **Retry with** and the spreadsheet banner are client-side and are not
   counted server-side.
-- The signal thresholds (3 failures, 25 tool calls) are constants, not admin
-  settings. They are deliberately conservative. Make them settings if the
-  Users page shows they fire too often or too rarely.
+- The signal thresholds (3 failed rounds, 2 loop-guard blocks, 45 tool calls)
+  and the 14-day limits on dismissed cards are constants, not admin settings.
+  They are deliberately conservative. Make them settings if the Users page shows
+  they fire too often or too rarely.
 - No direct-to-TypeSafe fallback when OpenRouter's Decisions API fails, unlike
   Lens. A failed check only means no card, so the extra key was not worth it.
 - No automatic escalation of scheduled tasks; those default to the task tier
