@@ -1546,6 +1546,15 @@ Which channels are active depends on how your deployment is configured (and, for
 a per-user channel like Slack, whether you have connected it under **Settings →
 Connections**).
 
+Alerts addressed to individual people go only to accounts that can currently
+open the chat: a missing or disabled account (including the chat owner's) is
+skipped. When a rule alerts Multiplayer **participants**, listed participants
+are notified only if they are enabled, non-excluded, non-Viewer members of the
+chat's team; if the chat is archived or in **Lockdown** — including when the
+deployment enforces server-wide Lockdown — Multiplayer participants are not
+alerted and only the owner and acting user are eligible. Shared-channel rules
+that deliver once per conversation are unaffected by individual account status.
+
 You can mute all approval alerts — or turn off individual channels such as email
 or a shared Slack channel — for yourself under **Settings → General → Approval
 alerts** without affecting teammates. Administrators can add, edit, reorder,
