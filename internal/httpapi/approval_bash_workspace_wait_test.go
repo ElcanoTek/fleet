@@ -396,6 +396,110 @@ func TestFileReferenceApprovalSharesItsApproversRunningTurn(t *testing.T) {
 	}
 }
 
+// An approval that would share its approver's running turn waits for the
+// conversation's swap lock while another approval reads through that same
+// view (it holds the lock for its read). That wait ends with the approval's
+// context: it used to block without looking at it, so a Stop, a revocation
+// or an account deletion (which cancels the approval and waits for it, 15 s
+// at most) all waited out the other read.
+func TestApprovalWaitingToShareAHeldViewEndsWithItsContext(t *testing.T) {
+	f := newFileReferenceFixture(t)
+	conv, err := f.srv.getOwnedOrMultiplayerConversation(context.Background(), "u@x.com", f.conv)
+	if err != nil || conv == nil {
+		t.Fatalf("conversation: %v, %v", conv, err)
+	}
+	if err := f.srv.activateTurnPrivateWorkspace(conv, "u@x.com"); err != nil {
+		t.Fatalf("activateTurnPrivateWorkspace: %v", err)
+	}
+	t.Cleanup(func() { f.srv.restoreTurnPrivateWorkspace(conv, "u@x.com") })
+	// Another approval is reading through the turn's view.
+	var unlockOnce sync.Once
+	reading := f.srv.workspaceSwapLocks.lock(f.conv)
+	unlock := func() { unlockOnce.Do(reading) }
+	t.Cleanup(unlock)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.srv.runStagedTool(ctx, f.approval(t, 0, len(f.data)))
+		done <- err
+	}()
+	waitFor(t, "the approval to wait for the swap lock", func() bool {
+		f.srv.workspaceSwapLocks.mu.Lock()
+		defer f.srv.workspaceSwapLocks.mu.Unlock()
+		l := f.srv.workspaceSwapLocks.m[f.conv]
+		return l != nil && l.refs >= 2
+	})
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("approval err = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		unlock()
+		<-done
+		t.Fatal("the cancelled approval kept waiting for another approval's read")
+	}
+	if f.broker.tool != "" {
+		t.Fatalf("the cancelled call was sent to %s", f.broker.tool)
+	}
+	// The abandoned wait does not keep the lock once the read ends.
+	unlock()
+	if !f.srv.heldViewIs(conv, "u@x.com") {
+		t.Fatal("the turn lost its view")
+	}
+	joined, ok, err := f.srv.joinHeldPrivateWorkspace(context.Background(), conv, "u@x.com")
+	if err != nil || !ok {
+		t.Fatalf("join after the read: ok = %v, err = %v", ok, err)
+	}
+	joined()
+}
+
+// An approval that shares its approver's own running turn reads access again
+// once it holds the swap lock, as an approval that activates its view does:
+// a participant removed from the chat while their turn runs is refused, even
+// when the revocation's cancel never reached the approval, and nothing of
+// theirs is sent.
+func TestApprovalSharingAHeldViewRefusedWhenItsApproverLostAccess(t *testing.T) {
+	f := newMultiplayerApprovalFixture(t)
+	if err := f.srv.activateTurnPrivateWorkspace(f.conv, "bob@reklaim.com"); err != nil {
+		t.Fatalf("activateTurnPrivateWorkspace: %v", err)
+	}
+	defer f.srv.restoreTurnPrivateWorkspace(f.conv, "bob@reklaim.com")
+	// Another approval of Bob's is reading through his turn's view; his card
+	// waits for it, and Bob is removed from the chat meanwhile.
+	reading := f.srv.workspaceSwapLocks.lock(f.conv.ID)
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.srv.runStagedTool(context.Background(), f.emailApproval(t, "bob@reklaim.com", f.bobFile))
+		done <- err
+	}()
+	waitFor(t, "the approval to wait for the swap lock", func() bool {
+		f.srv.workspaceSwapLocks.mu.Lock()
+		defer f.srv.workspaceSwapLocks.mu.Unlock()
+		l := f.srv.workspaceSwapLocks.m[f.conv.ID]
+		return l != nil && l.refs >= 2
+	})
+	if _, err := f.st.SetConversationMultiplayer(context.Background(), "alice@reklaim.com", f.conv.ID, false, nil, nil); err != nil {
+		reading()
+		t.Fatal(err)
+	}
+	reading()
+	select {
+	case err := <-done:
+		if !errors.Is(err, errApproverLostAccess) {
+			t.Fatalf("approval err = %v, want errApproverLostAccess", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the approval is still waiting")
+	}
+	if f.broker.calls != 0 {
+		t.Fatalf("connector called %d times, want none", f.broker.calls)
+	}
+}
+
 // blockingScopeEngine holds every approval scope open until its context ends,
 // as a seat server that is slow to spawn does, then fails with failure (or
 // the context's error when failure is nil): a hosted connection's lookup, for

@@ -457,13 +457,28 @@ func (s *Server) approvalWorkspaceView(ctx context.Context, approval *store.Appr
 	if conv == nil {
 		return nil, fmt.Errorf("resolve conversation for approval workspace: conversation %s not found", approval.ConversationID)
 	}
-	// A Stop or cancel that has already landed swaps and reads nothing, the
-	// joined view below included (it never waits, so it never sees ctx).
+	// A Stop or cancel that has already landed swaps and reads nothing.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if shareHeld {
-		if unlock, ok := s.joinHeldPrivateWorkspace(conv, approval.UserEmail); ok {
+		// The join waits only for the swap lock (another approval reading
+		// through a joined view holds it), and only until ctx ends. Access
+		// is read again once it is held, as before a swap: the approver may
+		// have lost it while their turn ran.
+		unlock, ok, err := s.joinHeldPrivateWorkspace(ctx, conv, approval.UserEmail)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			if err := s.approverStillHasAccess(ctx, conv, approval); err != nil {
+				unlock()
+				if passApprovalWorkspaceError(err) {
+					return nil, err
+				}
+				logging.From(ctx).Error("approval: re-check access to a shared workspace failed", "conv_id", safe.LogSafe(conv.ID), "err", safe.LogSafe(err.Error()))
+				return nil, fmt.Errorf("isolate participant workspace for approval: %w", errWorkspaceUnavailable)
+			}
 			s.materializeUserSkills(ctx, approval.UserEmail, approval.ConversationID)
 			return unlock, nil
 		}
@@ -501,15 +516,21 @@ var errApproverLostAccess = errors.New("the approver no longer has access to thi
 // could join it, joinHeldPrivateWorkspace).
 func (s *Server) activateApproverWorkspace(ctx context.Context, conv *store.Conversation, approval *store.Approval) error {
 	return s.activateApprovalPrivateWorkspace(ctx, conv, approval.UserEmail, func() error {
-		now, err := s.getOwnedOrMultiplayerConversation(ctx, approval.UserEmail, approval.ConversationID)
-		if err != nil {
-			return fmt.Errorf("resolve conversation for approval workspace: %w", err)
-		}
-		if now == nil || !pgtext.SameEmail(now.UserEmail, conv.UserEmail) {
-			return errApproverLostAccess
-		}
-		return nil
+		return s.approverStillHasAccess(ctx, conv, approval)
 	})
+}
+
+// approverStillHasAccess reads again whether approval's approver can open
+// conv, still owned by the same person: errApproverLostAccess when not.
+func (s *Server) approverStillHasAccess(ctx context.Context, conv *store.Conversation, approval *store.Approval) error {
+	now, err := s.getOwnedOrMultiplayerConversation(ctx, approval.UserEmail, approval.ConversationID)
+	if err != nil {
+		return fmt.Errorf("resolve conversation for approval workspace: %w", err)
+	}
+	if now == nil || !pgtext.SameEmail(now.UserEmail, conv.UserEmail) {
+		return errApproverLostAccess
+	}
+	return nil
 }
 
 // passApprovalWorkspaceError reports whether an error activating an approval's
@@ -712,11 +733,7 @@ func (s *Server) resolveStagedFileReferences(ctx context.Context, approval *stor
 	if convID == "." || !filepath.IsLocal(convID) || filepath.Base(convID) != convID {
 		return nil, errors.New("workspace file reference: the approval has no conversation workspace")
 	}
-	// The read shares a view of the approver's that a running turn (or
-	// another approval) holds, as an approved email's attachment copies do:
-	// it is bounded, and waiting for the approver's own turn to end would
-	// spend the call's budget and fail the call once the turn ran longer.
-	sb, cleanup, err := s.takeApprovalSandbox(ctx, approval, s.isolateApprovalWorkspace)
+	sb, cleanup, err := s.takeApprovalReadSandbox(ctx, approval)
 	if err != nil {
 		return nil, fmt.Errorf("workspace file reference: %w", err)
 	}
@@ -745,7 +762,7 @@ func (s *Server) runStagedBash(ctx context.Context, approval *store.Approval) (s
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 
-	sb, cleanup, err := s.takeApprovalSandbox(ctx, approval, s.awaitApprovalWorkspace)
+	sb, cleanup, err := s.takeApprovalSandbox(ctx, approval)
 	if err != nil {
 		return "", err
 	}
@@ -868,13 +885,99 @@ func (s *Server) runStagedChatPatrol(ctx context.Context, approval *store.Approv
 	return string(out), nil
 }
 
-// takeApprovalSandbox acquires the sandbox an approved action runs in: the
-// command of an approved bash call, or the read of an approved MCP call's
-// workspace-file references. view gives the action its approver's view of
-// the conversation's workspace first (awaitApprovalWorkspace or
-// isolateApprovalWorkspace); the sandbox's cleanup closes it, then restores
-// the view.
-func (s *Server) takeApprovalSandbox(ctx context.Context, approval *store.Approval, view func(context.Context, *store.Approval) (func(), error)) (*sandbox.Sandbox, func(), error) {
+// takeApprovalSandbox acquires the sandbox an approved bash command runs in,
+// with its approver's view of the conversation's workspace
+// (awaitApprovalWorkspace). Its cleanup closes the sandbox, which ends
+// anything the command left running, then restores the view.
+func (s *Server) takeApprovalSandbox(ctx context.Context, approval *store.Approval) (*sandbox.Sandbox, func(), error) {
+	pool, lockdown, err := s.approvalSandboxPosture(ctx, approval)
+	if err != nil {
+		return nil, func() {}, err
+	}
+	restore, err := s.awaitApprovalWorkspace(ctx, approval)
+	if err != nil {
+		return nil, func() {}, err
+	}
+	sb, cleanup, err := takeStagedBashSandbox(ctx, pool, lockdown)
+	if err != nil {
+		restore()
+		return nil, func() {}, err
+	}
+	return sb, func() {
+		closeApprovalSandbox(sb, cleanup)
+		restore()
+	}, nil
+}
+
+// takeApprovalReadSandbox acquires the sandbox the reads of an approved MCP
+// call's workspace-file references run in, with its approver's view of the
+// conversation's workspace. The read shares a view of the approver's that a
+// running turn (or another approval) holds (isolateApprovalWorkspace), as an
+// approved email's attachment copies do: waiting for the approver's own turn
+// to end would spend the call's budget and fail the call once the turn ran
+// longer. A shared view holds the swap lock, which every swap and a turn's
+// end wait for, so the sandbox is taken before it is joined (a cold start can
+// take seconds) and closed after it is let go: the lock covers only the
+// read. Without a view to share, the wait for the workspace comes first, as
+// for bash (awaitApprovalWorkspace), so no sandbox sits idle through it. The
+// order follows whether the approver's view is held when the read starts; if
+// that changes before the view is taken, the read only waits as before.
+func (s *Server) takeApprovalReadSandbox(ctx context.Context, approval *store.Approval) (*sandbox.Sandbox, func(), error) {
+	pool, lockdown, err := s.approvalSandboxPosture(ctx, approval)
+	if err != nil {
+		return nil, func() {}, err
+	}
+	share := false
+	if s.store != nil && approval.ConversationID != "" {
+		conv, cerr := s.getOwnedOrMultiplayerConversation(ctx, approval.UserEmail, approval.ConversationID)
+		if cerr != nil {
+			return nil, func() {}, fmt.Errorf("resolve conversation for approval workspace: %w", cerr)
+		}
+		share = conv != nil && s.heldViewIs(conv, approval.UserEmail)
+	}
+	if !share {
+		restore, err := s.awaitApprovalWorkspace(ctx, approval)
+		if err != nil {
+			return nil, func() {}, err
+		}
+		sb, cleanup, err := takeStagedBashSandbox(ctx, pool, lockdown)
+		if err != nil {
+			restore()
+			return nil, func() {}, err
+		}
+		return sb, func() {
+			restore()
+			closeApprovalSandbox(sb, cleanup)
+		}, nil
+	}
+	sb, cleanup, err := takeStagedBashSandbox(ctx, pool, lockdown)
+	if err != nil {
+		return nil, func() {}, err
+	}
+	restore, err := s.isolateApprovalWorkspace(ctx, approval)
+	if err != nil {
+		closeApprovalSandbox(sb, cleanup)
+		return nil, func() {}, err
+	}
+	return sb, func() {
+		restore()
+		closeApprovalSandbox(sb, cleanup)
+	}, nil
+}
+
+// closeApprovalSandbox closes an approval's sandbox and releases it.
+func closeApprovalSandbox(sb *sandbox.Sandbox, cleanup func()) {
+	if sb != nil {
+		sb.Close()
+	}
+	if cleanup != nil {
+		cleanup()
+	}
+}
+
+// approvalSandboxPosture resolves the network posture an approved action's
+// sandbox runs under and the pool it is taken from, failing closed.
+func (s *Server) approvalSandboxPosture(ctx context.Context, approval *store.Approval) (*sandbox.Pool, bool, error) {
 	// Honor the conversation's lockdown seal (#562). An approval is a
 	// deferred tool call from a specific conversation, so it must run under
 	// the same network posture the turn that staged it would have used —
@@ -884,13 +987,13 @@ func (s *Server) takeApprovalSandbox(ctx context.Context, approval *store.Approv
 	// is the second input and is applied inside takeStagedBashSandbox.
 	lockdown, err := s.stagedBashLockdown(ctx, approval)
 	if err != nil {
-		return nil, func() {}, err
+		return nil, false, err
 	}
 	if lockdown && !s.cfg.LockdownAvailable() {
 		// Mirror takeTurnSandbox's fail-closed check: never downgrade a
 		// lockdown conversation to a network-enabled container just because
 		// the sealed backend is misconfigured.
-		return nil, func() {}, fmt.Errorf("conversation is in lockdown mode but the server has no sandbox image configured")
+		return nil, false, fmt.Errorf("conversation is in lockdown mode but the server has no sandbox image configured")
 	}
 
 	// Pull a sandbox so the approval runs through the same container
@@ -901,26 +1004,9 @@ func (s *Server) takeApprovalSandbox(ctx context.Context, approval *store.Approv
 	// reach the chat-server's filesystem and credentials).
 	pool := s.agent.SandboxPool()
 	if pool == nil {
-		return nil, func() {}, fmt.Errorf("approval handler: no sandbox pool wired (chat-server boot misconfigured?)")
+		return nil, false, fmt.Errorf("approval handler: no sandbox pool wired (chat-server boot misconfigured?)")
 	}
-	restore, err := view(ctx, approval)
-	if err != nil {
-		return nil, func() {}, err
-	}
-	sb, cleanup, err := takeStagedBashSandbox(ctx, pool, lockdown)
-	if err != nil {
-		restore()
-		return nil, func() {}, err
-	}
-	return sb, func() {
-		if sb != nil {
-			sb.Close()
-		}
-		if cleanup != nil {
-			cleanup()
-		}
-		restore()
-	}, nil
+	return pool, lockdown, nil
 }
 
 // stagedBashLockdown resolves whether an approved bash command must run

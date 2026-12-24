@@ -177,9 +177,13 @@ When an allowed participant submits `POST /chat` on a multiplayer conversation:
     file-reference reads and seat opening too.
     Nothing is swapped in once a wait has ended, and access is read again
     under the workspace lock before anything is swapped
-    (`activateApproverWorkspace`), so an approver who lost access during the
-    wait is refused even when the revocation's cancel never reached the
-    approval. The connector itself
+    (`activateApproverWorkspace`), or under the swap lock before a shared
+    view is read, so an approver who lost access during the wait is refused
+    even when the revocation's cancel never reached the approval. A shared
+    view holds the swap lock (which every swap and a turn's end wait for)
+    only while it is read: a file-reference read takes its sandbox before it
+    joins and closes it after, and an approval waiting to join stops waiting
+    the same way as the other waits. The connector itself
     still receives the conversation directory as `${FLEET_WORKSPACE}` without
     that isolation, so a connector that reads files there by path during a
     participant's approved call sees the owner's.

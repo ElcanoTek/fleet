@@ -1571,6 +1571,26 @@ func (k *keyedLocks) lock(key string) func() {
 	}
 }
 
+// lockContext is lock for a waiter that gives up when ctx ends: it returns
+// ctx's error and holds nothing then (a lock it is granted after giving up
+// is released at once). A ctx that has ended by the time the lock is granted
+// counts as given up too, so the caller never acts on a cancelled request.
+func (k *keyedLocks) lockContext(ctx context.Context, key string) (func(), error) {
+	got := make(chan func(), 1)
+	go func() { got <- k.lock(key) }()
+	select {
+	case unlock := <-got:
+		if err := ctx.Err(); err != nil {
+			unlock()
+			return nil, err
+		}
+		return unlock, nil
+	case <-ctx.Done():
+		go func() { (<-got)() }()
+		return nil, ctx.Err()
+	}
+}
+
 // decodeJSONBody decodes r's JSON body into dst, answering the shared
 // "bad json" 400 on failure. Reports whether decoding succeeded. Only for
 // handlers that REQUIRE a well-formed body — branches with lenient decode
