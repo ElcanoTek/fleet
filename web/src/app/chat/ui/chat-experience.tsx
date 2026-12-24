@@ -70,6 +70,7 @@ import {
 import {
   historyToMessages,
   hydrateResolvedApproval,
+  awaitsDecision,
   isAssistantReply,
   parseApprovalCardData,
   parseApprovalCardSha256,
@@ -176,6 +177,24 @@ const ADMIN_NOTE_POLL_MS = 60_000;
 // tenth of the shortest patrol cadence (5 minutes) for one small read per
 // open, visible chat. A tab shown again reads at once.
 export const SCHEDULE_POLL_MS = 30_000;
+
+// Whether the signed-in person has a team, as this tab knows it: "loading"
+// until the account read (or the team list's own answer) says.
+type TeamMembership = "loading" | "no_team" | "has_team";
+
+// How a shared/team list is read. Only one read of each is out at a time, so
+// one that never answers (a dead connection) is given up, not waited on.
+const TEAM_LIST_TIMEOUT_MS = 30_000;
+// How long the team list waits for the account read to say whether there is a
+// team. That read has no timeout of its own and is shared, so waiting on a
+// stalled one would hold up every later refresh too.
+const TEAM_LOOKUP_WAIT_MS = 5_000;
+const teamListRequest = (): RequestInit => ({
+  cache: "no-store",
+  ...(typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+    ? { signal: AbortSignal.timeout(TEAM_LIST_TIMEOUT_MS) }
+    : {}),
+});
 // What the rail's patrol marks depend on in a chat's schedule list: which
 // patrols there are, their state and their cadence, not the countdown that
 // moves on with every run.
@@ -268,7 +287,8 @@ import { serializeElementForClipboard } from "@/app/shared/lib/cleanCopy";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { filenameFrom, saveBlob } from "@/app/shared/lib/downloadFile";
 import { startVisibleInterval } from "@/app/shared/lib/visibleInterval";
-import { fetchMe } from "@/app/shared/lib/account";
+import { fetchMe, invalidateMe } from "@/app/shared/lib/account";
+import { createCoalescer } from "@/app/shared/lib/coalesce";
 import { prefersReducedMotion, requestFollowBottom } from "./stickToBottom";
 import { keepAutoSaved, patchAutoSavedMemory, patchMemoryProposal } from "./transcriptCards";
 import { useChatMemories } from "./useChatMemories";
@@ -2314,7 +2334,7 @@ export function ChatExperience({
     let n = 0;
     for (const m of messages) {
       for (const a of m.approvals ?? []) {
-        if (a.status === "pending" && !a.executing && (!a.expiresAt || a.expiresAt > approvalClockSec)) {
+        if (awaitsDecision(a) && !a.executing && (!a.expiresAt || a.expiresAt > approvalClockSec)) {
           n += 1;
         }
       }
@@ -3050,54 +3070,119 @@ export function ChatExperience({
       c.id === activeConversationId ? { ...c, pending_approval_count: activePendingApprovalCount } : c,
     );
   }, [teamSharedConversations, userEmail, activeConversationId, messages.length, activePendingApprovalCount]);
+  // The caller's own team (#1157). Sharing a project requires one, so the
+  // project-home settings dialog needs to know whether the toggle can work —
+  // and, when it can, which team it shares with. undefined = not read yet
+  // (the dialog stays neutral rather than claiming "no team").
+  const [myTeam, setMyTeam] = useState<string | undefined>(undefined);
+  // Whether the caller is a fleet admin, from the same read. The Share
+  // dialog's no-team state branches on it: an admin can add themselves to a
+  // team, a member has to ask. undefined until the read lands, so neither
+  // pointer is claimed prematurely.
+  const [myTeamAdmin, setMyTeamAdmin] = useState<boolean | undefined>(
+    undefined,
+  );
+  // What is known about the caller's team, for the reads that need one:
+  // `?scope=team` answers 400 to a caller without a team, so it is asked only
+  // while there may be one (loadTeamChatCounts). `epoch` moves with the
+  // team, so a read sent under the old one is not applied. A ref: a load
+  // that awaited the account read must see its answer, not its own render's.
+  const teamMembershipRef = useRef<{ status: TeamMembership; team?: string; epoch: number }>({
+    status: "loading",
+    epoch: 0,
+  });
+  const applyMyTeam = useCallback((team: string) => {
+    const known = teamMembershipRef.current;
+    teamMembershipRef.current = {
+      status: team ? "has_team" : "no_team",
+      team,
+      epoch: known.team === team ? known.epoch : known.epoch + 1,
+    };
+    setMyTeam(team);
+  }, []);
+  // From the shared account read (shared/lib/account); `fresh` skips its
+  // short cache. Best-effort: an unreadable record leaves both unknown.
+  const loadMyTeam = useCallback(async (fresh = false) => {
+    const me = await fetchMe({ fresh });
+    if (!me) return;
+    applyMyTeam(me.team_id);
+    setMyTeamAdmin(me.admin);
+  }, [applyMyTeam]);
   // Bumped around every pin of a teammate's chat (togglePin): a shared-list
   // read that overlapped one is stale and is read again instead of applied.
   const teamSharedGenRef = useRef(0);
-  // Declared ahead of refreshConversations, which reads it; named so a stale
-  // read can start over through this same callback.
-  const loadTeamSharedChatCounts = useCallback(async function loadTeamSharedChatCountsNow(): Promise<void> {
-    const gen = teamSharedGenRef.current;
+  // The rail's shared list (`?scope=shared`): Multiplayer and team-visible
+  // chats. It needs no team, so it loads whatever the team read says.
+  const loadSharedList = useCallback(async () => {
     try {
-      // Each read settles on its own: a failed team-count read must not
-      // throw away the shared list that did arrive (the sidebar's shortcuts
-      // depend on it).
-      const [teamRes, sharedRes] = await Promise.all([
-        fetch("/api/conversations?scope=team", { cache: "no-store" }).catch(
-          () => null,
-        ),
-        fetch("/api/conversations?scope=shared", { cache: "no-store" }).catch(
-          () => null,
-        ),
-      ]);
-      let sharedList: ConversationSummary[] = [];
-      // The body is read before the generation is checked: a pin made while
-      // it was still arriving makes this answer stale too.
-      const sharedData =
-        sharedRes && sharedRes.ok
-          ? ((await sharedRes.json()) as { conversations?: ConversationSummary[] })
+      for (;;) {
+        const gen = teamSharedGenRef.current;
+        const res = await fetch("/api/conversations?scope=shared", teamListRequest());
+        // The body is read before the generation is checked: a pin made while
+        // it was still arriving makes this answer stale too.
+        const data = res.ok
+          ? ((await res.json()) as { conversations?: ConversationSummary[] })
           : null;
-      if (gen !== teamSharedGenRef.current) {
-        await loadTeamSharedChatCountsNow();
-        return;
-      }
-      if (sharedData) {
-        sharedList = sharedData.conversations ?? [];
+        if (gen !== teamSharedGenRef.current) continue;
+        if (!data) return;
         const mine = userEmail.trim().toLowerCase();
         setTeamSharedConversations(
-          sharedList.filter(
+          (data.conversations ?? []).filter(
             (c) => !mine || (c.user_email ?? "").trim().toLowerCase() !== mine,
           ),
         );
         setTeamSharedLoaded(true);
-      }
-      if (!teamRes || !teamRes.ok) {
-        // 400 is "you have no team": a KNOWN empty, not an unknown.
-        if (teamRes?.status === 400) setTeamSharedChatCounts({});
         return;
       }
-      const data = (await teamRes.json()) as {
-        conversations?: { project_id?: string; user_email?: string }[];
-      };
+    } catch {
+      // Keep the list already shown.
+    }
+  }, [userEmail, setTeamSharedConversations]);
+  // The per-project counts (`?scope=team`), skipped for a caller known to
+  // have no team: theirs are a KNOWN empty, not an unknown.
+  const loadTeamChatCounts = useCallback(async function load(): Promise<void> {
+    const noTeam = () =>
+      setTeamSharedChatCounts((cur) => (cur && Object.keys(cur).length === 0 ? cur : {}));
+    try {
+      // Not known yet: the account read says (one request, shared with every
+      // other caller). If it cannot be read, or not soon enough, the list's
+      // own answer does; a late account answer is still applied.
+      if (teamMembershipRef.current.status === "loading") {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const waited = new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, TEAM_LOOKUP_WAIT_MS);
+        });
+        try {
+          await Promise.race([loadMyTeam(), waited]);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      const asked = teamMembershipRef.current;
+      if (asked.status === "no_team") {
+        noTeam();
+        return;
+      }
+      const res = await fetch("/api/conversations?scope=team", teamListRequest());
+      const data = res.ok
+        ? ((await res.json()) as { conversations?: { project_id?: string; user_email?: string }[] })
+        : null;
+      // The team changed while this was out: the change reads again. Not when
+      // it was only learned meanwhile (a slow account read), so this does.
+      if (teamMembershipRef.current.epoch !== asked.epoch) {
+        if (asked.status === "loading") await load();
+        return;
+      }
+      if (res.status === 400) {
+        // "no team": they left it, or were removed, since it was read. The
+        // cached account record still names the old one.
+        invalidateMe();
+        applyMyTeam("");
+        noTeam();
+        return;
+      }
+      if (!data) return;
+      if (asked.status === "loading") teamMembershipRef.current = { ...asked, status: "has_team" };
       const mine = userEmail.trim().toLowerCase();
       const counts: Record<string, number> = {};
       for (const c of data.conversations ?? []) {
@@ -3110,7 +3195,18 @@ export function ChatExperience({
     } catch {
       // Leave it unknown rather than claiming zero.
     }
-  }, [userEmail, setTeamSharedConversations]);
+  }, [userEmail, loadMyTeam, applyMyTeam]);
+  // One read of each list at a time: a turn's end, a pin, a focus and a rail
+  // refresh often ask together (shared/lib/coalesce). The two settle on their
+  // own, so neither waits for, or is lost with, the other.
+  const [teamListReads] = useState(() => ({ shared: createCoalescer(), team: createCoalescer() }));
+  // Declared ahead of refreshConversations, which calls it.
+  const loadTeamSharedChatCounts = useCallback(async () => {
+    await Promise.all([
+      teamListReads.shared(loadSharedList),
+      teamListReads.team(loadTeamChatCounts),
+    ]);
+  }, [teamListReads, loadSharedList, loadTeamChatCounts]);
 
   const refreshConversations = async () => {
     conversationsRefreshSeqRef.current += 1;
@@ -4579,26 +4675,6 @@ export function ChatExperience({
     },
     [loadChatOrders],
   );
-  // The caller's own team (#1157). Sharing a project requires one, so the
-  // project-home settings dialog needs to know whether the toggle can work —
-  // and, when it can, which team it shares with. undefined = not read yet
-  // (the dialog stays neutral rather than claiming "no team").
-  const [myTeam, setMyTeam] = useState<string | undefined>(undefined);
-  // Whether the caller is a fleet admin, from the same read. The Share
-  // dialog's no-team state branches on it: an admin can add themselves to a
-  // team, a member has to ask. undefined until the read lands, so neither
-  // pointer is claimed prematurely.
-  const [myTeamAdmin, setMyTeamAdmin] = useState<boolean | undefined>(
-    undefined,
-  );
-  // From the shared account read (shared/lib/account); `fresh` skips its
-  // short cache. Best-effort: an unreadable record leaves both unknown.
-  const loadMyTeam = useCallback(async (fresh = false) => {
-    const me = await fetchMe({ fresh });
-    if (!me) return;
-    setMyTeam(me.team_id);
-    setMyTeamAdmin(me.admin);
-  }, []);
   useEffect(() => {
     let cancelled = false;
     queueMicrotask(() => {
@@ -4618,6 +4694,29 @@ export function ChatExperience({
       cancelled = true;
     };
   }, [loadTeamSharedChatCounts]);
+
+  // Joining, leaving or changing team (Settings → Team in another tab, an
+  // administrator) reaches this tab when it is shown or focused again;
+  // fetchMe's short cache keeps repeated focus events to one read. The first
+  // answer is not a change: the load above waited for it, or asked without it.
+  useEffect(() => {
+    const reread = () => {
+      if (document.visibilityState === "visible") void loadMyTeam();
+    };
+    window.addEventListener("focus", reread);
+    document.addEventListener("visibilitychange", reread);
+    return () => {
+      window.removeEventListener("focus", reread);
+      document.removeEventListener("visibilitychange", reread);
+    };
+  }, [loadMyTeam]);
+  const listedTeamRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const before = listedTeamRef.current;
+    listedTeamRef.current = myTeam;
+    if (before === undefined || before === myTeam) return;
+    void loadTeamSharedChatCounts();
+  }, [myTeam, loadTeamSharedChatCounts]);
 
   const projectHomeProject = projectHome
     ? (projects.find((p) => p.id === projectHome.id) ?? null)
@@ -6818,6 +6917,7 @@ export function ChatExperience({
     submitPrompt,
     resumeHeldCardSend,
     regenerateLastAssistant,
+    resendBlocked,
     resendUserMessage,
     retryLastUserMessage,
     queuedInputs,
@@ -6986,7 +7086,7 @@ export function ChatExperience({
   const reviewPendingApproval = () => {
     setPatrolsOpen(false);
     for (const m of messages) {
-      const pending = m.approvals?.find((a) => a.status === "pending");
+      const pending = m.approvals?.find(awaitsDecision);
       if (pending) {
         approvalJumpNonceRef.current += 1;
         setApprovalJumpRequest({
@@ -9675,6 +9775,7 @@ export function ChatExperience({
               isConversationOwner={isActiveConversationOwner}
               viewerEmail={userEmail}
               patchConvMessages={setConvMessages}
+              resendBlocked={resendBlocked}
               resendUserMessage={resendUserMessage}
               retryLastUserMessage={retryLastUserMessage}
               followApprovalResume={(convId, executing) =>

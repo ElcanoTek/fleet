@@ -199,6 +199,9 @@ export type ChatTranscriptProps = {
   // message it was rendered on would be lost (patchApproval).
   patchConvMessages: (convId: string, updater: (messages: Message[]) => Message[]) => void;
   resendUserMessage: (userMessageId: number, editedContent: string) => void | Promise<void>;
+  // resendUserMessage would refuse now (useTurnStream's resendBlocked): the
+  // inline editor stays open with the edit behind a disabled Resend.
+  resendBlocked: boolean;
   retryLastUserMessage: (opts?: { model?: string }) => void | Promise<void>;
   // An approval card of a critical_tool_resume tool resolved: fleet starts a
   // turn on its own (docs/RESUME-AFTER-APPROVAL.md). executing = the call is
@@ -383,6 +386,7 @@ export function ChatTranscript({
   viewerEmail,
   patchConvMessages,
   resendUserMessage,
+  resendBlocked,
   retryLastUserMessage,
   followApprovalResume,
   onSchedulesChanged,
@@ -1065,6 +1069,7 @@ export function ChatTranscript({
                                 lastPromptResendable
                               }
                               isStreaming={isStreaming}
+                              resendBlocked={resendBlocked}
                               editRequestSignal={
                                 editLastUserSignal && editLastUserSignal.id === message.id
                                   ? editLastUserSignal.nonce
@@ -1752,6 +1757,7 @@ export const UserTurn = memo(function UserTurn({
   message,
   isLastUser,
   isStreaming,
+  resendBlocked = false,
   editRequestSignal,
   onResend,
   onResendMessage,
@@ -1760,6 +1766,8 @@ export const UserTurn = memo(function UserTurn({
   message: Message;
   isLastUser: boolean;
   isStreaming: boolean;
+  // A resend would be refused now: the editor keeps the edit, Resend is off.
+  resendBlocked?: boolean;
   editRequestSignal: number;
   onResend?: (edited: string) => void;
   onResendMessage?: (messageId: number, edited: string) => void | Promise<void>;
@@ -1831,6 +1839,7 @@ export const UserTurn = memo(function UserTurn({
         message={message}
         isLastUser={isLastUser}
         isStreaming={isStreaming}
+        resendBlocked={resendBlocked}
         editRequestSignal={editRequestSignal}
         onResend={onResend}
         onResendMessage={onResendMessage}
@@ -1860,6 +1869,7 @@ function UserBubble({
   message,
   isLastUser,
   isStreaming,
+  resendBlocked,
   editRequestSignal,
   onResend,
   onResendMessage,
@@ -1868,6 +1878,10 @@ function UserBubble({
   message: Message;
   isLastUser: boolean;
   isStreaming: boolean;
+  // The resend would be refused (the selected model is unavailable, the
+  // viewer is not loaded yet, a turn is running). Closing the editor then
+  // would lose the edit: leaving edit mode restores message.content.
+  resendBlocked: boolean;
   // Keyboard `e` shortcut (#306): a bumped nonce asks this bubble to enter edit
   // mode. Only the last user message ever receives a non-zero value. 0 = no
   // request.
@@ -1940,6 +1954,11 @@ function UserBubble({
     }
   }
 
+  // An editor held open while a newer turn ran is no longer on the last
+  // prompt, and Edit re-sends only that one (the server deletes the last
+  // user turn), so it can no longer go; the edit stays to copy or cancel.
+  const resendRefused = resendBlocked || !isLastUser;
+
   const cancelEdit = () => {
     editFocusBack();
     setEditing(false);
@@ -1950,6 +1969,9 @@ function UserBubble({
       cancelEdit();
       return;
     }
+    // Refused where it is asked: the edit stays open, as the composer keeps
+    // its text behind a disabled Send, and goes once sending is allowed.
+    if (resendRefused) return;
     if (byKeyboard) composerFocusAfter();
     setEditing(false);
     if (onResendMessage) {
@@ -2025,7 +2047,7 @@ function UserBubble({
           <button
             type="button"
             className="inline-flex items-center gap-1 rounded-[var(--radius-md)] bg-[var(--color-text-primary)] px-3 py-1 text-[0.72rem] font-medium text-[var(--color-surface-1)] transition hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-30"
-            disabled={!draft.trim() || draft === message.content}
+            disabled={resendRefused || !draft.trim() || draft === message.content}
             // A click a key made (Enter, Space) has no pointer count.
             onClick={(e) => saveEdit(e.detail === 0)}
           >

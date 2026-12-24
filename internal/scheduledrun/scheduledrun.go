@@ -666,6 +666,7 @@ func singlePassIteration(task *models.Task, startedAt, completedAt time.Time, se
 		it.CostUSD = session.Cost
 		it.PromptTokens = int64(session.PromptTokens)
 		it.CompletionTokens = int64(session.CompletionTokens)
+		it.ReasoningTokens = int64(session.ReasoningTokens)
 		it.FallbackModel = session.FallbackModel
 	}
 	withTaskAttribution(it, task)
@@ -2058,6 +2059,7 @@ func convertLogSession(ls *agent.LogSession) *models.LogSession {
 		CompletionTokens:    ls.CompletionTokens,
 		CachedTokens:        ls.CachedTokens,
 		CacheCreationTokens: ls.CacheCreationTokens,
+		ReasoningTokens:     ls.ReasoningTokens,
 		Cost:                ls.Cost,
 		CreatedAt:           ls.CreatedAt,
 		UpdatedAt:           ls.UpdatedAt,

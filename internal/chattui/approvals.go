@@ -246,6 +246,10 @@ func formatApprovalSummary(tool string, summary any) string {
 			return genericSummaryLine(m)
 		}
 		return fmt.Sprintf("to %s — %q", to, truncate.Runes(subject, 80, "…"))
+	case "enable_mcp_connectors":
+		if line := connectorsSummaryLine(m); line != "" {
+			return line
+		}
 	case "bash":
 		if cmd := strField(m, "command"); cmd != "" {
 			return truncate.Runes(cmd, 120, "…")
@@ -263,6 +267,51 @@ func formatApprovalSummary(tool string, summary any) string {
 	}
 	return genericSummaryLine(m)
 }
+
+// connectorAccessWords says a connector's access level (httpapi
+// connectorAccess) in words.
+var connectorAccessWords = map[string]string{
+	"read_only":  "read-only",
+	"write":      "write-capable",
+	"mixed":      "read and write",
+	"undeclared": "access not declared",
+}
+
+// connectorsSummaryLine is an enable_mcp_connectors card's line: what it
+// turns on, what each connector can do, and where.
+func connectorsSummaryLine(m map[string]any) string {
+	labels, _ := m["labels"].([]any)
+	access, _ := m["access"].([]any)
+	parts := make([]string, 0, len(labels))
+	for i, l := range labels {
+		label, _ := l.(string)
+		if label == "" {
+			continue
+		}
+		if i < len(access) {
+			if level, _ := access[i].(string); connectorAccessWords[level] != "" {
+				label += " [" + connectorAccessWords[level] + "]"
+			}
+		}
+		parts = append(parts, label)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	line := "turn on " + strings.Join(parts, ", ")
+	if strField(m, "scope") == "conversation" {
+		line += " for this conversation"
+	}
+	if reason := strField(m, "reason"); reason != "" {
+		line += " — " + reason
+	}
+	return truncate.Runes(line, 200, "…")
+}
+
+// previewCard reports a card that only shows a draft: it asks for no
+// decision, so nothing about it says "approval". Settling it either way
+// (/approve or /deny) dismisses it; nothing is ever sent.
+func previewCard(tool string) bool { return tool == "preview_email" }
 
 // chatPatrolSummaryLine is a chat_patrol card's line (the server's
 // summary.patrol, httpapi.summarizeChatPatrolInput): what the call sets up or

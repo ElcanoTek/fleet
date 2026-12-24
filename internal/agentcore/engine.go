@@ -106,6 +106,9 @@ type engine struct {
 	// 1M-window models compact into durable CompactionRecords at the resend budget
 	// instead of growing unbounded across ticks.
 	enableResendBudget bool
+
+	// spendCheckpoint is RunConfig.SpendCheckpoint (spendCheckpointStep).
+	spendCheckpoint bool
 	// resendCheckpoints counts the resend-budget pauses this run has taken
 	// (see resendBudgetCheckpoint); at maxResendCheckpoints the checkpoint
 	// stop condition goes inert so the loop cannot end every round after one
@@ -1029,7 +1032,7 @@ func (e *engine) checkContextPressure(ctx context.Context, messages []fantasy.Me
 	// a smaller window the in-round guard's input allowance sits below the
 	// plain threshold, and a pause that found nothing to compact would only
 	// pause again on the next step.
-	compactAt := e.windowCompactionTokens(window)
+	compactAt := e.windowCompactionTokens(window, slugOf(activeModel))
 	if e.windowCheckpointActive() {
 		if limit := e.windowCheckpointLimit(activeModel); limit > 0 && limit < compactAt {
 			compactAt = limit
@@ -1089,7 +1092,7 @@ func (e *engine) checkContextPressure(ctx context.Context, messages []fantasy.Me
 				out.warned = true
 			}
 		}
-	case e.atWindowPressureWarn(used, window):
+	case e.atWindowPressureWarn(used, window, slugOf(activeModel)):
 		if !out.warned {
 			sink.emit(evtContextPressure, pressure)
 			out.warned = true
@@ -1409,6 +1412,39 @@ func budgetWindDownStep(orch *orchestrationState, sink *streamSink) fantasy.Prep
 	}
 }
 
+// spendCheckpointStep is the one-time soft checkpoint of an attended chat turn
+// (RunConfig.SpendCheckpoint): on the first provider call after the turn's
+// spend crosses FLEET_CHAT_TURN_CHECKPOINT_USD it appends a request-local
+// notice telling the model to stop exploring, report what it has and ask the
+// user whether to go on. Unlike the wind-down it does not repeat: a model that
+// carries on anyway is bounded by the wind-down and the ceiling as before.
+// It yields to the wind-down notice (budgetWindDownStep, which must run
+// first): past that point the turn is already being told to finish.
+// nil when the run is not opted in; nil-safe on orch and sink.
+func spendCheckpointStep(orch *orchestrationState, enabled bool, sink *streamSink) fantasy.PrepareStepFunction {
+	if orch == nil || !enabled {
+		return nil
+	}
+	return func(ctx context.Context, opts fantasy.PrepareStepFunctionOptions) (context.Context, fantasy.PrepareStepResult, error) {
+		if n := len(opts.Messages); n > 0 && isBudgetWindDownNotice(opts.Messages[n-1]) {
+			return ctx, fantasy.PrepareStepResult{}, nil
+		}
+		threshold := chatTurnCheckpointUSD()
+		st := orch.checkSpendCheckpoint(threshold)
+		if !st.active {
+			return ctx, fantasy.PrepareStepResult{}, nil
+		}
+		if st.first && sink != nil {
+			sink.emit(evtSpendCheckpoint, map[string]any{
+				evtFieldSpentCostUSD:  st.spentCostUSD,
+				evtFieldCheckpointUSD: threshold,
+			})
+		}
+		messages := append(append([]fantasy.Message(nil), opts.Messages...), fantasy.NewUserMessage(spendCheckpointNotice(st.spentCostUSD)))
+		return ctx, fantasy.PrepareStepResult{Messages: messages}, nil
+	}
+}
+
 func approvalModeNoticeStep(orch *orchestrationState) fantasy.PrepareStepFunction {
 	if orch == nil {
 		return nil
@@ -1717,7 +1753,7 @@ func (e *engine) windowCheckpointLimit(active fantasy.LanguageModel) int {
 	if window <= 0 {
 		return 0
 	}
-	limit := e.windowCompactionTokens(window)
+	limit := e.windowCompactionTokens(window, slugOf(active))
 	completion := int64(e.maxCompletionTokens)
 	if active != nil {
 		completion = completionTokensForModel(active.Model(), completion)
@@ -1729,8 +1765,8 @@ func (e *engine) windowCheckpointLimit(active fantasy.LanguageModel) int {
 	return limit
 }
 
-// chatWindowCaps reports whether the large-window default caps (250K warn,
-// 350K compact) apply to this engine: an interactive engine, and an in-chat
+// chatWindowCaps reports whether the large-window default caps (150K warn,
+// 200K compact, lower on a model with a price step: interactiveContextCaps) apply to this engine: an interactive engine, and an in-chat
 // patrol turn (enableResendBudget) whose resend budget the operator turned off
 // (FLEET_CONTEXT_RESEND_BUDGET_TOKENS=0). A patrol's history is the chat's: it
 // is replayed on every tick, so with the budget off and no cap it grew to the
@@ -1744,30 +1780,33 @@ func (e *engine) chatWindowCaps() bool {
 	return !e.enableResendBudget || contextResendBudgetTokens() <= 0
 }
 
-// windowCompactionTokens returns the window-compaction point for a model with
-// the given context window: window × contextCompactionThreshold, capped at
-// defaultInteractiveContextCompactionMaxTokens (350K) for chat engines
-// (chatWindowCaps) unless the operator explicitly set
-// FLEET_CONTEXT_COMPACTION_THRESHOLD.
-func (e *engine) windowCompactionTokens(window int) int {
+// windowCompactionTokens returns the window-compaction point for the model slug
+// with the given context window: window × contextCompactionThreshold, capped at
+// the model's interactive compaction cap (interactiveContextCaps: 200K, 90K on
+// Haiku 5.5) for chat engines (chatWindowCaps) unless the operator explicitly
+// set FLEET_CONTEXT_COMPACTION_THRESHOLD.
+func (e *engine) windowCompactionTokens(window int, slug string) int {
 	limit := int(float64(window) * contextCompactionThreshold())
-	if e.chatWindowCaps() && !fleetEnv.hasExplicitFraction("CONTEXT_COMPACTION_THRESHOLD") && limit > defaultInteractiveContextCompactionMaxTokens {
-		return defaultInteractiveContextCompactionMaxTokens
+	if e.chatWindowCaps() && !fleetEnv.hasExplicitFraction("CONTEXT_COMPACTION_THRESHOLD") {
+		_, maxTokens := interactiveContextCaps(slug)
+		return min(limit, maxTokens)
 	}
 	return limit
 }
 
 // atWindowPressureWarn reports whether used tokens reached the context-pressure
-// warning threshold for window: window × contextPressureWarnThreshold, or
-// defaultInteractiveContextPressureWarnMaxTokens (250K) on chat engines
-// (chatWindowCaps) when FLEET_CONTEXT_PRESSURE_WARN_THRESHOLD is not explicitly
-// overridden.
-func (e *engine) atWindowPressureWarn(used, window int) bool {
+// warning threshold for window: window × contextPressureWarnThreshold, or the
+// model's interactive warning cap (interactiveContextCaps: 150K, 70K on Haiku
+// 5.5) on chat engines (chatWindowCaps) when
+// FLEET_CONTEXT_PRESSURE_WARN_THRESHOLD is not explicitly overridden.
+func (e *engine) atWindowPressureWarn(used, window int, slug string) bool {
 	if window <= 0 {
 		return false
 	}
-	if e.chatWindowCaps() && !fleetEnv.hasExplicitFraction("CONTEXT_PRESSURE_WARN_THRESHOLD") && used >= defaultInteractiveContextPressureWarnMaxTokens {
-		return true
+	if e.chatWindowCaps() && !fleetEnv.hasExplicitFraction("CONTEXT_PRESSURE_WARN_THRESHOLD") {
+		if warnAt, _ := interactiveContextCaps(slug); used >= warnAt {
+			return true
+		}
 	}
 	return float64(used)/float64(window) >= contextPressureWarnThreshold()
 }
@@ -2159,6 +2198,9 @@ func (r *roundState) stream(ctx context.Context, ag fantasy.Agent, activeModel f
 			// hard ceiling in budgetGuardedStep above still blocks first once
 			// the budget is fully spent.
 			budgetWindDownStep(r.orch, sink),
+			// The attended chat turn's one-time spend checkpoint; after the
+			// wind-down, which it yields to.
+			spendCheckpointStep(r.orch, r.engine.spendCheckpoint, sink),
 			approvalModeNoticeStep(r.orch),
 			// Tool-call inputs that are not JSON objects are normalized before
 			// any provider sees them (a raw one 400s the whole request on

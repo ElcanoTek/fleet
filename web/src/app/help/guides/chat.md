@@ -1019,8 +1019,8 @@ provider-prefixed route.
 The assistant will sometimes suggest a switch itself: a card offering **Switch &
 retry** when a question is heavier than the current model handles well, or a
 one-line banner when you attach a large spreadsheet to the fast model. Fleet can
-show the same card on its own after a reply that clearly struggled (several tool
-calls failing in a row, the same step repeated, or a very long turn) and, if your
+show the same card on its own after a reply that clearly struggled (it ended with
+several tool steps failing in a row, or kept repeating the same step) and, if your
 admin hasn't turned it off, when your message reads as pushback on a wrong answer.
 All of these are suggestions. Nothing changes unless you accept. If an answer is
 wrong and you don't want to wait for a suggestion, **Retry with** under the latest
@@ -1404,13 +1404,13 @@ rules below are about the first kind.
 | Card | When it appears | Your choices |
 | --- | --- | --- |
 | Send this email? | The assistant has drafted a message and wants to send it. The card shows the sender, the subject, and the To, Cc, and Bcc recipients each on their own line, lists every file that goes out with it by name, inline images included (visible even with the body collapsed), and shows the body (for HTML emails that exceed the preview height — or on a phone, where the collapsed preview lets vertical scrolling pass through — press **Expand full email** / **Collapse email preview** to view or interact with the full message). When your workspace keeps a team Outbox, every email sent is saved there; tick **Private: don't save to the Outbox** before **Send** to keep this one out (it starts ticked when you asked the assistant to keep the email private). | **Send** · **Cancel** |
-| Email preview | The assistant wants to show you a draft without sending it (with the same **Light** / **Dark** inbox toggle, **Mobile** / **Desktop** size toggle on wide screens, **Show source**, and **Expand full email** / **Collapse email preview** controls). | **Dismiss** — display-only by design |
+| Email preview | The assistant wants to show you a draft without sending it. It is never counted as waiting for your approval, and once settled it reads **Draft dismissed**, or **Replaced by a newer draft** when the assistant showed a newer one (with the same **Light** / **Dark** inbox toggle, **Mobile** / **Desktop** size toggle on wide screens, **Show source**, and **Expand full email** / **Collapse email preview** controls). | **Dismiss** — display-only by design |
 | Run this shell command? | A command the platform treats as risky. | **Approve & run** · **Cancel** |
 | Run "Connector studio"? · Run "Playwright browser"? | The assistant wants its built-in browser to type, click, press a key or choose an option on a page, usually while building a connection. The card lists each step in words, names where a password comes from (the form field you filled in) instead of showing it, and when the steps run in a live browser session shows the site the session started on and the site its page is on now, with a note when they differ. The call's own arguments, with the same values hidden, are under **Details**. | **Approve & run** · **Cancel** |
 | Schedule a task | The assistant proposes a scheduled task, usually because you chose **Make a background task…**. See [From chat to a task](#10-from-chat-to-a-task). The card says the schedule in words with its cron, and a schedule at a time of day names the time zone the task will run in: the workspace's default zone for tasks (UTC by default; the Operations Center clock's tooltip names it beside **New tasks default to** when it differs from the server's zone), or the zone a `CRON_TZ=` prefix on its cron names. | **Approve & schedule** · **Edit** · **Cancel** |
 | Change a task | The assistant wants to stop or update an existing scheduled task. Approving a stop does what **Stop** does in Background tasks: a task that is already running stops at its next checkpoint and keeps what it has done so far. A prompt change shows each edit as the text it replaces and the text it becomes, or text added at the end; the rest of the prompt is kept. A full rewrite shows the new prompt (a very long one is shortened on the card, and says so) under a warning that it replaces everything. (The assistant can read a task's current prompt without a card.) | **Approve & stop** or **Approve & update** · **Cancel** |
 | Start a patrol · Set a timer · Change a patrol | The assistant wants to set up a patrol or timer in this chat, or change one (see [In-chat patrols and timers](#in-chat-patrols-and-timers)). The card says it in words: the patrol or timer by name, how often it repeats and in which time zone (for a timer, how long after you approve it goes off), its run limit, and the instructions each run is given. A change names the patrol or timer and shows each setting it changes as before → after. Its instructions are marked unchanged when they are the ones it already has, and as new instructions when they differ. A change does not resume a paused patrol or timer, and the card says so. Unless the assistant asks for a second patrol, a new one takes the place of your patrol in this chat if you have one: approving gives it the new name, instructions, schedule, time zone and run limit, and resumes it if it is paused, so the card shows it as a change of that patrol. The call's own arguments are under **Details**. | **Approve** · **Cancel** |
-| Enable MCP connector? | The assistant needs one or more connected bundled optional MCP connectors that are not yet turned on in this conversation. Approving turns them on for this conversation and continues the reply with their tools mounted (unless the conversation's hourly auto-resume cap or input queue limit has been reached, in which case a notice is posted and the newly enabled tools take effect on your next message); when **Auto-approve** is active in the conversation, the assistant enables connected bundled optional connectors without stopping on a card and continues automatically when within those limits. | **Approve & continue** · **Decline** |
+| Enable MCP connector? | The assistant needs one or more connected bundled optional MCP connectors that are not yet turned on in this conversation. The card marks each one **Read-only**, **Write-capable**, **Read and write**, or **Access not declared** (not every tool is marked read-only, so assume it can make changes), says that it applies to this conversation only, and names any requested connector that was already on. Approving turns them on for this conversation and continues the reply with their tools mounted (unless the conversation's hourly auto-resume cap or input queue limit has been reached, in which case a notice is posted and the newly enabled tools take effect on your next message); when **Auto-approve** is active in the conversation, the assistant enables connected bundled optional connectors without stopping on a card and continues automatically when within those limits. | **Approve & continue** · **Decline** |
 | Run an action | Any other connector action that changes something, such as updating a record in an external system. The card names the action, the system it runs against, and the arguments it was called with. A deployment can make it read in plain words instead: **APPROVAL NEEDED** with the countdown, a title, the record with its id and a link (**Open in …**), each change as before → after, and warnings such as "Deal is Active" as badges, with the raw arguments under **Details**. Long lists show the first 10 with **Show N more**, and a search box when there are more than 25. | **Approve & run** (**Approve** on a plain-words card) · **Cancel** |
 
 Three rules for every card. **Read what is about to happen**, not just the
@@ -1616,9 +1616,12 @@ if an administrator has made team chats Multiplayer by default. See
 **Model suggestions.** When a question is heavier than the current model handles
 well, or a reply clearly struggled, a card offers **Switch & retry** (when the latest turn was your own
 message), **Just switch**, or **Dismiss** (unless the reply is already waiting on an action
-approval card). Declining costs nothing, and after you dismiss one you
-won't see another for a few messages. If you switch and later move back to the
-fast model, a suggestion can appear again.
+approval card). Declining costs nothing. Once you dismiss one, Fleet doesn't offer
+another on its own for the rest of that chat, and if you dismiss two of Fleet's own
+suggestions within 14 days, it stops offering them in all your chats for 14 days.
+The assistant can still ask for a switch itself, but not until you have sent a few
+more messages. You can always change the model yourself or use **Retry with**. If you
+switch and later move back to the fast model, a suggestion can appear again.
 
 ### Interactive cards
 
@@ -1983,7 +1986,10 @@ give one a place of its own, pin it or move it into a project.
 ### On the transcript
 
 **Edit message** on any of your own messages lets you change it and resend from
-that point. On any reply, the footer offers **copy** and **branch**; under the
+that point. While the chat's model cannot be used, or a turn is still running,
+**Resend** stays off and your edit stays open until it can go. Only your latest
+message can be resent, so if a newer message arrives meanwhile, **Resend** stays
+off for good: copy your edit or press **Cancel**. On any reply, the footer offers **copy** and **branch**; under the
 latest reply it also offers **regenerate** (ask again, optionally on a different
 model) and **Retry with** the stronger model (ask again on it, and keep it for
 the rest of the chat), unless that reply answers a patrol run, an automatic
@@ -2134,6 +2140,18 @@ for the current answer to finish). A message the turn has not read when it ends
 runs as the next turn, and waiting messages survive a reload or a switch to
 another chat.
 
+By default, once a single turn has spent about 5 credits, the assistant is told to
+pause: it sums up what it has found so far, says what is still open, and asks
+whether you want it to go deeper. Reply to continue (a plain "yes, go on" is
+enough); it picks up in the same chat as a new turn, with its own 5 credits before it
+checks in again. If the work is already finished, you just get the answer. This
+is a nudge to the assistant, not a hard stop: it happens at most once a turn, the
+total can land somewhat above 5 credits, and an assistant that carries on anyway is
+still bound by the turn's cost ceiling. It applies only to turns a person sends.
+Patrols, timers, scheduled tasks and other runs that start by themselves never
+pause to ask, since nobody may be there to answer; their cost ceilings still
+apply. Your operator can change the amount or turn the check-in off.
+
 **Send now** on a waiting message stops the current answer and sends that
 message right away ("Sending now…"); whatever the assistant already found or
 wrote stays on screen. If the assistant is in the middle of an approved change
@@ -2200,8 +2218,10 @@ from another tab, say, or a reply is retried), the summary is not saved and the
 chat says *"The conversation changed while it was being summarized, so the
 summary was not saved. Summarize again."* Summarize again to cover the
 conversation as it is now.
-You do not have to watch for it: by default, once a request reaches about 90% of
-the model's limit, the platform summarizes the oldest part of that working view
+You do not have to watch for it: by default, once a request reaches about
+200,000 tokens (90,000 on Claude Haiku 5.5, which costs more per token on long
+requests), or about 90% of the model's limit where that is lower, the platform
+summarizes the oldest part of that working view
 by itself — between turns, or in the middle of a long turn that keeps pulling in
 data — and a note in the reply says so (it is still there when you reload the
 chat). If the assistant had read a skill before that point, the summary keeps

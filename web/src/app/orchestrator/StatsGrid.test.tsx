@@ -57,3 +57,9 @@ describe("StatsGrid agent-pool cards", () => {
     expect(document.querySelector(".stats-bar")?.className).not.toContain("stats-bar-agents");
   });
 });
+
+it("says the counters are out of date when their last read failed, and keeps showing them", () => {
+  render(<StatsGrid stats={BASE as never} error="stats down" activeFilter={null} onFilter={vi.fn()} />);
+  expect(screen.getByTestId("stats-load-error")).toHaveTextContent("Couldn't update the counters: stats down");
+  expect(screen.getByText("Pending Tasks")).toBeTruthy();
+});

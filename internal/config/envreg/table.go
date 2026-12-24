@@ -386,6 +386,9 @@ var table = []Entry{
 	{Name: "FLEET_BUDGET_WINDDOWN_FRACTION", Group: GroupAgent, Scope: ScopeServer, Type: TypeFloat, Default: "0.8",
 		Knob:        &Knob{ReadBy: "internal/agentcore (budget wind-down notice)"},
 		Description: "Budget fraction at which the agent is told to wind down; clamped to (0,1]."},
+	{Name: "FLEET_CHAT_TURN_CHECKPOINT_USD", Group: GroupAgent, Scope: ScopeServer, Type: TypeFloat, Default: "5.0",
+		Knob:        &Knob{Min: b(0), ReadBy: "internal/agentcore (chat spend checkpoint)"},
+		Description: "Spend at which one chat turn a person sent is told, once, to report its findings and ask whether to continue; 0 disables."},
 	{Name: "FLEET_SCHEDULED_AUTO_COMPACT", Group: GroupAgent, Scope: ScopeServer, Type: TypeStrictBool, Default: "false",
 		Knob:        &Knob{ReadBy: "internal/agentcore (scheduled auto-compaction)"},
 		Description: "Let scheduled runs compact their context automatically."},
@@ -536,7 +539,7 @@ var table = []Entry{
 	{Name: "FLEET_PYTHON_REPL_IDLE_TTL", Group: GroupSandbox, Scope: ScopeSandbox, Type: TypeInt, Default: "21600", Knob: loader,
 		Description: "Seconds an idle persistent REPL lives."},
 	{Name: "FLEET_PYTHON_REPL_MAX", Group: GroupSandbox, Scope: ScopeSandbox, Type: TypeInt, Default: "64", Knob: loader,
-		Description: "Maximum persistent REPL sessions."},
+		Description: "Maximum persistent REPL sessions; 0 removes the cap. Unset, the podman backend lowers the default to what two thirds of host RAM can hold."},
 
 	// ───────────────────────────── Kubernetes sandbox backend ─────────────────────────────
 	{Name: "FLEET_SANDBOX_K8S_NAMESPACE", Group: GroupK8s, Scope: ScopeSandbox, Type: TypeString, Default: "(the kubeconfig context's namespace, else the control plane's own, else fleet-sandboxes)",

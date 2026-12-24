@@ -499,11 +499,15 @@ func (m *model) applyEvent(ev Event) {
 			ap.expiresAt = int64(expiry)
 		}
 		m.pending = append(m.pending, ap)
-		line := styleTool.Render("⚠ " + tool + " needs approval")
+		heading, commands := "⚠ "+tool+" needs approval", "  (/approve · /deny)"
+		if previewCard(tool) {
+			heading, commands = "👁 Preview available (nothing sent)", "  (/deny "+ap.id+" dismisses it)"
+		}
+		line := styleTool.Render(heading)
 		if summary := ap.displaySummary(); summary != "" {
 			line += styleDim.Render(" — " + summary)
 		}
-		line += styleDim.Render("  (/approve · /deny)")
+		line += styleDim.Render(commands)
 		m.approvalLines = append(m.approvalLines, line)
 		m.approvalLines = append(m.approvalLines, frozenApprovalReview(ap))
 	case "memory.auto_saved":
@@ -561,6 +565,10 @@ func (m *model) finishApproval(msg approvalResolvedMsg) {
 		}
 		m.statusErr = sanitizeTerminalText(msg.err.Error())
 		m.history = append(m.history, styleErr.Render("error: ")+sanitizeTerminalText(msg.err.Error()))
+		return
+	}
+	if previewCard(msg.tool) {
+		m.history = append(m.history, styleDim.Render("Preview dismissed. No email was sent."))
 		return
 	}
 	if !msg.approved {
@@ -777,8 +785,25 @@ func (m *model) render() string {
 	case m.reviewBusy:
 		status = styleTool.Render("resolving approval / loading conversation…")
 	case len(m.pending) > 0:
-		n := len(m.pending)
+		// A preview waits for nobody: it is named, not counted as pending.
+		previews := 0
+		for _, a := range m.pending {
+			if previewCard(a.tool) {
+				previews++
+			}
+		}
+		n := len(m.pending) - previews
+		if n == 0 {
+			status = styleDim.Render("👁 " + plural.Count(previews, "preview", "previews") + " available — /approvals")
+			break
+		}
 		status = styleTool.Render("⚠ "+plural.Count(n, "approval", "approvals")+" pending") + styleDim.Render(" — /approve · /deny")
+		if previews > 0 {
+			// The oldest card is the one a bare /approve settles, and it may
+			// be a preview: point at the list, where each has its id.
+			status = styleTool.Render("⚠ "+plural.Count(n, "approval", "approvals")+" pending") +
+				styleDim.Render(" + "+plural.Count(previews, "preview", "previews")+" — /approvals")
+		}
 		for _, a := range m.pending {
 			if a.executing {
 				status = styleTool.Render("⚠ "+plural.Count(n, "approval card", "approval cards")+" (includes running actions)") + styleDim.Render(" — /approvals")

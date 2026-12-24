@@ -7,8 +7,11 @@ package httpapi
 // trouble, which is the judgment it is weakest at. This file adds two host-side
 // sources that stage the same card through the same gate (stageSuggestion):
 //
-//   - free end-of-turn signals read from the turn itself: a tool-error streak,
-//     a loop-guard block, a forced context compaction, a very long turn;
+//   - free end-of-turn signals read from the turn itself. Two of them offer a
+//     card: a tool-error streak still open when the turn ended, and repeated
+//     loop-guard blocks. The rest (a streak the turn recovered from, a single
+//     block, a forced compaction, a very long turn) are only recorded: in
+//     production 66 of 82 signal cards were rejected;
 //   - an optional decision-model check (Jev by default) on the user's latest
 //     message, started when the turn starts so it never delays the reply.
 //
@@ -36,13 +39,18 @@ import (
 )
 
 const (
-	// escalationToolErrorStreak is the run of consecutive failed tool calls
+	// escalationToolErrorStreak is the run of consecutive failed tool rounds
 	// that counts as struggling. One or two failures are routine (a typo'd
 	// path, a retry); three in a row means the model is not finding its way.
 	escalationToolErrorStreak = 3
+	// escalationLoopGuardBlocks is how many loop-guard blocks in one turn offer
+	// a card. The first block is the guard doing its job: the model is told to
+	// change approach, and usually does.
+	escalationLoopGuardBlocks = 2
 	// escalationLongTurnToolCalls is the number of tool calls in one turn
 	// that counts as struggling: well past routine multi-deal workflows
-	// (25–35 calls were routinely dismissed in production).
+	// (25–35 calls were routinely dismissed in production). It never offers a
+	// card on its own: a long turn is mostly long work.
 	escalationLongTurnToolCalls = 45
 
 	escalationSignalFrustration = "frustration"
@@ -65,18 +73,60 @@ var lookupTools = map[string]bool{"tool_describe": true, "tool_search": true}
 // turnStruggle is what the turn's own history and stream say about how it went.
 type turnStruggle struct {
 	toolCalls       int // tool calls that did work (lookupTools are not counted)
-	toolErrorStreak int // the longest run of consecutive failed tool calls
+	toolErrorStreak int // the longest run of consecutive failed tool rounds
+	openErrorStreak int // the run of failed tool rounds the turn ended on
 	loopGuardBlocks int
 	compactions     int
 	stagedApproval  bool // true when the turn staged a tool approval card for the user
 }
 
+// toolRounds numbers a turn's tool calls by the model step that issued them. A
+// step's calls are all recorded before its first result, so a call that follows
+// a result opens a new round.
+type toolRounds struct {
+	byCall   map[string]int
+	last     int
+	answered bool // a result came since the last call
+}
+
+func (r *toolRounds) call(id string) {
+	if r.last == 0 || r.answered {
+		r.last++
+		r.answered = false
+	}
+	r.byCall[id] = r.last
+}
+
+// result returns the round of the call it answers. A result with no recorded
+// call is a round of its own.
+func (r *toolRounds) result(id string) int {
+	r.answered = true
+	if n, ok := r.byCall[id]; ok {
+		return n
+	}
+	r.last++
+	return r.last
+}
+
 // struggleFromHistory reads the turn's tool results in order. A result whose
 // text starts with LOOP_GUARD is the repeat-call guard refusing a call.
+//
+// Failures are counted per round, not per call: a model that reads five files in
+// parallel from one wrong folder made one mistake. A round in which any call
+// succeeded is not a failed one.
 func struggleFromHistory(history []agent.HistoryEntry, compactions int) turnStruggle {
 	t := turnStruggle{compactions: compactions}
-	streak := 0
+	rounds := toolRounds{byCall: map[string]int{}}
+	// The current round, and the streak as it stood before it.
+	round, before, succeeded := 0, 0, false
 	for _, h := range history {
+		if h.Type == "tool_call" {
+			var c agent.ToolCallContent
+			if err := json.Unmarshal(h.Content, &c); err == nil {
+				rounds.call(c.ID)
+			}
+			continue
+		}
 		if h.Role != "tool" || h.Type != "tool_result" {
 			continue
 		}
@@ -84,6 +134,7 @@ func struggleFromHistory(history []agent.HistoryEntry, compactions int) turnStru
 		if err := json.Unmarshal(h.Content, &c); err != nil {
 			continue
 		}
+		answers := rounds.result(c.ID)
 		if !lookupTools[c.Name] {
 			t.toolCalls++
 		}
@@ -101,15 +152,18 @@ func struggleFromHistory(history []agent.HistoryEntry, compactions int) turnStru
 		if isControlResult(text) {
 			continue
 		}
-		if c.IsErr {
-			streak++
-			if streak > t.toolErrorStreak {
-				t.toolErrorStreak = streak
-			}
+		if answers != round {
+			round, before, succeeded = answers, t.openErrorStreak, false
+			t.toolErrorStreak = max(t.toolErrorStreak, before)
+		}
+		succeeded = succeeded || !c.IsErr
+		if succeeded {
+			t.openErrorStreak = 0
 		} else {
-			streak = 0
+			t.openErrorStreak = before + 1
 		}
 	}
+	t.toolErrorStreak = max(t.toolErrorStreak, t.openErrorStreak)
 	return t
 }
 
@@ -163,20 +217,25 @@ func (s *Server) compactionAddsHeadroom(currentModel, fallbackModel string) bool
 	return window(fallbackModel) > window(currentModel)
 }
 
-// strongest names the most telling signal that fired, with the reason the
-// card shows, or "" when the turn went fine. allowCompaction should be true
-// only when the fallback model offers a larger context window than the
-// conversation's current model.
+// strongest names the most telling signal that fired, or "" when the turn went
+// fine, with the reason a card would show. The reason is empty for a signal that
+// is only recorded: the turn struggled on the way but did not end that way.
+// allowCompaction should be true only when the fallback model offers a larger
+// context window than the conversation's current model.
 func (t turnStruggle) strongest(allowCompaction bool) (signal, reason string) {
 	switch {
-	case t.loopGuardBlocks > 0:
+	case t.loopGuardBlocks >= escalationLoopGuardBlocks:
 		return escalationSignalLoopGuard, "I kept repeating the same step without making progress. Switching to the fallback model may find a better approach."
+	case t.openErrorStreak >= escalationToolErrorStreak:
+		return escalationSignalToolErrors, fmt.Sprintf("%d tool calls in a row failed on this request. Switching to the fallback model may get further.", t.openErrorStreak)
+	case t.loopGuardBlocks > 0:
+		return escalationSignalLoopGuard, ""
 	case t.toolErrorStreak >= escalationToolErrorStreak:
-		return escalationSignalToolErrors, fmt.Sprintf("%d tool calls in a row failed on this request. Switching to the fallback model may get further.", t.toolErrorStreak)
+		return escalationSignalToolErrors, ""
 	case allowCompaction && t.compactions > 0:
-		return escalationSignalCompaction, "This conversation outgrew my working memory and had to be summarized. Switching to the fallback model may handle long, detailed work better."
+		return escalationSignalCompaction, ""
 	case t.toolCalls >= escalationLongTurnToolCalls:
-		return escalationSignalLongTurn, fmt.Sprintf("This request took %d tool steps. Switching to the fallback model may reach the answer more directly.", t.toolCalls)
+		return escalationSignalLongTurn, ""
 	}
 	return "", ""
 }
@@ -303,7 +362,7 @@ func (s *Server) escalateAfterTurn(ctx context.Context, buf *turnBuffer, conv *s
 			struggle.toolErrorStreak < escalationToolErrorStreak &&
 			s.compactionAddsHeadroom(res.Model, agentcore.CurrentAdvancedModel())
 		if signal, reason := struggle.strongest(allowCompaction); signal != "" {
-			record(suggestionSourceSignal, signal, nil, stage(suggestionSourceSignal, reason))
+			record(suggestionSourceSignal, signal, nil, reason != "" && stage(suggestionSourceSignal, reason))
 		}
 	}
 

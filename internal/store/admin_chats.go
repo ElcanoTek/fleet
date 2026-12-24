@@ -277,11 +277,11 @@ const adminChatSelect = `
 	       c.multiplayer, COALESCE(c.multiplayer_participants, '[]'), COALESCE(c.team_shared_with, '') <> '' OR c.team_visible,
 	       c.created_at, c.updated_at,
 	       (SELECT count(*) FROM sched.chat_schedules s WHERE s.conversation_id = c.id AND s.status = 'active' AND s.cron_expr <> ''),
-	       (SELECT count(*) FROM chat.approvals a WHERE a.conversation_id = c.id AND a.status = 'pending'),
+	       (SELECT count(*) FROM chat.approvals a WHERE a.conversation_id = c.id AND a.status = 'pending' AND ` + notDisplayOnlyCardSQL + `),
 	       (SELECT count(*) FROM chat.chat_input_queue q WHERE q.conversation_id = c.id AND q.state = 'queued' AND q.mode <> 'direct'),
 	       EXISTS (SELECT 1 FROM chat.turns t WHERE t.conversation_id = c.id AND t.status = 'running'),
 	       EXTRACT(EPOCH FROM c.deleted_at)::bigint,
-	       COALESCE((SELECT min(a.created_at) FROM chat.approvals a WHERE a.conversation_id = c.id AND a.status = 'pending'), 0),
+	       COALESCE((SELECT min(a.created_at) FROM chat.approvals a WHERE a.conversation_id = c.id AND a.status = 'pending' AND ` + notDisplayOnlyCardSQL + `), 0),
 	       ` + adminChatLastTurnSQL + `,
 	       (SELECT n.seen_at IS NOT NULL FROM chat.admin_notes n WHERE n.conversation_id = c.id)
 	  FROM chat.conversations c`
@@ -300,7 +300,7 @@ const adminChatSelect = `
 // all of them, and the sweep removes them within its retention period.
 const (
 	adminChatLastTurnSQL = `COALESCE((SELECT t.status FROM chat.turns t WHERE t.conversation_id = c.id ORDER BY t.turn_index DESC, t.started_at DESC LIMIT 1), '')`
-	adminChatCardsSQL    = `EXISTS (SELECT 1 FROM chat.approvals a WHERE a.conversation_id = c.id AND a.status = 'pending')`
+	adminChatCardsSQL    = `EXISTS (SELECT 1 FROM chat.approvals a WHERE a.conversation_id = c.id AND a.status = 'pending' AND ` + notDisplayOnlyCardSQL + `)`
 	adminChatAttnSQL     = `(` + adminChatCardsSQL + ` OR ` + adminChatLastTurnSQL + ` = 'error')`
 	adminChatRunningSQL  = `EXISTS (SELECT 1 FROM chat.turns t WHERE t.conversation_id = c.id AND t.status = 'running')`
 	adminChatPatrolsSQL  = `EXISTS (SELECT 1 FROM sched.chat_schedules s WHERE s.conversation_id = c.id AND s.status = 'active' AND s.cron_expr <> '')`

@@ -66,6 +66,12 @@ type Config struct {
 	// docs/PINNED-MODELS.md.
 	RelabelledPinSlugs []string
 
+	// PinnedSlugs are all FLEET_PINNED_MODELS slugs, set by the caller like
+	// RelabelledPinSlugs. A pin is the operator's explicit choice, so the
+	// catalog and the slug check keep it even when the listing says the model
+	// cannot use tools (cmd/fleet logs a warning at boot).
+	PinnedSlugs []string
+
 	// TrustedProxies is config.Config.TrustedProxies (FLEET_TRUSTED_PROXIES),
 	// set by the caller: the proxies whose X-Forwarded-For the gateway reads
 	// to name a request's client, with the same resolver the backends use.

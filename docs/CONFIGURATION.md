@@ -219,6 +219,7 @@ client bundle's manifest names them, and fleet admits them at startup ([MCP-BUND
 | `FLEET_CONTEXT_RESEND_BUDGET_TOKENS` | int | `80000` | server | Scheduled runs: resent-prompt budget per call before compaction; 0 disables. *Validated at boot* (≥ 0). |
 | `FLEET_CONTEXT_ELIDE_BEFORE_SUMMARY` | strict-bool | `true` | server | Scheduled compaction elides stale tool results before summarising. *Validated at boot*. |
 | `FLEET_BUDGET_WINDDOWN_FRACTION` | float | `0.8` | server | Budget fraction at which the agent is told to wind down; clamped to (0,1]. *Validated at boot*. |
+| `FLEET_CHAT_TURN_CHECKPOINT_USD` | float | `5.0` | server | Spend at which one chat turn a person sent is told, once, to report its findings and ask whether to continue; 0 disables. *Validated at boot* (≥ 0). |
 | `FLEET_SCHEDULED_AUTO_COMPACT` | strict-bool | `false` | server | Let scheduled runs compact their context automatically. *Validated at boot*. |
 | `FLEET_TOOL_DISCLOSURE_THRESHOLD` | int | (the provider's tool ceiling) | server | Tool count above which tools are disclosed on demand rather than all up front. *Validated at boot* (≥ 1). |
 | `FLEET_MAX_TOOL_OUTPUT_BYTES` | int | `65536` | server | Cap on one tool result handed to the model, in bytes (clamped to the built-in bounds). *Validated at boot*. |
@@ -290,7 +291,7 @@ client bundle's manifest names them, and fleet admits them at startup ([MCP-BUND
 | `FLEET_PYTHON_REPL_MODE` | enum: per-turn, persistent | `per-turn` | sandbox | Python REPL lifetime: a fresh interpreter per turn, or one per conversation. |
 | `FLEET_PYTHON_CELL_TIMEOUT` | int | `0` | sandbox | Per-cell timeout in seconds; 0 uses the tool default. *Validated at boot*. |
 | `FLEET_PYTHON_REPL_IDLE_TTL` | int | `21600` | sandbox | Seconds an idle persistent REPL lives. *Validated at boot*. |
-| `FLEET_PYTHON_REPL_MAX` | int | `64` | sandbox | Maximum persistent REPL sessions. *Validated at boot*. |
+| `FLEET_PYTHON_REPL_MAX` | int | `64` | sandbox | Maximum persistent REPL sessions; 0 removes the cap. Unset, the podman backend lowers the default to what two thirds of host RAM can hold. *Validated at boot*. |
 
 ## Kubernetes sandbox backend
 

@@ -127,6 +127,12 @@ type RunConfig struct {
 	// history across runs and pays a cold-cache resend on every tick before ever
 	// reaching the 90% window threshold.
 	EnableResendBudget bool
+	// SpendCheckpoint opts the run into the one-time soft spend checkpoint
+	// (FLEET_CHAT_TURN_CHECKPOINT_USD, spendCheckpointStep). The notice asks
+	// the user a question, so the interactive driver sets it only for a turn a
+	// person sent; a patrol, webhook or scheduled run leaves it false and is
+	// governed by the wind-down and the ceiling alone.
+	SpendCheckpoint bool
 	// LoaderTools are extra always-registered tools (scheduled mcp_list/load).
 	LoaderTools []fantasy.AgentTool
 	// NativeTools are the mode's native tools (bash/run_python over the run's
@@ -407,7 +413,10 @@ type RunUsage struct {
 	CompletionTokens    int
 	CachedTokens        int
 	CacheCreationTokens int
-	CostUSD             float64
+	// ReasoningTokens is the subset of CompletionTokens spent on hidden
+	// thinking, as the provider reports it (0 when it does not).
+	ReasoningTokens int
+	CostUSD         float64
 }
 
 // handRoundFinalText gives a policy that gates on the run's answer the closing
@@ -1185,6 +1194,7 @@ func newRunEngine(ctx context.Context, cfg RunConfig, deps Deps, logSession *Log
 		healthRegistry:         deps.HealthRegistry,
 		requireCompactionOptIn: cfg.RequireCompactionOptIn,
 		enableResendBudget:     cfg.EnableResendBudget,
+		spendCheckpoint:        cfg.SpendCheckpoint,
 		thinkingConfig:         cfg.ThinkingConfig,
 	}
 	if len(fallbackModels) > 0 {
@@ -1279,6 +1289,7 @@ func usageSnapshot(orch *orchestrationState) RunUsage {
 		CompletionTokens:    orch.CompletionTokens,
 		CachedTokens:        orch.CachedTokens,
 		CacheCreationTokens: orch.CacheCreationTokens,
+		ReasoningTokens:     orch.ReasoningTokens,
 		CostUSD:             orch.CostUSD,
 	}
 }

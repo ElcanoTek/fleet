@@ -242,13 +242,13 @@ type AdminPendingCard struct {
 }
 
 // AdminListPendingCards lists a chat's waiting approval cards, oldest first,
-// at most 50. AdminChat.PendingApprovals counts all of them, so a caller says
+// at most 50, without the display-only ones (notDisplayOnlyCardSQL). AdminChat.PendingApprovals counts all of them, so a caller says
 // how many more are waiting when the count is larger than this list.
 func (s *Store) AdminListPendingCards(ctx context.Context, convID string) ([]AdminPendingCard, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, tool_name, COALESCE(mcp_server, ''), user_email, created_at, COALESCE(expires_at, 0)
-		   FROM chat.approvals
-		  WHERE conversation_id = $1 AND status = 'pending'
+		   FROM chat.approvals a
+		  WHERE conversation_id = $1 AND status = 'pending' AND `+notDisplayOnlyCardSQL+`
 		  ORDER BY created_at, id LIMIT 50`, convID)
 	if err != nil {
 		return nil, err
@@ -330,7 +330,7 @@ func (s *Store) AdminChatOverview(ctx context.Context, f AdminChatFilter) (Admin
 		         ` + adminChatRunningSQL + ` AS running,
 		         ` + adminChatPatrolsSQL + ` AS patrols,
 		         ` + adminChatNotedSQL + ` AS noted,
-		         (SELECT count(*) FROM chat.approvals a WHERE a.conversation_id = c.id AND a.status = 'pending') AS cards
+		         (SELECT count(*) FROM chat.approvals a WHERE a.conversation_id = c.id AND a.status = 'pending' AND ` + notDisplayOnlyCardSQL + `) AS cards
 		    FROM chat.conversations c
 		   WHERE ($1 = '' OR lower(c.user_email) = lower($1))
 		     AND ($2 = '' OR c.title ILIKE $2 OR c.user_email ILIKE $2 OR c.id LIKE $2)

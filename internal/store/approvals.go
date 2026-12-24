@@ -1349,7 +1349,8 @@ func (s *Store) SetApprovalResult(ctx context.Context, userEmail, approvalID, re
 // for a (conversation, tool) pair, or (nil, nil) if none exists. The
 // suggest_advanced_model gate uses this to look up the prior card's
 // disposition: an approved row stops re-suggestions for the rest of
-// the conversation; a rejected row triggers a user-turn cooldown.
+// the conversation; a rejected row triggers a user-turn cooldown (and stops
+// host-staged cards for good, see SuggestionDismissals).
 func (s *Store) LatestApprovalByTool(ctx context.Context, convID, toolName string) (*Approval, error) {
 	a, err := scanApproval(s.db.QueryRowContext(ctx,
 		`SELECT `+approvalCols+`
@@ -1366,6 +1367,47 @@ func (s *Store) LatestApprovalByTool(ctx context.Context, convID, toolName strin
 		return nil, err
 	}
 	return &a, nil
+}
+
+// SuggestionDismissedText is the result text of a suggest_advanced_model card
+// its user dismissed. It is what tells a person's "no" from the other ways a
+// card ends up rejected (superseded, timed out, access revoked), so it must not
+// change without a migration of the stored rows.
+const SuggestionDismissedText = "User dismissed the model-switch suggestion."
+
+// SuggestionDismissals is what a user has already said to model-switch cards,
+// for the gate on the ones fleet stages itself (docs/CHAT-ESCALATION.md).
+type SuggestionDismissals struct {
+	// InConversation: someone dismissed a card in this conversation, whoever
+	// asked for it (the assistant or fleet).
+	InConversation bool
+	// UserMuted: the user dismissed two fleet-staged cards, in any of their
+	// conversations, within window of each other, the second less than window
+	// ago.
+	UserMuted bool
+}
+
+// SuggestionDismissals reads the dismissals that bear on staging a card for
+// userEmail in convID at now. A fleet-staged card is one whose args carry the
+// source "signal" or "classifier"; the CASE keeps a row holding the \u0000
+// sequence out of the jsonb cast (CountUserMessagesAfterResolution).
+func (s *Store) SuggestionDismissals(ctx context.Context, userEmail, convID string, now time.Time, window time.Duration) (SuggestionDismissals, error) {
+	var d SuggestionDismissals
+	err := s.db.QueryRowContext(ctx,
+		`WITH host AS (
+		   SELECT resolved_at, LAG(resolved_at) OVER (ORDER BY resolved_at, id) AS previous
+		   FROM approvals
+		   WHERE LOWER(user_email) = LOWER($2) AND tool_name = 'suggest_advanced_model'
+		     AND status = 'rejected' AND result_text = $3 AND resolved_at IS NOT NULL
+		     AND CASE WHEN strpos(args_json, '\u0000') = 0 THEN args_json::jsonb->>'source' END IN ('signal', 'classifier'))
+		 SELECT EXISTS (SELECT 1 FROM approvals
+		                WHERE conversation_id = $1 AND tool_name = 'suggest_advanced_model'
+		                  AND status = 'rejected' AND result_text = $3),
+		        EXISTS (SELECT 1 FROM host
+		                WHERE resolved_at > $4::bigint - $5::bigint AND resolved_at - previous <= $5::bigint)`,
+		convID, strings.TrimSpace(userEmail), SuggestionDismissedText, now.Unix(), int64(window/time.Second),
+	).Scan(&d.InConversation, &d.UserMuted)
+	return d, err
 }
 
 // CountUserMessagesAfterTimestamp returns the number of user-role

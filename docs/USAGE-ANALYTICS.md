@@ -174,6 +174,24 @@ log's counters for a scheduled run.
   cancellation and is never retried.) The forced final-summary recovery call
   (`internal/agent/interactive.go`), which runs no tools, meters at the
   finish part directly. Each finish part is metered exactly once.
+- **Reasoning tokens** (migration 0226). Both ledgers have a nullable
+  `reasoning_tokens` column: the hidden-thinking part of the row's
+  `completion_tokens`, as the provider reported it. It is a subset, never add
+  the two. NULL is a row from before 0226 (not measured); 0 is a provider that
+  reported none, which includes the native Anthropic API. It is also on
+  `turn.completed` / `turn.cancelled`, the `turn_summary` entry, the run log and
+  `GET /admin/stats` (`total_reasoning_tokens`). The usage report and the
+  Analytics page do not show it yet; to compare models, query it:
+
+  ```sql
+  SELECT model, count(*) AS turns, sum(reasoning_tokens) AS reasoning,
+         round(100.0 * sum(reasoning_tokens) / nullif(sum(completion_tokens), 0), 1) AS pct_of_completion
+    FROM chat.turn_metrics
+   WHERE reasoning_tokens IS NOT NULL
+   GROUP BY model ORDER BY reasoning DESC;
+  ```
+
+  `sched.task_iterations` answers the same query for scheduled runs.
 - **Every `agentcore.Run` exit carries the usage and the serving model.**
   `Run` stamps `Result.Usage` on every return — completed, cancelled,
   failed, round-cap, and a panic its backstop contains (`stampRunUsage`,

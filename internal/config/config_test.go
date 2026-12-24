@@ -1310,6 +1310,9 @@ func TestLoad_PythonREPL(t *testing.T) {
 	if cfg.PythonREPLMaxSessions != 64 {
 		t.Errorf("PythonREPLMaxSessions default = %d, want 64", cfg.PythonREPLMaxSessions)
 	}
+	if cfg.PythonREPLMaxSessionsSet {
+		t.Error("PythonREPLMaxSessionsSet = true with FLEET_PYTHON_REPL_MAX unset")
+	}
 
 	t.Setenv("FLEET_PYTHON_REPL_MODE", "persistent")
 	t.Setenv("FLEET_PYTHON_CELL_TIMEOUT", "120")
@@ -1330,6 +1333,19 @@ func TestLoad_PythonREPL(t *testing.T) {
 	}
 	if cfg.PythonREPLMaxSessions != 8 {
 		t.Errorf("PythonREPLMaxSessions = %d, want 8", cfg.PythonREPLMaxSessions)
+	}
+	if !cfg.PythonREPLMaxSessionsSet {
+		t.Error("PythonREPLMaxSessionsSet = false with FLEET_PYTHON_REPL_MAX=8")
+	}
+	// An explicit 0 (no cap) is an operator choice; a blank value is not.
+	for raw, want := range map[string]bool{"0": true, "64": true, "": false} {
+		t.Setenv("FLEET_PYTHON_REPL_MAX", raw)
+		if cfg, err = Load(""); err != nil {
+			t.Fatalf("Load with %q: %v", raw, err)
+		}
+		if cfg.PythonREPLMaxSessionsSet != want {
+			t.Errorf("FLEET_PYTHON_REPL_MAX=%q: PythonREPLMaxSessionsSet = %v, want %v", raw, cfg.PythonREPLMaxSessionsSet, want)
+		}
 	}
 }
 

@@ -226,3 +226,30 @@ describe("retrying or editing while the send gate is closed", () => {
     expect(resends(calls)).toEqual([`/api/conversations/${CONV}/truncate?mode=edit_last`, "/api/chat"]);
   });
 });
+
+// Edit deletes with /truncate?mode=edit_last, which the server applies to the
+// conversation's LAST user turn. An editor held open on an older prompt (the
+// send was refused, then a patrol, an approval resume or a teammate added a
+// turn) must not re-send it: locally it would drop that prompt and everything
+// after it, while the server deleted only the newest turn, so the newer turn
+// and its reply would be gone from Postgres while the screen still disagreed.
+describe("editing a prompt that is no longer the last one", () => {
+  it("sends nothing and leaves the newer turn in place", async () => {
+    const turns: Message[] = [
+      { id: 1, role: "user", content: "Summarize the report", state: "done" },
+      reply,
+      { id: 3, role: "user", content: "Now in French", state: "done" },
+      { id: 4, role: "assistant", content: "Voici le résumé.", state: "done" },
+    ];
+    const h = createTurnStreamHarness({ conversationId: CONV, initial: turns });
+    const calls = recordFetches();
+    const { result } = renderHook(() => useTurnStream(h.deps));
+
+    await act(async () => {
+      await result.current.resendUserMessage(1, "Summarize the report in German");
+    });
+
+    expect(resends(calls)).toEqual([]);
+    expect(h.store.get(CONV)).toEqual(turns);
+  });
+});
