@@ -445,7 +445,7 @@
   "Advanced cron": "Geavanceerde cron",
   "After": "Na",
   "After a number of runs": "Na een aantal uitvoeringen",
-  "After a reply that clearly struggled (several tool errors in a row, the same step repeated, the chat had to be summarized, or a very long run), offer to switch to the fallback model. Free: no extra model call.": "Bied na een antwoord dat zichtbaar moeizaam verliep (meerdere toolfouten op rij, dezelfde stap herhaald, de chat moest worden samengevat of een zeer lange uitvoering) aan om over te schakelen naar het reservemodel. Gratis: geen extra modelaanroep.",
+  "After a reply that clearly struggled (it ended on several tool errors in a row, or kept repeating the same step), offer to switch to the fallback model. Free: no extra model call.": "Bied na een antwoord dat zichtbaar moeizaam verliep (het eindigde met meerdere toolfouten op rij of bleef dezelfde stap herhalen) aan om over te schakelen naar het reservemodel. Gratis: geen extra modelaanroep.",
   "After each chat reply, suggest lasting facts the person can save to their memories with one click. Uses one small model call per reply.": "Stel na elk chatantwoord blijvende feiten voor die de gebruiker met één klik in zijn herinneringen kan opslaan. Gebruikt één kleine modelaanroep per antwoord.",
   "After each message from the second on, a small model reads the end of the chat to tell whether the person is unhappy with an answer. It runs alongside the reply, so nothing is slowed down, and costs a tiny fraction of a cent. Only recent messages are sent to that model's provider, never files or tool results. Lockdown chats are never checked.": "Na elk bericht vanaf het tweede leest een klein model het einde van de chat om te bepalen of de gebruiker ontevreden is over een antwoord. Het draait parallel aan het antwoord, zodat niets wordt vertraagd, en kost een fractie van een cent. Alleen recente berichten worden naar de provider van dat model gestuurd, nooit bestanden of toolresultaten. Lockdown-chats worden nooit gecontroleerd.",
   "After that it reports back on schedule —": "Daarna rapporteert het volgens schema —",
@@ -7664,5 +7664,8 @@
   "This chat is shared with your team, so the assistant uses only the {0} memories you allow in team chats.": "Deze chat is gedeeld met je team, dus de assistent gebruikt alleen de {0} herinneringen die je toestaat in teamchats.",
   "This chat is not limited to your team, so the assistant uses none of your own memories here.": "Deze chat is niet beperkt tot je team, dus de assistent gebruikt hier geen van je eigen herinneringen.",
   "team_chats is required": "team_chats is vereist",
-  "you are not in a team, so there are no team chats to use this memory in": "je zit niet in een team, dus er zijn geen teamchats om deze herinnering in te gebruiken"
+  "you are not in a team, so there are no team chats to use this memory in": "je zit niet in een team, dus er zijn geen teamchats om deze herinnering in te gebruiken",
+  "This model can't use tools, and every chat here needs them. Pick a different model.": "Dit model kan geen tools gebruiken en elke chat hier heeft ze nodig. Kies een ander model.",
+  "This is a batch-only variant of the model and can't answer in chat. Pick a different model.": "Dit is een variant van het model die alleen voor batchverwerking is en niet kan antwoorden in een chat. Kies een ander model.",
+  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "Het geselecteerde model kan geen tools gebruiken en elke chat hier heeft ze nodig. Kies een ander model om door te gaan."
 }

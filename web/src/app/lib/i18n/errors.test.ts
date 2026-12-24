@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, it } from "vitest";
 import { localizeError, localizeProbeDetail, localizeServerMessage } from "./errors";
+import { LANGUAGES } from "./index";
 
 it("localizes known HTTP errors and preserves unknown diagnostic content", () => {
   expect(localizeError("File not found", "es")).toBe("No se encontró el archivo");
@@ -20,6 +21,21 @@ it("preserves captured filenames, markup and slot-looking values without recursi
     .toBe("3 elementos; excede o limite de 2 elementos");
   expect(localizeError("many items, over the two-item limit", "es"))
     .toBe("many items, over the two-item limit");
+});
+
+it("translates why a chosen model cannot run a chat, in every language", () => {
+  const messages = [
+    "This model can't use tools, and every chat here needs them. Pick a different model.",
+    "This is a batch-only variant of the model and can't answer in chat. Pick a different model.",
+    "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.",
+  ];
+  for (const { value } of LANGUAGES) {
+    for (const message of messages) {
+      if (value === "en") expect(localizeError(message, value)).toBe(message);
+      else expect(localizeError(message, value), value).not.toBe(message);
+    }
+  }
+  expect(localizeError(messages[0], "es")).toBe("Este modelo no puede usar herramientas y todos los chats aquí las necesitan. Elige otro modelo.");
 });
 
 it("bounds matching and leaves a long unknown server response unchanged", () => {

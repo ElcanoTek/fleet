@@ -143,6 +143,17 @@ func TestBackendErrorCatalog(t *testing.T) {
 			messages[persona.prefix+": patrol %q: "+strings.TrimPrefix(rest, ": ")] = true
 		}
 	}
+	// The turn.model_required card's own sentence for a model without tools,
+	// which applyModelRequired shows with localizeError.
+	card, ok := packages.load(t, "internal/agent").values["ToolUseUnsupportedMessage"].(*ast.BasicLit)
+	if !ok {
+		t.Fatal("internal/agent no longer declares ToolUseUnsupportedMessage as one literal: update the inventory")
+	}
+	text, err := strconv.Unquote(card.Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages[text] = true
 	checkLocalizationInventory(t, root, "backend-messages.json", messages)
 	display := map[string]bool{}
 	collectServerDisplayMessages(t, root, display)
@@ -935,7 +946,7 @@ func addJSONErrorMessage(pair *ast.KeyValueExpr, pkg *goPackage, messages map[st
 // failureMessages names the structs whose Message field a handler fills with
 // an error for the screen: agent.TurnFailure{Message: "Turn failed."} is
 // what a teammate sees of someone else's failed turn.
-var failureMessages = map[string]string{"TurnFailure": "Message"}
+var failureMessages = map[string]string{"TurnFailure": "Message", "modelRefusal": "Message"}
 
 // addFailureMessage adds the message field of a failureMessages literal.
 func addFailureMessage(literal *ast.CompositeLit, pkg *goPackage, messages map[string]bool) {

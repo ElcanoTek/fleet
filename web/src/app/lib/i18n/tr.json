@@ -445,7 +445,7 @@
   "Advanced cron": "Gelişmiş cron",
   "After": "Sonra",
   "After a number of runs": "Belirli sayıda çalıştırmadan sonra",
-  "After a reply that clearly struggled (several tool errors in a row, the same step repeated, the chat had to be summarized, or a very long run), offer to switch to the fallback model. Free: no extra model call.": "Açıkça zorlanan bir yanıttan sonra (art arda birkaç araç hatası, aynı adımın tekrarlanması, sohbetin özetlenmek zorunda kalması veya çok uzun bir çalıştırma), yedek modele geçmeyi öner. Ücretsiz: ek model çağrısı yapılmaz.",
+  "After a reply that clearly struggled (it ended on several tool errors in a row, or kept repeating the same step), offer to switch to the fallback model. Free: no extra model call.": "Açıkça zorlanan bir yanıttan sonra (art arda birkaç araç hatasıyla biten veya aynı adımı tekrarlayıp duran), yedek modele geçmeyi öner. Ücretsiz: ek model çağrısı yapılmaz.",
   "After each chat reply, suggest lasting facts the person can save to their memories with one click. Uses one small model call per reply.": "Her sohbet yanıtından sonra, kişinin tek tıkla belleğine kaydedebileceği kalıcı bilgileri öner. Yanıt başına bir küçük model çağrısı kullanır.",
   "After each message from the second on, a small model reads the end of the chat to tell whether the person is unhappy with an answer. It runs alongside the reply, so nothing is slowed down, and costs a tiny fraction of a cent. Only recent messages are sent to that model's provider, never files or tool results. Lockdown chats are never checked.": "İkinci mesajdan itibaren her mesajdan sonra, küçük bir model kişinin bir yanıttan memnun olup olmadığını anlamak için sohbetin sonunu okur. Yanıtla eşzamanlı çalışır, bu yüzden hiçbir şey yavaşlamaz ve bir sentin çok küçük bir kesrine mal olur. O modelin sağlayıcısına yalnızca son mesajlar gönderilir, dosyalar veya araç sonuçları asla gönderilmez. Kilitli sohbetler asla kontrol edilmez.",
   "After that it reports back on schedule —": "Bundan sonra zamanlamaya göre geri rapor verir —",
@@ -7664,5 +7664,8 @@
   "This chat is shared with your team, so the assistant uses only the {0} memories you allow in team chats.": "Bu sohbet ekibinizle paylaşılıyor, bu nedenle asistan yalnızca ekip sohbetlerinde izin verdiğiniz {0} belleği kullanır.",
   "This chat is not limited to your team, so the assistant uses none of your own memories here.": "Bu sohbet ekibinizle sınırlı değil, bu nedenle asistan burada kendi belleklerinizin hiçbirini kullanmaz.",
   "team_chats is required": "team_chats gereklidir",
-  "you are not in a team, so there are no team chats to use this memory in": "bir ekipte değilsiniz, bu yüzden bu belleğin kullanılabileceği ekip sohbeti yok"
+  "you are not in a team, so there are no team chats to use this memory in": "bir ekipte değilsiniz, bu yüzden bu belleğin kullanılabileceği ekip sohbeti yok",
+  "This model can't use tools, and every chat here needs them. Pick a different model.": "Bu model araç kullanamıyor ve buradaki her sohbetin araçlara ihtiyacı var. Farklı bir model seçin.",
+  "This is a batch-only variant of the model and can't answer in chat. Pick a different model.": "Bu, modelin yalnızca toplu işleme yönelik bir varyantıdır ve sohbette yanıt veremez. Farklı bir model seçin.",
+  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "Seçilen model araç kullanamıyor ve buradaki her sohbetin araçlara ihtiyacı var. Devam etmek için farklı bir model seçin."
 }

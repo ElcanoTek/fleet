@@ -456,7 +456,7 @@
   "Advanced: host environment gate": "অ্যাডভান্সড: হোস্ট এনভায়রনমেন্ট গেট",
   "After": "পরে",
   "After a number of runs": "নির্দিষ্ট সংখ্যক রানের পর",
-  "After a reply that clearly struggled (several tool errors in a row, the same step repeated, the chat had to be summarized, or a very long run), offer to switch to the fallback model. Free: no extra model call.": "কোনো উত্তর দিতে স্পষ্টত সমস্যা হলে (পরপর কয়েকটি টুল ত্রুটি, একই ধাপ পুনরাবৃত্তি, চ্যাট সংক্ষিপ্ত করতে হওয়া বা খুব দীর্ঘ রান), fallback মডেলে সুইচ করার প্রস্তাব দিন। বিনামূল্যে: কোনো অতিরিক্ত মডেল কল নয়।",
+  "After a reply that clearly struggled (it ended on several tool errors in a row, or kept repeating the same step), offer to switch to the fallback model. Free: no extra model call.": "কোনো উত্তর দিতে স্পষ্টত সমস্যা হলে (পরপর কয়েকটি টুল ত্রুটিতে শেষ হলে বা একই ধাপ বারবার পুনরাবৃত্তি করলে), fallback মডেলে সুইচ করার প্রস্তাব দিন। বিনামূল্যে: কোনো অতিরিক্ত মডেল কল নয়।",
   "After each chat reply, suggest lasting facts the person can save to their memories with one click. Uses one small model call per reply.": "প্রতিটি চ্যাট উত্তরের পর, ব্যবহারকারী এক ক্লিকে তাদের মেমোরিতে সংরক্ষণ করতে পারেন এমন স্থায়ী তথ্য সাজেস্ট করুন। প্রতি উত্তরে একটি ছোট মডেল কল ব্যবহৃত হয়।",
   "After each message from the second on, a small model reads the end of the chat to tell whether the person is unhappy with an answer. It runs alongside the reply, so nothing is slowed down, and costs a tiny fraction of a cent. Only recent messages are sent to that model's provider, never files or tool results. Lockdown chats are never checked.": "দ্বিতীয় বার্তা থেকে শুরু করে প্রতিটি বার্তার পর, ব্যবহারকারী কোনো উত্তরে অসন্তুষ্ট কি না তা বুঝতে একটি ছোট মডেল চ্যাটের শেষ অংশ পড়ে। এটি উত্তরের পাশাপাশি চলে, তাই কোনো কিছুর গতি কমে না এবং খরচ এক সেন্টেরও সামান্য ভগ্নাংশ। কেবল সাম্প্রতিক বার্তাগুলোই সেই মডেলের প্রোভাইডারের কাছে পাঠানো হয়, কখনো ফাইল বা টুলের ফলাফল পাঠানো হয় না। Lockdown চ্যাট কখনো পরীক্ষা করা হয় না।",
   "After that it reports back on schedule —": "এরপর এটি সময়সূচি অনুযায়ী রিপোর্ট করে —",
@@ -7664,5 +7664,8 @@
   "This chat is shared with your team, so the assistant uses only the {0} memories you allow in team chats.": "এই চ্যাটটি আপনার টিমের সঙ্গে শেয়ার করা, তাই সহকারী শুধু সেই {0}টি মেমোরি ব্যবহার করে যেগুলির অনুমতি আপনি টিম চ্যাটে দিয়েছেন।",
   "This chat is not limited to your team, so the assistant uses none of your own memories here.": "এই চ্যাটটি আপনার টিমের মধ্যে সীমাবদ্ধ নয়, তাই সহকারী এখানে আপনার নিজের কোনো মেমোরি ব্যবহার করে না।",
   "team_chats is required": "team_chats আবশ্যক",
-  "you are not in a team, so there are no team chats to use this memory in": "আপনি কোনো টিমে নেই, তাই এই মেমোরি ব্যবহার করার মতো কোনো টিম চ্যাট নেই"
+  "you are not in a team, so there are no team chats to use this memory in": "আপনি কোনো টিমে নেই, তাই এই মেমোরি ব্যবহার করার মতো কোনো টিম চ্যাট নেই",
+  "This model can't use tools, and every chat here needs them. Pick a different model.": "এই মডেলটি টুল ব্যবহার করতে পারে না, আর এখানকার প্রতিটি চ্যাটে সেগুলো প্রয়োজন। ভিন্ন একটি মডেল বেছে নিন।",
+  "This is a batch-only variant of the model and can't answer in chat. Pick a different model.": "এটি মডেলটির শুধু ব্যাচ প্রসেসিংয়ের সংস্করণ এবং চ্যাটে উত্তর দিতে পারে না। ভিন্ন একটি মডেল বেছে নিন।",
+  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "নির্বাচিত মডেলটি টুল ব্যবহার করতে পারে না, আর এখানকার প্রতিটি চ্যাটে সেগুলো প্রয়োজন। চালিয়ে যেতে ভিন্ন একটি মডেল বেছে নিন।"
 }

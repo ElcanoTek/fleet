@@ -456,7 +456,7 @@
   "Advanced: host environment gate": "उन्नत: होस्ट एनवायरनमेंट गेट",
   "After": "इसके बाद",
   "After a number of runs": "कुछ निश्चित रन के बाद",
-  "After a reply that clearly struggled (several tool errors in a row, the same step repeated, the chat had to be summarized, or a very long run), offer to switch to the fallback model. Free: no extra model call.": "ऐसे जवाब के बाद जिसमें स्पष्ट रूप से कठिनाई हुई हो (लगातार कई टूल त्रुटियाँ, एक ही चरण का दोहराया जाना, चैट का सारांश बनाना पड़ा हो, या बहुत लंबा रन), फ़ॉलबैक मॉडल पर स्विच करने का विकल्प दें। निःशुल्क: कोई अतिरिक्त मॉडल कॉल नहीं।",
+  "After a reply that clearly struggled (it ended on several tool errors in a row, or kept repeating the same step), offer to switch to the fallback model. Free: no extra model call.": "ऐसे जवाब के बाद जिसमें स्पष्ट रूप से कठिनाई हुई हो (वह लगातार कई टूल त्रुटियों पर समाप्त हुआ हो या एक ही चरण को बार-बार दोहराता रहा हो), फ़ॉलबैक मॉडल पर स्विच करने का विकल्प दें। निःशुल्क: कोई अतिरिक्त मॉडल कॉल नहीं।",
   "After each chat reply, suggest lasting facts the person can save to their memories with one click. Uses one small model call per reply.": "प्रत्येक चैट जवाब के बाद, ऐसे स्थायी तथ्य सुझाएँ जिन्हें उपयोगकर्ता एक क्लिक में अपनी मेमोरी में सहेज सके। प्रति जवाब एक छोटे मॉडल कॉल का उपयोग करता है।",
   "After each message from the second on, a small model reads the end of the chat to tell whether the person is unhappy with an answer. It runs alongside the reply, so nothing is slowed down, and costs a tiny fraction of a cent. Only recent messages are sent to that model's provider, never files or tool results. Lockdown chats are never checked.": "दूसरे संदेश से लेकर प्रत्येक संदेश के बाद, एक छोटा मॉडल चैट के अंतिम हिस्से को पढ़कर यह पता लगाता है कि उपयोगकर्ता किसी उत्तर से असंतुष्ट है या नहीं। यह जवाब के साथ-साथ चलता है, इसलिए कुछ भी धीमा नहीं होता, और इसकी लागत एक सेंट के बहुत छोटे हिस्से के बराबर होती है। उस मॉडल के प्रदाता को केवल हाल के संदेश भेजे जाते हैं, कभी भी फ़ाइलें या टूल परिणाम नहीं। लॉकडाउन चैट की कभी जाँच नहीं की जाती।",
   "After that it reports back on schedule —": "उसके बाद यह तय शेड्यूल पर रिपोर्ट करता है —",
@@ -7664,5 +7664,8 @@
   "This chat is shared with your team, so the assistant uses only the {0} memories you allow in team chats.": "यह चैट आपकी टीम के साथ साझा है, इसलिए सहायक केवल उन {0} मेमोरी का उपयोग करता है जिनकी आप टीम चैट में अनुमति देते हैं।",
   "This chat is not limited to your team, so the assistant uses none of your own memories here.": "यह चैट आपकी टीम तक सीमित नहीं है, इसलिए सहायक यहाँ आपकी किसी निजी मेमोरी का उपयोग नहीं करता।",
   "team_chats is required": "team_chats आवश्यक है",
-  "you are not in a team, so there are no team chats to use this memory in": "आप किसी टीम में नहीं हैं, इसलिए ऐसी कोई टीम चैट नहीं है जिसमें इस मेमोरी का उपयोग हो सके"
+  "you are not in a team, so there are no team chats to use this memory in": "आप किसी टीम में नहीं हैं, इसलिए ऐसी कोई टीम चैट नहीं है जिसमें इस मेमोरी का उपयोग हो सके",
+  "This model can't use tools, and every chat here needs them. Pick a different model.": "यह मॉडल टूल का उपयोग नहीं कर सकता, और यहाँ हर चैट को उनकी ज़रूरत होती है। कोई दूसरा मॉडल चुनें।",
+  "This is a batch-only variant of the model and can't answer in chat. Pick a different model.": "यह मॉडल का केवल बैच प्रोसेसिंग वाला संस्करण है और चैट में जवाब नहीं दे सकता। कोई दूसरा मॉडल चुनें।",
+  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "चुना गया मॉडल टूल का उपयोग नहीं कर सकता, और यहाँ हर चैट को उनकी ज़रूरत होती है। जारी रखने के लिए कोई दूसरा मॉडल चुनें।"
 }

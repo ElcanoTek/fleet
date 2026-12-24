@@ -325,6 +325,11 @@ func (g *Gateway) registerModels(mux *http.ServeMux) {
 	})
 }
 
+// modelRefusal is why the slug check turns a model down. The composer shows
+// Message translated, so the localization inventory
+// (scripts/check_localizations_test.go) reads it from these literals.
+type modelRefusal struct{ Reason, Message string }
+
 func (g *Gateway) handleModelCheck(w http.ResponseWriter, r *http.Request) {
 	s := g.session(r)
 	if s == nil {
@@ -388,11 +393,11 @@ func (g *Gateway) handleModelCheck(w http.ResponseWriter, r *http.Request) {
 	pinned := slices.Contains(g.cfg.PinnedSlugs, slug) || (known && isPinned(entry, g.cfg.PinnedSlugs))
 	if (batch || (known && !entry.SupportsTools())) && !pinned {
 		// Known not to work: say so now, before a message is sent into it.
-		reason, message := "no_tool_support", "This model can't use tools, and every chat here needs them. Pick a different model."
+		refusal := modelRefusal{Reason: "no_tool_support", Message: "This model can't use tools, and every chat here needs them. Pick a different model."}
 		if batch {
-			reason, message = "batch_only", "This is a batch-only variant of the model and can't answer in chat. Pick a different model."
+			refusal = modelRefusal{Reason: "batch_only", Message: "This is a batch-only variant of the model and can't answer in chat. Pick a different model."}
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"allowed": false, "slug": slug, "reason": reason, "message": message, "models_url": modelsPageURL})
+		writeJSON(w, http.StatusOK, map[string]any{"allowed": false, "slug": slug, "reason": refusal.Reason, "message": refusal.Message, "models_url": modelsPageURL})
 		return
 	}
 	var perMillion any
