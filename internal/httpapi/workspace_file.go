@@ -694,26 +694,38 @@ func (s *Server) withCardPreviewFiles(conv *store.Conversation, viewer string, b
 // or user's own, for a participant. It holds the swap lock until the returned
 // unlock: every swap, and the release of a held workspace
 // (restoreTurnPrivateWorkspace), happens under that lock, so the view cannot
-// change while user reads it. ok is false when the workspace is not held or
-// is held with someone else's view; the caller then activates its own.
-func (s *Server) joinHeldPrivateWorkspace(conv *store.Conversation, user string) (unlock func(), ok bool) {
-	swapUnlock := s.workspaceSwapLocks.lock(conv.ID)
+// change while user reads it. The wait for that lock (another approval
+// reading through a joined view holds it) ends with ctx, returning its error.
+// ok is false when the workspace is not held or is held with someone else's
+// view; the caller then activates its own.
+func (s *Server) joinHeldPrivateWorkspace(ctx context.Context, conv *store.Conversation, user string) (unlock func(), ok bool, err error) {
+	swapUnlock, err := s.workspaceSwapLocks.lockContext(ctx, conv.ID)
+	if err != nil {
+		return nil, false, err
+	}
+	if !s.heldViewIs(conv, user) {
+		swapUnlock()
+		return nil, false, nil
+	}
+	return swapUnlock, true, nil
+}
+
+// heldViewIs reports whether a turn (or approval) holds conv's workspace
+// with the view user would be given: the owner's, for the owner, or user's
+// own, for a participant. Read without the swap lock it is only a hint; under
+// it (joinHeldPrivateWorkspace) the view cannot change.
+func (s *Server) heldViewIs(conv *store.Conversation, user string) bool {
 	s.inflightMu.Lock()
 	_, held := s.activeWorkspaceUnlocks[conv.ID]
 	participant := s.activeParticipantWorkspaces[conv.ID]
 	s.inflightMu.Unlock()
-	if held {
-		if conv.UserEmail == "" || pgtext.SameEmail(conv.UserEmail, user) {
-			ok = participant == ""
-		} else {
-			ok = participant != "" && pgtext.SameEmail(participant, user)
-		}
+	if !held {
+		return false
 	}
-	if !ok {
-		swapUnlock()
-		return nil, false
+	if conv.UserEmail == "" || pgtext.SameEmail(conv.UserEmail, user) {
+		return participant == ""
 	}
-	return swapUnlock, true
+	return participant != "" && pgtext.SameEmail(participant, user)
 }
 
 // activateTurnPrivateWorkspace isolates privateWorkspaceDirs (attachments/ and
@@ -741,25 +753,17 @@ func (s *Server) activateApprovalPrivateWorkspace(ctx context.Context, conv *sto
 	if !validPrivateWorkspaceConv(conv) {
 		return errors.New("invalid conversation id")
 	}
-	got := make(chan func(), 1)
-	go func() { got <- s.workspaceLocks.lock(conv.ID) }()
-	select {
-	case unlock := <-got:
-		if err := ctx.Err(); err != nil {
+	unlock, err := s.workspaceLocks.lockContext(ctx, conv.ID)
+	if err != nil {
+		return err
+	}
+	if allowed != nil {
+		if err := allowed(); err != nil {
 			unlock()
 			return err
 		}
-		if allowed != nil {
-			if err := allowed(); err != nil {
-				unlock()
-				return err
-			}
-		}
-		return s.activateLockedPrivateWorkspace(conv, user, unlock)
-	case <-ctx.Done():
-		go func() { (<-got)() }()
-		return ctx.Err()
 	}
+	return s.activateLockedPrivateWorkspace(conv, user, unlock)
 }
 
 func validPrivateWorkspaceConv(conv *store.Conversation) bool {

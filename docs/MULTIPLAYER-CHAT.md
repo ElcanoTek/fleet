@@ -165,19 +165,25 @@ When an allowed participant submits `POST /chat` on a multiplayer conversation:
     copies of an approved email's attachments (`isolateApprovalWorkspace`,
     which puts the approver's own user skills back too). A participant's
     approved email therefore attaches their own uploads and skills and never
-    the owner's. The copy shares a turn of the approver's that is running
-    (`joinHeldPrivateWorkspace`), so a card approved mid-turn still sends at
-    once, and waits for a turn running with someone else's view until the
-    approval is stopped or its approver loses access. An approved bash command
-    or file-reference read waits for any running turn (the approver's own
-    included) and stops waiting the same way, or when its timeout ends or its
-    account is being deleted; a card's Stop (critical_tool_stop) ends the wait
-    of its own attachment copies, file-reference reads and seat opening too.
+    the owner's. The copy and the file-reference read share a turn of the
+    approver's that is running (`joinHeldPrivateWorkspace`), so a card
+    approved mid-turn still sends at once, and wait for a turn running with
+    someone else's view until the approval is stopped or its approver loses
+    access. An approved bash command waits for any running turn (the
+    approver's own included: sharing would hold the swap lock for the whole
+    command); it and the file-reference read also stop waiting when their
+    timeout ends or the account is being deleted; a card's Stop
+    (critical_tool_stop) ends the wait of its own attachment copies,
+    file-reference reads and seat opening too.
     Nothing is swapped in once a wait has ended, and access is read again
     under the workspace lock before anything is swapped
-    (`activateApproverWorkspace`), so an approver who lost access during the
-    wait is refused even when the revocation's cancel never reached the
-    approval. The connector itself
+    (`activateApproverWorkspace`), or under the swap lock before a shared
+    view is read, so an approver who lost access during the wait is refused
+    even when the revocation's cancel never reached the approval. A shared
+    view holds the swap lock (which every swap and a turn's end wait for)
+    only while it is read: a file-reference read takes its sandbox before it
+    joins and closes it after, and an approval waiting to join stops waiting
+    the same way as the other waits. The connector itself
     still receives the conversation directory as `${FLEET_WORKSPACE}` without
     that isolation, so a connector that reads files there by path during a
     participant's approved call sees the owner's.
