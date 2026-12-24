@@ -382,3 +382,48 @@ func TestContainsEncodedBinary_DoesNotSuppressURLsCursorsDividersOrDocPlaceholde
 		t.Fatal("JSON base64 payload with escaped slashes should still be classified as encoded binary")
 	}
 }
+
+func TestMCPTokenBudgetAndTableArtifacts(t *testing.T) {
+	for _, tc := range []struct{ name, body, columns string }{
+		{"csv", "id,amount\nfirst,12\n" + strings.Repeat("42,1234567\n", 2000) + "last,99\n", "id,amount"},
+		{"tsv", "id\tamount\nfirst\t12\n" + strings.Repeat("42\t1234567\n", 2000) + "last\t99\n", "id\tamount"},
+		{"json", `[{"id":"first","amount":12},` + strings.Repeat(`{"id":42,"amount":12345},`, 2000) + `{"id":"last","amount":99}]`, `["amount","id"]`},
+		{"numeric", "first " + strings.Repeat("123.45 ", 6000) + " last", ""},
+		{"prose", "first " + strings.Repeat("ordinary short words ", 4000) + " last", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stager := &captureOutputStager{}
+			ctx := fleettools.WithModelOutputArtifactStager(t.Context(), stager)
+			r := boundModelVisibleToolResponseWithin(ctx, "mcp_demo_report", "call", fantasy.NewTextResponse(tc.body), HardMaxToolOutputBytes)
+			if stager.content != tc.body || !strings.Contains(r.Content, testArtifactPath(0)) || len(r.Content) > 65536 || estimatedOutputTokens(r.Content) > mcpTokenLimit {
+				t.Fatalf("invalid artifact or preview: %.500s", r.Content)
+			}
+			preview := r.Content
+			if tc.name == "json" {
+				var env toolOutputEnvelope
+				if err := json.Unmarshal([]byte(preview), &env); err != nil {
+					t.Fatal(err)
+				}
+				preview = env.Preview
+			}
+			if !strings.Contains(preview, "first") || !strings.Contains(preview, "last") || !strings.Contains(preview, tc.columns) || tc.columns != "" && !strings.Contains(preview, "rows: 2002") {
+				t.Fatalf("wrong preview: %.500s", preview)
+			}
+			again := boundModelVisibleToolResponseWithin(ctx, "mcp_demo_report", "call", r, HardMaxToolOutputBytes)
+			if again.Content != r.Content || stager.content != tc.body {
+				t.Fatal("second boundary overwrote artifact")
+			}
+		})
+	}
+}
+
+func TestMCPBudgetLeavesShortProseAndViewFile(t *testing.T) {
+	body := strings.Repeat("ordinary short words ", 1800)
+	if got := boundModelVisibleToolResponse(t.Context(), "mcp_demo_text", "id", fantasy.NewTextResponse(body)); got.Content != body {
+		t.Fatal("ordinary prose cut early")
+	}
+	info := fleettools.NewViewFileTool(nil).Info()
+	if defaultMaxToolOutputBytes != 65536 || !strings.Contains(fmt.Sprint(info.Parameters["limit"]), fmt.Sprint(defaultMaxToolOutputBytes)) {
+		t.Fatal(info.Parameters)
+	}
+}

@@ -89,6 +89,10 @@ func EnvToolDisclosureThreshold() int {
 // deferredToolRegistry holds the hidden tools keyed by their advertised name,
 // plus the BM25 index over their metadata, shared by the three bridges.
 type deferredToolRegistry struct {
+	native   map[string]fantasy.AgentTool // wrapped, persona-allowed tools only
+	critical map[string]bool
+	removed  map[string]string
+
 	byName map[string]fantasy.AgentTool
 	descs  map[string]string // name → full description (for tool_describe)
 	index  *tools.BM25Index
@@ -172,8 +176,19 @@ short description each.`, len(r.byName))
 			}
 			var b strings.Builder
 			fmt.Fprintf(&b, "Matching tools (use tool_describe for parameters, then tool_call):\n")
-			for _, h := range hits {
+			for i, h := range hits {
 				fmt.Fprintf(&b, "- %s: %s\n", h.ID, oneLine(r.descs[h.ID], 160))
+				if i < 3 {
+					info := r.byName[h.ID].Info()
+					for _, key := range info.Required {
+						prop, _ := info.Parameters[key].(map[string]any)
+						typ := prop["type"]
+						if typ == nil {
+							typ = "any"
+						}
+						fmt.Fprintf(&b, "  required: %s (%v)\n", key, typ)
+					}
+				}
 			}
 			return fantasy.NewTextResponse(b.String()), nil
 		})
@@ -207,21 +222,13 @@ func (r *deferredToolRegistry) describeTool() fantasy.AgentTool {
 			// needs `stripe_context` and `livemode` — it omitted them and the
 			// vendor answered HTTP 422 — while the same tool registered
 			// directly (small roster) carried its required list natively.
-			props := info.Parameters
-			if props == nil {
-				props = map[string]any{}
-			}
-			schema := map[string]any{"type": "object", "properties": props}
-			if len(info.Required) > 0 {
-				schema["required"] = info.Required
-			}
-			out, _ := json.MarshalIndent(schema, "", "  ")
+			out := parameterSchema(info, false)
 			required := "none"
 			if len(info.Required) > 0 {
 				required = strings.Join(info.Required, ", ")
 			}
 			return fantasy.NewTextResponse(fmt.Sprintf("Tool: %s\n\n%s\n\nParameters (JSON Schema):\n%s\n\nRequired arguments: %s.\n\nCall it with tool_call {\"name\":%q,\"arguments\":{…}}.",
-				info.Name, info.Description, string(out), required, info.Name)), nil
+				info.Name, info.Description, out, required, info.Name)), nil
 		})
 }
 
@@ -282,9 +289,26 @@ func (t *deferredToolCall) Run(ctx context.Context, tc fantasy.ToolCall) (fantas
 	}
 
 	name := strings.TrimSpace(p.Name)
+	if name == toolNameToolCall {
+		return fantasy.NewTextErrorResponse("Call tool_call only once, with the target tool name."), nil
+	}
 	tool, ok := t.registry.byName[name]
+	if !ok {
+		tool, ok = t.registry.native[name]
+	}
+
 	if note := t.registry.removedNote(name); !ok && note != "" {
 		return fantasy.NewTextErrorResponse(note), nil
+	}
+	if !ok {
+		target, note := t.registry.resolveSuffix(name, string(p.Arguments))
+		if note != "" {
+			return fantasy.NewTextErrorResponse(note), nil
+		}
+		if target != "" {
+			name = target
+			tool, ok = t.registry.byName[name]
+		}
 	}
 	if !ok {
 		return fantasy.NewTextErrorResponse(fmt.Sprintf("tool_call: no tool named %q — use tool_search to find the right name.", name)), nil
@@ -306,12 +330,15 @@ func (t *deferredToolCall) Run(ctx context.Context, tc fantasy.ToolCall) (fantas
 	info := tool.Info()
 	if missing := missingRequiredArguments(info.Required, info.Parameters, args); len(missing) > 0 {
 		return fantasy.NewTextErrorResponse(fmt.Sprintf(
-			"tool_call: %s requires %s it did not receive: %s. Run tool_describe %q for the schema, then call again with every required argument.",
-			name, plural.Word(len(missing), "an argument", "arguments"), strings.Join(missing, ", "), name)), nil
+			"tool_call: %s requires %s it did not receive: %s. Call again with every required argument.\nParameters (JSON Schema):\n%s",
+			name, plural.Word(len(missing), "an argument", "arguments"), strings.Join(missing, ", "), parameterSchema(info, true))), nil
 	}
 
 	// Dispatch through the real tool's Run with the SAME call id, so its policy
 	// gate + broker + audit + redaction all apply as if called directly.
+	if dispatched, _ := ctx.Value(bridgeDispatchKey{}).(*bool); dispatched != nil {
+		*dispatched = true
+	}
 	return tool.Run(ctx, fantasy.ToolCall{ID: tc.ID, Name: name, Input: string(args)})
 }
 
@@ -521,4 +548,59 @@ func countNullVerdicts(schemas []any) (admitted, unknown int) {
 // oneLine collapses whitespace and clamps a description for the search listing.
 func oneLine(s string, maxChars int) string {
 	return trunc.Clamp(strings.Join(strings.Fields(s), " "), maxChars, "…")
+}
+
+// Resolve only whole suffixes within the already-filtered deferred catalog.
+// An inferred name must never stage or authorize a sensitive operation.
+func (r *deferredToolRegistry) resolveSuffix(name, input string) (string, string) {
+	if name == "" || strings.HasPrefix(name, "mcp_") || r.removed[name] != "" || r.native[name] != nil || isDisclosureBridge(name) {
+		return "", ""
+	}
+	match := ""
+	for candidate := range r.byName {
+		if strings.HasSuffix(candidate, "_"+name) {
+			if match != "" {
+				return "", ""
+			}
+			match = candidate
+		}
+	}
+	if match != "" && (r.critical[match] || isCriticalTool(match) || isEmailTool(match) || AutonomousBlocked(match) || IsAutonomousHardBlocked(match, input)) {
+		return "", fmt.Sprintf("No call made. Use the exact tool name %q for this action.", match)
+	}
+	return match, ""
+}
+
+func parameterSchema(info fantasy.ToolInfo, bounded bool) string {
+	const capBytes = 4096
+	props := info.Parameters
+	if props == nil {
+		props = map[string]any{}
+	}
+	schema := map[string]any{"type": "object", "properties": props}
+	if len(info.Required) > 0 {
+		schema["required"] = info.Required
+	}
+	full, _ := json.MarshalIndent(schema, "", "  ")
+	if !bounded || len(full) <= capBytes {
+		return string(full)
+	}
+	required := map[string]any{}
+	for _, key := range info.Required {
+		required[key] = props[key]
+	}
+	schema["properties"] = required
+	compact, _ := json.Marshal(schema)
+	if len(compact) <= capBytes {
+		return string(compact)
+	}
+	for key, v := range required {
+		prop, _ := v.(map[string]any)
+		required[key] = map[string]any{"type": prop["type"]}
+	}
+	compact, _ = json.Marshal(schema)
+	if len(compact) > capBytes {
+		return "Schema exceeds the inline limit. Use tool_describe for details."
+	}
+	return string(compact)
 }

@@ -37,10 +37,9 @@ import (
 // (fleet_tool_call_out_of_roster_total) and reported to the Observer, so
 // roster decisions can be made from data.
 //
-// It can never widen access. Only a name in this run's deferred registry is
-// rewritten, and only into tool_call, which re-checks the name against that
-// registry and dispatches through the governed tool; every other name keeps
-// fantasy's refusal, with at most a better explanation.
+// It can never widen access. A repair targets either an available
+// wrapped tool directly or the available tool_call bridge, which rechecks
+// the filtered registry before dispatch.
 
 // Out-of-roster reasons, the metric's bounded reason label.
 const (
@@ -250,8 +249,18 @@ func (o *outOfRoster) classify(call fantasy.ToolCallContent, available []fantasy
 	o.mu.Lock()
 	deferred := o.roster.deferredMCP > 0 && slices.Contains(o.roster.mcp, call.ToolName)
 	directBridge := o.roster.deferredMCP == 0 && len(o.roster.directMCP) > 0 && isDisclosureBridge(call.ToolName)
-	directMCP := o.roster.directMCP
 	gate := o.roster.removed[call.ToolName]
+	if !deferred && gate == "" && o.roster.registry != nil && hasTool(available, toolNameToolCall) {
+		target, note := o.roster.registry.resolveSuffix(call.ToolName, call.Input)
+		if note != "" {
+			o.mu.Unlock()
+			return outOfRosterOutcome{reason: outOfRosterDeferred, note: note}
+		}
+		if target != "" {
+			call.ToolName = target
+			deferred = true
+		}
+	}
 	var targetGate, targetName string
 	if o.roster.deferredMCP == 0 && call.ToolName == toolNameToolCall {
 		if name, _, ok := parseBridgeCallInput(call.Input); ok {
@@ -284,7 +293,7 @@ func (o *outOfRoster) classify(call fantasy.ToolCallContent, available []fantasy
 		return outOfRosterOutcome{reason: outOfRosterDeferred, note: fmt.Sprintf(
 			"%s was not called: it is reachable only through tool_call. "+
 				"Call tool_call with {\"name\": %q, \"arguments\": {...}}, with the arguments as a JSON object.", call.ToolName, call.ToolName)}
-	case targetName != "" && slices.Contains(directMCP, targetName) && hasTool(available, targetName):
+	case targetName != "" && gate == "" && !isDisclosureBridge(targetName) && hasTool(available, targetName):
 		if _, args, ok := parseBridgeCallInput(call.Input); ok {
 			repaired := call
 			repaired.ToolName = targetName

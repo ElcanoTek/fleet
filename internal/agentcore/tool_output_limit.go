@@ -24,7 +24,7 @@ import (
 // Keeping the hard maximum explicit also bounds future AgentTool routes that do
 // not have a useful tool-specific production cap of their own.
 const (
-	defaultMaxToolOutputBytes = 64 * 1024
+	defaultMaxToolOutputBytes = tools.ViewFileDefaultLimit
 	// HardMaxToolOutputBytes is the non-disableable maximum for one rendered
 	// tool result, including its truncation envelope.
 	HardMaxToolOutputBytes = 128 * 1024
@@ -366,8 +366,12 @@ func boundModelVisibleToolResponseExact(ctx context.Context, toolName, toolCallI
 	}
 
 	content := resp.Content
+	mcp := strings.HasPrefix(toolName, "mcp_")
+	if mcp {
+		limit = min(limit, defaultMaxToolOutputBytes)
+	}
 	encodedBinary := containsEncodedBinary(content)
-	if len(content) <= limit && !encodedBinary {
+	if len(content) <= limit && !encodedBinary && (!mcp || estimatedOutputTokens(content) <= mcpTokenLimit) {
 		return resp
 	}
 
@@ -407,6 +411,11 @@ func boundModelVisibleToolResponseExact(ctx context.Context, toolName, toolCallI
 		BinarySuppressed: encodedBinary,
 		ArtifactPath:     artifactPath,
 		RecoveryAction:   recovery,
+	}
+	if mcp && !encodedBinary {
+		if preview := tablePreview(content, format); preview != "" {
+			content = preview
+		}
 	}
 	if format == "json" {
 		resp.Content = renderJSONEnvelope(env, content, limit)
@@ -518,7 +527,7 @@ func renderJSONEnvelope(env toolOutputEnvelope, content string, limit int) strin
 	for {
 		env.ShownBytes = len(env.Preview)
 		encoded, err := json.Marshal(env)
-		if err == nil && len(encoded) <= limit {
+		if err == nil && len(encoded) <= limit && fitsTokenBudget(env.Tool, string(encoded)) {
 			return string(encoded)
 		}
 		if env.Preview == "" {
@@ -552,7 +561,7 @@ func renderTextEnvelope(env toolOutputEnvelope, content string, limit int) strin
 			b.WriteString("\npreview:\n")
 			b.WriteString(preview)
 		}
-		if b.Len() <= limit {
+		if b.Len() <= limit && fitsTokenBudget(env.Tool, b.String()) {
 			return b.String()
 		}
 		if preview == "" {

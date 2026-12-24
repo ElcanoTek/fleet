@@ -35,6 +35,8 @@ import (
 // the wording of the loop-guard noun and which checks gate finishing — is
 // expressed via config fields and the Policy seam (see policy.go), not a fork.
 type orchestrationState struct {
+	failures            map[string]failureStreak
+	calls, wrapperCalls callWindow
 	// logger is the run's context logger (its correlation ids: conv, turn,
 	// task, run, trace), set by Run; nil logs through the default (#2052).
 	logger atomic.Pointer[slog.Logger]
@@ -958,10 +960,17 @@ func (o *orchestrationState) checkRepeatedCall(toolName, rawInput string) (bool,
 	// as the real tool, whose slot below does the blocking; but a wrapper
 	// that fails before dispatch never reaches it, so identical wrapper
 	// repeats must trip on their own.
+	name := bridgedToolName(toolName, rawInput)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.failures[name].count >= 6 {
+		return true, failureBlock(name)
+	}
 	if toolName == toolNameToolCall {
-		o.mu.Lock()
-		defer o.mu.Unlock()
 		key := hashString(rawInput)
+		if o.wrapperCalls.repeated(key, o.lastWrapperKey, o.lastWrapperPolling, o.lastWrapperRepeats) {
+			return true, "LOOP_GUARD: four identical calls in the last twelve. Change strategy or inspect the schema."
+		}
 		if key != o.lastWrapperKey {
 			o.lastWrapperKey = key
 			o.lastWrapperRepeats = 1
@@ -981,10 +990,11 @@ func (o *orchestrationState) checkRepeatedCall(toolName, rawInput string) (bool,
 		return true, fmt.Sprintf("LOOP_GUARD (block #%d): this exact tool_call with these exact arguments has now been issued %d times in a row (execution cap: %d). Repeating it cannot produce a different result. Fix the arguments (valid JSON, a tool that exists) or take a different action.",
 			o.loopGuardTrips, o.lastWrapperRepeats, maxConsecutiveIdenticalCalls)
 	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
 
 	key := toolName + ":" + hashString(rawInput)
+	if o.calls.repeated(key, o.lastCallKey, o.lastCallPolling, o.lastCallRepeats) {
+		return true, "LOOP_GUARD: four identical calls in the last twelve. Change strategy or inspect the schema."
+	}
 	if key != o.lastCallKey {
 		o.lastCallKey = key
 		o.lastCallRepeats = 1

@@ -228,11 +228,11 @@ func validateFileOpReadPath(path string) (string, error) {
 type ViewFileParams struct {
 	Path   string `json:"path" description:"The file path to view."`
 	Offset int64  `json:"offset,omitempty" description:"The byte offset to start reading from. Defaults to 0."`
-	Limit  int64  `json:"limit,omitempty" description:"The maximum number of bytes to read. Defaults to 131072 (128KB). Maximum 10MB."`
+	Limit  int64  `json:"limit,omitempty" description:"The maximum number of bytes to read. Defaults to 65536 (64 KiB), including room for metadata by default. Maximum 10MB."`
 }
 
 const (
-	viewFileDefaultLimit int64 = 131072
+	ViewFileDefaultLimit       = 64 * 1024
 	viewFileMaxLimit     int64 = 10 * 1024 * 1024
 )
 
@@ -277,7 +277,9 @@ func runViewFile(ctx context.Context, sb *sandbox.Sandbox, params ViewFileParams
 	}
 	limit := params.Limit
 	if limit <= 0 {
-		limit = viewFileDefaultLimit
+		// Leave room for both the next offset and the edit hash so a
+		// default page survives the outer output boundary intact.
+		limit = ViewFileDefaultLimit - 512
 	}
 	if limit > viewFileMaxLimit {
 		limit = viewFileMaxLimit
