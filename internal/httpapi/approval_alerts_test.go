@@ -508,12 +508,20 @@ func TestResolveApprovalAlertMetadata_OnlyParticipantsWhoCanOpenTheChat(t *testi
 	st := s.concreteStore(t)
 	ctx := context.Background()
 
+	// The chat is stamped to the owner's team; mate, added by name, is on
+	// another team and is alerted all the same (the guide says so).
+	setRole(t, s, owner, "member", "alpha")
+	setRole(t, s, mate, "member", "beta")
 	conv, err := st.CreateConversation(ctx, owner, "Q4 plan", "default", "", false)
 	if err != nil {
 		t.Fatalf("CreateConversation: %v", err)
 	}
 	if _, err := st.SetConversationMultiplayer(ctx, owner, conv.ID, true, []string{mate, peer, disabled, viewer, outsider}, nil); err != nil {
 		t.Fatalf("SetConversationMultiplayer: %v", err)
+	}
+	var stamped string
+	if err := rawChatDB(t, db).QueryRowContext(ctx, `SELECT COALESCE(team_shared_with, '') FROM conversations WHERE id = $1`, conv.ID).Scan(&stamped); err != nil || stamped != "alpha" {
+		t.Fatalf("chat's team = %q, %v; want alpha", stamped, err)
 	}
 	role := "viewer"
 	if _, err := st.SetUserAccess(ctx, viewer, &role, nil, nil); err != nil {
