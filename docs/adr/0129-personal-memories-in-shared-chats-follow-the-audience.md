@@ -121,8 +121,8 @@ The memory manager says which rule applies to the chat it is opened from.
   than the last one.
 - With `team_chats_shared_by_default` on, a preference typed in a private chat and
   saved automatically is one teammates' chats can repeat, on that person's own
-  turns there. The notice says "for team chats too" and has Undo, and automatic
-  saving is off until the person turns it on, but nobody is asked first.
+  turns there. The notice says "for team chats too" and has Undo, and any person
+  can turn automatic saving off in Settings → Memories.
 - Turning the setting on or off later leaves saved memories as they are; the bulk
   action changes them.
 - A person with no team has nothing to allow memories in, so a chat of theirs

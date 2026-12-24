@@ -339,7 +339,7 @@ func (s *fakeChatStore) ListMemoryDismissals(context.Context, string, int) ([]st
 	return nil, nil
 }
 func (s *fakeChatStore) GetUserMemoryPrefs(context.Context, string) (store.UserMemoryPrefs, error) {
-	return store.UserMemoryPrefs{AutoSuggest: true}, nil
+	return store.UserMemoryPrefs{AutoSuggest: true, AutoSavePreferences: true}, nil
 }
 func (s *fakeChatStore) CountMemoryDismissals(context.Context, string, string) (int, error) {
 	return 0, nil

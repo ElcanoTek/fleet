@@ -553,8 +553,19 @@ func TestAutoIndexMemories_AutoSave(t *testing.T) {
 	ctx := context.Background()
 	rule := agent.ExtractedFact{Content: "prefers reports as CSV", Kind: "preference"}
 
+	if sink := f.extract(rule); !slices.Equal(sink.events, []string{"memory.auto_saved"}) {
+		t.Fatalf("on by default: events %v", sink.events)
+	}
+	if err := f.s.store.DeleteMemory(ctx, f.user, f.memory(t, rule.Content).ID); err != nil {
+		t.Fatal(err)
+	}
+
+	off := false
+	if _, err := f.s.store.SetUserMemoryPrefs(ctx, f.user, store.UserMemoryPrefsPatch{AutoSavePreferences: &off}); err != nil {
+		t.Fatal(err)
+	}
 	if sink := f.extract(rule); !slices.Equal(sink.events, []string{"memory.proposed"}) {
-		t.Fatalf("off by default: events %v", sink.events)
+		t.Fatalf("turned off: events %v", sink.events)
 	}
 	if err := f.s.store.DeleteMemory(ctx, f.user, f.memory(t, rule.Content).ID); err != nil {
 		t.Fatal(err)

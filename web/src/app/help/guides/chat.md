@@ -1744,10 +1744,11 @@ Two switches in the manager are yours alone:
 - **Suggest memories from my chats** is on by default. Turn it off and the
   assistant stops suggesting on its own; asking it to remember something still
   works.
-- **Auto-save my preferences & rules (with Undo)** is off by default. Turn it on
-  and a preference, a rule or a fact about who you are that you typed yourself is
+- **Auto-save my preferences & rules (with Undo)** is on by default. A
+  preference, a rule or a fact about who you are that you typed yourself is
   saved without asking. The reply then shows **Saved to memory** with what was
-  saved and **Undo**, which removes it. Saved in a chat that only your team can
+  saved and **Undo**, which removes it. Turn it off if you prefer to confirm
+  each suggestion first. Saved in a chat that only your team can
   open, or in any chat but a Lockdown one where team chats are Multiplayer by
   default, it is used in team chats too, and the line says so. It never replaces or retires a memory you
   have, and does not run in a project shared with a team. It needs suggestions to

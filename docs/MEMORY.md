@@ -121,7 +121,7 @@ the body leaves out keeps its value.
 | Setting | Default | Effect |
 |---|---|---|
 | `auto_suggest` | on | Off: the extractor does not run for this person, and costs nothing. Asking the assistant to remember something still works. |
-| `auto_save_preferences` | off | On: some of what the extractor finds is saved without a card. |
+| `auto_save_preferences` | on | On: some of what the extractor finds is saved without a card (with inline Undo); off: every suggestion asks first. |
 
 **Automatic saving** ([ADR-0128](adr/0128-a-person-may-let-fleet-save-their-own-preferences.md))
 applies to a `preference`, `constraint` or `identity` that replaces nothing, does

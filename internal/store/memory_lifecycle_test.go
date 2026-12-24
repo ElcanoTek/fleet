@@ -92,7 +92,7 @@ func TestUserMemoryPrefs(t *testing.T) {
 	t.Parallel()
 	f := newMemoryFixture(t)
 	ctx := context.Background()
-	yes, no := true, false
+	no := false
 	check := func(when string, got UserMemoryPrefs, err error, suggest, save bool) {
 		t.Helper()
 		if err != nil || got.AutoSuggest != suggest || got.AutoSavePreferences != save {
@@ -100,15 +100,15 @@ func TestUserMemoryPrefs(t *testing.T) {
 		}
 	}
 	got, err := f.GetUserMemoryPrefs(ctx, memOwner)
-	check("defaults", got, err, true, false)
-	got, err = f.SetUserMemoryPrefs(ctx, " MEM-owner@x.com ", UserMemoryPrefsPatch{AutoSavePreferences: &yes})
-	check("saving on", got, err, true, true)
+	check("defaults", got, err, true, true)
+	got, err = f.SetUserMemoryPrefs(ctx, " MEM-owner@x.com ", UserMemoryPrefsPatch{AutoSavePreferences: &no})
+	check("saving off", got, err, true, false)
 	got, err = f.SetUserMemoryPrefs(ctx, memOwner, UserMemoryPrefsPatch{AutoSuggest: &no})
-	check("suggestions off keeps the other", got, err, false, true)
+	check("suggestions off keeps the other", got, err, false, false)
 	got, err = f.GetUserMemoryPrefs(ctx, memOwner)
-	check("read back", got, err, false, true)
+	check("read back", got, err, false, false)
 	got, err = f.GetUserMemoryPrefs(ctx, memOther)
-	check("someone else", got, err, true, false)
+	check("someone else", got, err, true, true)
 	if _, err := f.SetUserMemoryPrefs(ctx, "gone@x.com", UserMemoryPrefsPatch{}); !errors.Is(err, ErrUserNotFound) {
 		t.Errorf("no account: %v, want ErrUserNotFound", err)
 	}
