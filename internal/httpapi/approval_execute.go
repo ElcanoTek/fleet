@@ -14,6 +14,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/cronzone"
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/mcp"
+	"github.com/ElcanoTek/fleet/internal/pgtext"
 	"github.com/ElcanoTek/fleet/internal/safe"
 	"github.com/ElcanoTek/fleet/internal/sandbox"
 	"github.com/ElcanoTek/fleet/internal/store"
@@ -173,6 +174,21 @@ func (s *Server) runStagedTool(ctx context.Context, approval *store.Approval) (t
 			err = fmt.Errorf("%w (preparing it had failed too: %w)", errStoppedBeforeSend, err)
 		}()
 	}
+	// A Stop pressed while the call is being prepared also ends its waits for
+	// the conversation's workspace (the email attachment copies and the
+	// file-reference reads below): it must not wait out someone else's turn,
+	// swap the approver's files in and read them, only to be refused at the
+	// send. prepare derives such a context; the call itself keeps its own
+	// and observes the Stop through mcp.WithStop, so its server is asked to
+	// stop rather than cut off.
+	prepare := func(c context.Context) (context.Context, context.CancelFunc) { return c, func() {} }
+	if approvalStoppable(approval.ToolName) {
+		if h := s.approvalStopFor(approval.ID); h != nil {
+			prepare = func(c context.Context) (context.Context, context.CancelFunc) {
+				return stopCancelsContext(c, h.ch)
+			}
+		}
+	}
 	// The staged arguments, with the narrowed argument replaced when the
 	// person approved only some of its values (approval_narrowing.go). A
 	// narrowing record that does not match the staged call refuses the run.
@@ -189,7 +205,9 @@ func (s *Server) runStagedTool(ctx context.Context, approval *store.Approval) (t
 	// them here.
 	releaseAttachments := func() {}
 	if agentcore.HasEmailFileArguments(approval.ToolName) {
-		cleanup, err := s.snapshotApprovalEmailAttachments(ctx, approval, args)
+		prepCtx, endPrep := prepare(ctx)
+		cleanup, err := s.snapshotApprovalEmailAttachments(prepCtx, approval, args)
+		endPrep()
 		if err != nil {
 			return "", err
 		}
@@ -274,7 +292,9 @@ func (s *Server) runStagedTool(ctx context.Context, approval *store.Approval) (t
 	// let go of args: when CallMCP returns AND, for an out-of-process call
 	// cancelled mid-flight, when the broker child has answered
 	// (mcp.RetainArguments). The hold runs both releases then.
-	resolved, err := s.resolveStagedFileReferences(callCtx, approval, catalogInputSchema(catalog, server, tool), args)
+	refCtx, endRefs := prepare(callCtx)
+	resolved, err := s.resolveStagedFileReferences(refCtx, approval, catalogInputSchema(catalog, server, tool), args)
+	endRefs()
 	if err != nil {
 		return "", err
 	}
@@ -316,6 +336,20 @@ func (s *Server) runStagedTool(ctx context.Context, approval *store.Approval) (t
 		return "", fmt.Errorf("MCP tool reported an error: %s", strings.TrimSpace(text))
 	}
 	return strings.TrimSpace(text), nil
+}
+
+// stopCancelsContext derives a context from ctx that is also cancelled when
+// stop closes. The returned cancel releases it (and its watcher).
+func stopCancelsContext(ctx context.Context, stop <-chan struct{}) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	go func() {
+		select {
+		case <-stop:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
 }
 
 // snapshotApprovalEmailAttachments copies an approved email's attachments
@@ -371,8 +405,8 @@ func (s *Server) isolateApprovalWorkspace(ctx context.Context, approval *store.A
 		s.materializeUserSkills(ctx, approval.UserEmail, approval.ConversationID)
 		return unlock, nil
 	}
-	if err := s.activateApprovalPrivateWorkspace(ctx, conv, approval.UserEmail); err != nil {
-		if ctx.Err() != nil {
+	if err := s.activateApproverWorkspace(ctx, conv, approval); err != nil {
+		if ctx.Err() != nil || errors.Is(err, errApproverLostAccess) {
 			return nil, err
 		}
 		// The detail can name host paths: log it (a link refusal is
@@ -384,6 +418,32 @@ func (s *Server) isolateApprovalWorkspace(ctx context.Context, approval *store.A
 	}
 	s.materializeUserSkills(ctx, approval.UserEmail, approval.ConversationID)
 	return func() { s.restoreTurnPrivateWorkspace(conv, approval.UserEmail) }, nil
+}
+
+// errApproverLostAccess refuses an approved action whose approver no longer
+// has access to its conversation once the wait for its workspace is over.
+var errApproverLostAccess = errors.New("the approver no longer has access to this conversation")
+
+// activateApproverWorkspace is activateApprovalPrivateWorkspace for approval's
+// approver, who must still have access to conv (and conv the same owner) once
+// the wait for the workspace is over. A revocation cancels the approval's
+// context (enforceMultiplayerRevocation), but the wait can end before that
+// lands, or the cancel can be skipped (a failed lookup leaves a chat as it
+// is), so access is read again under the lock; a view swapped in for someone
+// who lost it is put back before anything reads it.
+func (s *Server) activateApproverWorkspace(ctx context.Context, conv *store.Conversation, approval *store.Approval) error {
+	if err := s.activateApprovalPrivateWorkspace(ctx, conv, approval.UserEmail); err != nil {
+		return err
+	}
+	now, err := s.getOwnedOrMultiplayerConversation(ctx, approval.UserEmail, approval.ConversationID)
+	if err == nil && now != nil && pgtext.SameEmail(now.UserEmail, conv.UserEmail) {
+		return nil
+	}
+	s.restoreTurnPrivateWorkspace(conv, approval.UserEmail)
+	if err != nil {
+		return fmt.Errorf("recheck approval workspace access: %w", err)
+	}
+	return errApproverLostAccess
 }
 
 // approvalScopeCloseTimeout bounds the post-execution scope close so a hung
@@ -770,12 +830,12 @@ func (s *Server) takeApprovalSandbox(ctx context.Context, approval *store.Approv
 		if conv == nil {
 			return nil, func() {}, fmt.Errorf("resolve conversation for approval workspace: conversation %s not found", approval.ConversationID)
 		}
-		// The wait for a turn that holds the workspace ends with ctx (a Stop,
-		// the approver losing access to the chat, the call's timeout, or the
-		// account being deleted, which waits for this approval before it
+		// The wait for a turn that holds the workspace ends with ctx (a card's
+		// Stop, the approver losing access to the chat, the call's timeout, or
+		// the account being deleted, which waits for this approval before it
 		// stops that turn), and nothing is swapped once it has.
-		if err := s.activateApprovalPrivateWorkspace(ctx, conv, approval.UserEmail); err != nil {
-			if ctx.Err() != nil {
+		if err := s.activateApproverWorkspace(ctx, conv, approval); err != nil {
+			if ctx.Err() != nil || errors.Is(err, errApproverLostAccess) {
 				return nil, func() {}, err
 			}
 			// The detail can name host paths: log it (a link refusal is
