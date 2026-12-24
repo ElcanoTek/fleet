@@ -73,12 +73,21 @@ describe("RunningTurnBar", () => {
 });
 
 describe("FinishTurnButton", () => {
+  it("is disabled until the server has named the turn", () => {
+    const onFinish = vi.fn();
+    render(<FinishTurnButton ready={false} finishing={false} onFinish={onFinish} />);
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Finish with what you have" });
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    expect(onFinish).not.toHaveBeenCalled();
+  });
+
   it("asks once, then says the turn is finishing", () => {
     const onFinish = vi.fn();
-    const { rerender } = render(<FinishTurnButton finishing={false} onFinish={onFinish} />);
+    const { rerender } = render(<FinishTurnButton ready finishing={false} onFinish={onFinish} />);
     fireEvent.click(screen.getByRole("button", { name: "Finish with what you have" }));
     expect(onFinish).toHaveBeenCalledTimes(1);
-    rerender(<FinishTurnButton finishing onFinish={onFinish} />);
+    rerender(<FinishTurnButton ready finishing onFinish={onFinish} />);
     const button = screen.getByRole("button", { name: "Finishing with gathered results…" });
     expect(button.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(button);

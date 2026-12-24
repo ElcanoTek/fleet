@@ -933,6 +933,11 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       next.delete(convId);
       return next;
     });
+  // The server named the running turn. Another turn's state is not carried over.
+  const nameLiveTurn = (convId: string, turnId: string) =>
+    setLiveTurns((cur) =>
+      cur.get(convId)?.turnId === turnId ? cur : new Map(cur).set(convId, { ...EMPTY_LIVE_TURN, turnId }),
+    );
   const markConvIdle: TurnStreamDeps["markConvIdle"] = (convId) => {
     dropLiveTurn(convId);
     markConvIdleRaw(convId);
@@ -1124,16 +1129,17 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
 
   const finishTurn = async (convId: string) => {
     const url = conversationApiPath(convId, "finish");
-    if (!url) return;
+    // Always names the turn on screen: the server takes a request without an id
+    // for whichever turn is running, which by then may be the next one.
+    const turnId = liveTurns.get(convId)?.turnId;
+    if (!url || !turnId) return;
     patchLiveTurn(convId, (cur) => ({ ...cur, finishing: true, finishFailed: false }));
-    // Names the turn on screen, so a late click cannot cut short the next one.
-    const turnId = currentTurnIdByConvRef.current.get(convId);
     let failed = true;
     try {
       const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(turnId ? { turn_id: turnId } : {}),
+        body: JSON.stringify({ turn_id: turnId }),
       });
       if (res.ok) return;
       if (res.status === 401) notifySessionExpired();
@@ -1144,7 +1150,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     }
     setLiveTurns((cur) => {
       const live = cur.get(convId);
-      return live ? new Map(cur).set(convId, { ...live, finishing: false, finishFailed: failed }) : cur;
+      return live?.turnId === turnId ? new Map(cur).set(convId, { ...live, finishing: false, finishFailed: failed }) : cur;
     });
   };
 
@@ -3129,6 +3135,12 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       dropLiveTurn(ctx.target);
     }
 
+    if (event.event === "turn.started") {
+      // The agent sends a second one, without an id, for the same turn.
+      const { turn_id: turnId } = payload as { turn_id?: string };
+      if (turnId) nameLiveTurn(ctx.target, turnId);
+    }
+
     if (event.event === "turn.progress") {
       const { progress, finishing } = parseTurnProgress(payload, performance.now());
       patchLiveTurn(ctx.target, (cur) => ({
@@ -3604,6 +3616,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
 
       attachedConvIdsRef.current.add(convId);
       markConvStreaming(convId);
+      // The replay may start after turn.started.
+      if (info.turn_id) nameLiveTurn(convId, info.turn_id);
 
       const lastSeen = lastEventIdByConvRef.current.get(convId) ?? 0;
       const qs = info.turn_id
@@ -4404,6 +4418,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // then would let the catch's probe mistake a previous turn still inside
     // its retain window for this submission (#1584).
     currentTurnIdByConvRef.current.delete(target);
+    dropLiveTurn(target);
     // The server has accepted this submission, so there IS a turn for the
     // recovery chain to recover if the stream dies. A failure before this
     // point started nothing, and recovery must not attach to anything.

@@ -145,8 +145,10 @@ function useElapsed(progress: TurnProgress): number {
 
 // "Finish with what you have", beside Stop in the message box for everyone
 // (details on or off), so it never shows a number. Once pressed it stays,
-// disabled, and says what the turn is doing until the turn ends.
-export function FinishTurnButton({ finishing, onFinish }: { finishing: boolean; onFinish: () => void }) {
+// disabled, and says what the turn is doing until the turn ends. `ready` is
+// false until the server has named the turn: before that there is no turn to
+// name in the request.
+export function FinishTurnButton({ finishing, ready, onFinish }: { finishing: boolean; ready: boolean; onFinish: () => void }) {
   const label = finishing ? tr("Finishing with gathered results…") : tr("Finish with what you have");
   return (
     <>
@@ -154,7 +156,8 @@ export function FinishTurnButton({ finishing, onFinish }: { finishing: boolean; 
         type="button"
         variant="outline"
         size="sm"
-        // Not `disabled`: that would drop keyboard focus from the button that
+        disabled={!ready && !finishing}
+        // Once pressed, not `disabled`: that would drop keyboard focus from the button that
         // was just pressed.
         aria-disabled={finishing}
         aria-label={label}
@@ -162,7 +165,7 @@ export function FinishTurnButton({ finishing, onFinish }: { finishing: boolean; 
         data-tip-top={finishing ? label : tr("Stops using tools and answers from what is already gathered")}
         className="h-[2.1rem] shrink-0 rounded-[var(--radius-pill)] px-2.5 text-xs aria-disabled:cursor-default aria-disabled:opacity-60"
         onClick={() => {
-          if (!finishing) onFinish();
+          if (ready && !finishing) onFinish();
         }}
       >
         <Icon name={finishing ? "hourglass" : "check"} className="size-4" />

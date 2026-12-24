@@ -10100,6 +10100,7 @@ export function ChatExperience({
                   finishableConvId ? () => void finishTurn(finishableConvId) : undefined
                 }
                 finishingTurn={liveTurn?.finishing ?? false}
+                finishTurnReady={liveTurn?.turnId !== undefined}
               />
             </section>
           </div>

@@ -28,6 +28,9 @@ export type TurnProgress = {
 };
 
 export type LiveTurn = {
+  // Which turn this is; undefined until the server has named it. A request to
+  // finish always carries it, so it cannot reach the turn after this one.
+  turnId?: string;
   progress: TurnProgress | null;
   // The turn was asked to finish with what it has: said by the server, or by
   // a click it has not answered yet.

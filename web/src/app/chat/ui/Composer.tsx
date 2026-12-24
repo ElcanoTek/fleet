@@ -341,6 +341,8 @@ export type ComposerProps = {
   // cannot ask it to (another person's turn), or it has no id yet.
   onFinishTurn?: () => void;
   finishingTurn?: boolean;
+  // The server has named the running turn, so it can be asked to finish.
+  finishTurnReady?: boolean;
 };
 
 export function Composer({
@@ -429,6 +431,7 @@ export function Composer({
   showDetails = false,
   onFinishTurn,
   finishingTurn = false,
+  finishTurnReady = false,
   onToggleShowDetails,
 }: ComposerProps) {
   const {
@@ -2426,7 +2429,7 @@ export function Composer({
 
           <div className="flex shrink-0 items-center gap-[0.35rem]">
             {isStreaming && onFinishTurn ? (
-              <FinishTurnButton finishing={finishingTurn} onFinish={onFinishTurn} />
+              <FinishTurnButton finishing={finishingTurn} ready={finishTurnReady} onFinish={onFinishTurn} />
             ) : null}
             {isStreaming ? (
               <button

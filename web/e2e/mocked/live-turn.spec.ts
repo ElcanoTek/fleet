@@ -38,11 +38,15 @@ async function startTurn(page: Page) {
   await page.waitForFunction(() => "pushFrames" in window);
   await push(page, [
     ["conversation", { id: CONV, title: "Audit the deals", persona: "default" }, 1],
+  ]);
+  // Nothing to name in the request until the server has named the turn.
+  await expect(finishButton(page)).toBeDisabled({ timeout: 15_000 });
+  await push(page, [
     ["turn.started", { turn_id: "turn-1", persona: "default" }, 2],
     ["tool.call", { id: "t1", name: "run_python", input: "{}" }, 3],
     ["turn.progress", PROGRESS],
   ]);
-  await expect(finishButton(page)).toBeVisible({ timeout: 15_000 });
+  await expect(finishButton(page)).toBeEnabled();
   return finishes;
 }
 

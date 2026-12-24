@@ -73,7 +73,9 @@ In the run (`internal/agentcore/finish_signal.go`):
   easy to mistake for each other.
 - **The button** (`FinishTurnButton`) is beside **Stop** whether details are on
   or off, and shows no numbers. It appears for the chat's owner and the turn's
-  sender, as the endpoint decides it.
+  sender, as the endpoint decides it. It is disabled until the server has named
+  the turn (`turn.started`), and the request always carries that `turn_id`:
+  without one, a late request could cut short the next queued turn.
 
 ## Not included
 

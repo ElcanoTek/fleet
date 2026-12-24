@@ -9,7 +9,9 @@ const CONV = "11111111-1111-4111-8111-111111111111";
 const sse = (event: string, data: unknown, id?: number) =>
   `event: ${event}\n${id === undefined ? "" : `id: ${id}\n`}data: ${JSON.stringify(data)}\n\n`;
 
-function openTurn(finishStatus: number | "offline") {
+// how: "send" posts a new message, so the turn has no id until turn.started;
+// "reattach" follows a running turn that /inflight names.
+function openTurn(finishStatus: number | "offline", how: "reattach" | "send" = "reattach") {
   const h = createTurnStreamHarness({ conversationId: CONV });
   let push: (chunk: string) => void = () => {};
   let end: () => void = () => {};
@@ -30,15 +32,15 @@ function openTurn(finishStatus: number | "offline") {
     if (url.includes("/inflight")) {
       return Response.json({ running: true, turn_id: "turn-1", last_event_id: 0 });
     }
-    if (url.includes("/stream")) {
+    if (url.includes("/stream") || url.endsWith("/api/chat")) {
       return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
     }
     return Response.json({ items: [] });
   });
   const { result } = renderHook(() => useTurnStream(h.deps));
-  let attached: Promise<boolean> = Promise.resolve(false);
+  let attached: Promise<unknown> = Promise.resolve();
   act(() => {
-    attached = result.current.reattachToConv(CONV);
+    attached = how === "send" ? result.current.submitPrompt("go") : result.current.reattachToConv(CONV);
   });
   return { result, finishes, attached, push: (c: string) => act(async () => push(c)), end: () => act(async () => end()) };
 }
@@ -63,6 +65,29 @@ describe("the running turn's live snapshot", () => {
     await waitFor(() => expect(t.result.current.liveTurns.has(CONV)).toBe(false));
     await t.end();
     await t.attached;
+  });
+
+  // An unnamed request would finish whichever turn is running when it lands,
+  // which may be the next queued one.
+  it("asks nothing until turn.started names the turn, then names it", async () => {
+    const t = openTurn(200, "send");
+    await t.push(sse("conversation", { id: CONV, title: "t", persona: "victoria" }, 1));
+    await act(() => t.result.current.finishTurn(CONV));
+    expect(t.finishes).toEqual([]);
+    expect(t.result.current.liveTurns.get(CONV)?.finishing ?? false).toBe(false);
+
+    await t.push(sse("turn.started", { turn_id: "turn-1" }, 2));
+    // The agent's own turn.started has no id and must not forget it.
+    await t.push(sse("turn.started", { persona: "victoria" }, 3));
+    await waitFor(() => expect(t.result.current.liveTurns.get(CONV)?.turnId).toBe("turn-1"));
+    await act(() => t.result.current.finishTurn(CONV));
+    expect(t.finishes).toEqual([{ turn_id: "turn-1" }]);
+
+    await t.push(sse("turn.completed", {}, 4));
+    await act(() => t.result.current.finishTurn(CONV));
+    expect(t.finishes).toHaveLength(1);
+    await t.end();
+    await act(async () => void (await t.attached));
   });
 
   it.each([
