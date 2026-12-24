@@ -106,6 +106,7 @@ var chatQueryReads = map[string]chatQueryRead{
 	"Server.handleConversationGet settlement_only": terminalReviewFlag,
 	"Server.handleConversationTruncate mode":       {routes: chatTruncate},
 	"Server.handleConversationTruncate row":        {routes: chatTruncate},
+	"Server.handleConversationTruncate after":      {routes: chatTruncate},
 	"Server.handleConversationExport format":       {routes: chatExport},
 	"Server.handleConversationExport include":      {routes: chatExport},
 	"Server.handleScheduleList all": {routes: map[string]string{

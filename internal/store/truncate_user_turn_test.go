@@ -70,7 +70,7 @@ func TestTruncateUserTurn(t *testing.T) {
 
 	// A row that is not a user row deletes nothing, nor does one that is gone.
 	for _, id := range []int64{second + 1, 999_999_999} {
-		if err := s.TruncateUserTurn(ctx, owner, convID, id); err != nil {
+		if err := s.TruncateUserTurn(ctx, owner, convID, id, false); err != nil {
 			t.Fatalf("TruncateUserTurn(%d): %v", id, err)
 		}
 	}
@@ -79,7 +79,7 @@ func TestTruncateUserTurn(t *testing.T) {
 		t.Fatalf("after truncates naming no user row: %q, want all of %q", got, all)
 	}
 
-	if err := s.TruncateUserTurn(ctx, owner, convID, second); err != nil {
+	if err := s.TruncateUserTurn(ctx, owner, convID, second, false); err != nil {
 		t.Fatalf("TruncateUserTurn(second): %v", err)
 	}
 	want := []string{"first question", "first answer", "[Scheduled patrol: Pacing (run #3)]"}
@@ -88,10 +88,66 @@ func TestTruncateUserTurn(t *testing.T) {
 	}
 
 	// Someone else's truncate is refused and deletes nothing.
-	if err := s.TruncateUserTurn(ctx, "mallory@example.com", convID, first); !errors.Is(err, ErrConversationNotFound) {
+	if err := s.TruncateUserTurn(ctx, "mallory@example.com", convID, first, false); !errors.Is(err, ErrConversationNotFound) {
 		t.Fatalf("a stranger's TruncateUserTurn = %v, want ErrConversationNotFound", err)
 	}
 	if got := words(); !slices.Equal(got, want) {
 		t.Fatalf("after a stranger's truncate: %q, want %q", got, want)
+	}
+}
+
+// Edit or Retry of a message steered into a running turn re-sends it as a
+// turn of its own after the turn's opening prompt: keepRow keeps that prompt
+// and deletes the rest of its turn (pre-steer tool calls, the steered message,
+// the reply), as the client drops them on screen, and leaves the turns around
+// it alone.
+func TestTruncateUserTurnKeepingItsPrompt(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := context.Background()
+	const owner = "u@example.com"
+	convID := seedConvAndTurn(t, s, "t1")
+	text := func(role, words string) agent.HistoryEntry {
+		return agent.HistoryEntry{Role: role, Type: "text", Content: mustJSON(t, agent.TextContent{Text: words})}
+	}
+	commit := func(turnID string, prompt agent.HistoryEntry, rest ...agent.HistoryEntry) int64 {
+		t.Helper()
+		if turnID != "t1" {
+			if err := s.CreateTurn(ctx, turnID, convID, time.Now().Unix()); err != nil {
+				t.Fatalf("CreateTurn %s: %v", turnID, err)
+			}
+		}
+		id, err := s.CommitUserMessage(ctx, convID, turnID, prompt)
+		if err != nil {
+			t.Fatalf("CommitUserMessage %s: %v", turnID, err)
+		}
+		if len(rest) > 0 {
+			if _, err := s.CommitTurnHistory(ctx, convID, turnID, rest); err != nil {
+				t.Fatalf("CommitTurnHistory %s: %v", turnID, err)
+			}
+		}
+		return id
+	}
+	commit("t1", text("user", "first question"), text("assistant", "first answer"))
+	opening := commit("t2", text("user", "second question"),
+		text("assistant", "ran a tool"), text("user", "also check pacing"), text("assistant", "second answer"))
+	commit("t3", text("user", "[Scheduled patrol: Pacing (run #3)]"))
+
+	if err := s.TruncateUserTurn(ctx, owner, convID, opening, true); err != nil {
+		t.Fatalf("TruncateUserTurn(opening, keepRow): %v", err)
+	}
+	entries := loadEntries(t, s, convID)
+	got := make([]string, 0, len(entries))
+	for _, e := range entries {
+		var c agent.TextContent
+		if err := json.Unmarshal(e.Content, &c); err != nil {
+			t.Fatalf("entry %d: %v", e.ID, err)
+		}
+		got = append(got, c.Text)
+	}
+	want := []string{"first question", "first answer", "second question", "[Scheduled patrol: Pacing (run #3)]"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("after deleting the rest of the steered turn: %q, want %q", got, want)
 	}
 }

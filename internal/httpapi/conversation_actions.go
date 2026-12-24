@@ -472,11 +472,14 @@ func (s *Server) handleConversationDelete(w http.ResponseWriter, r *http.Request
 // so the next turn regenerates the assistant tail from scratch.
 // With ?mode=edit_last&row=<id> the user turn whose user row is <id> goes
 // too, up to the next turn (store.TruncateUserTurn): Edit and Retry re-send
-// that prompt as a new turn. The client names the row because only a stored
-// prompt has one; a prompt the server never stored (refused, or failed before
-// it committed its input) has none, so the client sends no truncate for it.
-// Deleting "the latest user turn" by position instead deleted the turn before
-// an unstored prompt for good (F-110). row is required in this mode.
+// that prompt as a new turn. With &after=<id> instead, row <id> stays and the
+// rest of its turn goes: a message steered into a running turn is re-sent as
+// a turn of its own after the turn's opening prompt <id>. The client names
+// the row because only a stored prompt has one; a prompt the server never
+// stored (refused, or failed before it committed its input) has none, so the
+// client sends no truncate for it. Deleting "the latest user turn" by
+// position instead deleted the turn before an unstored prompt for good
+// (F-110). Exactly one of row and after is required in this mode.
 //
 // Only the chat's owner may truncate it, as only the owner is offered Edit
 // and Retry (docs/MULTIPLAYER-CHAT.md, "No re-send of a teammate's turn"); a
@@ -492,15 +495,21 @@ func (s *Server) handleConversationTruncate(w http.ResponseWriter, r *http.Reque
 	}
 	q := r.URL.Query()
 	if q.Get("mode") == "edit_last" {
-		row, err := strconv.ParseInt(q.Get("row"), 10, 64)
-		if err != nil || row <= 0 {
+		rawRow, rawAfter := q.Get("row"), q.Get("after")
+		keepRow := rawAfter != ""
+		raw := rawRow
+		if keepRow {
+			raw = rawAfter
+		}
+		row, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || row <= 0 || (rawRow != "" && rawAfter != "") {
 			http.Error(w, "invalid request", http.StatusBadRequest)
 			return
 		}
 		if !s.cancelAutoSubmitsOrFail(r.Context(), w, id) {
 			return
 		}
-		if err := s.store.TruncateUserTurn(r.Context(), user, id, row); err != nil {
+		if err := s.store.TruncateUserTurn(r.Context(), user, id, row, keepRow); err != nil {
 			writeConversationMutationError(w, r, err)
 			return
 		}

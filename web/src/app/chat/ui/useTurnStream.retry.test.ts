@@ -427,3 +427,84 @@ describe("which stored turn a re-send deletes", () => {
     }
   });
 });
+
+// A message steered into a running turn is part of that turn. Its re-send
+// becomes a turn of its own after the turn's opening prompt: the opening
+// prompt stays and the rest of its turn goes, on screen and on the server
+// (&after=<opening row>), whichever way the turn is laid out and whether or
+// not the steered row's own id ever arrived (a turn stopped or failed after
+// the steer sends none).
+describe("retrying or editing a steered message", () => {
+  const earlier: Message[] = [
+    { id: 1, role: "user", content: "Summarize the report", state: "done", dbId: 11 },
+    { id: 2, role: "assistant", content: "Done.", state: "done", dbId: 13 },
+  ];
+  const opening: Message = { id: 3, role: "user", content: "Check pacing", state: "done", dbId: 14 };
+  const afterOpening = `/api/conversations/${CONV}/truncate?mode=edit_last&after=14`;
+
+  const layouts = [
+    // Live: the steered bubble sits above the turn's one reply, which failed
+    // after the steer, so neither carries a stored id.
+    [
+      "live, the steered row's id never sent",
+      [
+        ...earlier,
+        opening,
+        { id: 4, role: "user", content: "also check budget", steered: true, state: "done" },
+        { id: 5, role: "assistant", content: "", state: "done", failed: true },
+      ],
+    ],
+    // Reloaded: the reply's parts sit either side of the steered message.
+    [
+      "reloaded, the reply split around it",
+      [
+        ...earlier,
+        opening,
+        { id: 4, role: "assistant", content: "Ran a tool.", state: "done", dbId: 15 },
+        { id: 5, role: "user", content: "also check budget", steered: true, state: "done", dbId: 16 },
+        { id: 6, role: "assistant", content: "Budget is fine.", state: "done", dbId: 18 },
+      ],
+    ],
+  ] as const;
+
+  it.each(layouts)("Retry keeps the opening prompt and re-sends the steered text (%s)", async (_how, turn) => {
+    const h = createTurnStreamHarness({ conversationId: CONV, initial: [...turn] });
+    const calls = recordFetches();
+    const bodies: string[] = [];
+    const fetchMock = vi.mocked(globalThis.fetch);
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      if (String(input) === "/api/chat") bodies.push(String(init?.body));
+      return base(input, init);
+    });
+    const { result } = renderHook(() => useTurnStream(h.deps));
+
+    await act(async () => {
+      await result.current.retryLastUserMessage();
+    });
+
+    expect(resends(calls)).toEqual([afterOpening, "/api/chat"]);
+    expect(JSON.parse(bodies[0]).message).toBe("also check budget");
+    const users = h.store.get(CONV)?.filter((m) => m.role === "user").map((m) => m.content);
+    expect(users).toEqual(["Summarize the report", "Check pacing", "also check budget"]);
+    // Nothing of the steered turn's reply is left on screen: the server
+    // deletes it too.
+    expect(h.store.get(CONV)?.some((m) => m.content === "Ran a tool." || m.content === "Budget is fine.")).toBe(false);
+  });
+
+  it.each(layouts)("Edit does the same with the edited text (%s)", async (_how, turn) => {
+    const h = createTurnStreamHarness({ conversationId: CONV, initial: [...turn] });
+    const calls = recordFetches();
+    const { result } = renderHook(() => useTurnStream(h.deps));
+    const steeredId = turn.find((m) => "steered" in m && m.steered)!.id;
+
+    await act(async () => {
+      await result.current.resendUserMessage(steeredId, "also check spend");
+    });
+
+    expect(resends(calls)).toEqual([afterOpening, "/api/chat"]);
+    const users = h.store.get(CONV)?.filter((m) => m.role === "user").map((m) => m.content);
+    expect(users).toEqual(["Summarize the report", "Check pacing", "also check spend"]);
+  });
+});
+

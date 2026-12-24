@@ -4498,20 +4498,45 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   // function then drops (F-225).
   const resendBlocked = isStreaming || sendBlocked();
 
-  // The /truncate?mode=edit_last URL that deletes, on the server, the turn
-  // Edit or Retry is about to re-send, named by its stored user row
-  // (Message.dbId), or null when there is nothing stored to delete. The
-  // server stamps that id on the prompt the moment it stores it
-  // (history.persisted, sent even by a turn that then fails), and a prompt it
-  // never stored (refused before acceptance, or its turn failed before it
-  // committed its input) has none, so its re-send deletes nothing. Deleting
-  // "the latest user turn" by position instead removed the turn BEFORE an
-  // unstored prompt for good (F-110), and could reach turns this tab has not
-  // loaded; the server deletes only the named turn (store.TruncateUserTurn).
-  const promptTruncateUrl = (prompt: Message): string | null => {
+  // What Edit or Retry of history[idx] removes before it re-sends that
+  // prompt: `kept` is the transcript left on screen, and `truncateUrl` the
+  // /truncate?mode=edit_last request that removes the same thing on the
+  // server (null when nothing of it is stored). Both name the turn by a
+  // stored user row (Message.dbId), never by position: the server stamps that
+  // id on a prompt the moment it stores it (history.persisted, sent even by a
+  // turn that then fails), and a prompt it never stored (refused before
+  // acceptance, or its turn failed before it committed its input) has none,
+  // so its re-send deletes nothing. Deleting "the latest user turn" by
+  // position instead removed the turn BEFORE an unstored prompt for good
+  // (F-110), and could reach turns this tab has not loaded.
+  //
+  // A message steered into a running turn is part of that turn, not one of
+  // its own: live it shows above the turn's one reply, after a reload between
+  // the reply's parts. Its re-send becomes a turn of its own after the turn's
+  // opening prompt, so the opening prompt stays and the rest of its turn goes,
+  // pre-steer tool calls included, here and on the server (&after=<opening
+  // row>). That does not need the steered row's own id, which a turn stopped
+  // or failed after the steer never sends.
+  const resendPlan = (history: Message[], idx: number): { kept: Message[]; truncateUrl: string | null } => {
+    let cut = idx;
+    let param = "row";
+    if (history[idx].steered) {
+      for (let i = idx - 1; i >= 0; i--) {
+        if (history[i].role === "user" && !history[i].steered) {
+          cut = i + 1;
+          param = "after";
+          break;
+        }
+      }
+    }
+    const named = param === "after" ? history[cut - 1] : history[idx];
     const convId = activeConversationIdRef.current;
-    if (!convId || !Number.isSafeInteger(prompt.dbId) || (prompt.dbId as number) <= 0) return null;
-    return conversationApiUrl(convId, `/truncate?mode=edit_last&row=${encodeURIComponent(String(prompt.dbId))}`);
+    const rowId = named.dbId;
+    const truncateUrl =
+      convId && Number.isSafeInteger(rowId) && (rowId as number) > 0
+        ? conversationApiUrl(convId, `/truncate?mode=edit_last&${param}=${encodeURIComponent(String(rowId))}`)
+        : null;
+    return { kept: history.slice(0, cut), truncateUrl };
   };
 
   const resendUserMessage = async (
@@ -4534,12 +4559,12 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // while the server deleted the newer turn instead.
     if (history.slice(idx + 1).some((m) => m.role === "user")) return;
 
-    // Drop the edited user bubble and everything after it client-side;
-    // submitPrompt will re-add the user bubble with the edited content.
-    const trimmed = history.slice(0, idx);
+    // Drop the edited user bubble and everything after it client-side (for a
+    // steered message, from its turn's reply on: resendPlan); submitPrompt
+    // will re-add the user bubble with the edited content.
+    const { kept: trimmed, truncateUrl } = resendPlan(history, idx);
     setConvMessages(targetKey, trimmed);
 
-    const truncateUrl = promptTruncateUrl(history[idx]);
     if (truncateUrl) {
       try {
         // mode=edit_last drops the edited prompt's stored turn AND its
@@ -4586,10 +4611,9 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // persisted the prompt twice so the model was fed it twice. Mirrors
     // resendUserMessage, which is the same flow with edited content.
     const idx = history.findIndex((m) => m.id === lastUser.id);
-    const trimmed = history.slice(0, idx);
+    const { kept: trimmed, truncateUrl } = resendPlan(history, idx);
     setConvMessages(targetKey, trimmed);
 
-    const truncateUrl = promptTruncateUrl(lastUser);
     if (truncateUrl) {
       try {
         // mode=edit_last drops the retried prompt's stored turn AND its

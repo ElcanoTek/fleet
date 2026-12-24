@@ -2791,11 +2791,16 @@ func (s *Store) MaxMessageIDForRole(ctx context.Context, convID, role string) (i
 	return id, nil
 }
 
-// TruncateUserTurn deletes one stored user turn, named by its user row: that
-// row and the turn's rows after it, up to (not including) the user row that
-// starts the next turn. It is what Edit and Retry replace with the prompt
-// they re-send. A row id that is not a user row of this conversation (the
-// prompt was never stored, or is already gone) deletes nothing.
+// TruncateUserTurn deletes one stored user turn, named by one of its user
+// rows: that row (unless keepRow) and the turn's rows after it, up to (not
+// including) the user row that starts the next turn. It is what Edit and
+// Retry replace with the prompt they re-send: the prompt's own row, or, for
+// a message steered into a running turn, the turn's opening prompt with
+// keepRow (the steered message is re-sent as a turn of its own after it, and
+// the rest of the turn it was steered into goes, pre-steer tool calls
+// included, as the client drops it on screen). A row id that is not a user
+// row of this conversation (the prompt was never stored, or is already gone)
+// deletes nothing.
 //
 // The turn is named, never found by position. "The latest user turn" is the
 // wrong one whenever the prompt being re-sent was not stored (the server
@@ -2811,7 +2816,7 @@ func (s *Store) MaxMessageIDForRole(ctx context.Context, convID, role string) (i
 //
 // The lookup and the delete run under the conversation row lock
 // (lockConversationForAppend), so no turn commits in between.
-func (s *Store) TruncateUserTurn(ctx context.Context, userEmail, convID string, userRowID int64) error {
+func (s *Store) TruncateUserTurn(ctx context.Context, userEmail, convID string, userRowID int64, keepRow bool) error {
 	owned, err := s.Get(ctx, userEmail, convID)
 	if err != nil {
 		return err
@@ -2847,9 +2852,13 @@ func (s *Store) TruncateUserTurn(ctx context.Context, userEmail, convID string, 
 	).Scan(&next); err != nil {
 		return fmt.Errorf("truncate: next turn: %w", err)
 	}
+	from := userRowID
+	if keepRow {
+		from = userRowID + 1
+	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM messages WHERE conversation_id = $1 AND id >= $2 AND ($3 = 0 OR id < $3)`,
-		convID, userRowID, next,
+		convID, from, next,
 	); err != nil {
 		return fmt.Errorf("truncate: %w", err)
 	}

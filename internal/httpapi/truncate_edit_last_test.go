@@ -62,7 +62,8 @@ func TestConversationTruncateEditLast(t *testing.T) {
 	}
 
 	// No row, or one that is not a positive id, is refused and deletes nothing.
-	for _, q := range []string{"", "&row=", "&row=0", "&row=-1", "&row=abc", "&row=1.5"} {
+	for _, q := range []string{"", "&row=", "&row=0", "&row=-1", "&row=abc", "&row=1.5", "&after=0", "&after=x",
+		fmt.Sprintf("&row=%d&after=%d", ids[2], ids[2])} {
 		post(q, http.StatusBadRequest)
 	}
 	// A row that is not a user row (the first answer) deletes nothing.
@@ -70,6 +71,14 @@ func TestConversationTruncateEditLast(t *testing.T) {
 	all := []string{"first question", "first answer", "second question", "second answer"}
 	if got := history(); !slices.Equal(got, all) {
 		t.Fatalf("history after truncates naming no user turn = %q, want %q", got, all)
+	}
+
+	// after= keeps the named prompt and deletes the rest of its turn (a
+	// steered message's re-send, which follows its turn's opening prompt).
+	post(fmt.Sprintf("&after=%d", ids[2]), http.StatusNoContent)
+	kept := []string{"first question", "first answer", "second question"}
+	if got := history(); !slices.Equal(got, kept) {
+		t.Fatalf("history after deleting the rest of the second turn = %q, want %q", got, kept)
 	}
 
 	// Naming the second prompt deletes its turn, and the first turn keeps
