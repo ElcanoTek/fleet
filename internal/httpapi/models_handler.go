@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
@@ -56,19 +57,25 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cache := agentcore.SharedModelsCache()
-	resp := buildModelsResponse(cache.AllEntries(), s.cfg.LockdownAllowedModels, cache.LastFetchedAt())
+	resp := buildModelsResponse(cache.AllEntries(), s.cfg.LockdownAllowedModels, s.cfg.PinnedModels, cache.LastFetchedAt())
 	writeJSON(w, r, resp)
 }
 
 // buildModelsResponse projects the cache entries into the wire shape, dropping
-// any entry not permitted by allow (when allow is non-empty) and stamping
+// any entry not permitted by allow (when allow is non-empty) or that a turn
+// cannot run on (no tool support, or a ":batch" variant) unless the operator
+// pinned it, and stamping
 // cached_at from fetchedAt (omitted when zero, i.e. before the first successful
 // fetch). Pure — no global state — so the filtering/shaping is unit-testable
 // without driving the process-wide cache.
-func buildModelsResponse(entries []agentcore.ModelInfo, allow []string, fetchedAt time.Time) modelsResponse {
+func buildModelsResponse(entries []agentcore.ModelInfo, allow []string, pinned []config.PinnedModel, fetchedAt time.Time) modelsResponse {
 	out := make([]modelEntryResponse, 0, len(entries))
 	for _, e := range entries {
 		if len(allow) > 0 && !config.ModelAllowed(e.ID, allow) {
+			continue
+		}
+		isPin := func(p config.PinnedModel) bool { return e.HasSlug(p.Slug) }
+		if !e.UsableInChat() && !slices.ContainsFunc(pinned, isPin) {
 			continue
 		}
 		out = append(out, modelEntryResponse{

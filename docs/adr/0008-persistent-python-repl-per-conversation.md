@@ -70,7 +70,8 @@ Lifecycle safety (`internal/sandbox/persistent.go`):
   (`FLEET_PYTHON_REPL_IDLE_TTL`, default 2h), conversation delete
   (`ReleaseChatSession`, deferred to the last borrow when a turn is in flight),
   and process shutdown (`Pool.Close` drains the map). A **soft** session cap
-  (`FLEET_PYTHON_REPL_MAX`, default 32) evicts least-recently-used **idle**
+  (`FLEET_PYTHON_REPL_MAX`; default 32 when this was written, now 64 or what host
+  RAM can hold) evicts least-recently-used **idle**
   sessions on the create path until the count is back under it; a session with
   a turn in flight is never evicted, and the check runs nowhere else.
 - **Liveness probe + recreate.** A persistent container that died between turns

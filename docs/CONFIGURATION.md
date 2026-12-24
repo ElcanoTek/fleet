@@ -291,7 +291,7 @@ client bundle's manifest names them, and fleet admits them at startup ([MCP-BUND
 | `FLEET_PYTHON_REPL_MODE` | enum: per-turn, persistent | `per-turn` | sandbox | Python REPL lifetime: a fresh interpreter per turn, or one per conversation. |
 | `FLEET_PYTHON_CELL_TIMEOUT` | int | `0` | sandbox | Per-cell timeout in seconds; 0 uses the tool default. *Validated at boot*. |
 | `FLEET_PYTHON_REPL_IDLE_TTL` | int | `21600` | sandbox | Seconds an idle persistent REPL lives. *Validated at boot*. |
-| `FLEET_PYTHON_REPL_MAX` | int | `64` | sandbox | Maximum persistent REPL sessions. *Validated at boot*. |
+| `FLEET_PYTHON_REPL_MAX` | int | `64` | sandbox | Maximum persistent REPL sessions; 0 removes the cap. Unset, the podman backend lowers the default to what two thirds of host RAM can hold. *Validated at boot*. |
 
 ## Kubernetes sandbox backend
 

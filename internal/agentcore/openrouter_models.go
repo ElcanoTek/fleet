@@ -46,6 +46,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -107,6 +108,9 @@ type orModelEntry struct {
 		// completion cap; used as a proxy for extended/thinking output support.
 		MaxCompletionTokens *int `json:"max_completion_tokens"`
 	} `json:"top_provider"`
+	// SupportedParameters lists the request parameters the model takes
+	// ("tools", "temperature", ...). nil when the listing omits the field.
+	SupportedParameters []string `json:"supported_parameters"`
 }
 
 // ModelInfo is the catalog entry exposed to callers outside this package (the
@@ -135,6 +139,37 @@ type ModelInfo struct {
 	CanonicalSlug    string
 	Created          int64
 	OutputModalities []string
+	// SupportedParameters is the listing's supported_parameters; nil means the
+	// listing did not say (see SupportsTools).
+	SupportedParameters []string
+}
+
+// SupportsTools reports whether the model can take tool definitions. Every
+// fleet turn sends them, so OpenRouter answers 404 ("No endpoints found that
+// support tool use") for a model without. A listing that omits
+// supported_parameters says nothing either way and passes: a partial catalog
+// must not empty the picker.
+func (m ModelInfo) SupportsTools() bool {
+	return m.SupportedParameters == nil || hasModality(m.SupportedParameters, "tools")
+}
+
+// IsBatchVariant reports whether slug is an OpenRouter ":batch" variant. Those
+// are the discounted asynchronous endpoints: they carry the base model's
+// capabilities in the listing but cannot answer an interactive turn.
+func IsBatchVariant(slug string) bool {
+	return strings.HasSuffix(strings.ToLower(strings.TrimSpace(slug)), ":batch")
+}
+
+// HasSlug reports whether slug names this entry: its id, or its dated canonical
+// slug. A ":variant" entry shares the canonical slug of its base model, so only
+// the base answers to that.
+func (m ModelInfo) HasSlug(slug string) bool {
+	return m.ID == slug || (slug != "" && m.CanonicalSlug == slug && !strings.Contains(m.ID, ":"))
+}
+
+// UsableInChat reports whether a model picker may offer the model.
+func (m ModelInfo) UsableInChat() bool {
+	return m.SupportsTools() && !IsBatchVariant(m.ID)
 }
 
 // orModelsResponse is the top-level envelope: {"data": [...]}.
@@ -277,6 +312,8 @@ func (e orModelEntry) toModelInfo() ModelInfo {
 		info.Created = int64(c)
 	}
 	info.OutputModalities = append([]string(nil), e.Architecture.OutputModalities...)
+	// slices.Clone keeps nil (not listed) apart from empty (lists nothing).
+	info.SupportedParameters = slices.Clone(e.SupportedParameters)
 	return info
 }
 

@@ -1019,8 +1019,8 @@ provider-prefixed route.
 The assistant will sometimes suggest a switch itself: a card offering **Switch &
 retry** when a question is heavier than the current model handles well, or a
 one-line banner when you attach a large spreadsheet to the fast model. Fleet can
-show the same card on its own after a reply that clearly struggled (several tool
-calls failing in a row, the same step repeated, or a very long turn) and, if your
+show the same card on its own after a reply that clearly struggled (it ended with
+several tool steps failing in a row, or kept repeating the same step) and, if your
 admin hasn't turned it off, when your message reads as pushback on a wrong answer.
 All of these are suggestions. Nothing changes unless you accept. If an answer is
 wrong and you don't want to wait for a suggestion, **Retry with** under the latest
@@ -1616,9 +1616,12 @@ if an administrator has made team chats Multiplayer by default. See
 **Model suggestions.** When a question is heavier than the current model handles
 well, or a reply clearly struggled, a card offers **Switch & retry** (when the latest turn was your own
 message), **Just switch**, or **Dismiss** (unless the reply is already waiting on an action
-approval card). Declining costs nothing, and after you dismiss one you
-won't see another for a few messages. If you switch and later move back to the
-fast model, a suggestion can appear again.
+approval card). Declining costs nothing. Once you dismiss one, Fleet doesn't offer
+another on its own for the rest of that chat, and if you dismiss two of Fleet's own
+suggestions within 14 days, it stops offering them in all your chats for 14 days.
+The assistant can still ask for a switch itself, but not until you have sent a few
+more messages. You can always change the model yourself or use **Retry with**. If you
+switch and later move back to the fast model, a suggestion can appear again.
 
 ### Interactive cards
 

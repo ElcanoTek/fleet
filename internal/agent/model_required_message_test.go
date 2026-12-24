@@ -153,3 +153,29 @@ func (c *capturingSink) Emit(event string, payload any) {
 		payload any
 	}{event: event, payload: payload})
 }
+
+// A chat pinned to a model without tool support gets a card that says so, not
+// OpenRouter's raw 404.
+func TestEmitModelSelectionRequired_ToolUseUnsupported(t *testing.T) {
+	const text = "No endpoints found that support tool use. To learn more about provider routing, visit: https://openrouter.ai/docs/provider-routing"
+	for name, err := range map[string]error{
+		"message":       &fantasy.ProviderError{StatusCode: http.StatusNotFound, Title: "not found", Message: text},
+		"response body": &fantasy.ProviderError{StatusCode: http.StatusNotFound, Title: "not found", ResponseBody: []byte(`{"error":{"message":"` + text + `","code":404}}`)},
+	} {
+		reason, status, _ := agentcore.ClassifyStreamErrorReason(err)
+		sink := &capturingSink{}
+		emitModelSelectionRequired(sink, reason, "openai/gpt-6.2-cyber", status, err)
+		if len(sink.events) != 1 {
+			t.Fatalf("%s: events = %d, want 1", name, len(sink.events))
+		}
+		payload := sink.events[0].payload.(map[string]any)
+		if payload["message"] != ToolUseUnsupportedMessage || payload["raw"] != "" || payload["failed_model"] != "openai/gpt-6.2-cyber" {
+			t.Errorf("%s: payload = %v", name, payload)
+		}
+	}
+	// Any other 404 keeps the generic card.
+	other := &fantasy.ProviderError{StatusCode: http.StatusNotFound, Message: "model not found"}
+	if got := humanMessageForReason(agentcore.ReasonFatal, 404, other); !strings.Contains(got, "HTTP 404") {
+		t.Errorf("other 404 = %q", got)
+	}
+}

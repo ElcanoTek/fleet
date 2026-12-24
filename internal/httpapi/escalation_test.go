@@ -41,12 +41,17 @@ func TestStruggleSignals(t *testing.T) {
 		name        string
 		history     []agent.HistoryEntry
 		compactions int
-		want        string
+		want        string // the signal; a trailing "*" when it also offers a card
 	}{
 		{"clean turn", []agent.HistoryEntry{ok, ok, fail, ok}, 0, ""},
 		{"two failures are routine", []agent.HistoryEntry{fail, fail, ok, fail}, 0, ""},
-		{"three failures in a row", []agent.HistoryEntry{ok, fail, fail, fail}, 0, escalationSignalToolErrors},
-		{"loop guard wins", []agent.HistoryEntry{fail, fail, fail, loop}, 0, escalationSignalLoopGuard},
+		{"three failures in a row", []agent.HistoryEntry{ok, fail, fail, fail}, 0, escalationSignalToolErrors + "*"},
+		{"a streak the turn recovered from is only recorded", []agent.HistoryEntry{fail, fail, fail, ok}, 0, escalationSignalToolErrors},
+		{"recovered, then one more failure", []agent.HistoryEntry{fail, fail, fail, ok, fail}, 0, escalationSignalToolErrors},
+		{"two loop-guard blocks win", []agent.HistoryEntry{fail, fail, loop, loop}, 0, escalationSignalLoopGuard + "*"},
+		{"two blocks offer a card even after a recovery", []agent.HistoryEntry{loop, ok, loop, ok}, 0, escalationSignalLoopGuard + "*"},
+		{"one block is only recorded", []agent.HistoryEntry{ok, loop, ok}, 0, escalationSignalLoopGuard},
+		{"one block at the end of an open streak", []agent.HistoryEntry{fail, fail, loop}, 0, escalationSignalToolErrors + "*"},
 		{"compaction", []agent.HistoryEntry{ok}, 1, escalationSignalCompaction},
 		{"long turn", repeat(ok, escalationLongTurnToolCalls), 0, escalationSignalLongTurn},
 		{"just under long", repeat(ok, escalationLongTurnToolCalls-1), 0, ""},
@@ -55,13 +60,13 @@ func TestStruggleSignals(t *testing.T) {
 		{"lookups do not make a turn long", append(repeat(ok, escalationLongTurnToolCalls-1), repeat(namedResult(t, "tool_describe", "{}", false), 10)...), 0, ""},
 		{"tool_search is a lookup too", append(repeat(ok, escalationLongTurnToolCalls-1), namedResult(t, "tool_search", "[]", false)), 0, ""},
 		{"real calls still make a turn long", append(repeat(namedResult(t, "tool_call", "{}", false), escalationLongTurnToolCalls), namedResult(t, "tool_describe", "{}", false)), 0, escalationSignalLongTurn},
-		{"failed lookups still count in a streak", repeat(namedResult(t, "tool_describe", "no tool named x", true), 3), 0, escalationSignalToolErrors},
+		{"failed lookups still count in a streak", repeat(namedResult(t, "tool_describe", "no tool named x", true), 3), 0, escalationSignalToolErrors + "*"},
 		// Calls held for the user's approval are not failures, and do not
 		// break a real streak either.
 		{"approvals are not failures", repeat(toolResult(t, "APPROVAL_REQUIRED: send email — staged for user approval", true), 3), 0, ""},
 		{"session-policy denials are not failures", repeat(toolResult(t, "APPROVAL_DENIED: the user pre-denied bash for this conversation (session policy).", true), 3), 0, ""},
 		{"held behind another approval is not a failure", repeat(toolResult(t, "APPROVAL_BLOCKED: send_email already has a critical action awaiting the user's approval", true), 3), 0, ""},
-		{"approval inside a streak", []agent.HistoryEntry{fail, fail, toolResult(t, "APPROVAL_REQUIRED: x", true), fail}, 0, escalationSignalToolErrors},
+		{"approval inside a streak", []agent.HistoryEntry{fail, fail, toolResult(t, "APPROVAL_REQUIRED: x", true), fail}, 0, escalationSignalToolErrors + "*"},
 		// A staged proposal or preview card is the call working, not failing
 		// (three memory proposals in one turn were offered the fallback model,
 		// live 2026-11-19). A proposal that could not be staged still counts.
@@ -69,18 +74,18 @@ func TestStruggleSignals(t *testing.T) {
 		{"note proposals are not failures", repeat(namedResult(t, "propose_note", "NOTE_PROPOSED: staged for admin review (proposal_id=n1).", true), 3), 0, ""},
 		{"skill proposals are not failures", repeat(namedResult(t, "propose_skill", "SKILL_PROPOSED: staged for the user's review on their Skills page (proposal_id=s1).", true), 3), 0, ""},
 		{"email previews are not failures", repeat(namedResult(t, "preview_email", "PREVIEW_DISPLAYED: the user is now viewing your draft (preview_id=v1).", true), 3), 0, ""},
-		{"memory proposal inside a streak", []agent.HistoryEntry{fail, fail, namedResult(t, "propose_memory", "MEMORY_PROPOSED: staged (proposal_id=p1).", true), fail}, 0, escalationSignalToolErrors},
-		{"failed memory proposals still count", repeat(namedResult(t, "propose_memory", "MEMORY_PROPOSAL_FAILED: could not stage proposal (db down).", true), 3), 0, escalationSignalToolErrors},
-		{"failed previews still count", repeat(namedResult(t, "preview_email", "PREVIEW_FAILED: could not render preview for display (boom).", true), 3), 0, escalationSignalToolErrors},
+		{"memory proposal inside a streak", []agent.HistoryEntry{fail, fail, namedResult(t, "propose_memory", "MEMORY_PROPOSED: staged (proposal_id=p1).", true), fail}, 0, escalationSignalToolErrors + "*"},
+		{"failed memory proposals still count", repeat(namedResult(t, "propose_memory", "MEMORY_PROPOSAL_FAILED: could not stage proposal (db down).", true), 3), 0, escalationSignalToolErrors + "*"},
+		{"failed previews still count", repeat(namedResult(t, "preview_email", "PREVIEW_FAILED: could not render preview for display (boom).", true), 3), 0, escalationSignalToolErrors + "*"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			signal, reason := struggleFromHistory(c.history, c.compactions).strongest(true)
-			if signal != c.want {
-				t.Fatalf("signal = %q, want %q", signal, c.want)
+			if reason != "" {
+				signal += "*"
 			}
-			if (signal == "") != (reason == "") {
-				t.Errorf("reason %q does not match signal %q", reason, signal)
+			if signal != c.want {
+				t.Fatalf("signal = %q (reason %q), want %q", signal, reason, c.want)
 			}
 		})
 	}
@@ -89,10 +94,63 @@ func TestStruggleSignals(t *testing.T) {
 		if signal, reason := struggleFromHistory([]agent.HistoryEntry{ok}, 1).strongest(false); signal != "" || reason != "" {
 			t.Fatalf("got (%q, %q), want empty", signal, reason)
 		}
-		if signal, _ := struggleFromHistory(repeat(ok, escalationLongTurnToolCalls), 1).strongest(false); signal != escalationSignalLongTurn {
+		if signal, reason := struggleFromHistory(repeat(ok, escalationLongTurnToolCalls), 1).strongest(false); signal != escalationSignalLongTurn || reason != "" {
 			t.Fatalf("signal = %q, want %q", signal, escalationSignalLongTurn)
 		}
 	})
+}
+
+// round is one model step: its calls, then their results, as the run records
+// them. Each result is "ok", "fail" or "held" (an approval).
+func round(t *testing.T, step string, results ...string) []agent.HistoryEntry {
+	t.Helper()
+	entry := func(role, typ string, content any) agent.HistoryEntry {
+		raw, err := json.Marshal(content)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return agent.HistoryEntry{Role: role, Type: typ, Content: raw}
+	}
+	calls := make([]agent.HistoryEntry, 0, 2*len(results))
+	answers := make([]agent.HistoryEntry, 0, len(results))
+	for i, r := range results {
+		id := step + strconv.Itoa(i)
+		calls = append(calls, entry("assistant", "tool_call", agent.ToolCallContent{ID: id, Name: "view_file"}))
+		text := map[string]string{"ok": "fine", "fail": "error: no such file", "held": "APPROVAL_REQUIRED: x"}[r]
+		answers = append(answers, entry("tool", "tool_result", agent.ToolResultContent{ID: id, Name: "view_file", Text: text, IsErr: r != "ok"}))
+	}
+	return append(calls, answers...)
+}
+
+// Calls a model makes in parallel in one step fail together: one step, one
+// failure in the streak.
+func TestStruggleCountsParallelFailuresOncePerRound(t *testing.T) {
+	t.Parallel()
+
+	join := func(rounds ...[]agent.HistoryEntry) (out []agent.HistoryEntry) {
+		for _, r := range rounds {
+			out = append(out, r...)
+		}
+		return out
+	}
+	cases := []struct {
+		name          string
+		history       []agent.HistoryEntry
+		open, longest int
+	}{
+		{"five parallel failures", round(t, "a", "fail", "fail", "fail", "fail", "fail"), 1, 1},
+		{"three failed rounds", join(round(t, "a", "fail", "fail"), round(t, "b", "fail"), round(t, "c", "fail", "fail")), 3, 3},
+		{"a mixed round is not a failed one, whatever the order",
+			join(round(t, "a", "fail"), round(t, "b", "fail"), round(t, "c", "fail", "ok"), round(t, "d", "ok", "fail"), round(t, "e", "fail")), 1, 2},
+		{"a held call beside a failure", join(round(t, "a", "fail"), round(t, "b", "held"), round(t, "c", "held", "fail")), 2, 2},
+		{"call ids reused by every step", join(round(t, "a", "fail", "fail"), round(t, "a", "fail", "fail"), round(t, "a", "fail")), 3, 3},
+		{"text between rounds", join(round(t, "a", "fail"), []agent.HistoryEntry{textEntry("assistant", "hmm")}, round(t, "b", "fail")), 2, 2},
+	}
+	for _, c := range cases {
+		if got := struggleFromHistory(c.history, 0); got.openErrorStreak != c.open || got.toolErrorStreak != c.longest {
+			t.Errorf("%s: open %d longest %d, want %d and %d", c.name, got.openErrorStreak, got.toolErrorStreak, c.open, c.longest)
+		}
+	}
 }
 
 func TestCompactionAddsHeadroom(t *testing.T) {
@@ -573,7 +631,7 @@ func TestFailedTurnCountsStartedClassifierCheck(t *testing.T) {
 	}
 }
 
-// A long turn that staged a tool approval card (e.g. schedule_task) records
+// A struggling turn that staged a tool approval card (e.g. schedule_task) records
 // the struggle signal for admin stats without stacking a suggest_advanced_model
 // card underneath the pending tool approval card.
 func TestEscalateAfterTurn_SuppressesCardWhenTurnStagedApproval(t *testing.T) {
@@ -588,8 +646,8 @@ func TestEscalateAfterTurn_SuppressesCardWhenTurnStagedApproval(t *testing.T) {
 	if _, err := s.store.CreateApproval(context.Background(), conv.ID, user, "schedule_task", "call-1", `{"prompt":"x"}`, time.Now().Unix()+3600, store.ApprovalSeat{}); err != nil {
 		t.Fatal(err)
 	}
-	buf := newTurnBuffer(conv.ID, "turn-long-approval")
-	history := append(repeat(toolResult(t, "ok", false), escalationLongTurnToolCalls),
+	buf := newTurnBuffer(conv.ID, "turn-struggling-approval")
+	history := append(repeat(toolResult(t, "boom", true), escalationToolErrorStreak),
 		toolResult(t, "APPROVAL_REQUIRED: schedule_task — staged for user approval (approval_id=a1)", true))
 	res := &TurnResult{Model: "openrouter/auto", NewHistory: history}
 
@@ -599,8 +657,99 @@ func TestEscalateAfterTurn_SuppressesCardWhenTurnStagedApproval(t *testing.T) {
 		t.Fatal("must not stage a suggest_advanced_model card alongside a staged tool approval card")
 	}
 	ev := escalationEvents(t, s, conv.ID)
-	if len(ev) != 1 || ev[0].Signal != escalationSignalLongTurn || ev[0].Suggested {
-		t.Fatalf("events = %+v, want one recorded long_turn signal with Suggested=false", ev)
+	if len(ev) != 1 || ev[0].Signal != escalationSignalToolErrors || ev[0].Suggested {
+		t.Fatalf("events = %+v, want one recorded tool_errors signal with Suggested=false", ev)
+	}
+}
+
+// A signal that is only recorded reaches the admin counts with no card: the turn
+// recovered, or was just long.
+func TestEscalateAfterTurn_RecordOnlySignals(t *testing.T) {
+	t.Parallel()
+
+	s := serverFixture(t)
+	seedUsers(t, s, "fine@x.com")
+	s.agent = &fakeTurnEngine{}
+	s.cfg.EscalationSignalsEnabled = true
+	const user = "fine@x.com"
+	ok, fail, loop := toolResult(t, "ok", false), toolResult(t, "boom", true), toolResult(t, "LOOP_GUARD (block #1)", true)
+	for signal, history := range map[string][]agent.HistoryEntry{
+		escalationSignalLongTurn:   repeat(ok, escalationLongTurnToolCalls),
+		escalationSignalToolErrors: {fail, fail, fail, ok},
+		escalationSignalLoopGuard:  {loop, ok},
+	} {
+		conv := seedConv(t, s, user)
+		s.escalateAfterTurn(context.Background(), newTurnBuffer(conv.ID, "t1"), conv, user, nil, &TurnResult{Model: "openrouter/auto", NewHistory: history}, nil)
+		if card := pendingSuggestion(t, s, user, conv.ID); card != nil {
+			t.Errorf("%s: staged a card: %v", signal, card)
+		}
+		if ev := escalationEvents(t, s, conv.ID); len(ev) != 1 || ev[0].Signal != signal || ev[0].Suggested {
+			t.Errorf("%s: events = %+v, want one row with Suggested=false", signal, ev)
+		}
+	}
+}
+
+// Dismissing a card stops fleet's own cards in that chat for good, and a second
+// dismissed fleet card stops them in the user's other chats too. The struggles
+// are still recorded, and the assistant's own request keeps its turn cooldown.
+func TestEscalateAfterTurn_DismissalsQuietHostCards(t *testing.T) {
+	t.Parallel()
+
+	s := serverFixture(t)
+	seedUsers(t, s, "quiet@x.com", "other@x.com")
+	s.agent = &fakeTurnEngine{}
+	s.cfg.EscalationSignalsEnabled = true
+	ctx := context.Background()
+	const user = "quiet@x.com"
+	fail := toolResult(t, "boom", true)
+	struggle := func(user string, conv *store.Conversation) bool {
+		t.Helper()
+		s.escalateAfterTurn(ctx, newTurnBuffer(conv.ID, "t"), conv, user, nil, &TurnResult{Model: "openrouter/auto", NewHistory: []agent.HistoryEntry{fail, fail, fail}}, nil)
+		return pendingSuggestion(t, s, user, conv.ID) != nil
+	}
+	dismiss := func(conv *store.Conversation) {
+		t.Helper()
+		ap, err := s.store.LatestApprovalByTool(ctx, conv.ID, "suggest_advanced_model")
+		if err != nil || ap == nil {
+			t.Fatalf("no card to dismiss: %v", err)
+		}
+		rec := httptest.NewRecorder()
+		s.handleSuggestAdvancedApproval(ctx, rec, httptest.NewRequest(http.MethodPost, "/", nil), user, ap, approvalRequest{Action: "dismiss"})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("dismiss: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	first, second, third := seedConv(t, s, user), seedConv(t, s, user), seedConv(t, s, user)
+	if !struggle(user, first) {
+		t.Fatal("the first struggle must offer a card")
+	}
+	dismiss(first)
+	for i := range agentcore.SuggestAdvancedCooldownTurns + 2 {
+		if _, err := s.store.AppendHistory(ctx, first.ID, []agent.HistoryEntry{textEntry("user", "go on "+strconv.Itoa(i))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if struggle(user, first) {
+		t.Error("fleet offered a second card in a chat where one was dismissed")
+	}
+	if ev := escalationEvents(t, s, first.ID); len(ev) != 2 || !ev[0].Suggested || ev[1].Suggested {
+		t.Errorf("events = %+v, want both struggles recorded, one with a card", ev)
+	}
+	// The assistant may still ask here once the turn cooldown has passed.
+	stager := s.newTurnStager(ctx, first, user, newTurnBuffer(first.ID, "t"))
+	if id, msg, err := stager.StageSuggestion("this needs deeper reasoning"); err != nil || id == "" {
+		t.Errorf("the assistant's own request was suppressed: %q, %v", msg, err)
+	}
+
+	if !struggle(user, second) {
+		t.Fatal("one dismissal must not quiet the user's other chats")
+	}
+	dismiss(second)
+	if struggle(user, third) {
+		t.Error("two dismissed fleet cards must quiet every chat of the user")
+	}
+	if !struggle("other@x.com", seedConv(t, s, "other@x.com")) {
+		t.Error("another user's dismissals must not quiet this one")
 	}
 }
 
@@ -618,7 +767,7 @@ func TestEscalateAfterTurn_SuppressesCardOnBackgroundTurn(t *testing.T) {
 	conv := seedConv(t, s, user)
 	buf := newTurnBuffer(conv.ID, "turn-patrol")
 	buf.inputKind = agent.InputKindChatPatrol
-	res := &TurnResult{Model: "openrouter/auto", NewHistory: repeat(toolResult(t, "ok", false), escalationLongTurnToolCalls)}
+	res := &TurnResult{Model: "openrouter/auto", NewHistory: repeat(toolResult(t, "boom", true), escalationToolErrorStreak)}
 
 	s.escalateAfterTurn(context.Background(), buf, conv, user, nil, res, nil)
 
@@ -626,8 +775,8 @@ func TestEscalateAfterTurn_SuppressesCardOnBackgroundTurn(t *testing.T) {
 		t.Fatal("must not stage a suggest_advanced_model card on an unattended patrol turn")
 	}
 	ev := escalationEvents(t, s, conv.ID)
-	if len(ev) != 1 || ev[0].Signal != escalationSignalLongTurn || ev[0].Suggested {
-		t.Fatalf("events = %+v, want one recorded long_turn signal with Suggested=false", ev)
+	if len(ev) != 1 || ev[0].Signal != escalationSignalToolErrors || ev[0].Suggested {
+		t.Fatalf("events = %+v, want one recorded tool_errors signal with Suggested=false", ev)
 	}
 }
 

@@ -1773,6 +1773,11 @@ func excerpt(s string, maxChars int) string {
 //     → skip (cooldown). An accepted suggestion used to suppress the
 //     conversation for good, so a user who switched back to the fast model
 //     for a while was never offered the advanced one again.
+//   - For a card fleet stages itself (StageHostSuggestion), any dismissal in the
+//     conversation → skip for the rest of it; and two dismissed fleet-staged
+//     cards within agentcore.SuggestAdvancedMuteWindow → skip in every chat of
+//     that user for the same window. The assistant's own requests keep the turn
+//     cooldown, and switching by hand or Retry with never passes this gate.
 //
 // The agent-facing message reflects the suppression reason so the model
 // knows not to retry.
@@ -1832,6 +1837,19 @@ func (a *approvalStager) stageSuggestionGated(reason, source string) (string, st
 	}
 	if a.inputKind != "" {
 		return "", "SUGGESTION_SUPPRESSED: this is an unattended background turn with no live user at the keyboard. Do not call suggest_advanced_model — proceed with the current model.", nil
+	}
+
+	if source != suggestionSourceModel {
+		dismissed, err := a.store.SuggestionDismissals(a.ctx, a.userEmail, a.conversationID, time.Now(), agentcore.SuggestAdvancedMuteWindow)
+		if err != nil {
+			return "", "", fmt.Errorf("lookup prior suggestion: %w", err)
+		}
+		switch {
+		case dismissed.InConversation:
+			return "", "SUGGESTION_SUPPRESSED: a model-switch suggestion was already dismissed in this conversation.", nil
+		case dismissed.UserMuted:
+			return "", "SUGGESTION_SUPPRESSED: the user recently dismissed two model-switch suggestions.", nil
+		}
 	}
 
 	prior, err := a.store.LatestApprovalByTool(a.ctx, a.conversationID, tools.SuggestAdvancedModelToolName)
@@ -3026,7 +3044,7 @@ func (s *Server) handleSuggestAdvancedApproval(execCtx context.Context, w http.R
 		// Treat anything else as a dismissal. Record the rejection so
 		// the cooldown gate in StageSuggestion sees it.
 		claimed, err := s.store.ClaimApproval(r.Context(), user, approval.ID, "rejected",
-			"User dismissed the model-switch suggestion.")
+			store.SuggestionDismissedText)
 		if err != nil {
 			writeInternalError(w, r, err)
 			return

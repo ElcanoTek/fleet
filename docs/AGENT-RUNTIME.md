@@ -127,8 +127,8 @@ controls is whether that kernel survives **between turns**:
 
 A persistent sandbox is reclaimed on conversation delete, on process shutdown,
 and by an idle reaper (`FLEET_PYTHON_REPL_IDLE_TTL`, default **7200s**).
-`FLEET_PYTHON_REPL_MAX` (default **32**; `0` disables it) bounds how many are
-kept: each time a persistent sandbox is created, least-recently-used **idle**
+`FLEET_PYTHON_REPL_MAX` (default **64**, lowered on the Podman backend to what
+two thirds of host RAM can hold; `0` disables it) bounds how many are kept: each time a persistent sandbox is created, least-recently-used **idle**
 sessions are evicted until the count is back under the cap. It is a soft cap —
 checked only on that create path, and never against a session with a turn in
 flight — so the live count can exceed it and stay there until the next create or

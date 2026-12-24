@@ -539,7 +539,7 @@ var table = []Entry{
 	{Name: "FLEET_PYTHON_REPL_IDLE_TTL", Group: GroupSandbox, Scope: ScopeSandbox, Type: TypeInt, Default: "21600", Knob: loader,
 		Description: "Seconds an idle persistent REPL lives."},
 	{Name: "FLEET_PYTHON_REPL_MAX", Group: GroupSandbox, Scope: ScopeSandbox, Type: TypeInt, Default: "64", Knob: loader,
-		Description: "Maximum persistent REPL sessions."},
+		Description: "Maximum persistent REPL sessions; 0 removes the cap. Unset, the podman backend lowers the default to what two thirds of host RAM can hold."},
 
 	// ───────────────────────────── Kubernetes sandbox backend ─────────────────────────────
 	{Name: "FLEET_SANDBOX_K8S_NAMESPACE", Group: GroupK8s, Scope: ScopeSandbox, Type: TypeString, Default: "(the kubeconfig context's namespace, else the control plane's own, else fleet-sandboxes)",

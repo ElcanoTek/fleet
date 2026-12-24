@@ -189,7 +189,7 @@ const META: Record<string, SettingMeta> = {
   escalation_signals_enabled: {
     label: tr("Offer the fallback model when a turn struggles"),
     description:
-      tr("After a reply that clearly struggled (several tool errors in a row, the same step repeated, the chat had to be summarized, or a very long run), offer to switch to the fallback model. Free: no extra model call."),
+      tr("After a reply that clearly struggled (it ended on several tool errors in a row, or kept repeating the same step), offer to switch to the fallback model. Free: no extra model call."),
   },
   escalation_classifier_mode: {
     label: tr("Frustration check"),

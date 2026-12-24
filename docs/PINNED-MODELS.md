@@ -58,6 +58,14 @@ FLEET_PINNED_MODELS='[{"slug":"qwen/qwen3-235b-a22b","label":"Acme Nova","tag":"
 - If a native provider's catch-all shadows OpenRouter, a pin is offered on the
   explicit `<openrouter-provider>/<slug>` route, the same as a catalog row,
   and keeps its label and tag.
+- **Models a chat cannot run on.** The picker's catalog rows, the per-lab rows
+  and `GET /api/v1/models` leave out models OpenRouter lists without `tools` in
+  `supported_parameters` (every turn sends tools, so such a model answers 404)
+  and `:batch` variants (asynchronous only). A listing without that field is
+  treated as unknown and stays. A pin is your explicit choice, so it stays in
+  the picker and passes the slug check either way; fleet logs a warning at boot
+  naming it. A chat on such a model gets a card saying the model cannot use
+  tools and asking for another.
 - Pins honour routing the same way recommended rows do: a pin the workspace's
   providers cannot route is hidden.
 - No changes to cost ceilings, routing, credentials, sandboxing, or audit.

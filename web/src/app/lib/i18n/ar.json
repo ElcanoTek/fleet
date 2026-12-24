@@ -445,7 +445,7 @@
   "Advanced cron": "cron متقدم",
   "After": "بعد",
   "After a number of runs": "بعد عدد من عمليات التشغيل",
-  "After a reply that clearly struggled (several tool errors in a row, the same step repeated, the chat had to be summarized, or a very long run), offer to switch to the fallback model. Free: no extra model call.": "بعد ردّ واجه صعوبة واضحة (عدة أخطاء متتالية في الأدوات، أو تكرار الخطوة نفسها، أو الاضطرار إلى تلخيص المحادثة، أو عملية تشغيل طويلة جدًا)، يُعرض التبديل إلى النموذج الاحتياطي. مجاني: دون أي استدعاء إضافي للنموذج.",
+  "After a reply that clearly struggled (it ended on several tool errors in a row, or kept repeating the same step), offer to switch to the fallback model. Free: no extra model call.": "بعد ردّ واجه صعوبة واضحة (انتهى بعدة أخطاء متتالية في الأدوات، أو ظل يكرر الخطوة نفسها)، يُعرض التبديل إلى النموذج الاحتياطي. مجاني: دون أي استدعاء إضافي للنموذج.",
   "After each chat reply, suggest lasting facts the person can save to their memories with one click. Uses one small model call per reply.": "بعد كل رد في المحادثة، اقترح حقائق دائمة يمكن للشخص حفظها في ذكرياته بنقرة واحدة. يستخدم استدعاءً واحدًا لنموذج صغير لكل رد.",
   "After each message from the second on, a small model reads the end of the chat to tell whether the person is unhappy with an answer. It runs alongside the reply, so nothing is slowed down, and costs a tiny fraction of a cent. Only recent messages are sent to that model's provider, never files or tool results. Lockdown chats are never checked.": "بعد كل رسالة بدءًا من الثانية، يقرأ نموذج صغير نهاية المحادثة لمعرفة ما إذا كان الشخص غير راضٍ عن إجابة ما. يعمل ذلك بالتوازي مع الرد فلا يبطّئ شيئًا، وتكلفته جزء ضئيل من السنت. تُرسل الرسائل الأخيرة فقط إلى مزوّد ذلك النموذج، ولا تُرسل أبدًا الملفات أو نتائج الأدوات. ولا تُفحص المحادثات المقيّدة أبدًا.",
   "After that it reports back on schedule —": "بعد ذلك يرفع تقاريره وفق الجدول الزمني —",
@@ -7664,5 +7664,8 @@
   "This chat is shared with your team, so the assistant uses only the {0} memories you allow in team chats.": "هذه المحادثة مشتركة مع فريقك، لذا يستخدم المساعد فقط الذكريات التي تسمح بها في محادثات الفريق ({0}).",
   "This chat is not limited to your team, so the assistant uses none of your own memories here.": "هذه المحادثة غير مقصورة على فريقك، لذا لا يستخدم المساعد أيًا من ذكرياتك الخاصة هنا.",
   "team_chats is required": "الحقل team_chats مطلوب",
-  "you are not in a team, so there are no team chats to use this memory in": "لست عضوًا في فريق، لذا لا توجد محادثات فريق لاستخدام هذه الذكرى فيها"
+  "you are not in a team, so there are no team chats to use this memory in": "لست عضوًا في فريق، لذا لا توجد محادثات فريق لاستخدام هذه الذكرى فيها",
+  "This model can't use tools, and every chat here needs them. Pick a different model.": "لا يمكن لهذا النموذج استخدام الأدوات، وكل محادثة هنا تحتاج إليها. اختر نموذجًا مختلفًا.",
+  "This is a batch-only variant of the model and can't answer in chat. Pick a different model.": "هذا إصدار من النموذج مخصص للمعالجة على دفعات فقط ولا يمكنه الرد في المحادثة. اختر نموذجًا مختلفًا.",
+  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "لا يمكن للنموذج المحدد استخدام الأدوات، وكل محادثة هنا تحتاج إليها. اختر نموذجًا مختلفًا للمتابعة."
 }
