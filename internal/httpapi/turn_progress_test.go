@@ -14,7 +14,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/fakellm"
 )
 
-// The live running-turn snapshot and "finish with what you have"
+// The live running-turn snapshot and "Answer now"
 // (docs/LIVE-TURN-BAR.md).
 
 // attachOnce attaches viewer to an open buffer from lastEventID until it has

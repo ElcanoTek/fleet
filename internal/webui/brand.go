@@ -125,10 +125,19 @@ func (g *Gateway) fetchBranding() Branding {
 // KiB; the bound only stops a pathological bundle from pinning memory).
 const maxThemeCSSBytes = 4 << 20
 
+// maxLoadingLogoBytes is clientconfig.BrandLoadingLogoMaxBytes, the cap the
+// bundle loader and /brand/loading-logo both apply
+// (TestLoadingLogoCapMatchesBundle).
+const maxLoadingLogoBytes = 256 << 10
+
 var (
 	logoTypes       = map[string]bool{"image/svg+xml": true, "image/png": true, "image/webp": true, "image/jpeg": true, "image/x-icon": true}
 	shareImageTypes = map[string]bool{"image/png": true, "image/webp": true, "image/jpeg": true}
 )
+
+// brandSVGPolicy lets a brand SVG style and animate itself and nothing else: no
+// script, no request, and an opaque origin when its URL is opened directly.
+const brandSVGPolicy = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
 
 func (g *Gateway) registerBrand(mux *http.ServeMux) {
 	// GET /api/theme — PUBLIC: the bundle palette as a stylesheet, linked
@@ -157,15 +166,43 @@ func (g *Gateway) registerBrand(mux *http.ServeMux) {
 	// GET /api/brand/logo — PUBLIC: the bundle's mark (the favicon points
 	// here), or a redirect to fleet's own mark so the URL is never dead.
 	mux.HandleFunc("GET /api/brand/logo", func(w http.ResponseWriter, r *http.Request) {
-		g.brandAsset(w, r, "/brand/logo", logoTypes, "/logos/fleet-mark.svg",
-			"default-src 'none'; style-src 'unsafe-inline'; sandbox")
+		g.brandAsset(w, r, "/brand/logo", logoTypes, "/logos/fleet-mark.svg", brandSVGPolicy)
 	})
+	mux.HandleFunc("GET /api/brand/loading-logo", g.loadingLogo)
 	// GET /api/brand/share-image — PUBLIC (unfurl scrapers are anonymous): the
 	// bundle's og:image, or fleet's neutral card. SVG is not accepted: no
 	// scraper renders an SVG og:image.
 	mux.HandleFunc("GET /api/brand/share-image", func(w http.ResponseWriter, r *http.Request) {
 		g.brandAsset(w, r, "/brand/share-image", shareImageTypes, fleetShareCard, "default-src 'none'; sandbox")
 	})
+}
+
+// loadingLogo serves the bundle's animated loading logo (branding.loading_logo).
+// It is not in publicAPIPaths: only the signed-in chat renders it. The file is
+// small and capped, so it is buffered to compute an ETag, and a revalidation of
+// an animation shown on every turn costs a 304. With nothing to serve it falls
+// back to the bundle's own mark, never straight to fleet's.
+func (g *Gateway) loadingLogo(w http.ResponseWriter, r *http.Request) {
+	status, hdr, svg, ok := g.callCaptureLimit(g.chat, call{method: http.MethodGet, target: "/brand/loading-logo", header: http.Header{}, who: gatewayPrincipal("")}, maxLoadingLogoBytes)
+	ct := strings.ToLower(strings.TrimSpace(strings.SplitN(hdr.Get("Content-Type"), ";", 2)[0]))
+	if !ok || status != http.StatusOK || ct != "image/svg+xml" {
+		temporaryRedirect(w, g.redirectURL(r, "/api/brand/logo"))
+		return
+	}
+	sum := sha256.Sum256(svg)
+	etag := `"` + hex.EncodeToString(sum[:8]) + `"`
+	h := w.Header()
+	h.Set("Content-Type", "image/svg+xml; charset=utf-8")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", brandSVGPolicy)
+	h.Set("Cache-Control", "no-cache")
+	h.Set("ETag", etag)
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(svg)
 }
 
 // brandAsset proxies one brand image, re-checking the content type against

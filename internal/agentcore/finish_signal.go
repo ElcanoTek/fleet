@@ -7,7 +7,7 @@ import (
 	"charm.land/fantasy"
 )
 
-// "Finish with what you have" (docs/LIVE-TURN-BAR.md): the person watching a
+// "Answer now" (docs/LIVE-TURN-BAR.md): the person watching a
 // run asks it to stop gathering and answer from what it already holds. Unlike a
 // Stop the run is not cancelled. From the request on:
 //

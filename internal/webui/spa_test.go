@@ -495,6 +495,17 @@ func TestCachingPolicy(t *testing.T) {
 	if st, c, etag := cc("GET", "/api/theme"); st != 200 || c != "no-cache" || etag == "" {
 		t.Errorf("/api/theme: %d %q %q", st, c, etag)
 	}
+	e.chat.respond = func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/svg+xml")
+		_, _ = io.WriteString(w, "<svg/>")
+	}
+	if st, c, _ := cc("GET", "/api/brand/logo"); st != 200 || c != "no-cache" {
+		t.Errorf("/api/brand/logo: %d %q", st, c)
+	}
+	res := e.do(signedIn(t, req("GET", "/api/brand/loading-logo", "")))
+	if c, etag := res.Header.Get("Cache-Control"), res.Header.Get("ETag"); res.StatusCode != 200 || c != "no-cache" || etag == "" {
+		t.Errorf("/api/brand/loading-logo: %d %q etag %q, want no-cache + ETag", res.StatusCode, c, etag)
+	}
 	for _, p := range []string{"/login", "/chat", "/no-such-page"} {
 		if _, c, _ := cc("GET", p); strings.Contains(c, "max-age") || !strings.Contains(c, "no-store") {
 			t.Errorf("%s (HTML): Cache-Control %q", p, c)

@@ -149,7 +149,7 @@ type turnBuffer struct {
 	ended     bool
 	startedAt time.Time
 	sender    string
-	// finish is the turn's "finish with what you have" request, shared with
+	// finish is the turn's "Answer now" request, shared with
 	// the engine (agentcore.Deps.Finish).
 	finish *agentcore.FinishSignal
 }

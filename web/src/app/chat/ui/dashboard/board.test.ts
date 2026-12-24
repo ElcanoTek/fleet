@@ -207,6 +207,8 @@ describe("boardStatus", () => {
     const running = assistant(2, [{ id: "t", input: "{}", state: "pending" }]);
     running.toolCalls![0].name = "web_search";
     expect(boardStatus([running], true)).toEqual({ kind: "working", label: "web_search" });
+    running.toolCalls![0] = { ...running.toolCalls![0], name: "tool_call", input: '{"name":"mcp_x_y"}' };
+    expect(boardStatus([running], true)).toEqual({ kind: "working", label: "mcp_x_y" });
     expect(boardStatus([running], false)).toEqual({ kind: "standby" });
   });
 });

@@ -13,7 +13,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/store"
 )
 
-// The running turn's live snapshot and the "finish with what you have" action
+// The running turn's live snapshot and the "Answer now" action
 // (docs/LIVE-TURN-BAR.md).
 
 // emitProgress keeps payload as the turn's newest progress snapshot and sends

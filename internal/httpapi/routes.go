@@ -129,6 +129,10 @@ func (s *Server) Routes() http.Handler {
 	// all. 404 when the bundle declares none, and the web falls back to fleet's
 	// own neutral card.
 	mux.Handle("/brand/share-image", s.tokenOnlyMiddleware(http.HandlerFunc(s.brandShareImage)))
+	// /brand/loading-logo is the bundle's animated "working" mark. Same chain as
+	// the other brand assets; the browser gateway keeps its route behind the
+	// session gate, because only the chat shows it.
+	mux.Handle("/brand/loading-logo", s.tokenOnlyMiddleware(http.HandlerFunc(s.brandLoadingLogo)))
 	// /brand/meta is the deployment's white-label identity (name, login copy,
 	// share strings, per-mode background) for the web's SERVER-SIDE metadata.
 	// Same trust class again: the login card renders pre-session and unfurl

@@ -337,7 +337,7 @@ export type ComposerProps = {
   onOpenMemories?: () => void;
   showDetails?: boolean;
   onToggleShowDetails?: () => void;
-  // "Finish with what you have" for the running turn. Absent: this person
+  // "Answer now" for the running turn. Absent: this person
   // cannot ask it to (another person's turn), or it has no id yet.
   onFinishTurn?: () => void;
   finishingTurn?: boolean;

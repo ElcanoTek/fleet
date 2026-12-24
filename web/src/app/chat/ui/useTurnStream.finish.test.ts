@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTurnStreamHarness } from "./turnStreamTestHarness";
 import { useTurnStream } from "./useTurnStream";
 
-// The live snapshot and "finish with what you have" (docs/LIVE-TURN-BAR.md),
+// The live snapshot and "Answer now" (docs/LIVE-TURN-BAR.md),
 // through the real hook: a turn the browser reattaches to.
 const CONV = "11111111-1111-4111-8111-111111111111";
 const sse = (event: string, data: unknown, id?: number) =>

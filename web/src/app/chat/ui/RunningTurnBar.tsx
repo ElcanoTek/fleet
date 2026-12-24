@@ -4,8 +4,9 @@ import { formatNumber, t as tr, tCount } from "@/app/lib/i18n";
 import { formatCreditAmount, formatCredits } from "@/app/shared/lib/credits";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatTokens } from "./formatters";
-import { humanToolLabel } from "./history";
+import { humanToolLabel, toolActivityLabel, type ToolCall } from "./history";
 import { Icon } from "./Icon";
 import { formatClock, type TurnProgress } from "./liveTurn";
 
@@ -14,14 +15,23 @@ import { formatClock, type TurnProgress } from "./liveTurn";
 // calls, context and credits are how the work is done, not its outcome.
 // Finishing early is an outcome control, so it lives beside Stop for everyone
 // (FinishTurnButton).
-export function RunningTurnBar({ progress, finishing }: { progress: TurnProgress; finishing: boolean }) {
+export function RunningTurnBar({
+  progress,
+  finishing,
+  calls = [],
+}: {
+  progress: TurnProgress;
+  finishing: boolean;
+  // The running reply's tool calls.
+  calls?: readonly ToolCall[];
+}) {
   const elapsed = useElapsed(progress);
   const { toolCalls, toolErrors, retries, contextTokens, contextLimit, costUsd, budgetUsd } = progress;
-  const activity = progress.currentTool
-    ? humanToolLabel(progress.currentTool)
-    : finishing
-      ? tr("Finishing with gathered results…")
-      : tr("Thinking");
+  // The transcript's own calls, so the bar and the status line under the
+  // conversation always say the same; the snapshot's tool when it has none.
+  const activity = finishing
+    ? tr("Answering now…")
+    : toolActivityLabel(calls) || (progress.currentTool ? humanToolLabel(progress.currentTool) : tr("Thinking"));
   const troubles = [
     toolErrors > 0 ? tCount(toolErrors, "1 error", "{0} errors", [formatNumber(toolErrors)]) : "",
     retries > 0 ? tCount(retries, "1 retry", "{0} retries", [formatNumber(retries)]) : "",
@@ -143,37 +153,46 @@ function useElapsed(progress: TurnProgress): number {
   return progress.elapsedMs + Math.max(0, now - progress.receivedAt);
 }
 
-// "Finish with what you have", beside Stop in the message box for everyone
+// "Answer now", beside Stop in the message box for everyone
 // (details on or off), so it never shows a number. Once pressed it stays,
 // disabled, and says what the turn is doing until the turn ends. `ready` is
 // false until the server has named the turn: before that there is no turn to
-// name in the request.
+// name in the request. It is `aria-disabled` then, and once pressed, never
+// `disabled`: a disabled button takes no hover or focus, so its tooltip could
+// not say what it is for, and disabling the button just pressed would drop
+// keyboard focus. Flag's Button ignores the pointer while `aria-disabled`; this
+// one does not, for the same tooltip (the click handler checks the state).
 export function FinishTurnButton({ finishing, ready, onFinish }: { finishing: boolean; ready: boolean; onFinish: () => void }) {
-  const label = finishing ? tr("Finishing with gathered results…") : tr("Finish with what you have");
+  const label = finishing ? tr("Answering now…") : tr("Answer now");
   return (
-    <>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        disabled={!ready && !finishing}
-        // Once pressed, not `disabled`: that would drop keyboard focus from the button that
-        // was just pressed.
-        aria-disabled={finishing}
-        aria-label={label}
-        data-testid="finish-turn"
-        data-tip-top={finishing ? label : tr("Stops using tools and answers from what is already gathered")}
-        className="h-[2.1rem] shrink-0 rounded-[var(--radius-pill)] px-2.5 text-xs aria-disabled:cursor-default aria-disabled:opacity-60"
-        onClick={() => {
-          if (ready && !finishing) onFinish();
-        }}
-      >
-        <Icon name={finishing ? "hourglass" : "check"} className="size-4" />
-        <span className="hidden sm:inline">{label}</span>
-      </Button>
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-disabled={finishing || !ready}
+            aria-label={label}
+            data-testid="finish-turn"
+            className="h-[2.1rem] shrink-0 rounded-[var(--radius-pill)] px-2.5 text-xs aria-disabled:pointer-events-auto aria-disabled:cursor-default aria-disabled:opacity-60"
+            onClick={() => {
+              if (ready && !finishing) onFinish();
+            }}
+          >
+            <Icon name={finishing ? "hourglass" : "check"} className="size-4" />
+            {label}
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent side="top" collisionPadding={8} className="max-w-56">
+          {finishing
+            ? tr("Wrapping up now without running any more tools.")
+            : tr("Stop using tools and answer now with what's already gathered.")}
+        </TooltipContent>
+      </Tooltip>
       <span role="status" className="sr-only">
         {finishing ? label : ""}
       </span>
-    </>
+    </TooltipProvider>
   );
 }

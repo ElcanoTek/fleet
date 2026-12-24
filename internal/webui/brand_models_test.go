@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
+	"github.com/ElcanoTek/fleet/internal/clientconfig"
 )
 
 // Ported from the brand/theme/manifest route tests and serverBranding.test.ts,
@@ -91,6 +92,71 @@ func TestBrandAssetsAllowlistAndFallback(t *testing.T) {
 	serve("image/png", 404)
 	if res := e.do(req("GET", "/api/brand/logo", "")); res.StatusCode != 307 {
 		t.Fatalf("no logo: %d", res.StatusCode)
+	}
+}
+
+func TestLoadingLogo(t *testing.T) {
+	e := newTestEnv(t, withOrigin(testOrigin))
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg"><style>@keyframes s{to{opacity:0}}</style></svg>`
+	serve := func(ct string, status int) {
+		e.chat.respond = func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/brand/loading-logo" && !gatewayOnly(r) {
+				t.Errorf("must carry only the gateway's principal: %v", r.Header)
+			}
+			w.Header().Set("Content-Type", ct)
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, svg)
+		}
+	}
+	get := func(headers ...string) *response {
+		return e.do(signedIn(t, req("GET", "/api/brand/loading-logo", "", headers...)))
+	}
+	serve("image/svg+xml", 200)
+
+	// Only the signed-in chat shows it, so nothing outside a session gets it.
+	if res := e.do(req("GET", "/api/brand/loading-logo", "")); res.StatusCode != http.StatusUnauthorized {
+		t.Errorf("without a session: %d, want 401", res.StatusCode)
+	}
+
+	res := get()
+	if res.StatusCode != 200 || readBody(t, res) != svg {
+		t.Fatalf("loading logo: %d", res.StatusCode)
+	}
+	etag := res.Header.Get("ETag")
+	for name, want := range map[string]string{
+		"Content-Type":            "image/svg+xml; charset=utf-8",
+		"Cache-Control":           "no-cache",
+		"X-Content-Type-Options":  "nosniff",
+		"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+	} {
+		if got := res.Header.Get(name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	if etag == "" {
+		t.Fatal("no ETag")
+	}
+	if res := get("If-None-Match", etag); res.StatusCode != http.StatusNotModified || readBody(t, res) != "" {
+		t.Errorf("revalidation: %d, want an empty 304", res.StatusCode)
+	}
+
+	// Nothing to serve, or something that is not an SVG: the bundle's own mark.
+	for _, c := range []struct {
+		ct     string
+		status int
+	}{{"image/svg+xml", 404}, {"text/html", 200}, {"image/png", 200}} {
+		serve(c.ct, c.status)
+		if res := get(); res.StatusCode != 307 || res.Header.Get("Location") != testOrigin+"/api/brand/logo" || strings.Contains(readBody(t, res), "svg") {
+			t.Errorf("%s %d: %d %q", c.ct, c.status, res.StatusCode, res.Header.Get("Location"))
+		}
+	}
+}
+
+// The gateway buffers at most this much, so a smaller cap than the bundle
+// loader's would cut off a file that passed validation.
+func TestLoadingLogoCapMatchesBundle(t *testing.T) {
+	if maxLoadingLogoBytes != clientconfig.BrandLoadingLogoMaxBytes {
+		t.Fatalf("gateway cap %d, bundle cap %d", maxLoadingLogoBytes, clientconfig.BrandLoadingLogoMaxBytes)
 	}
 }
 

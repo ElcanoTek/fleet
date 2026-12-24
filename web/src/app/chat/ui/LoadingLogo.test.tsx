@@ -1,14 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, cleanup } from "@testing-library/react";
+import { fireEvent, render, cleanup } from "@testing-library/react";
 
+// The bundle's animated loading logo wins, as it ships. Without one,
 // LoadingLogo renders fleet's orbital mark by default, but on a branded
 // deployment (bundle declares branding.logo) it must show the CLIENT's mark —
 // the vendor's animated logo in the client's chat is a branding leak.
 
-const clientConfig = vi.hoisted(() => ({ logoUrl: "" }));
+const clientConfig = vi.hoisted(() => ({ logoUrl: "", loadingLogoUrl: undefined as string | undefined }));
 vi.mock("@/app/lib/useClientConfig", () => ({
   useClientConfig: () => ({
-    branding: { app_name: "Test", logo_url: clientConfig.logoUrl },
+    branding: { app_name: "Test", logo_url: clientConfig.logoUrl, loading_logo_url: clientConfig.loadingLogoUrl },
     pills: [],
     loading: false,
   }),
@@ -19,6 +20,7 @@ import { LoadingLogo } from "./LoadingLogo";
 afterEach(() => {
   cleanup();
   clientConfig.logoUrl = "";
+  clientConfig.loadingLogoUrl = undefined;
 });
 
 describe("LoadingLogo", () => {
@@ -34,10 +36,16 @@ describe("LoadingLogo", () => {
     const img = container.querySelector("img");
     expect(img).not.toBeNull();
     expect(img?.getAttribute("src")).toBe("/api/brand/logo");
-    // the spinner arc still rides the theme color around the brand mark
-    expect(container.querySelector("circle")).not.toBeNull();
+    // two arcs turning against each other, a bloom and six sparks, in the
+    // theme color
+    expect(container.querySelector("[id$='-arc-outer']")).toHaveAttribute("stroke", "var(--color-primary)");
+    expect(container.querySelector("[id$='-arc-inner']")).not.toBeNull();
+    expect(container.querySelector("[id$='-bloom']")).not.toBeNull();
+    expect(container.querySelectorAll("[class$='-spark']")).toHaveLength(6);
+    const css = document.head.querySelector("style[id^='ll']")!.textContent!;
+    expect(css).toMatch(/-arc-inner \{ animation: [^}]*reverse/);
     // fleet's orbital star must not render
-    expect(container.textContent).not.toContain("1135.96");
+    expect(container.innerHTML).not.toContain("1135.96");
   });
 
   it("keeps the branded loader at the caller's size — never the logo's natural size", () => {
@@ -50,5 +58,48 @@ describe("LoadingLogo", () => {
     const img = container.querySelector("img") as HTMLElement;
     expect(img.style.inset).toBe("18%");
     expect(img.style.width).toBe("64%");
+  });
+
+  it("renders the bundle's animated loading logo as it ships, over its still mark", () => {
+    clientConfig.logoUrl = "/api/brand/logo";
+    clientConfig.loadingLogoUrl = "/api/brand/loading-logo";
+    const { container } = render(<LoadingLogo size={20} />);
+    const img = container.firstElementChild as HTMLImageElement;
+    expect(img.tagName).toBe("IMG");
+    expect(img).toHaveAttribute("src", "/api/brand/loading-logo");
+    expect(img).toHaveAttribute("alt", "Loading");
+    expect([img.style.width, img.style.height]).toEqual(["20px", "20px"]);
+    // Its motion is its own: fleet adds no halo and no styles.
+    expect(container.querySelector("svg")).toBeNull();
+    expect(document.head.querySelector("style[id^='ll']")).toBeNull();
+  });
+
+  it("falls back to the still mark in its halo when the animated one fails to load", () => {
+    clientConfig.logoUrl = "/api/brand/logo";
+    clientConfig.loadingLogoUrl = "/api/brand/loading-logo";
+    const { container } = render(<LoadingLogo size={20} />);
+    fireEvent.error(container.querySelector("img")!);
+    expect(container.querySelector("img")).toHaveAttribute("src", "/api/brand/logo");
+    expect(container.querySelector("[id$='-arc-outer']")).not.toBeNull();
+  });
+
+  // Every element an animation is set on must be named by the reduced-motion
+  // rule, or it keeps moving for someone who asked it not to.
+  it.each([["halo", "/api/brand/logo"], ["orbital", ""]])("stops every animation of the %s mark for reduced motion", (_name, logoUrl) => {
+    clientConfig.logoUrl = logoUrl;
+    const { container, unmount } = render(<LoadingLogo size={20} />);
+    const css = document.head.querySelector("style[id^='ll']")!.textContent!;
+    const [moving, reduced] = css.split("@media (prefers-reduced-motion: reduce)");
+    expect(reduced).toContain("animation: none !important");
+    const stopped = reduced.slice(reduced.indexOf("{") + 1, reduced.lastIndexOf("{")).trim();
+    const animated = [...moving.matchAll(/(#[\w-]+)\s*\{[^}]*animation:/g)].map((m) => m[1]);
+    expect(animated.length).toBeGreaterThan(5);
+    for (const id of animated) {
+      const el = container.querySelector(id);
+      expect(el, id).not.toBeNull();
+      expect(el!.matches(stopped), id).toBe(true);
+    }
+    unmount();
+    expect(document.head.querySelector("style[id^='ll']")).toBeNull();
   });
 });

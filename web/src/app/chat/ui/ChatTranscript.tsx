@@ -81,7 +81,8 @@ import {
   CHAT_PATROL_KIND,
   ADMIN_MESSAGE_KIND,
   approvalMayHaveChangedSchedules,
-  humanToolLabel,
+  recentSteps,
+  toolActivityLabel,
   isResendablePrompt,
   shortModelName,
   truncateUserPreview,
@@ -183,6 +184,8 @@ export type ChatTranscriptProps = {
 
   // Per-message render context
   showStats: boolean;
+  // "Answer now" was pressed on the running turn.
+  finishingTurn?: boolean;
   crossfadingMessageIds: number[];
   currentConvKey: string;
   realConvId: (key: string | null) => string | null;
@@ -381,6 +384,7 @@ export function ChatTranscript({
   setSummaryExpanded,
   setConfirmSummarize,
   showStats,
+  finishingTurn = false,
   crossfadingMessageIds,
   currentConvKey,
   realConvId,
@@ -996,13 +1000,17 @@ export function ChatTranscript({
                       canRetryTurn(message, lastAssistantMessageId, isStreaming, lastUserMessage, viewerEmail);
                     // Two signals feed the thinking indicator:
                     //
-                    //   activeToolName — the most recent tool call's
-                    //     name. Prefer one that's still pending (it's
-                    //     literally what the agent is waiting on right
-                    //     now), but fall back to the latest call
-                    //     regardless of state so the brief gap between
-                    //     `tool.result done` and the next `tool.call`
-                    //     doesn't blank the indicator to "Thinking".
+                    //   activity — the tools this turn is on: every
+                    //     call still running (parallel reads are all
+                    //     named), or the latest call in the brief gap
+                    //     before the next one, so the indicator doesn't
+                    //     blank to "Thinking". "Answering now…" once
+                    //     asked to: no other call starts.
+                    //   stepsDone, steps — how many calls have worked,
+                    //     and the last few of them: a calm sign of
+                    //     progress for the default view, gone once the
+                    //     answer shows. "Show details" has the calls
+                    //     themselves.
                     //   activeTaskTitle — the task_tracker's
                     //     in-progress task title (the agent's stated
                     //     intention for the current step). Updates
@@ -1018,16 +1026,12 @@ export function ChatTranscript({
                     // last marked in_progress, e.g. "Authenticate to
                     // Index Exchange" while the agent was actually
                     // calling list_reports / pull_report.
-                    let activeToolName: string | null = null;
-                    for (let j = toolCalls.length - 1; j >= 0; j--) {
-                      if (toolCalls[j].state === "pending") {
-                        activeToolName = toolCalls[j].name;
-                        break;
-                      }
-                    }
-                    if (!activeToolName && toolCalls.length > 0) {
-                      activeToolName = toolCalls[toolCalls.length - 1].name;
-                    }
+                    const activity = finishingTurn ? tr("Answering now…") : toolActivityLabel(toolCalls);
+                    const statusTitle = finishingTurn ? null : activeTaskTitle;
+                    const stepsDone =
+                      showStats || finishingTurn
+                        ? 0
+                        : toolCalls.filter((tc) => tc.state === "done").length;
                     // What renders as the answer. In the default view a live
                     // turn's narration (text written between tool calls) is
                     // not the answer: the status line below stands in for it,
@@ -1036,6 +1040,8 @@ export function ChatTranscript({
                     const working =
                       message.state === "thinking" ||
                       (message.state === "streaming" && !displayContent);
+                    const steps =
+                      working && !displayContent && !showStats ? recentSteps(toolCalls, !finishingTurn) : [];
                     return (
                       <article
                         className={[
@@ -1141,6 +1147,23 @@ export function ChatTranscript({
                                 <ReasoningBlock label={tr("Working notes")} text={message.narration} />
                               ) : null}
 
+                              {steps.length > 0 ? (
+                                <ul
+                                  data-testid="assistant-recent-steps"
+                                  className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1 text-xs text-[var(--color-text-muted)]"
+                                >
+                                  {steps.map((step) => (
+                                    <li key={step.id} className="flex min-w-0 animate-in items-center gap-2 fade-in-0 motion-reduce:animate-none">
+                                      {/* As wide as the logo below, so the words line up. */}
+                                      <span className="flex w-5 shrink-0 justify-center opacity-75">
+                                        <Icon name="check" className="size-3.5" />
+                                      </span>
+                                      <span className="min-w-0 truncate">{step.label}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              ) : null}
+
                               {(working || crossfadingMessageIds.includes(message.id)) && !displayContent ? (
                                 <div
                                   data-testid="assistant-working-status"
@@ -1163,23 +1186,29 @@ export function ChatTranscript({
                                   */}
                                   <LoadingLogo size={20} />
                                   <span className="flex min-w-0 items-center gap-1.5">
-                                    {activeTaskTitle ? (
-                                      <span className="thinking-shimmer shrink-0 whitespace-nowrap" title={activeTaskTitle}>
-                                        {activeTaskTitle}
+                                    {statusTitle ? (
+                                      <span className="thinking-shimmer shrink-0 whitespace-nowrap" title={statusTitle}>
+                                        {statusTitle}
                                       </span>
                                     ) : null}
-                                    {activeTaskTitle && activeToolName ? (
+                                    {statusTitle && activity ? (
                                       <span className="shrink-0 opacity-50" aria-hidden="true">
                                         ·
                                       </span>
                                     ) : null}
-                                    {activeToolName ? (
+                                    {activity ? (
                                       <span className="thinking-shimmer min-w-0 flex-1 truncate">
-                                        {humanToolLabel(activeToolName)}
+                                        {activity}
                                       </span>
                                     ) : null}
-                                    {!activeTaskTitle && !activeToolName ? (
+                                    {!statusTitle && !activity ? (
                                       <span className="thinking-shimmer shrink-0">{tr("Thinking")}</span>
+                                    ) : null}
+                                    {stepsDone > 0 ? (
+                                      <span data-testid="assistant-working-steps" className="shrink-0 whitespace-nowrap text-xs">
+                                        {"· "}
+                                        {tCount(stepsDone, "1 step", "{0} steps", [formatNumber(stepsDone)])}
+                                      </span>
                                     ) : null}
                                   </span>
                                 </div>
