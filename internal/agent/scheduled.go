@@ -138,6 +138,8 @@ type Agent struct {
 	// is passed into the one agentcore.Run; the driver never implements a second
 	// generation loop of its own.
 	outputSchema json.RawMessage
+	// servedModel is the route that served the last Execute (ServedModel).
+	servedModel fantasy.LanguageModel
 }
 
 // Options configure a scheduled Agent.
@@ -311,6 +313,12 @@ func NewAgent(opts Options) *Agent {
 
 // LogSession exposes the run's session log.
 func (a *Agent) LogSession() *LogSession { return a.logSession }
+
+// ServedModel is the model route (provider and model) that served the last
+// Execute's last metered step (agentcore.Result.ServedModel), or nil when no
+// step reported usage. The runner compares it with the task's own model and
+// fallback to file the run's spend under the model that billed it (F-209).
+func (a *Agent) ServedModel() fantasy.LanguageModel { return a.servedModel }
 
 // scheduledInput is the one-shot InputSource: the task text + persona-derived
 // system prompt, no live history.
@@ -1450,6 +1458,9 @@ func (a *Agent) Execute(ctx context.Context, task string) (retErr error) {
 	}
 
 	res, err := agentcore.Run(ctx, agentcore.ModeScheduled, cfg, deps)
+	// Before any outcome check: a run that fails or is cut short after a
+	// fallback served it was still billed by that fallback.
+	a.servedModel = res.ServedModel
 	if err != nil {
 		// Completion/round-cap failures carry accumulated partial work. Tool
 		// results and usage are already logged live; preserve the assistant

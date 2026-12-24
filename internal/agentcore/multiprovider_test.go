@@ -414,3 +414,35 @@ func TestResolverRejectsUnknownFallbackProvider(t *testing.T) {
 		t.Fatal("expected unknown fallback provider error")
 	}
 }
+
+// TestRouteSlugNamesTheRouteAsAModelSettingWould (F-209): a resolved model's
+// route is named by its bare slug when that slug already routes to the same
+// provider, and with the explicit "<provider>/" prefix when the bare slug
+// would route elsewhere, so a label written from it resolves back to the
+// provider that billed the step.
+func TestRouteSlugNamesTheRouteAsAModelSettingWould(t *testing.T) {
+	r := &ModelResolver{providers: []ProviderConfig{
+		{Name: "anthropic-direct", Type: ProviderTypeAnthropic, Models: []string{"claude-opus-4-8"}},
+		{Name: "openrouter", Type: ProviderTypeOpenRouter},
+		{Name: "local", Type: ProviderTypeOpenRouter},
+	}}
+	via := func(provider, slug string) fantasy.LanguageModel {
+		return &providerNamedModel{LanguageModel: &namedMockModel{name: slug}, providerName: provider}
+	}
+	for _, tc := range []struct {
+		name  string
+		model fantasy.LanguageModel
+		want  string
+	}{
+		{"catch-all route keeps the bare slug", via("openrouter", "anthropic/claude-opus-4.8"), "anthropic/claude-opus-4.8"},
+		{"models-list route keeps the bare slug", via("anthropic-direct", "claude-opus-4-8"), "claude-opus-4-8"},
+		{"same slug on a chain provider gets its prefix", via("openrouter", "claude-opus-4-8"), "openrouter/claude-opus-4-8"},
+		{"a provider the bare slug never reaches gets its prefix", via("local", "qwen/qwen3-235b-a22b"), "local/qwen/qwen3-235b-a22b"},
+		{"a model from no configured provider keeps its slug", &namedMockModel{name: "mystery/model"}, "mystery/model"},
+		{"nil names nothing", nil, ""},
+	} {
+		if got := r.RouteSlug(tc.model); got != tc.want {
+			t.Errorf("%s: RouteSlug = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

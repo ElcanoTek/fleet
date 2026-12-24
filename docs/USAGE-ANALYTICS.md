@@ -73,6 +73,24 @@ Aggregation happens strictly over rows the governed core already writes:
   existing row's conversation model as it is at the upgrade (the model the
   report already showed for it); a row whose conversation was already gone
   keeps `NULL` and falls back to the join, i.e. the empty key.
+- **A task iteration keeps the model that billed it** (F-209). Its row names
+  the task's model, or, when another model served the run, that model:
+  the task's fallback model named as the task saved it (provider prefix and
+  all, so its runs share a bucket with tasks pinned to it), or for a
+  provider-chain failover the form that routes back to the provider that
+  billed it (`ModelResolver.RouteSlug`). "Served" means the route (provider
+  and model) that produced the run's last step with any usage reported
+  (`agentcore.Result.ServedModel`), not the model the engine was last
+  driving: a fallback that is promoted and then fails before answering
+  billed nothing and is never named, and the same model slug on another
+  provider is a different route whose spend is that provider's. The runner
+  labels it (`scheduledrun.fallbackSpendModel`) onto the session
+  (`LogSession.FallbackModel`) and the iteration
+  (`TaskIteration.FallbackModel`), and `db.AddTaskIteration` writes it in
+  place of the task's model. A looped iteration is first written at its
+  start, before the run could fall back, so the write that finalizes the row
+  sets the model when it names a fallback; one that names none leaves it.
+  So a zero-rated task's paid fallback spend is filed under the paid model.
 - **Costs are summed as recorded, in every grouping.** A step on a zero-rated
   model records $0 when it runs (the pin's `$0` pricing override, or the
   provider's $0 for a `:free` slug, docs/PINNED-MODELS.md). An override
@@ -182,6 +200,9 @@ log's counters for a scheduled run.
   `Result.ModelSlug` from the model the engine was last driving, so a run
   that failed after a fallback swap inside the failing round names the
   fallback that served it, not the configured model.
+  It also stamps `Result.ServedModel`, the route that produced the last
+  step with usage reported, which moves to a fallback only once the
+  fallback has answered (the task side files spend by it, above).
 - **Chat: one row per turn.** `Manager.RunTurn`
   (`internal/agent/manager.go`) returns a usage-only `TurnResult`
   (`spentTurnResult`) alongside the error on every failure after the run
@@ -756,10 +777,16 @@ plus a trailing `TOTAL` row. Same admin gate + `group_by`/`from`/`to` params as 
   carry the chat's model at the upgrade, so a chat switched before then
   still has its older turns under its later model; nothing records which
   model those turns really ran on.
-- Task-side fallback attribution: a task iteration's model is the task's
-  model even when the run fell back to another one, so a zero-rated task's
-  paid fallback spend is filed under the zero-rated model (it still counts
-  in every total and in billed spend, since costs are summed as recorded).
+- Task-side per-model attribution finer than one model per run: a run whose
+  billed steps were split between models is filed whole under the model of
+  its last billed step. Iterations recorded before F-209 keep the task's
+  model even when their run fell back; nothing recorded which model served
+  them.
+- The chat side still decides a fallback from `Result.ModelSlug` and records
+  the bare slug: a patrol fallback promoted but failed before answering
+  takes the turn's spend, and a same-slug failover to another provider stays
+  under the chat's model. Moving it onto `ServedModel` and
+  `RouteSlug`, as the task side does, is left for a follow-up.
 - `split=model` for the CSV export, and splits by anything but model or of
   anything but day and week: the model mix needs only this one, and a CSV
   with one row per bucket and model is a different file shape.

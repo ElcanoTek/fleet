@@ -261,7 +261,9 @@ credits its models recorded, so the two add up to the range's spend. A chat's
 spend counts under the model the chat was set to when each message ran (or the
 model that answered, when a message fell back to another one), so switching a
 chat to an included model later does not turn its earlier billed spend into
-included spend.
+included spend. A scheduled task's spend counts under the task's model, or under
+the model that answered when a run fell back to another one, so a task on an
+included model whose runs fall back to a billed model shows that spend as billed.
 
 Above the table, **Model mix over time** stacks a column for each day of the
 range (for each week, named by its Monday, over 90 days), so you can see which

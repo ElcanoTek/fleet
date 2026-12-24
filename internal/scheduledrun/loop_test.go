@@ -309,3 +309,44 @@ func TestWithTaskAttribution(t *testing.T) {
 		t.Fatalf("a task without attribution must stamp none: %+v", keyless)
 	}
 }
+
+// TestIterationsCarryTheModelARunFellBackTo (F-209): the model a worker pass
+// fell back to (session.FallbackModel) reaches the iteration row the run
+// records, single-pass and looped alike, so its spend is filed under the
+// model that billed it rather than the task's own. A pass that did not fall
+// back names none, and its row keeps the task's model.
+func TestIterationsCarryTheModelARunFellBackTo(t *testing.T) {
+	const paidFallback = "anthropic/claude-opus-4.8"
+	free := "meta-llama/llama-4-maverick:free"
+	task := &models.Task{ID: uuid.New(), Model: &free}
+	start := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+
+	fell := &models.LogSession{ID: "s-1", Cost: 1.5, FallbackModel: paidFallback}
+	if it := singlePassIteration(task, start, start, fell, nil); it.FallbackModel != paidFallback || it.Model != &free {
+		t.Fatalf("single-pass row fallback = %q, model = %v; want %q and the task's model", it.FallbackModel, it.Model, paidFallback)
+	}
+	if it := singlePassIteration(task, start, start, sessionWith("x", 1), nil); it.FallbackModel != "" {
+		t.Fatalf("a run on its own model recorded fallback %q", it.FallbackModel)
+	}
+
+	fellLoop := sessionWith("not yet", 1.5)
+	fellLoop.FallbackModel = paidFallback
+	w := &fakeWorker{outcomes: []workerOutcome{
+		{session: fellLoop, passed: false, result: "regex:no_match"},
+		{session: sessionWith("DONE", 0), passed: true, result: "regex:matched"},
+	}}
+	rec, got := capturingRecorder()
+	if _, err := runLoop(t.Context(), &models.LoopConfig{MaxIterations: 3, ExitCondition: "regex:DONE"}, task.ID, fixedClock(), w.run, rec); err != nil {
+		t.Fatalf("runLoop: %v", err)
+	}
+	final := map[int]models.TaskIteration{}
+	for _, it := range *got {
+		final[it.IterationNumber] = it
+	}
+	if final[1].FallbackModel != paidFallback || final[1].CostUSD != 1.5 {
+		t.Errorf("iteration 1 final row = %+v, want the fallback %q with its spend", final[1], paidFallback)
+	}
+	if final[2].FallbackModel != "" {
+		t.Errorf("iteration 2 ran on the task's model but recorded fallback %q", final[2].FallbackModel)
+	}
+}

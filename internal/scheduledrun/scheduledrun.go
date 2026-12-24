@@ -648,7 +648,8 @@ func (r *Runner) Run(ctx context.Context, task *models.Task) (*models.LogSession
 
 // singlePassIteration is the telemetry row for a non-looped run: iteration 1,
 // passed on a clean return and failed otherwise, carrying the session's spend
-// and the runner's copy of the task's attribution (withTaskAttribution).
+// and the runner's copy of the task's attribution (withTaskAttribution), and
+// the model the run fell back to, if it did.
 func singlePassIteration(task *models.Task, startedAt, completedAt time.Time, session *models.LogSession, runErr error) *models.TaskIteration {
 	it := &models.TaskIteration{
 		TaskID:          task.ID,
@@ -666,6 +667,7 @@ func singlePassIteration(task *models.Task, startedAt, completedAt time.Time, se
 		it.PromptTokens = int64(session.PromptTokens)
 		it.CompletionTokens = int64(session.CompletionTokens)
 		it.ReasoningTokens = int64(session.ReasoningTokens)
+		it.FallbackModel = session.FallbackModel
 	}
 	withTaskAttribution(it, task)
 	return it
@@ -919,14 +921,17 @@ func (r *Runner) runWorker(ctx context.Context, task *models.Task, extraPrompt s
 	if err != nil {
 		return nil, false, "", fmt.Errorf("resolve scheduled model %q: %w", modelSlug, err)
 	}
-	var fallback fantasy.LanguageModel
+	var (
+		fallback     fantasy.LanguageModel
+		fallbackSlug string // the fallback as configured, for spend attribution
+	)
 	if task.FallbackModel != nil && strings.TrimSpace(*task.FallbackModel) != "" {
 		if fb, ferr := r.mgr.Resolve(ctx, strings.TrimSpace(*task.FallbackModel)); ferr == nil {
-			fallback = fb
+			fallback, fallbackSlug = fb, strings.TrimSpace(*task.FallbackModel)
 		}
 	} else if r.cfg.TaskFallbackModel != "" {
 		if fb, ferr := r.mgr.Resolve(ctx, r.cfg.TaskFallbackModel); ferr == nil {
-			fallback = fb
+			fallback, fallbackSlug = fb, r.cfg.TaskFallbackModel
 		}
 	}
 	if fallback != nil {
@@ -1243,6 +1248,11 @@ func (r *Runner) runWorker(ctx context.Context, task *models.Task, extraPrompt s
 	ctx = mcp.WithA2ADepth(ctx, task.A2ADelegationDepth)
 	runErr := a.Execute(ctx, prompt)
 	session := convertLogSession(a.LogSession())
+	if session != nil {
+		// The model that billed the run, when it fell back: the iteration
+		// row files the spend under it, not the task's model (F-209).
+		session.FallbackModel = fallbackSpendModel(a.ServedModel(), model, fallback, fallbackSlug, r.mgr.RouteSlug)
+	}
 	if runErr != nil {
 		return session, false, "", runErr
 	}
@@ -1254,6 +1264,29 @@ func (r *Runner) runWorker(ctx context.Context, task *models.Task, extraPrompt s
 	// shell: form runs a command in it). model/fallback back the llm: form.
 	passed, result := r.evaluateExitCondition(ctx, lc, sb, session, fallback)
 	return session, passed, result, nil
+}
+
+// fallbackSpendModel names the model a run's spend is filed under when a
+// model other than the task's own served it, or "" when the task's own model
+// did (or nothing did: no step reported usage), so the iteration keeps the
+// task's model (F-209). served is the route that produced the run's last
+// metered step (agentcore.Result.ServedModel), so a fallback that was promoted
+// but failed before answering is never named. Routes are compared by provider
+// and model (agentcore.SameModelRoute): the same model slug served by another
+// provider is a fallback, and its spend is that provider's. The task's
+// fallback model is named as configured (fallbackSlug, provider prefix and
+// all), so its runs share one bucket with runs of tasks pinned to it; a
+// provider-chain failover is named by routeSlug, the form that routes back to
+// the provider that billed it.
+func fallbackSpendModel(served, primary, fallback fantasy.LanguageModel, fallbackSlug string, routeSlug func(fantasy.LanguageModel) string) string {
+	switch {
+	case served == nil || agentcore.SameModelRoute(served, primary):
+		return ""
+	case fallbackSlug != "" && agentcore.SameModelRoute(served, fallback):
+		return fallbackSlug
+	default:
+		return routeSlug(served)
+	}
 }
 
 // taskCredentialAllowlist converts the task's persisted credential allowlist

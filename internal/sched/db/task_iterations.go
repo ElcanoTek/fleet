@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -37,6 +38,16 @@ const taskIterationColumns = "id, task_id, iteration_number, started_at, complet
 // A present task row always wins over the copy, so the owner reassignment
 // below behaves the same either way.
 //
+// The model is the one exception to "the first write stamps it": a run that
+// fell back to another model (it.FallbackModel: the task's fallback model, a
+// provider failover) was billed by that model, so its row names it instead of
+// the task's, the way a chat turn's spend row names a fallback (F-81, F-209).
+// A looped iteration is first written at its start, before the run could
+// have fallen back, so the write that finalizes the row sets the model when
+// it names a fallback; a write that names none leaves the model as it is.
+// Without this a zero-rated task's paid fallback spend sat under the free
+// model in group_by=model.
+//
 // The task row is read FOR SHARE: an owner reassignment holds it locked from
 // before it rewrites the task until it commits, so a first write that lands
 // meanwhile waits and copies the new owner, and one that got there first is
@@ -60,7 +71,8 @@ func (db *Database) AddTaskIteration(ctx context.Context, it *models.TaskIterati
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
 			CASE WHEN EXISTS (SELECT 1 FROM task) THEN (SELECT created_by FROM task) ELSE $13::uuid END,
 			CASE WHEN EXISTS (SELECT 1 FROM task) THEN (SELECT created_by_key_id FROM task) ELSE $14::text END,
-			CASE WHEN EXISTS (SELECT 1 FROM task) THEN (SELECT model FROM task) ELSE $15::text END)
+			COALESCE($16::text,
+				CASE WHEN EXISTS (SELECT 1 FROM task) THEN (SELECT model FROM task) ELSE $15::text END))
 		ON CONFLICT (id) DO UPDATE SET
 			completed_at = EXCLUDED.completed_at,
 			worker_session_id = EXCLUDED.worker_session_id,
@@ -69,7 +81,8 @@ func (db *Database) AddTaskIteration(ctx context.Context, it *models.TaskIterati
 			prompt_tokens = EXCLUDED.prompt_tokens,
 			completion_tokens = EXCLUDED.completion_tokens,
 			reasoning_tokens = EXCLUDED.reasoning_tokens,
-			status = EXCLUDED.status`,
+			status = EXCLUDED.status,
+			model = COALESCE($16::text, task_iterations.model)`,
 		it.ID,
 		it.TaskID,
 		it.IterationNumber,
@@ -85,6 +98,7 @@ func (db *Database) AddTaskIteration(ctx context.Context, it *models.TaskIterati
 		it.CreatedBy,
 		it.CreatedByKeyID,
 		it.Model,
+		nullableString(strings.TrimSpace(it.FallbackModel)),
 	)
 	return err
 }

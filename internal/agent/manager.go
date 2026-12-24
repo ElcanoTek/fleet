@@ -1411,6 +1411,12 @@ func (m *Manager) CheckModelRoute(slug string) (agentcore.ProviderType, error) {
 	return m.modelResolver().CheckModelRoute(slug)
 }
 
+// RouteSlug names a resolved model's route the way a model setting would
+// (agentcore.ModelResolver.RouteSlug).
+func (m *Manager) RouteSlug(model fantasy.LanguageModel) string {
+	return m.modelResolver().RouteSlug(model)
+}
+
 func (m *Manager) CatalogModelSlug(slug string) string {
 	return m.modelResolver().CatalogModelSlug(slug)
 }

@@ -128,6 +128,7 @@ func runLoop(
 			it.PromptTokens = int64(session.PromptTokens)
 			it.CompletionTokens = int64(session.CompletionTokens)
 			it.ReasoningTokens = int64(session.ReasoningTokens)
+			it.FallbackModel = session.FallbackModel
 			accumCost += session.Cost
 		}
 

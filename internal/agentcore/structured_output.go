@@ -183,7 +183,7 @@ func (e *engine) generateTerminalStructuredOutput(
 			return nil, fmt.Errorf("%w on attempt %d: provider returned no response", ErrStructuredOutputGeneration, attempt+1)
 		}
 		if orch != nil {
-			orch.updateUsage(model.Model(), resp.Usage, resp.ProviderMetadata)
+			orch.meterStep(model, resp.Usage, resp.ProviderMetadata)
 		}
 		if resp.FinishReason == fantasy.FinishReasonError {
 			return nil, fmt.Errorf("%w on attempt %d: provider returned finish_reason=%s", ErrStructuredOutputGeneration, attempt+1, resp.FinishReason)
