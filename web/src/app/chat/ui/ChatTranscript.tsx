@@ -81,6 +81,7 @@ import {
   CHAT_PATROL_KIND,
   ADMIN_MESSAGE_KIND,
   approvalMayHaveChangedSchedules,
+  recentSteps,
   toolActivityLabel,
   isResendablePrompt,
   shortModelName,
@@ -1005,9 +1006,11 @@ export function ChatTranscript({
                     //     before the next one, so the indicator doesn't
                     //     blank to "Thinking". "Answering now…" once
                     //     asked to: no other call starts.
-                    //   stepsDone — how many calls have ended, a calm
-                    //     sign of progress for the default view. "Show
-                    //     details" has the calls themselves.
+                    //   stepsDone, steps — how many calls have worked,
+                    //     and the last few of them: a calm sign of
+                    //     progress for the default view, gone once the
+                    //     answer shows. "Show details" has the calls
+                    //     themselves.
                     //   activeTaskTitle — the task_tracker's
                     //     in-progress task title (the agent's stated
                     //     intention for the current step). Updates
@@ -1028,7 +1031,7 @@ export function ChatTranscript({
                     const stepsDone =
                       showStats || finishingTurn
                         ? 0
-                        : toolCalls.filter((tc) => tc.state !== "pending" && !isNotRun(tc)).length;
+                        : toolCalls.filter((tc) => tc.state === "done").length;
                     // What renders as the answer. In the default view a live
                     // turn's narration (text written between tool calls) is
                     // not the answer: the status line below stands in for it,
@@ -1037,6 +1040,8 @@ export function ChatTranscript({
                     const working =
                       message.state === "thinking" ||
                       (message.state === "streaming" && !displayContent);
+                    const steps =
+                      working && !displayContent && !showStats ? recentSteps(toolCalls, !finishingTurn) : [];
                     return (
                       <article
                         className={[
@@ -1142,6 +1147,23 @@ export function ChatTranscript({
                                 <ReasoningBlock label={tr("Working notes")} text={message.narration} />
                               ) : null}
 
+                              {steps.length > 0 ? (
+                                <ul
+                                  data-testid="assistant-recent-steps"
+                                  className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1 text-xs text-[var(--color-text-muted)]"
+                                >
+                                  {steps.map((step) => (
+                                    <li key={step.id} className="flex min-w-0 animate-in items-center gap-2 fade-in-0 motion-reduce:animate-none">
+                                      {/* As wide as the logo below, so the words line up. */}
+                                      <span className="flex w-5 shrink-0 justify-center opacity-75">
+                                        <Icon name="check" className="size-3.5" />
+                                      </span>
+                                      <span className="min-w-0 truncate">{step.label}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              ) : null}
+
                               {(working || crossfadingMessageIds.includes(message.id)) && !displayContent ? (
                                 <div
                                   data-testid="assistant-working-status"
@@ -1183,7 +1205,7 @@ export function ChatTranscript({
                                       <span className="thinking-shimmer shrink-0">{tr("Thinking")}</span>
                                     ) : null}
                                     {stepsDone > 0 ? (
-                                      <span data-testid="assistant-working-steps" className="shrink-0 whitespace-nowrap opacity-70">
+                                      <span data-testid="assistant-working-steps" className="shrink-0 whitespace-nowrap text-xs">
                                         {"· "}
                                         {tCount(stepsDone, "1 step", "{0} steps", [formatNumber(stepsDone)])}
                                       </span>

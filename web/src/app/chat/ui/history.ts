@@ -2155,6 +2155,34 @@ export function toolActivityLabel(calls: readonly ToolCall[]): string {
   return tr("{0} +{1} more", [labels[0], formatNumber(live.length - firstCount)]);
 }
 
+const MAX_RECENT_STEPS = 3;
+
+/**
+ * The last few steps a live turn has finished, oldest first, for the default
+ * view's list above the status line. Only calls that worked are steps: one that
+ * failed, was not run or waits on an approval card gets no check mark. Calls in
+ * a row to the same kind of tool are one step with a count. `statusNamesLast`
+ * says the status line is showing the newest call (toolActivityLabel between
+ * calls), which is then left out here.
+ */
+export function recentSteps(calls: readonly ToolCall[], statusNamesLast: boolean): { id: string; label: string }[] {
+  const between = statusNamesLast && !calls.some((tc) => tc.state === "pending");
+  const steps: { id: string; label: string; kind: string; n: number }[] = [];
+  for (const tc of between ? calls.slice(0, -1) : calls) {
+    if (tc.state !== "done") continue;
+    const kind = humanToolLabel(effectiveToolName(tc));
+    const last = steps.at(-1);
+    if (last?.kind === kind) {
+      last.n += 1;
+      last.label = `${kind} (${formatNumber(last.n)})`;
+    } else {
+      // A provider may reuse a call id within a turn, so the place counts too.
+      steps.push({ id: `${steps.length}:${tc.id}`, label: toolCallLabel(tc), kind, n: 1 });
+    }
+  }
+  return steps.slice(-MAX_RECENT_STEPS).map(({ id, label }) => ({ id, label }));
+}
+
 // Connectors whose tools are named after a product: "<product> <action>", as
 // the SSPs above. Product names are not translated.
 const productPrefixes: Array<{ match: string; display: string }> = [

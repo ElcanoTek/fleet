@@ -17,6 +17,7 @@ import {
   approvalMayHaveChangedSchedules,
   effectiveToolName,
   humanToolLabel,
+  recentSteps,
   toolActivityLabel,
   toolCallLabel,
   isResendablePrompt,
@@ -800,6 +801,45 @@ describe("toolActivityLabel", () => {
     ["many calls", [read("a"), read("b"), call("bash"), call("run_python"), call("bash")], "Reading file (2) +3 more"],
   ])("%s", (_when, calls, expected) => {
     expect(toolActivityLabel(calls)).toBe(expected);
+  });
+});
+
+describe("recentSteps", () => {
+  let n = 0;
+  const call = (name: string, state: ToolCall["state"] = "done", args: unknown = {}): ToolCall => ({ id: `c${n++}`, name, input: JSON.stringify(args), state });
+  const labels = (calls: ToolCall[], statusNamesLast = true) => recentSteps(calls, statusNamesLast).map((s) => s.label);
+
+  it("lists the last three finished steps, oldest first", () => {
+    const calls = [call("bash"), call("run_python"), call("web_fetch", "done", { url: "https://a.example/x?t=1" }), call("view_file", "done", { path: "d/a.md" }), call("xlsx_workbook", "pending")];
+    expect(labels(calls)).toEqual(["Running Python", "Fetching a.example", "Reading a.md"]);
+  });
+
+  it("counts calls in a row to one kind of tool as one step", () => {
+    const search = () => call("mcp_explorer_search_emails", "done", { query: "a" });
+    expect(labels([search(), search(), search(), call("bash"), search(), call("view_file", "pending")])).toEqual([
+      "Searching inbox (3)",
+      "Running shell",
+      "Searching inbox for “a”",
+    ]);
+  });
+
+  it("leaves out the call the status line shows between steps", () => {
+    const calls = [call("bash"), call("run_python")];
+    expect(labels(calls)).toEqual(["Running shell"]);
+    // "Answering now…" shows instead of it.
+    expect(labels(calls, false)).toEqual(["Running shell", "Running Python"]);
+    expect(labels([call("bash")])).toEqual([]);
+    expect(labels([])).toEqual([]);
+  });
+
+  it("checks off only calls that worked", () => {
+    expect(labels([call("bash", "error"), call("run_python"), call("view_file", "pending")])).toEqual(["Running Python"]);
+  });
+
+  it("keeps keys apart when a call id is reused", () => {
+    const same = (name: string): ToolCall => ({ id: "x", name, input: "{}", state: "done" });
+    const ids = recentSteps([same("bash"), same("run_python"), same("bash")], false).map((s) => s.id);
+    expect(new Set(ids).size).toBe(3);
   });
 });
 

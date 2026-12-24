@@ -72,7 +72,12 @@ Final answers are untouched: same text, same rendering.
   first and how many more calls run.
 - A tool reached through the `tool_call` bridge is named by its own name.
 - Between calls the newest one stays, and a muted "· 3 steps" counts the calls
-  that have ended. With details on the chips show them, so there is no count.
+  that have worked.
+- Above the line, the last three finished steps are listed with a check mark
+  (`recentSteps`): calls in a row to one kind of tool are one step, and a call
+  that failed, was not run or waits for approval is not one. The list goes when
+  the answer shows.
+- With details on the chips show the calls, so there is no count and no list.
 - After **Answer now** it reads **Answering now…**, whatever call is still
   ending.
 

@@ -221,6 +221,43 @@ describe("the default view while the agent works", () => {
     expect(screen.queryByTestId("assistant-working-steps")).toBeNull();
   });
 
+  it("lists at most the last three finished steps, only with details off, until the answer shows", async () => {
+    const stream = controlledStream();
+    mockBackend(stream);
+    await sendPrompt();
+    const list = () => screen.queryByTestId("assistant-recent-steps");
+    const lines = () => within(list()!).getAllByRole("listitem").map((li) => li.textContent);
+    const call = (id: string, name: string, input = "{}") => ({ event: "tool.call", data: { id, name, input } });
+    const done = (id: string, name: string, is_err = false) => ({ event: "tool.result", data: { id, name, text: "raw output", is_err } });
+    await stream.push(call("a", "bash"));
+    expect(list()).toBeNull();
+    await stream.push(
+      done("a", "bash"),
+      call("b", "run_python"), done("b", "run_python"),
+      call("e", "web_fetch"), done("e", "web_fetch", true),
+      call("c", "web_search", '{"query":"Amazon"}'), done("c", "web_search"),
+      call("d", "view_file", '{"path":"/workspace/protocols/fastio-mcp.md"}'), done("d", "view_file"),
+      call("f", "xlsx_workbook", '{"action":"set_cell","path":"out/qa_test.xlsx"}'),
+    );
+    // The oldest step has gone, the failed one was never a step, and nothing
+    // of the output or the folders shows.
+    expect(lines()).toEqual(["Running Python", "Searching the web for “Amazon”", "Reading fastio-mcp.md"]);
+    expect(status().textContent).toBe("Updating qa_test.xlsx· 4 steps");
+    for (const li of within(list()!).getAllByRole("listitem")) expect(li).toHaveClass("motion-reduce:animate-none");
+
+    fireEvent.click(detailsToggle());
+    expect(list()).toBeNull();
+    fireEvent.click(detailsToggle());
+    expect(list()).not.toBeNull();
+
+    await stream.push(done("f", "xlsx_workbook"), { event: "text.delta", data: { text: `${"The deal is live. ".repeat(20)}Done.` } });
+    await waitFor(() => expect(list()).toBeNull());
+    await stream.push({ event: "text.replace", data: { text: ANSWER } }, { event: "turn.completed", data: { model: "vendor/one", cost_usd: 0 } });
+    await stream.close();
+    expect(await screen.findByText(ANSWER)).toBeInTheDocument();
+    expect(list()).toBeNull();
+  });
+
   it("says Answering now… instead of the last tool once asked to", async () => {
     const stream = controlledStream();
     mockBackend(stream);

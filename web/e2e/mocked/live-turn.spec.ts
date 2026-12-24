@@ -167,8 +167,15 @@ test("the status line says what the tools are on, then that it is answering", as
   await expect(status).toHaveText("Running Python · Searching inbox");
   await push(page, [["tool.result", { id: "t1", name: "run_python", text: "ok", is_err: false }, 5]]);
   await expect(status).toHaveText("Searching inbox for “Amazon”· 1 step");
+  const steps = page.getByTestId("assistant-recent-steps");
+  await expect(steps.getByRole("listitem")).toHaveText(["Running Python"]);
+  const { violations } = await new AxeBuilder({ page }).include('[data-testid="assistant-recent-steps"]').include('[data-testid="assistant-working-status"]').analyze();
+  expect(violations).toEqual([]);
   await finishButton(page).click();
   await expect(status).toHaveText("Answering now…");
+  await push(page, [["text.replace", { text: "Done." }, 6], ["turn.completed", { cost_usd: 1 }, 7]]);
+  await expect(page.getByText("Done.", { exact: true })).toBeVisible();
+  await expect(steps).toHaveCount(0);
 });
 
 test("a phone keeps the finish control beside Stop, inside the screen", async ({ page, context }) => {
