@@ -7,5 +7,5 @@ data: {"persona":"generic"}
 
 id: 2
 event: turn.cancelled
-data: {"budget_reached":false,"cache_creation_tokens":0,"cached_tokens":0,"completion_tokens":0,"cost_usd":0,"duration_ms":0,"model":"anthropic/claude-opus-4.8","prompt_tokens":0,"prompt_tokens_last_step":0,"reason":"context canceled"}
+data: {"budget_reached":false,"cache_creation_tokens":0,"cached_tokens":0,"completion_tokens":0,"cost_usd":0,"duration_ms":0,"model":"anthropic/claude-opus-4.8","prompt_tokens":0,"prompt_tokens_last_step":0,"reason":"context canceled","reasoning_tokens":0}
 
