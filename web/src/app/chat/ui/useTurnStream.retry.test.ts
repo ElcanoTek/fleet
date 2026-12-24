@@ -508,3 +508,32 @@ describe("retrying or editing a steered message", () => {
   });
 });
 
+// A steer into a turn that is not the owner's prompt (an administrator's
+// message, a patrol run, an approval resume) is not re-sent: its re-send would
+// delete that turn's reply and leave its prompt unanswered ahead of an
+// ordinary owner turn, without the limits its kind carries.
+describe("retrying a steer into a turn that is not the owner's", () => {
+  it.each(["admin_message", "chat_patrol", "approval_resume"] as const)(
+    "leaves a %s turn and the steer in place and sends nothing",
+    async (kind) => {
+      const turn: Message[] = [
+        { id: 1, role: "user", kind, content: "Publish the log.", state: "done", dbId: 14 },
+        { id: 2, role: "user", content: "also attach the CSV", steered: true, state: "done", dbId: 16 },
+        { id: 3, role: "assistant", content: "Published.", state: "done", dbId: 18 },
+      ];
+      const h = createTurnStreamHarness({ conversationId: CONV, initial: turn });
+      const calls = recordFetches();
+      const { result } = renderHook(() => useTurnStream(h.deps));
+
+      await act(async () => {
+        await result.current.retryLastUserMessage();
+      });
+      await act(async () => {
+        await result.current.resendUserMessage(2, "also attach the PDF");
+      });
+
+      expect(resends(calls)).toEqual([]);
+      expect(h.store.get(CONV)).toEqual(turn);
+    },
+  );
+});

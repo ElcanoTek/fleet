@@ -19,7 +19,8 @@ import {
   clearRetryNotice,
   historyToMessages,
   isAssistantReply,
-  isResendablePrompt,
+  isResendableAt,
+  turnOpeningIndex,
   parseApprovalCardData,
   parseApprovalCardSha256,
   parseApprovalNarrowable,
@@ -4520,14 +4521,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   const resendPlan = (history: Message[], idx: number): { kept: Message[]; truncateUrl: string | null } => {
     let cut = idx;
     let param = "row";
-    if (history[idx].steered) {
-      for (let i = idx - 1; i >= 0; i--) {
-        if (history[i].role === "user" && !history[i].steered) {
-          cut = i + 1;
-          param = "after";
-          break;
-        }
-      }
+    const opening = history[idx].steered ? turnOpeningIndex(history, idx) : -1;
+    if (opening >= 0) {
+      cut = opening + 1;
+      param = "after";
     }
     const named = param === "after" ? history[cut - 1] : history[idx];
     const convId = activeConversationIdRef.current;
@@ -4552,7 +4549,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // Only the owner's own prompt is theirs to edit and re-send: fleet's
     // turns, an administrator's message and a teammate's message keep their
     // row (isResendablePrompt).
-    if (idx < 0 || !isResendablePrompt(history[idx], userEmail)) return;
+    if (idx < 0 || !isResendableAt(history, idx, userEmail)) return;
     // Only the LAST user turn: mode=edit_last deletes the conversation's last
     // user turn on the server, so editing an older one (an editor held open
     // while a newer turn ran) would drop it and everything after it here
@@ -4602,7 +4599,11 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // Refuse before anything is deleted: the re-send would post it as an
     // ordinary owner turn, without its kind or the person who sent it, and
     // run it with the owner's connections and approval mode.
-    if (!lastUser || !isResendablePrompt(lastUser, userEmail)) return;
+    if (!lastUser) return;
+    const idx = history.findIndex((m) => m.id === lastUser.id);
+    // A steered message's re-send replaces the rest of the turn it was
+    // steered into, so that turn must be the owner's own too (isResendableAt).
+    if (!isResendableAt(history, idx, userEmail)) return;
 
     // Drop the user bubble and everything after it client-side —
     // submitPrompt re-adds it. Keeping the bubble AND re-submitting (the
@@ -4610,7 +4611,6 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // the default truncate keeps the latest user row server-side too,
     // persisted the prompt twice so the model was fed it twice. Mirrors
     // resendUserMessage, which is the same flow with edited content.
-    const idx = history.findIndex((m) => m.id === lastUser.id);
     const { kept: trimmed, truncateUrl } = resendPlan(history, idx);
     setConvMessages(targetKey, trimmed);
 

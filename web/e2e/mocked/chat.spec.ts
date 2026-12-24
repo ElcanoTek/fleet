@@ -505,6 +505,48 @@ for (const [kind, text, notice] of [
   });
 }
 
+// The owner may steer a message into a turn fleet started or an
+// administrator sent. Re-sending that steer would replace the rest of the
+// turn, its reply included, and leave the turn's prompt unanswered ahead of an
+// ordinary owner turn without the limits its kind carries, so the steer
+// offers no Edit and its reply no Regenerate.
+for (const kind of ["admin_message", "chat_patrol", "approval_resume"] as const) {
+  test(`a steer into a ${kind} turn offers no Edit or Regenerate`, async ({ page }) => {
+    const conversation = { id: `conv-steer-${kind}`, title: `Steer into ${kind}` };
+    await mockChatBoot(page, { conversations: [conversation] });
+    const truncates: string[] = [];
+    await page.route(/\/api\/conversations\/[^/]+\/truncate/, (r: Route) => {
+      truncates.push(r.request().url());
+      return r.fulfill({ status: 204 });
+    });
+    await page.route(new RegExp(`/api/conversations/${conversation.id}(?:\\?|$)`), (r: Route) => {
+      if (r.request().method() !== "GET") return r.fulfill({ json: {} });
+      return r.fulfill({
+        json: {
+          conversation: { ...conversation, persona: "default", model: "test-model", pinned: false },
+          history: [
+            { id: 1, role: "user", type: "text", content: { text: "Publish the log.", kind, ...(kind === "admin_message" ? { admin_email: "robbie@ops" } : {}) } },
+            { id: 2, role: "user", type: "text", content: { text: "also attach the CSV", steered: true } },
+            { id: 3, role: "assistant", type: "text", content: { text: "Published with the CSV." } },
+            { id: 4, role: "assistant", type: "turn_summary", content: { cost_usd: 0.001 } },
+          ],
+          pending_approvals: [],
+          resolved_approvals: [],
+          pending_memory_proposals: [],
+        },
+      });
+    });
+
+    await page.goto("/chat");
+    await expect(page.getByText("Published with the CSV.")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("also attach the CSV")).toBeVisible();
+    await expect(page.locator(".reply-actions").last().getByRole("button", { name: "Copy" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Regenerate", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
+    expect(truncates).toEqual([]);
+  });
+}
+
 // In a Multiplayer chat the latest message may be a teammate's. Edit, Retry
 // and Regenerate delete it and post its words again as the viewer's own turn,
 // which would then run with the owner's connections and approval mode under

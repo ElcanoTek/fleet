@@ -21,6 +21,7 @@ import {
   toolActivityLabel,
   toolCallLabel,
   isResendablePrompt,
+  isResendableAt,
   parsePythonStream,
   prettyToolName,
   safePretty,
@@ -1545,5 +1546,45 @@ describe("isResendablePrompt", () => {
       expect(isResendablePrompt(prompt({ kind }), ME)).toBe(false);
     }
     expect(isResendablePrompt({ id: 2, role: "assistant", content: "Paused.", state: "done" }, ME)).toBe(false);
+  });
+});
+
+// A steered message's Edit or Retry also replaces the rest of the turn it was
+// steered into, so that turn must be the viewer's own prompt too: an
+// administrator's message, a turn fleet started or a teammate's turn would
+// lose its reply and be left unanswered ahead of an ordinary owner turn.
+describe("isResendableAt", () => {
+  const ME = "alice@example.com";
+  const user = (id: number, over: Partial<Message> = {}): Message => ({
+    id,
+    role: "user",
+    content: `prompt ${id}`,
+    state: "done",
+    ...over,
+  });
+  const reply = (id: number): Message => ({ id, role: "assistant", content: "ok", state: "done" });
+
+  it("accepts the viewer's own prompt and a steer into the viewer's own turn", () => {
+    const msgs = [user(1), reply(2), user(3), user(4, { steered: true })];
+    expect(isResendableAt(msgs, 2, ME)).toBe(true);
+    expect(isResendableAt(msgs, 3, ME)).toBe(true);
+    // Two steers into one turn: the opening is the turn's first prompt.
+    expect(isResendableAt([...msgs, user(5, { steered: true })], 4, ME)).toBe(true);
+  });
+
+  it.each([
+    ["an administrator's message", { kind: "admin_message" }],
+    ["a patrol run", { kind: "chat_patrol" }],
+    ["an approval resume", { kind: "approval_resume" }],
+    ["a teammate's turn", { senderEmail: "bob@example.com" }],
+  ] as const)("refuses a steer into %s", (_what, over) => {
+    const msgs = [user(1, over), user(2, { steered: true })];
+    expect(isResendableAt(msgs, 1, ME)).toBe(false);
+  });
+
+  it("refuses a steer whose turn is not in the transcript, and what is not a prompt", () => {
+    expect(isResendableAt([user(1, { steered: true })], 0, ME)).toBe(false);
+    expect(isResendableAt([user(1), reply(2)], 1, ME)).toBe(false);
+    expect(isResendableAt([user(1)], 5, ME)).toBe(false);
   });
 });

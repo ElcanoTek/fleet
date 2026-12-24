@@ -2810,9 +2810,9 @@ func (s *Store) MaxMessageIDForRole(ctx context.Context, convID, role string) (i
 // teammate's or another tab's turn, possibly still running). Stopping at the
 // next turn's user row leaves those alone; a turn still running keeps the
 // user row its reply will be written under. Rows of one committed turn share
-// its turn_id, so a message steered into the turn mid-run is part of it, not
-// the next turn; rows with no turn_id (older or imported history) end the
-// turn at any later user row.
+// its turn_id, and a steered message says so in its content, so a message
+// steered into the turn mid-run is part of it, not the next turn, with or
+// without a turn_id (branched and imported chats have none).
 //
 // The lookup and the delete run under the conversation row lock
 // (lockConversationForAppend), so no turn commits in between.
@@ -2843,11 +2843,18 @@ func (s *Store) TruncateUserTurn(ctx context.Context, userEmail, convID string, 
 	if err != nil {
 		return fmt.Errorf("truncate: user turn: %w", err)
 	}
+	// The next turn starts at the next user row that is neither part of this
+	// turn (same turn_id) nor a message steered into a running turn (its
+	// content says steered: true). The second test is what keeps a steered
+	// message with its turn where rows carry no turn_id: a branched or
+	// imported chat copies its rows without one. strpos guards the cast as
+	// the approvals queries do (a NUL is valid in JSON text, not in jsonb).
 	var next int64
 	if err := tx.QueryRowContext(ctx,
 		`SELECT COALESCE(MIN(id), 0) FROM messages
 		 WHERE conversation_id = $1 AND id > $2 AND role = 'user'
-		   AND ($3::text IS NULL OR turn_id IS DISTINCT FROM $3::text)`,
+		   AND ($3::text IS NULL OR turn_id IS DISTINCT FROM $3::text)
+		   AND COALESCE(CASE WHEN strpos(content, '\u0000') = 0 THEN content::jsonb->>'steered' END, '') <> 'true'`,
 		convID, userRowID, turnID,
 	).Scan(&next); err != nil {
 		return fmt.Errorf("truncate: next turn: %w", err)

@@ -151,3 +151,48 @@ func TestTruncateUserTurnKeepingItsPrompt(t *testing.T) {
 		t.Fatalf("after deleting the rest of the steered turn: %q, want %q", got, want)
 	}
 }
+
+// A branched or imported chat copies its rows without a turn_id, so a steered
+// message is known only by its content (steered: true). It must still count
+// as part of the turn it was steered into: keepRow on the turn's opening
+// prompt deletes it and the reply, and stops at the next real turn.
+func TestTruncateUserTurnSteeredWithoutTurnIDs(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := context.Background()
+	const owner = "u@example.com"
+	seedAccount(t, s, owner)
+	conv, err := s.CreateConversation(ctx, owner, "branch", "", "m", false)
+	if err != nil {
+		t.Fatalf("CreateConversation: %v", err)
+	}
+	text := func(role, words string) agent.HistoryEntry {
+		return agent.HistoryEntry{Role: role, Type: "text", Content: mustJSON(t, agent.TextContent{Text: words})}
+	}
+	steered := agent.HistoryEntry{Role: "user", Type: "text", Content: mustJSON(t, agent.TextContent{Text: "also check pacing", Steered: true})}
+	ids, err := s.AppendHistory(ctx, conv.ID, []agent.HistoryEntry{
+		text("user", "first question"), text("assistant", "first answer"),
+		text("user", "second question"), text("assistant", "ran a tool"), steered, text("assistant", "second answer"),
+		text("user", "third question"), text("assistant", "third answer"),
+	})
+	if err != nil {
+		t.Fatalf("AppendHistory: %v", err)
+	}
+	if err := s.TruncateUserTurn(ctx, owner, conv.ID, ids[2], true); err != nil {
+		t.Fatalf("TruncateUserTurn(opening, keepRow): %v", err)
+	}
+	entries := loadEntries(t, s, conv.ID)
+	got := make([]string, 0, len(entries))
+	for _, e := range entries {
+		var c agent.TextContent
+		if err := json.Unmarshal(e.Content, &c); err != nil {
+			t.Fatalf("entry %d: %v", e.ID, err)
+		}
+		got = append(got, c.Text)
+	}
+	want := []string{"first question", "first answer", "second question", "third question", "third answer"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("after deleting the rest of the steered turn: %q, want %q", got, want)
+	}
+}
