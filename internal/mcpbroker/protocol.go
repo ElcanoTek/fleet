@@ -328,6 +328,11 @@ type response struct {
 	// not act. The typed status does not survive the masked Err, so the
 	// client marks the error it returns (mcp.MarkRefused).
 	Refused bool `json:"refused,omitempty"`
+	// AuthFailure is set when a failed methodCall ended on the hosted
+	// connection's sign-in (mcp.CallAuthError): one of fleet's own fixed
+	// values, never a vendor's words. The client rebuilds the typed error, so
+	// the parent can tell the user to sign in again without reading text.
+	AuthFailure mcp.CallAuthFailure `json:"authFailure,omitempty"`
 	// Tools answers methodListTools; Accounts answers methodListAccounts. Both are
 	// public catalog data (no credentials).
 	Tools    []ToolDescriptor `json:"tools,omitempty"`

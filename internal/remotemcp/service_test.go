@@ -213,6 +213,21 @@ func (f *fakeStore) EnsureFreshToken(ctx context.Context, srv *store.RemoteMCPSe
 	if t.AccessToken != "" && t.ExpiresAt != 0 && t.ExpiresAt-time.Now().Unix() > margin {
 		return t.AccessToken, nil
 	}
+	return f.refresh(ctx, srv, t, fn)
+}
+
+func (f *fakeStore) ReplaceRejectedToken(ctx context.Context, srv *store.RemoteMCPServer, _ int64, rejected string, fn store.RefreshFunc) (string, error) {
+	t, ok := f.tokens[srv.ID]
+	if s := f.servers[srv.ID]; !ok || s == nil || s.Status == store.RemoteMCPStatusNeedsReauth {
+		return "", store.ErrRemoteMCPNeedsReauth
+	}
+	if t.AccessToken != rejected {
+		return t.AccessToken, nil
+	}
+	return f.refresh(ctx, srv, t, fn)
+}
+
+func (f *fakeStore) refresh(ctx context.Context, srv *store.RemoteMCPServer, t store.RemoteMCPTokens, fn store.RefreshFunc) (string, error) {
 	res, err := fn(ctx, t)
 	if err != nil {
 		return "", err
@@ -792,6 +807,54 @@ func TestServiceAcquireTokenNeedsReauth(t *testing.T) {
 	server, _ = svc.store.GetRemoteMCPServer(ctx, "u@x.com", server.ID)
 	if server.Status != store.RemoteMCPStatusNeedsReauth {
 		t.Errorf("status = %q, want needs_reauth", server.Status)
+	}
+}
+
+// A grantee's call that finds the owner's bearer refused renews or retires the
+// OWNER's row, whatever the stored expiry says.
+func TestServiceReplacesARejectedCredential(t *testing.T) {
+	for _, tc := range []struct {
+		mode      string
+		wantErr   bool
+		wantState string
+	}{
+		{"rotate", false, store.RemoteMCPStatusConnected},
+		{"invalid_grant", true, store.RemoteMCPStatusNeedsReauth},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			fs := newFakeStore()
+			srv := oauthTestServer(t, tc.mode)
+			svc := newTestService(t, fs, srv)
+			ctx := context.Background()
+			server := connectAndStale(t, svc, fs, srv)
+			tok := fs.tokens[server.ID]
+			tok.ExpiresAt = time.Now().Add(time.Hour).Unix() // looks fresh
+			fs.tokens[server.ID] = tok
+			if _, err := svc.RenewRejectedCredential(ctx, "mate@x.com", server.ID, tok.AccessToken); !errors.Is(err, store.ErrRemoteMCPNotFound) {
+				t.Fatalf("a stranger renewed the connection: %v", err)
+			}
+			if err := svc.ShareServer(ctx, "u@x.com", server.ID, "mate@x.com"); err != nil {
+				t.Fatal(err)
+			}
+
+			got, err := svc.RenewRejectedCredential(ctx, "mate@x.com", server.ID, tok.AccessToken)
+			if tc.wantErr != (err != nil) || (err == nil && (got == "" || got == tok.AccessToken)) {
+				t.Fatalf("renew = %q, %v", got, err)
+			}
+			if state := fs.servers[server.ID].Status; state != tc.wantState {
+				t.Fatalf("status = %s, want %s", state, tc.wantState)
+			}
+			if tc.wantErr {
+				return
+			}
+			detail := connstatus.Detailf("refused twice")
+			if _, err := svc.RetireRejectedCredential(ctx, "mate@x.com", server.ID, got, detail); !errors.Is(err, store.ErrRemoteMCPNeedsReauth) {
+				t.Fatalf("retire: %v", err)
+			}
+			if row := fs.servers[server.ID]; row.Status != store.RemoteMCPStatusNeedsReauth || row.StatusDetail != detail.String() {
+				t.Fatalf("row = %s %q", row.Status, row.StatusDetail)
+			}
+		})
 	}
 }
 

@@ -47,6 +47,7 @@ func TestCompositeBrokerRouting(t *testing.T) {
 }
 
 type fakeResolver struct {
+	mu       sync.Mutex // mounts run concurrently
 	conns    []RemoteMCPConn
 	tokens   map[string]string
 	tokenErr map[string]error
@@ -63,6 +64,8 @@ func (f *fakeResolver) ConnectedServersForUser(_ context.Context, _ string) ([]R
 	return f.conns, nil
 }
 func (f *fakeResolver) AcquireTokenByID(_ context.Context, _, id string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.asked = append(f.asked, id)
 	if f.tokenErr != nil {
 		if e := f.tokenErr[id]; e != nil {

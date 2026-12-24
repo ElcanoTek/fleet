@@ -381,6 +381,9 @@ func (s *Server) call(callCtx context.Context, req request, stopCh <-chan struct
 		resp.Err = describeCallError(err)
 		resp.NotSent = mcp.RequestNotSent(err)
 		resp.Refused = mcp.RequestRefused(err)
+		if auth := hostedAuthError(err); auth != nil {
+			resp.AuthFailure = auth.Failure
+		}
 		if resp.Err == errBrokerCallFailed {
 			logMasked(callCtx, "tool call", req.Server+"."+req.Tool, err)
 		} else {

@@ -290,7 +290,7 @@ import { startVisibleInterval } from "@/app/shared/lib/visibleInterval";
 import { fetchMe, invalidateMe } from "@/app/shared/lib/account";
 import { createCoalescer } from "@/app/shared/lib/coalesce";
 import { prefersReducedMotion, requestFollowBottom } from "./stickToBottom";
-import { keepAutoSaved, patchAutoSavedMemory, patchMemoryProposal } from "./transcriptCards";
+import { keepLiveNotes, patchAutoSavedMemory, patchMemoryProposal } from "./transcriptCards";
 import { useChatMemories } from "./useChatMemories";
 import { MemoryManagerDialog, MemoryPromoteDialog } from "./MemoryManagerDialog";
 import { isAbortError } from "@/app/shared/hooks/useCancellableFetch";
@@ -3779,7 +3779,7 @@ export function ChatExperience({
       if (!options.preserveScroll && isCurrentLoad()) {
         pendingHistoryScrollRef.current = data.conversation.id;
       }
-      setConvMessages(data.conversation.id, (before) => keepAutoSaved(before, next));
+      setConvMessages(data.conversation.id, (before) => keepLiveNotes(before, next));
       // What is held of the conversation now: its newest window with more
       // behind it, or (no page) all of it.
       setHistoryWindow(

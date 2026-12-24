@@ -803,6 +803,33 @@ var reauthDetailExpired = connstatus.Detailf("authorization expired — reconnec
 // it with a timeout. This is the simplest correct implementation for OAuth 2.1
 // single-use refresh-token rotation; a lease pattern is the scale upgrade.
 func (s *Store) EnsureFreshToken(ctx context.Context, server *RemoteMCPServer, marginSeconds int64, refreshFn RefreshFunc) (string, error) {
+	return s.lockedToken(ctx, server, marginSeconds, "", refreshFn)
+}
+
+// ReplaceRejectedToken is EnsureFreshToken for a token the server has just
+// refused (HTTP 401) although its expiry says it is good — a grant revoked at
+// the authorization server. rejected is that token. Under the same row lock:
+//
+//   - a row already waiting for its owner to sign in returns
+//     ErrRemoteMCPNeedsReauth, so one dead grant is refreshed once however
+//     many turns hit it;
+//   - a stored token that is no longer the rejected one was renewed meanwhile
+//     (another turn's refresh, or the owner signing in again) and is returned
+//     without a second refresh;
+//   - otherwise refreshFn runs, with EnsureFreshToken's outcomes. A refreshFn
+//     that answers NeedReauth without a request is how a caller retires a
+//     token it already renewed once: the comparison above is what stops it
+//     from condemning a sign-in newer than the token it saw refused.
+func (s *Store) ReplaceRejectedToken(ctx context.Context, server *RemoteMCPServer, marginSeconds int64, rejected string, refreshFn RefreshFunc) (string, error) {
+	if rejected == "" {
+		return "", errors.New("replace rejected token: no token given")
+	}
+	return s.lockedToken(ctx, server, marginSeconds, rejected, refreshFn)
+}
+
+// lockedToken is the one refresh path behind EnsureFreshToken (rejected "")
+// and ReplaceRejectedToken.
+func (s *Store) lockedToken(ctx context.Context, server *RemoteMCPServer, marginSeconds int64, rejected string, refreshFn RefreshFunc) (string, error) {
 	email := normalizeEmail(server.UserEmail)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -827,6 +854,16 @@ func (s *Store) EnsureFreshToken(ctx context.Context, server *RemoteMCPServer, m
 		return "", err
 	}
 
+	if rejected != "" {
+		var status string
+		if err := tx.QueryRowContext(ctx, `SELECT status FROM remote_mcp_servers WHERE id = $1`, server.ID).Scan(&status); err != nil {
+			return "", err
+		}
+		if status == RemoteMCPStatusNeedsReauth {
+			return "", ErrRemoteMCPNeedsReauth
+		}
+	}
+
 	current := RemoteMCPTokens{ExpiresAt: expiresAt}
 	if current.AccessToken, err = s.openSecret(accessEnc, aadPurposeAccessTok, email, server.URL); err != nil {
 		return "", fmt.Errorf("decrypt access token: %w", err)
@@ -844,7 +881,8 @@ func (s *Store) EnsureFreshToken(ctx context.Context, server *RemoteMCPServer, m
 	//     when there's no refresh token, or (b) rotating it on every single call
 	//     when there is one. If such a token is in fact revoked, the next MCP call
 	//     gets a 401 the model sees, and the user reconnects.
-	if current.AccessToken != "" && (expiresAt == 0 || expiresAt-now > marginSeconds) {
+	// Never the token the caller saw refused, whatever its expiry says.
+	if current.AccessToken != "" && current.AccessToken != rejected && (expiresAt == 0 || expiresAt-now > marginSeconds) {
 		committed = true
 		return current.AccessToken, tx.Commit()
 	}

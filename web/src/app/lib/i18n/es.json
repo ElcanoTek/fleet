@@ -7684,5 +7684,10 @@
   "This conversation only": "Solo esta conversación",
   "Already on here, nothing to approve:": "Ya activos aquí, sin nada que aprobar:",
   "Couldn't update the counters: {0}": "No se pudieron actualizar los contadores: {0}",
-  "What each connector can do": "Qué puede hacer cada conector"
+  "What each connector can do": "Qué puede hacer cada conector",
+  "{0} needs you to sign in again": "{0} necesita que vuelvas a iniciar sesión",
+  "Reconnect {0}": "Reconectar {0}",
+  "It no longer accepts your sign-in, so this reply could not use it. Reconnect, then ask again.": "Ya no acepta tu inicio de sesión, así que esta respuesta no pudo usarlo. Reconéctalo y vuelve a preguntar.",
+  "The shared {0} connection needs its owner to sign in again": "La conexión compartida de {0} necesita que su propietario vuelva a iniciar sesión",
+  "Only the owner can reconnect it. Ask them to sign in again, or connect your own account in Settings → Connections.": "Solo el propietario puede reconectarla. Pídele que vuelva a iniciar sesión o conecta tu propia cuenta en Configuración → Conexiones."
 }

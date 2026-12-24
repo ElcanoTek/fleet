@@ -7684,5 +7684,10 @@
   "This conversation only": "이 대화만",
   "Already on here, nothing to approve:": "여기서 이미 켜져 있어 승인할 필요 없음:",
   "Couldn't update the counters: {0}": "카운터를 업데이트하지 못했습니다: {0}",
-  "What each connector can do": "각 커넥터가 할 수 있는 작업"
+  "What each connector can do": "각 커넥터가 할 수 있는 작업",
+  "{0} needs you to sign in again": "{0}에 다시 로그인해야 합니다",
+  "Reconnect {0}": "{0} 다시 연결",
+  "It no longer accepts your sign-in, so this reply could not use it. Reconnect, then ask again.": "로그인이 더 이상 허용되지 않아 이 답변에서 사용할 수 없었습니다. 다시 연결한 후 다시 질문하세요.",
+  "The shared {0} connection needs its owner to sign in again": "공유된 {0} 연결은 소유자가 다시 로그인해야 합니다",
+  "Only the owner can reconnect it. Ask them to sign in again, or connect your own account in Settings → Connections.": "소유자만 다시 연결할 수 있습니다. 소유자에게 다시 로그인해 달라고 요청하거나 설정 → 연결에서 본인 계정을 연결하세요."
 }

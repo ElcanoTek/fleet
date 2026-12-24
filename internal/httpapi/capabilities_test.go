@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/ElcanoTek/fleet/internal/agent"
 )
 
 func TestParseClientCapabilities(t *testing.T) {
@@ -228,5 +230,21 @@ func TestHeartbeatInterval_DisabledAdvertisesZero(t *testing.T) {
 	}
 	if body := rw.Body(); !strings.Contains(body, `"heartbeat_ms":0`) {
 		t.Errorf("frame missing heartbeat_ms=0:\n%s", body)
+	}
+}
+
+// The sign-in card is for the person whose turn hit the dead connection.
+func TestConnectorReauthEventIsPrivate(t *testing.T) {
+	t.Parallel()
+	data := []byte(`{"id":"c","connector":"Microsoft 365","can_reconnect":true,"reconnect_path":"/settings/connections?reconnect=1","user_email":"a@x.com"}`)
+	if got, ok := sanitizeTurnEventForViewer(agent.ConnectorReauthEvent, data, "b@x.com", "a@x.com"); ok {
+		t.Errorf("another viewer got %s", got)
+	}
+	got, ok := sanitizeTurnEventForViewer(agent.ConnectorReauthEvent, data, "a@x.com", "b@x.com")
+	if !ok || strings.Contains(string(got), "user_email") || !strings.Contains(string(got), "reconnect_path") {
+		t.Errorf("its user got %s, %t", got, ok)
+	}
+	if shouldEmit(map[SSECapability]bool{CapText: true}, agent.ConnectorReauthEvent) {
+		t.Error("a client without cards got the card")
 	}
 }

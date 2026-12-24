@@ -124,13 +124,17 @@ func (c *Client) callMCP(ctx context.Context, scope, server, tool string, args m
 		if resp.Err == mcp.ErrStoppedBeforeSend.Error() {
 			return resp.Text, resp.IsError, mcp.ErrStoppedBeforeSend
 		}
+		callErr := errors.New(resp.Err)
+		if auth := mcp.NewCallAuthError(resp.AuthFailure, server); auth != nil {
+			callErr = auth
+		}
 		if resp.NotSent {
-			return resp.Text, resp.IsError, mcp.MarkNotSent(errors.New(resp.Err))
+			return resp.Text, resp.IsError, mcp.MarkNotSent(callErr)
 		}
 		if resp.Refused {
-			return resp.Text, resp.IsError, mcp.MarkRefused(errors.New(resp.Err))
+			return resp.Text, resp.IsError, mcp.MarkRefused(callErr)
 		}
-		return resp.Text, resp.IsError, errors.New(resp.Err)
+		return resp.Text, resp.IsError, callErr
 	}
 	return resp.Text, resp.IsError, nil
 }

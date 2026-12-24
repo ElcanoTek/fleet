@@ -329,6 +329,14 @@ function readConnectorSpotlight(): string | null {
   return connectorParamOf(window.location.search);
 }
 
+// readReconnectTarget reads the one-shot ?reconnect=<connection id> link of the
+// chat's "sign in again" card: which of the user's own rows to bring them to.
+// It only focuses that row's Sign in button; signing in is still their click.
+function readReconnectTarget(): string | null {
+  if (typeof window === "undefined") return null;
+  return new URLSearchParams(window.location.search).get("reconnect");
+}
+
 function readConnectorAnchor(): string | null {
   if (typeof window === "undefined") return null;
   try {
@@ -1529,6 +1537,8 @@ function ConnectionsPageInner() {
   // open its guided form, so "add your Browserbase key" is one click + one
   // paste from anywhere that can mint a URL. One-shot, like the OAuth banner.
   const [spotlight] = useState(readConnectorSpotlight);
+  const [reconnectTarget] = useState(readReconnectTarget);
+  const reconnectShown = useRef(false);
   // The directory is the page's main discovery surface — open by default,
   // collapsible for users who only manage existing connections.
   const [catalogOpen, setCatalogOpen] = useState(true);
@@ -1692,7 +1702,7 @@ function ConnectionsPageInner() {
         if (!stale && data) setPrefs(data.prefs ?? []);
       })
       .catch(() => {});
-    // Strip the one-shot ?connected / ?error / ?connector params from the URL
+    // Strip the one-shot ?connected / ?error / ?connector / ?reconnect params from the URL
     // (banner and spotlight were already derived from them during render).
     // replaceState is not setState, so this stays clear of
     // react-hooks/set-state-in-effect.
@@ -1700,7 +1710,8 @@ function ConnectionsPageInner() {
     if (
       params.get("connected") ||
       params.get("error") ||
-      params.get("connector")
+      params.get("connector") ||
+      params.get("reconnect")
     ) {
       window.history.replaceState({}, "", "/settings/connections");
     }
@@ -2399,6 +2410,17 @@ function ConnectionsPageInner() {
     document.getElementById(id)?.scrollIntoView({ behavior: "auto", block: "center" });
   }, [catalog, bundledAnchor, showBundledDialog]);
 
+  // Once the user's connections have loaded, bring them to the sign-in button
+  // of the one the chat card named. Someone else's id matches no row here.
+  useEffect(() => {
+    if (!reconnectTarget || !servers || reconnectShown.current) return;
+    const button = document.getElementById(`signIn-${reconnectTarget}`);
+    if (!button) return;
+    reconnectShown.current = true;
+    button.scrollIntoView({ behavior: "auto", block: "center" });
+    button.focus({ preventScroll: true });
+  }, [reconnectTarget, servers]);
+
   // Once the directory has loaded, bring the deep-linked card into view. The
   // spotlight card is usually the only hit (the search box was seeded with its
   // name), but scroll anyway: the page has three groups above the directory.
@@ -2677,6 +2699,7 @@ function ConnectionsPageInner() {
                               ) : s.auth_kind === "open" || isCustomTransport ? null : (
                                 <button
                                   type="button"
+                                  id={`signIn-${s.id}`}
                                   onClick={() => connect(s.id)}
                                   disabled={busy}
                                   className={btnClass({

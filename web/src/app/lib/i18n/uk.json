@@ -7684,5 +7684,10 @@
   "This conversation only": "Лише ця розмова",
   "Already on here, nothing to approve:": "Уже ввімкнено тут, схвалювати не потрібно:",
   "Couldn't update the counters: {0}": "Не вдалося оновити лічильники: {0}",
-  "What each connector can do": "Що може робити кожен конектор"
+  "What each connector can do": "Що може робити кожен конектор",
+  "{0} needs you to sign in again": "{0}: потрібно увійти знову",
+  "Reconnect {0}": "Перепідключити {0}",
+  "It no longer accepts your sign-in, so this reply could not use it. Reconnect, then ask again.": "Ваш вхід більше не приймається, тому ця відповідь не змогла скористатися підключенням. Підключіться знову й повторіть запит.",
+  "The shared {0} connection needs its owner to sign in again": "Спільне підключення {0}: власник має увійти знову",
+  "Only the owner can reconnect it. Ask them to sign in again, or connect your own account in Settings → Connections.": "Перепідключити його може лише власник. Попросіть його увійти знову або підключіть власний обліковий запис у розділі «Налаштування → Підключення»."
 }

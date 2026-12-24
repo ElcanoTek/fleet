@@ -93,6 +93,7 @@ type TokenStore interface {
 	ClearOAuthTokens(ctx context.Context, userEmail, id string) error
 	StoreOAuthTokens(ctx context.Context, server *store.RemoteMCPServer, tokens store.RemoteMCPTokens) error
 	EnsureFreshToken(ctx context.Context, server *store.RemoteMCPServer, marginSeconds int64, refreshFn store.RefreshFunc) (string, error)
+	ReplaceRejectedToken(ctx context.Context, server *store.RemoteMCPServer, marginSeconds int64, rejected string, refreshFn store.RefreshFunc) (string, error)
 	BeginOAuthFlow(ctx context.Context, state, serverID, userEmail, codeVerifier string, ttl time.Duration) error
 	ConsumeOAuthFlow(ctx context.Context, state string) (*store.OAuthFlowState, error)
 	// Sharing (#443 follow-up).
@@ -1278,6 +1279,14 @@ func (s *Service) SignOut(ctx context.Context, email, serverID string) error {
 // scheduled tasks. On a dead refresh token it returns store.ErrRemoteMCPNeedsReauth
 // (the server is marked needs_reauth) so callers degrade gracefully.
 func (s *Service) AcquireToken(ctx context.Context, server *store.RemoteMCPServer) (string, error) {
+	return s.lockedToken(ctx, server, func(scope string, fc mcpoauth.FlowConfig, margin int64) (string, error) {
+		return s.store.EnsureFreshToken(ctx, server, margin, s.refreshFunc(scope, fc))
+	})
+}
+
+// lockedToken runs one of the store's row-locked token paths with the row's
+// client secret unsealed, and registers what it handles for redaction.
+func (s *Service) lockedToken(ctx context.Context, server *store.RemoteMCPServer, get func(scope string, fc mcpoauth.FlowConfig, margin int64) (string, error)) (string, error) {
 	clientSecret, _, err := s.store.LoadServerSecrets(ctx, server)
 	if err != nil {
 		return "", err
@@ -1290,9 +1299,7 @@ func (s *Service) AcquireToken(ctx context.Context, server *store.RemoteMCPServe
 	// stays live in the scan set (#1274).
 	scope := secretScope(server.ID)
 	s.noteScopedSecrets(scope, clientSecret)
-	fc := s.flowConfig(server, clientSecret)
-	margin := int64(s.cfg.RefreshMargin / time.Second)
-	bearer, err := s.store.EnsureFreshToken(ctx, server, margin, s.refreshFunc(scope, fc))
+	bearer, err := get(scope, s.flowConfig(server, clientSecret), int64(s.cfg.RefreshMargin/time.Second))
 	if err == nil {
 		// Runtime-acquired bearer: register it for literal redaction before it
 		// is used on any request (#1124). A bearer the store returned unchanged

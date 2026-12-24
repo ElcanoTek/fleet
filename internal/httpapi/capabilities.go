@@ -23,6 +23,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/ElcanoTek/fleet/internal/agent"
 )
 
 // SSECapability is a token a client advertises to declare it can handle a class
@@ -34,7 +36,7 @@ const (
 	CapReasoning     SSECapability = "reasoning"      // reasoning.start/delta/end
 	CapToolCalls     SSECapability = "tool_calls"     // tool.call
 	CapToolResults   SSECapability = "tool_results"   // tool.result
-	CapApprovalCards SSECapability = "approval_cards" // tool.approval_*/auto_resolved, memory.proposed/auto_saved
+	CapApprovalCards SSECapability = "approval_cards" // tool.approval_*/auto_resolved, memory.proposed/auto_saved, connector.reauth_required
 )
 
 // allSSECapabilities is the full set the server can emit — advertised in the
@@ -67,6 +69,7 @@ var capabilityForEvent = map[string]SSECapability{
 	"tool.auto_resolved":       CapApprovalCards,
 	"memory.proposed":          CapApprovalCards,
 	"memory.auto_saved":        CapApprovalCards,
+	agent.ConnectorReauthEvent: CapApprovalCards,
 	// A notify record's outcome card (docs/APPROVAL-RESULT-CARDS.md) is card
 	// data: a client that cannot render approval cards does not get it.
 	"tool.action_record_card": CapApprovalCards,

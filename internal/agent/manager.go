@@ -2166,6 +2166,7 @@ func (m *Manager) RunTurn(ctx context.Context, in TurnInput, sink EventSink) (*T
 	overlay := m.openTurnRemoteOverlay(ctx, in, turnCatalog)
 	if overlay != nil {
 		defer overlay.Close()
+		overlay.announceReauth(sink, in.UserEmail)
 	}
 	// Rebind the stager once the hosted overlay is up (#988): a remote tool
 	// must resolve against the composite the loop dispatches on, and its

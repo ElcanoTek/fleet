@@ -500,11 +500,15 @@ func (b *brokerBackend) openRemoteScope(ctx context.Context, spec mcpbroker.Remo
 		return "", nil, nil, errors.New("remote MCP scope unavailable")
 	}
 	client := mcp.NewClient()
+	broker := agentcore.NewLocalMCPBroker(client)
 	var skipped []mcpbroker.SkippedServer
 	if overlay != nil {
 		if overlay.Client != nil {
 			_ = client.Close()
 			client = overlay.Client
+			// The overlay's own seam, not a bare client: it renews a refused
+			// Microsoft 365 sign-in here, where the token lives.
+			broker = overlay.CallBroker()
 		}
 		// The name and its reason class cross the wire; the failure detail
 		// (which can quote a resolved URL or a vendor body) stays here.
@@ -530,7 +534,7 @@ func (b *brokerBackend) openRemoteScope(ctx context.Context, spec mcpbroker.Remo
 	authz := newRemoteScopeAuthorizer(connected, policy)
 	scope := &brokerScope{
 		client: client,
-		broker: agentcore.NewLocalMCPBroker(client),
+		broker: broker,
 		authz:  authz,
 		remote: true,
 	}

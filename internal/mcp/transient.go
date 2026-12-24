@@ -252,24 +252,48 @@ var ConnectRetryDelays = []time.Duration{2 * time.Second, 5 * time.Second}
 
 // MaxConnectRetryBudget bounds the time the connect retry may add to one run,
 // across every server it registers: the pauses plus the retried attempts.
-// A retrying run binds its servers one after another (BindMCPSelectionReport
-// keeps it sequential so this allowance is charged per wait), so without a
+// It bounds elapsed time, not a sum over servers. A bundle selection binds
+// its servers one after another (BindMCPSelectionReport), so every wait is
+// charged; hosted connections mount concurrently (agent.BuildRemoteMCPOverlay),
+// and servers retrying at the same moment share the charge for it. Without a
 // run-wide cap a run whose owner has many connections could wait the
 // per-server pauses for each.
 const MaxConnectRetryBudget = 15 * time.Second
 
 // connectRetryBudget is the run's remaining retry allowance (see
 // WithConnectRetry). Shared by every registration under one ctx.
+//
+// It charges wall-clock time while at least one registration is retrying
+// (retrying > 0), counting overlapping retries once: eight connections that
+// fail on the same DNS blip wait out the same two seconds together, and
+// charging each of them would drain the allowance before any had made its
+// last attempt.
 type connectRetryBudget struct {
 	mu        sync.Mutex
 	remaining time.Duration
 	spent     time.Duration
+	retrying  int
+	since     time.Time // when retrying last left 0
+}
+
+// runningLocked is the not-yet-charged time of the retries in progress.
+func (b *connectRetryBudget) runningLocked() time.Duration {
+	if b.retrying == 0 {
+		return 0
+	}
+	return time.Since(b.since)
 }
 
 func (b *connectRetryBudget) left() time.Duration {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.remaining
+	return max(b.remaining-b.runningLocked(), 0)
+}
+
+func (b *connectRetryBudget) used() time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.spent + b.runningLocked()
 }
 
 func (b *connectRetryBudget) spend(d time.Duration) {
@@ -278,8 +302,36 @@ func (b *connectRetryBudget) spend(d time.Duration) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.spendLocked(d)
+}
+
+func (b *connectRetryBudget) spendLocked(d time.Duration) {
 	b.spent += d
 	b.remaining = max(b.remaining-d, 0)
+}
+
+// begin starts charging one retry whose pause is delay, unless the pause does
+// not fit in what is left. Each begin that returns true needs one end.
+func (b *connectRetryBudget) begin(delay time.Duration) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if delay >= b.remaining-b.runningLocked() {
+		return false
+	}
+	if b.retrying == 0 {
+		b.since = time.Now()
+	}
+	b.retrying++
+	return true
+}
+
+func (b *connectRetryBudget) end() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.retrying == 1 {
+		b.spendLocked(time.Since(b.since))
+	}
+	b.retrying--
 }
 
 type connectRetryKey struct{}
@@ -326,9 +378,7 @@ func ConnectRetrySpent(ctx context.Context) time.Duration {
 	if b == nil {
 		return 0
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.spent
+	return b.used()
 }
 
 // SpendConnectRetryBudget charges d against ctx's allowance — what a broker
@@ -359,24 +409,37 @@ func RetryTransientConnect(ctx context.Context, server string, connect func(cont
 		if err == nil || !isRetryableConnectError(err) || ctx.Err() != nil {
 			return err
 		}
-		if delay >= budget.left() {
+		if !budget.begin(delay) {
 			logging.From(ctx).Warn("mcp: server failed to connect; not retrying — the run's connect-retry budget is spent", "server", server, "err", ConnectErrorSummary(err), "budget", MaxConnectRetryBudget)
 			return err
 		}
 		logging.From(ctx).Warn("mcp: server failed to connect; retrying", "server", server, "err", ConnectErrorSummary(err), "attempt", i+1, "max_attempts", len(ConnectRetryDelays)+1, "delay", delay)
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		var retried bool
+		if retried, err = retryConnect(ctx, budget, delay, connect, err); !retried {
 			return err
-		case <-timer.C:
 		}
-		budget.spend(delay)
-		attemptCtx, cancel := context.WithTimeout(ctx, budget.left())
-		started := time.Now()
-		err = connect(attemptCtx)
-		cancel()
-		budget.spend(time.Since(started))
 	}
 	return err
+}
+
+// retryConnect waits delay and attempts connect once more, charging both to
+// budget (which begin has already admitted). retried is false, with the
+// previous error, when ctx ended during the pause or concurrent retries used
+// up the allowance meanwhile.
+func retryConnect(ctx context.Context, budget *connectRetryBudget, delay time.Duration, connect func(context.Context) error, prev error) (retried bool, err error) {
+	defer budget.end()
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false, prev
+	case <-timer.C:
+	}
+	left := budget.left()
+	if left <= 0 {
+		return false, prev
+	}
+	attemptCtx, cancel := context.WithTimeout(ctx, left)
+	defer cancel()
+	return true, connect(attemptCtx)
 }

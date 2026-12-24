@@ -460,6 +460,16 @@ type RemoteMCPOverlay struct {
 	// would read a skipped-but-known connection as one the owner never had
 	// (#1656). Nil when nothing was skipped by connection.
 	SkippedSeats map[string]agentcore.MCPChoice
+	// Conns identifies, per registration name in Servers, the connection a
+	// call runs against, for a notice the host writes about it
+	// (OnReauthRequired). It never crosses to the model.
+	Conns map[string]RemoteMCPConnRef
+	// OnReauthRequired, when set, is called the first time a call to a server
+	// ends with mcp.CallAuthReauthRequired. Set it before CallBroker.
+	OnReauthRequired func(server string)
+	// credentials are the bearers this overlay's own Client renews at call
+	// time; empty for a broker-owned overlay, whose child holds them.
+	credentials map[string]*liveCredential
 	// ConnectFailures describes, per registration name, a Skipped connection
 	// whose MOUNT failed (not a missing or refused-to-refresh token, not the
 	// overlay cap): the credential-free detail and whether the failure was
@@ -467,6 +477,20 @@ type RemoteMCPOverlay struct {
 	// connector outage the scheduler should re-run from a terminal roster
 	// error (agentcore.ErrConnectorUnavailable). Nil when no mount failed.
 	ConnectFailures []agentcore.MCPConnectFailure
+}
+
+// RemoteMCPConnRef is the host-side identity of a mounted connection.
+type RemoteMCPConnRef struct {
+	ID   string
+	Name string
+	URL  string
+	// Shared says another user owns the connection.
+	Shared bool
+}
+
+// ConnRef is c's host-side identity.
+func (c RemoteMCPConn) ConnRef() RemoteMCPConnRef {
+	return RemoteMCPConnRef{ID: c.ID, Name: c.Name, URL: c.URL, Shared: c.Owner != ""}
 }
 
 // The classes a skipped hosted connection can fall into.
@@ -631,8 +655,7 @@ func recordRefusedMount(ctx context.Context, resolver RemoteMCPResolver, email, 
 	if owner == "" {
 		owner = email
 	}
-	detail := connstatus.Detailf("the server rejected the stored credential (HTTP %d) — reconnect, or update the key, to use", hs.StatusCode)
-	if merr := marker.MarkRemoteMCPUnauthorized(ctx, owner, conn.ID, detail); merr != nil {
+	if merr := marker.MarkRemoteMCPUnauthorized(ctx, owner, conn.ID, rejectedCredentialDetail(hs.StatusCode)); merr != nil {
 		logging.From(ctx).Error("remote-mcp: could not record the credential rejection", "reg_name", regName, "err", merr)
 	}
 }
@@ -954,7 +977,7 @@ func BuildRemoteMCPOverlay(ctx context.Context, resolver RemoteMCPResolver, emai
 	if dataPlane == nil {
 		dataPlane = httpClient
 	}
-	overlay := &RemoteMCPOverlay{Client: client, Servers: map[string]bool{}, Seats: map[string]agentcore.MCPChoice{}, OpenCtx: ctx}
+	overlay := &RemoteMCPOverlay{Client: client, Servers: map[string]bool{}, Seats: map[string]agentcore.MCPChoice{}, Conns: map[string]RemoteMCPConnRef{}, credentials: map[string]*liveCredential{}, OpenCtx: ctx}
 	chosen, missing := selectRemoteSeats(conns, sel)
 	for _, name := range missing {
 		// A pinned seat that is not connected: never fall back to another
@@ -963,112 +986,8 @@ func BuildRemoteMCPOverlay(ctx context.Context, resolver RemoteMCPResolver, emai
 		logging.From(ctx).Warn("remote-mcp: skipping server — the pinned seat is not connected", "reg_name", safe.LogSafe(name), "user", safe.LogSafe(email))
 		overlay.skip(name, SkipReasonSeatNotConnected)
 	}
-	registered := 0
-	capLogged := false
-	for _, conn := range namedFirst(chosen, sel) {
-		regName := agentcore.RegisteredMCPName(conn.Name, conn.Account)
-		if shadowed[conn.Name] || shadowed[regName] {
-			// A collision never takes a slot, so it is checked before the cap:
-			// past the cap it would otherwise be reported as a connector the
-			// user could free a slot for, which it can never use.
-			logging.From(ctx).Warn("remote-mcp: skipping remote server — name collides with a built-in server", "reg_name", regName)
-			continue
-		}
-		if conn.NeedsReauth {
-			// Unauthenticated row (login_required / needs_reauth): record as
-			// skipped when the run explicitly asked for it (interactive opt-in
-			// or a scheduled task's mcp_selection pin) so it neither takes a
-			// slot nor fails the pin check as an unknown server. For unpinned
-			// scheduled runs (RemoteMCPAllConnected without a pin for this
-			// name), ignore it silently so unrelated background tasks do not
-			// receive a skip notice for a connector they never requested.
-			if sel.Filter || sel.namesServer(conn.Name) {
-				logging.From(ctx).Warn("remote-mcp: skipping server — sign-in required", "reg_name", regName, "user", email)
-				overlay.skipConn(conn, SkipReasonNeedsReauth)
-			}
-			continue
-		}
-		if registered >= maxOverlayServers {
-			// Past the cap: record every one (the notice names them, and a
-			// pinned name here is "left out", not "unknown"), log once.
-			if !capLogged {
-				logging.From(ctx).Warn("remote-mcp: overlay cap reached — skipping this and every further server", "max_servers", maxOverlayServers, "user", email, "reg_name", regName)
-				capLogged = true
-			}
-			overlay.skipConn(conn, SkipReasonOverlayCap)
-			continue
-		}
-		if conn.Owner != "" {
-			// Attribution for shared connections: the run belongs to email, but
-			// tool calls authenticate with the OWNER's token host-side.
-			logging.From(ctx).Info("remote-mcp: run uses a shared server", "user", email, "reg_name", regName, "owner", conn.Owner)
-		}
-		bearer, terr := resolver.AcquireTokenByID(ctx, email, conn.ID)
-		if terr != nil {
-			// needs-reauth / refresh failure: skip this server, keep the rest, and
-			// record it so the caller can tell the owner.
-			logging.From(ctx).Warn("remote-mcp: skipping server — token unavailable", "reg_name", regName, "user", email)
-			overlay.skipConn(conn, tokenSkipReason(terr))
-			continue
-		}
-		if conn.Transport == "http_tools" || conn.Transport == "playwright" {
-			if cerr := mountCustomRemoteConnector(client, regName, conn, bearer, httpClient, sel.Egress); cerr != nil {
-				logging.From(ctx).Warn("remote-mcp: skipping custom connector", "reg_name", regName, "user", email, "reason", connectFailureReason(bearer, cerr))
-				overlay.skipConn(conn, SkipReasonUnknown)
-				continue
-			}
-			overlay.Servers[regName] = true
-			overlay.Seats[regName] = agentcore.MCPChoice{Server: conn.Name, Account: conn.Account}
-			registered++
-			continue
-		}
-		opts := mcp.HTTPServerOptions{HTTPClient: dataPlane}
-		if bearer != "" {
-			switch {
-			case conn.AuthQuery != "":
-				// Query-authenticated vendor: attach the key in the transport so
-				// the registered URL (and every log/error that embeds it) stays
-				// credential-free.
-				opts.HTTPClient = mcp.WithQueryParam(dataPlane, conn.AuthQuery, bearer)
-			case conn.AuthHeader != "":
-				// api_key connection with a vendor-specific header: the key
-				// under that header, behind the entry's scheme prefix when it
-				// declares one ("Token token="), else raw — never Bearer.
-				opts.Headers = map[string]string{conn.AuthHeader: conn.AuthPrefix + bearer}
-			default:
-				opts.Headers = map[string]string{"Authorization": "Bearer " + bearer}
-			}
-		}
-		// A scheduled run (ctx marked mcp.WithConnectRetry) retries a fast,
-		// transient mount failure a few seconds apart, within the run's retry
-		// budget, before skipping the connection; an interactive turn attempts
-		// it once.
-		if aerr := mcp.RetryTransientConnect(ctx, regName, func(attemptCtx context.Context) error {
-			mountCtx, cancel := context.WithTimeout(attemptCtx, remoteMCPMountTimeout)
-			defer cancel()
-			return client.AddHTTPServerWithOptions(mountCtx, regName, conn.URL, opts)
-		}); aerr != nil {
-			// The reason matters: a 401 from the vendor (dead token, revoked
-			// grant, org approval pending), a TLS or DNS failure and a handshake
-			// timeout each want a different operator action, and a value-free
-			// "failed to connect" left the GitHub verification in #1006 blind
-			// to which one it was. The wire to the parent still carries only the
-			// public name — this stays a host-side log line.
-			logging.From(ctx).Warn("remote-mcp: skipping server — failed to connect", "reg_name", regName, "user", email, "reason", connectFailureReason(bearer, aerr))
-			overlay.skipConn(conn, connectSkipReason(aerr))
-			failure := agentcore.NewMCPConnectFailure(regName, aerr)
-			// The summary never quotes a URL or body, but a vendor's own
-			// JSON-RPC message is quoted: mask the credential that rode the
-			// request in case the vendor echoed it.
-			failure.Detail = maskCredential(failure.Detail, bearer, 1024)
-			overlay.ConnectFailures = append(overlay.ConnectFailures, failure)
-			recordRefusedMount(ctx, resolver, email, regName, conn, aerr)
-			continue
-		}
-		overlay.Servers[regName] = true
-		overlay.Seats[regName] = agentcore.MCPChoice{Server: conn.Name, Account: conn.Account}
-		registered++
-	}
+	m := &remoteMounter{resolver: resolver, client: client, httpClient: httpClient, dataPlane: dataPlane, email: email, sel: sel, shadowed: shadowed, overlay: overlay}
+	m.mountAll(ctx, namedFirst(chosen, sel))
 
 	overlay.Catalog = client.GetAllTools()
 	for i := range overlay.Catalog {
@@ -1298,10 +1217,17 @@ func (o *RemoteMCPOverlay) ComposeWith(baseBroker agentcore.MCPBroker, baseCatal
 // CallBroker is the overlay's own call seam (a broker-owned scope, or the
 // in-process compatibility client wrapped as a local broker).
 func (o *RemoteMCPOverlay) CallBroker() agentcore.MCPBroker {
-	if o.Broker != nil {
-		return o.Broker
+	broker := o.Broker
+	if broker == nil {
+		broker = agentcore.NewLocalMCPBroker(o.Client)
+		if len(o.credentials) > 0 {
+			broker = &callAuthBroker{inner: broker, creds: o.credentials}
+		}
 	}
-	return agentcore.NewLocalMCPBroker(o.Client)
+	if o.OnReauthRequired != nil {
+		broker = &reauthNotifyBroker{inner: broker, notify: o.OnReauthRequired}
+	}
+	return broker
 }
 
 // ApplyMCPOverlayWithBase composes a per-user remote overlay with either the

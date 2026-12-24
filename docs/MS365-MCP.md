@@ -42,6 +42,45 @@ OAuth and MCP routes on the public HTTP tree (`buildPublicRouter`):
 5. **Approval gating on all mutating Microsoft 365 tools**:
    - Every mutating tool in `internal/ms365mcp/tools_catalog.json` (`readOnlyHint: false` — mail sends/replies/forwards/drafts/moves, calendar event creation/updates/deletes/RSVPs, Teams chat/channel sends and replies, and To Do task creation/updates) is marked `"critical": true` and published with `"critical": true` in `tools/list` so Fleet's MCP broker and per-run `runCriticalTools` gate require human approval in interactive chat and `confirm_audit` in scheduled runs.
 
+## A sign-in Microsoft refuses during a call
+
+The connector answers `initialize` and `tools/list` itself, so a token Microsoft
+no longer accepts mounts cleanly and is first refused by a tool call. fleet
+handles that where the token lives, in the credential-owning child
+(`internal/agent/remote_mcp_call_auth.go`):
+
+1. **Only an HTTP 401 counts.** A 403, a 429, a timeout, a 5xx or a Graph error
+   about one item is returned as it is and changes nothing.
+2. **One refresh per refused token.** `RenewRejectedCredential` refreshes under
+   the connection's row lock, whatever the stored expiry says. Other calls, turns
+   and processes that saw the same token refused get that refresh's result.
+3. **A read-only tool is run again, once.** Read-only follows the Graph method in
+   the active catalog (`ActiveToolReadOnly`), not an annotation. **A tool that can
+   change data is never run again**: it may have made some of its Graph requests
+   before the refused one. The model gets `connector_call_not_replayed`, which
+   tells it to check first.
+4. **A dead sign-in ends the connector for the run.** When the refresh is refused,
+   or the refreshed token gets a 401 as well, the owner's row goes to
+   `needs_reauth` (unless they have signed in again meanwhile) and every later
+   call in the run is refused without being sent, with
+   `connector_reauth_required`. A refresh that failed for a passing reason
+   (`connector_sign_in_not_renewed`) does neither.
+
+The parent process receives a typed failure (`mcp.CallAuthError`, the
+`authFailure` field of the broker's response): no token, URL, address or
+Microsoft text.
+
+**The card in chat.** On `connector_reauth_required` a chat turn emits one
+`connector.reauth_required` event per connection, to the user whose turn it is
+only. The server writes all of it (`internal/agent/reauth_card.go`). The
+connection's owner gets **Reconnect Microsoft 365**, a link to
+`/settings/connections?reconnect=<connection id>`, where the page focuses that
+connection's **Sign in** button and the existing authenticated authorize route
+does the rest. Someone the connection was shared with gets no link and no owner
+or account details, only that its owner must sign in again. The browser checks
+the path's shape as well, so the button cannot lead off the site. The card, like
+a saved-memory note, is not kept in the conversation's history.
+
 ## Tool surface (57 tools)
 
 The embedded catalog (`internal/ms365mcp/tools_catalog.json`) exposes all 57 tools across six domains:
@@ -58,4 +97,6 @@ The embedded catalog (`internal/ms365mcp/tools_catalog.json`) exposes all 57 too
 ## Scope and deviations
 
 - **In-memory ticket and PKCE stores**: Both `pkceStore` (15-minute TTL, 4,096-entry total cap, 64 pending flows per client, where a client is its IPv4 address or its IPv6 `/64` so rotating addresses inside one subnet shares one quota; when the total cap is full a new flow evicts the oldest pending flow of the client holding the most, so the cap never answers `429` and a flood spread over many subnets displaces its own flows first) and `AttachmentTicketStore` (`MS365_MCP_ATTACHMENT_URL_TTL_S` default 300s, 4,096-entry cap without evicting unexpired tickets) are held in process memory inside `fleet mcp-broker` (with `/authorize`, `/token`, and `/attachment` proxied from the parent web server over a private Unix domain socket when the broker is active).
+- **Call-time renewal is for this connector only**: another hosted server's 401 during a call is still reported as a refused credential, without a refresh.
+- **The reconnect card is for a sign-in that dies during a chat turn**: a connection that is already waiting for its owner when the turn starts is named in the prompt notice, as before. An approved write that hits a dead sign-in marks the connection and says so on its approval card, without the reconnect card, and `fleet chat` in a terminal shows only the assistant's explanation.
 - **Disabled by default**: When `MS365_MCP_CLIENT_ID` is unset (or when `<FLEET_CLIENT_CONFIG_DIR>/ms365_tools.json` exists and fails to load), neither the public routes nor the `netguard` in-process hook are registered.

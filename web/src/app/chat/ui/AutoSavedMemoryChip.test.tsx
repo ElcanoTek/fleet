@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { useState } from "react";
 import { AutoSavedMemoryChip } from "./AutoSavedMemoryChip";
 import type { Message } from "./history";
-import { keepAutoSaved, patchAutoSavedMemory, placeAutoSavedMemory } from "./transcriptCards";
+import { keepLiveNotes, patchAutoSavedMemory, placeAutoSavedMemory } from "./transcriptCards";
 
 const assign = vi.fn();
 const memory = { id: "m1", content: "never email clients", kind: "constraint" };
@@ -135,14 +135,14 @@ describe("where the note sits in the transcript", () => {
     const before = [user(1), reply(2, { dbId: 102, autoSavedMemories: [memory] }), user(3), reply(4, { dbId: 104 })];
     // Another tab added a third turn (dbId 106): the note must stay on dbId 102.
     const loaded = [user(91), reply(92, { dbId: 102 }), user(93), reply(94, { dbId: 104 }), user(95), reply(96, { dbId: 106 })];
-    const out = keepAutoSaved(before, loaded);
+    const out = keepLiveNotes(before, loaded);
     expect(out[1].autoSavedMemories).toEqual([memory]);
     expect(out[3]).toBe(loaded[3]);
     expect(out[5]).toBe(loaded[5]);
     // If the originating reply is gone, the note is not attached elsewhere.
     const removed = [user(93), reply(94, { dbId: 104 })];
-    expect(keepAutoSaved(before, removed)).toBe(removed);
-    expect(keepAutoSaved([user(1), reply(2, { dbId: 102 })], loaded)).toBe(loaded);
-    expect(keepAutoSaved(before, [])).toEqual([]);
+    expect(keepLiveNotes(before, removed)).toBe(removed);
+    expect(keepLiveNotes([user(1), reply(2, { dbId: 102 })], loaded)).toBe(loaded);
+    expect(keepLiveNotes(before, [])).toEqual([]);
   });
 });

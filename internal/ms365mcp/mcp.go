@@ -650,3 +650,33 @@ func formatToolResult(payload any, isError bool) map[string]any {
 	}
 	return out
 }
+
+// ActiveServes reports whether rawURL is the MCP endpoint of the handler this
+// process registered (RegisterActiveHandler), i.e. the built-in Microsoft 365
+// connector rather than a hosted server that merely has a similar name.
+func ActiveServes(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Path != "/mcp" {
+		return false
+	}
+	activeHandlerMu.RLock()
+	h := activeHandler
+	activeHandlerMu.RUnlock()
+	return h.MatchesInProcessURL(u)
+}
+
+// ActiveToolReadOnly reports whether tool, in the active handler's catalog,
+// can only read Microsoft Graph, so running it twice changes nothing. It
+// follows the Graph method, not the catalog's annotations, which an operator's
+// ms365_tools.json may word as it likes. An unknown tool is not read-only.
+func ActiveToolReadOnly(tool string) bool {
+	activeHandlerMu.RLock()
+	h := activeHandler
+	activeHandlerMu.RUnlock()
+	if h == nil {
+		return false
+	}
+	_, byName, ok := h.snapshotCatalog()
+	spec, known := byName[tool]
+	return ok && known && !isMutatingGraphTool(spec)
+}

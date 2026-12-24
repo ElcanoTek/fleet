@@ -120,7 +120,8 @@ import { formatBytes } from "./formatters";
 import { requestFollowBottom } from "./stickToBottom";
 import { joinTextSegments } from "./textSegments";
 import { foldNarration, settleDone, settleDoneMessages, settleNarration } from "./turnNarration";
-import { patchApproval, placeApproval, placeAutoSavedMemory, placeMemoryProposal, supersedeApprovals } from "./transcriptCards";
+import { parseConnectorReauth } from "./ConnectorReauthCard";
+import { patchApproval, placeApproval, placeAutoSavedMemory, placeConnectorReauth, placeMemoryProposal, supersedeApprovals } from "./transcriptCards";
 import type { ConversationSummary, MCPServerInfo } from "./chat-experience";
 import type { PerConvComposerState } from "./usePerConvComposerState";
 import type { TurnStreamState } from "./useTurnStreamState";
@@ -3057,6 +3058,12 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         const saved = { id: p.id, content: p.content, kind: p.kind, teamChats: p.team_chats };
         setConvMessages(ctx.target, (curr) => placeAutoSavedMemory(curr, ctx.assistantId, saved));
       }
+      return;
+    }
+
+    if (event.event === "connector.reauth_required") {
+      const card = parseConnectorReauth(payload);
+      if (card) setConvMessages(ctx.target, (curr) => placeConnectorReauth(curr, ctx.assistantId, card));
       return;
     }
 

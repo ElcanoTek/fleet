@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -477,5 +478,39 @@ func TestRetryTransientConnectRetriesAJSONRPCBodied503(t *testing.T) {
 	}
 	if got := initializes.Load(); got != 2 {
 		t.Fatalf("initialize attempts = %d, want 2", got)
+	}
+}
+
+// Hosted connections mount concurrently, so their retries overlap: the
+// allowance is charged for the time that passed, once, and every server still
+// gets its attempts.
+func TestRetryTransientConnectChargesOverlappingRetriesOnce(t *testing.T) {
+	saved := ConnectRetryDelays
+	ConnectRetryDelays = []time.Duration{50 * time.Millisecond, 50 * time.Millisecond}
+	t.Cleanup(func() { ConnectRetryDelays = saved })
+	const budget = 5 * time.Second
+	ctx := WithConnectRetryBudget(context.Background(), budget)
+	var attempts atomic.Int32
+	var wg sync.WaitGroup
+	start := time.Now()
+	for range 8 {
+		wg.Go(func() {
+			_ = RetryTransientConnect(ctx, "s", func(context.Context) error {
+				attempts.Add(1)
+				return &HTTPStatusError{StatusCode: 503}
+			})
+		})
+	}
+	wg.Wait()
+	elapsed := time.Since(start)
+	if n := attempts.Load(); n != 24 {
+		t.Fatalf("attempts = %d, want 3 for each of 8 servers", n)
+	}
+	spent := ConnectRetrySpent(ctx)
+	if spent < 100*time.Millisecond || spent > elapsed {
+		t.Fatalf("spent = %s over %s elapsed, want the elapsed retry time counted once", spent, elapsed)
+	}
+	if left := ConnectRetryBudgetLeft(ctx); left != budget-spent {
+		t.Fatalf("left = %s, want %s", left, budget-spent)
 	}
 }

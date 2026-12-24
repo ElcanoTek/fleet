@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"errors"
 	"io"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -432,5 +434,84 @@ func TestRemoteMCPResourceIndicatorPersists(t *testing.T) {
 	list, err := s.ListRemoteMCPServers(ctx, "u@x.com")
 	if err != nil || len(list) != 1 || list[0].Resource != in.Resource {
 		t.Errorf("list carries resource: %v / %+v", err, list)
+	}
+}
+
+func TestReplaceRejectedToken(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStoreWithCipher(t)
+	seedAccount(t, s, "u@x.com")
+	ctx := context.Background()
+	srv, err := s.CreateRemoteMCPServer(ctx, sampleServerInput("u@x.com"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(time.Hour).Unix()
+	signIn := func(at string) {
+		t.Helper()
+		if err := s.StoreOAuthTokens(ctx, srv, RemoteMCPTokens{AccessToken: at, RefreshToken: "rt", ExpiresAt: future}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status := func() string {
+		t.Helper()
+		got, err := s.GetRemoteMCPServer(ctx, "u@x.com", srv.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Status
+	}
+	signIn("at-1")
+
+	// Eight callers saw at-1 refused, though its expiry says it is good: one
+	// refresh, and all of them get its result.
+	var refreshes atomic.Int32
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			got, err := s.ReplaceRejectedToken(ctx, srv, 300, "at-1", func(context.Context, RemoteMCPTokens) (RefreshResult, error) {
+				refreshes.Add(1)
+				return RefreshResult{Tokens: RemoteMCPTokens{AccessToken: "at-2", RefreshToken: "rt-2", ExpiresAt: future}}, nil
+			})
+			if err != nil || got != "at-2" {
+				t.Errorf("ReplaceRejectedToken = %q, %v", got, err)
+			}
+		})
+	}
+	wg.Wait()
+	if n := refreshes.Load(); n != 1 {
+		t.Fatalf("%d refreshes, want 1", n)
+	}
+
+	// A transient failure changes nothing.
+	boom := errors.New("sign-in service down")
+	if _, err := s.ReplaceRejectedToken(ctx, srv, 300, "at-2", func(context.Context, RemoteMCPTokens) (RefreshResult, error) {
+		return RefreshResult{}, boom
+	}); !errors.Is(err, boom) || status() != RemoteMCPStatusConnected {
+		t.Fatalf("transient: err=%v status=%s", err, status())
+	}
+
+	// Retiring at-2 after the owner signed in again leaves the new sign-in.
+	retire := func(context.Context, RemoteMCPTokens) (RefreshResult, error) {
+		return RefreshResult{NeedReauth: true, ReauthDetail: connstatus.Detailf("refused")}, nil
+	}
+	signIn("at-3")
+	if got, err := s.ReplaceRejectedToken(ctx, srv, 300, "at-2", retire); err != nil || got != "at-3" || status() != RemoteMCPStatusConnected {
+		t.Fatalf("retire of an older token = %q, %v, status %s", got, err, status())
+	}
+
+	// Retiring the current one marks the row; after that nobody refreshes.
+	if _, err := s.ReplaceRejectedToken(ctx, srv, 300, "at-3", retire); !errors.Is(err, ErrRemoteMCPNeedsReauth) || status() != RemoteMCPStatusNeedsReauth {
+		t.Fatalf("retire: err=%v status=%s", err, status())
+	}
+	if _, err := s.ReplaceRejectedToken(ctx, srv, 300, "at-3", func(context.Context, RemoteMCPTokens) (RefreshResult, error) {
+		t.Error("refreshed a grant already known to be dead")
+		return RefreshResult{}, nil
+	}); !errors.Is(err, ErrRemoteMCPNeedsReauth) {
+		t.Fatalf("after retirement: %v", err)
+	}
+	if _, err := s.ReplaceRejectedToken(ctx, srv, 300, "", retire); err == nil {
+		t.Fatal("an empty rejected token must be refused")
 	}
 }

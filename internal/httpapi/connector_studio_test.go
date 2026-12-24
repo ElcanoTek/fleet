@@ -172,6 +172,9 @@ func (m *memRemoteMCPStore) StoreOAuthTokens(_ context.Context, _ *store.RemoteM
 func (m *memRemoteMCPStore) EnsureFreshToken(_ context.Context, _ *store.RemoteMCPServer, _ int64, _ store.RefreshFunc) (string, error) {
 	return "", nil
 }
+func (m *memRemoteMCPStore) ReplaceRejectedToken(_ context.Context, _ *store.RemoteMCPServer, _ int64, _ string, _ store.RefreshFunc) (string, error) {
+	return "", nil
+}
 func (m *memRemoteMCPStore) BeginOAuthFlow(_ context.Context, _, _, _, _ string, _ time.Duration) error {
 	return nil
 }

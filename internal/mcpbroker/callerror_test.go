@@ -87,3 +87,34 @@ func TestClientServer_VendorAnswerCrossesTheWire(t *testing.T) {
 		t.Fatalf("5xx err = %v, want the masked %q", err, errBrokerCallFailed)
 	}
 }
+
+// A dead sign-in reaches the parent as a typed error, so it can offer the user
+// a way back without reading text; a bundle server cannot raise it.
+func TestClientServer_CallAuthErrorCrossesTheWire(t *testing.T) {
+	for _, failure := range []mcp.CallAuthFailure{mcp.CallAuthReauthRequired, mcp.CallAuthNotReplayed, mcp.CallAuthNotRenewed} {
+		for _, notSent := range []bool{false, true} {
+			sent := error(mcp.NewCallAuthError(failure, "m365"))
+			if notSent {
+				sent = mcp.MarkNotSent(sent)
+			}
+			client := loopback(t, &fakeBroker{err: &HostedCallError{Err: sent}})
+			_, _, err := client.CallMCP(context.Background(), "m365", "t", nil)
+			var auth *mcp.CallAuthError
+			if !errors.As(err, &auth) || auth.Failure != failure || auth.Server != "m365" || err.Error() != sent.Error() {
+				t.Errorf("%s: err = %v", failure, err)
+			}
+			if mcp.RequestNotSent(err) != notSent || mcp.RequestRefused(err) {
+				t.Errorf("%s notSent=%t: delivery lost: %v", failure, notSent, err)
+			}
+		}
+	}
+	client := loopback(t, &fakeBroker{err: mcp.NewCallAuthError(mcp.CallAuthReauthRequired, "bundle")})
+	_, _, err := client.CallMCP(context.Background(), "bundle", "t", nil)
+	var auth *mcp.CallAuthError
+	if errors.As(err, &auth) || err == nil || err.Error() != errBrokerCallFailed {
+		t.Errorf("an unscoped server's error crossed: %v", err)
+	}
+	if mcp.NewCallAuthError("something_newer", "s") != nil {
+		t.Error("an unknown failure must not make a typed error")
+	}
+}

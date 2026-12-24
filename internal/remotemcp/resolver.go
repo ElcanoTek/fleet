@@ -2,12 +2,14 @@ package remotemcp
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/connstatus"
 	"github.com/ElcanoTek/fleet/internal/logging"
+	"github.com/ElcanoTek/fleet/internal/mcpoauth"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
 
@@ -210,6 +212,43 @@ func (s *Service) MarkRemoteMCPUnauthorized(ctx context.Context, ownerEmail, ser
 	return s.store.SetRemoteMCPStatus(ctx, ownerEmail, serverID, store.RemoteMCPStatusNeedsReauth, detail)
 }
 
+// RenewRejectedCredential replaces an OAuth bearer the server refused at call
+// time (HTTP 401) with a refreshed one. The store's row lock makes it one
+// refresh however many calls, turns or processes saw the same bearer refused.
+// Access follows AcquireTokenByID: the caller's own connection or one shared
+// with them, renewed under the owner's row. Implements
+// agent.RemoteMCPCredentialRenewer.
+func (s *Service) RenewRejectedCredential(ctx context.Context, email, serverID, rejected string) (string, error) {
+	return s.replaceRejected(ctx, email, serverID, rejected, func(scope string, fc mcpoauth.FlowConfig) store.RefreshFunc {
+		return s.refreshFunc(scope, fc)
+	})
+}
+
+// RetireRejectedCredential marks the connection needs_reauth because rejected,
+// a bearer that was already a renewal, was refused too. It returns
+// store.ErrRemoteMCPNeedsReauth once the row says so, or the newer bearer when
+// the owner signed in again meanwhile: that sign-in is left alone.
+func (s *Service) RetireRejectedCredential(ctx context.Context, email, serverID, rejected string, detail connstatus.Detail) (string, error) {
+	return s.replaceRejected(ctx, email, serverID, rejected, func(string, mcpoauth.FlowConfig) store.RefreshFunc {
+		return func(context.Context, store.RemoteMCPTokens) (store.RefreshResult, error) {
+			return store.RefreshResult{NeedReauth: true, ReauthDetail: detail}, nil
+		}
+	})
+}
+
+func (s *Service) replaceRejected(ctx context.Context, email, serverID, rejected string, refresh func(string, mcpoauth.FlowConfig) store.RefreshFunc) (string, error) {
+	server, err := s.store.GetRemoteMCPServerForUse(ctx, email, serverID)
+	if err != nil {
+		return "", err
+	}
+	if server.AuthKind == store.RemoteMCPAuthAPIKey || server.Issuer == "" {
+		return "", errors.New("connection has no renewable credential")
+	}
+	return s.lockedToken(ctx, server, func(scope string, fc mcpoauth.FlowConfig, margin int64) (string, error) {
+		return s.store.ReplaceRejectedToken(ctx, server, margin, rejected, refresh(scope, fc))
+	})
+}
+
 // SafeHTTPClient exposes the SSRF-safe control-plane client (bounded by
 // Config.HTTPTimeout): connect-time probes and custom http_tools requests.
 func (s *Service) SafeHTTPClient() *http.Client { return s.httpClient }
@@ -224,4 +263,7 @@ func (s *Service) MCPDataPlaneHTTPClient() *http.Client { return s.dataPlaneClie
 func (s *Service) AllowInsecureHTTP() bool { return s != nil && s.cfg.AllowInsecureHTTP }
 
 // Ensure *Service satisfies the agent-side resolver contract at compile time.
-var _ agent.RemoteMCPResolver = (*Service)(nil)
+var (
+	_ agent.RemoteMCPResolver          = (*Service)(nil)
+	_ agent.RemoteMCPCredentialRenewer = (*Service)(nil)
+)

@@ -7684,5 +7684,10 @@
   "This conversation only": "শুধু এই কথোপকথন",
   "Already on here, nothing to approve:": "এখানে আগে থেকেই চালু, অনুমোদনের কিছু নেই:",
   "Couldn't update the counters: {0}": "কাউন্টারগুলি আপডেট করা যায়নি: {0}",
-  "What each connector can do": "প্রতিটি কানেক্টর কী করতে পারে"
+  "What each connector can do": "প্রতিটি কানেক্টর কী করতে পারে",
+  "{0} needs you to sign in again": "{0}-এর জন্য আপনাকে আবার সাইন ইন করতে হবে",
+  "Reconnect {0}": "{0} আবার সংযুক্ত করুন",
+  "It no longer accepts your sign-in, so this reply could not use it. Reconnect, then ask again.": "এটি আর আপনার সাইন-ইন গ্রহণ করছে না, তাই এই উত্তরে এটি ব্যবহার করা যায়নি। আবার সংযুক্ত করুন, তারপর আবার জিজ্ঞাসা করুন।",
+  "The shared {0} connection needs its owner to sign in again": "শেয়ার করা {0} সংযোগের জন্য এর মালিককে আবার সাইন ইন করতে হবে",
+  "Only the owner can reconnect it. Ask them to sign in again, or connect your own account in Settings → Connections.": "শুধু মালিক এটি আবার সংযুক্ত করতে পারেন। তাঁকে আবার সাইন ইন করতে বলুন, অথবা সেটিংস → সংযোগসমূহ-এ আপনার নিজের অ্যাকাউন্ট সংযুক্ত করুন।"
 }
