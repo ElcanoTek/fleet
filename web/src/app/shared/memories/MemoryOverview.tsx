@@ -12,6 +12,7 @@ const FILTERS: { id: MemoryFilter; label: string }[] = [
   { id: "expired", label: tr("Expired\u0004memories") },
   { id: "retired", label: tr("Retired\u0004memories") },
 ];
+const AUTO_FILTER = { id: "auto" as const, label: tr("Auto-extracted\u0004memories") };
 const TEAM_FILTER = { id: "team" as const, label: tr("Team chats") };
 
 /** What a chat is given of the user's memories, and the list's filters. */
@@ -38,6 +39,13 @@ export function MemoryOverview({
 }) {
   const counts = memoryCounts(memories);
   const chatLine = chatMemoryText(chat, counts.team);
+  // What fleet noticed by itself, once there is some, or while it is the list
+  // on screen (the last one was just deleted).
+  const filters = [
+    ...FILTERS,
+    ...(counts.auto > 0 || filter === "auto" ? [AUTO_FILTER] : []),
+    ...(inTeam ? [TEAM_FILTER] : []),
+  ];
   return (
     <div className="grid gap-2">
       {chatLine ? (
@@ -53,7 +61,7 @@ export function MemoryOverview({
       </p>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
         <div className="flex flex-wrap items-center gap-1" role="group" aria-label={tr("Filter memories")}>
-          {(inTeam ? [...FILTERS, TEAM_FILTER] : FILTERS).map((f) => (
+          {filters.map((f) => (
             <button
               key={f.id}
               type="button"

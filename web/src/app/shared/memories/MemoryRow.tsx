@@ -4,7 +4,7 @@ import { t as tr } from "@/app/lib/i18n";
 // MemoryRow — one saved memory in both memory managers: its text, how it
 // stands, and what can be done with it.
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { MemoryPatch, UserMemory } from "@/app/shared/lib/memoriesApi";
 import { StatusChip } from "@/app/shared/ui/StatusChip";
 import { Button } from "@/components/ui/button";
@@ -27,6 +27,34 @@ function RowButton({ label, title, onClick }: { label: string; title?: string; o
   );
 }
 
+// Deleting is for good, so it takes a second press; leaving the button or
+// Escape takes the first one back.
+function DeleteButton({ onDelete }: { onDelete: () => void }) {
+  const [armed, setArmed] = useState(false);
+  return (
+    <Button
+      size="xs"
+      variant={armed ? "destructive" : "ghost"}
+      className={`hit-area-touch ${armed ? "" : "border-border hover:text-[var(--color-danger)]"}`}
+      onClick={() => {
+        setArmed(!armed);
+        if (armed) onDelete();
+      }}
+      onBlur={() => setArmed(false)}
+      onKeyDown={(e) => {
+        // Used here, so a layer beside the page stays for the next one. Chat's
+        // dialog takes the key first and closes, which deletes nothing.
+        if (e.key === "Escape" && armed) {
+          e.preventDefault();
+          setArmed(false);
+        }
+      }}
+    >
+      {armed ? tr("Confirm delete") : tr("Delete")}
+    </Button>
+  );
+}
+
 export function MemoryRow({
   memory,
   readOnly = false,
@@ -34,7 +62,7 @@ export function MemoryRow({
   onPatch,
   onEdit,
   onMove,
-  deleteButton,
+  onDelete,
   children,
 }: {
   memory: UserMemory;
@@ -45,8 +73,8 @@ export function MemoryRow({
   onEdit: () => void;
   /** Move to team learnings; absent with no team project to move to. */
   onMove?: () => void;
-  /** Each manager confirms a delete its own way. */
-  deleteButton: ReactNode;
+  /** After the second press. */
+  onDelete: () => void;
   children?: ReactNode;
 }) {
   const retired = memory.retired_at != null;
@@ -124,7 +152,7 @@ export function MemoryRow({
                 ) : null}
               </>
             )}
-            {deleteButton}
+            <DeleteButton onDelete={onDelete} />
           </div>
         )}
       </div>

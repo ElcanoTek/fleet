@@ -270,7 +270,7 @@ import { filenameFrom, saveBlob } from "@/app/shared/lib/downloadFile";
 import { startVisibleInterval } from "@/app/shared/lib/visibleInterval";
 import { fetchMe } from "@/app/shared/lib/account";
 import { prefersReducedMotion, requestFollowBottom } from "./stickToBottom";
-import { keepAutoSaved, patchMemoryProposal } from "./transcriptCards";
+import { keepAutoSaved, patchAutoSavedMemory, patchMemoryProposal } from "./transcriptCards";
 import { useChatMemories } from "./useChatMemories";
 import { MemoryManagerDialog, MemoryPromoteDialog } from "./MemoryManagerDialog";
 import { isAbortError } from "@/app/shared/hooks/useCancellableFetch";
@@ -8981,6 +8981,12 @@ export function ChatExperience({
               setConvMessages(currentConvKey, (messages) =>
                 ids.reduce((acc, id) => patchMemoryProposal(acc, id, (p) => ({ ...p, ...outcome })), messages),
               )
+            }
+            onMemoryEdited={(id, content) =>
+              setConvMessages(currentConvKey, (messages) => patchAutoSavedMemory(messages, id, (m) => ({ ...m, content })))
+            }
+            onMemoryDeleted={(id) =>
+              setConvMessages(currentConvKey, (messages) => patchAutoSavedMemory(messages, id, (m) => ({ ...m, undone: true })))
             }
           />
         ) : null}

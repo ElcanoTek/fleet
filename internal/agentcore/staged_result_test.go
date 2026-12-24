@@ -2,6 +2,8 @@ package agentcore
 
 import (
 	"errors"
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -98,5 +100,24 @@ func TestMemoryProposalSkippedText(t *testing.T) {
 	blocked, msg := o.checkMemoryProposal("propose_memory", "c1", `{"content":"x"}`)
 	if !blocked || msg != "MEMORY_NOT_NEEDED: already saved. Do NOT retry the tool." {
 		t.Errorf("(%v, %q)", blocked, msg)
+	}
+}
+
+// The chat's tool chips draw these results as neutral rather than failed, from
+// a list of their own: every prefix here must be in it.
+func TestStagedResultPrefixesMatchWeb(t *testing.T) {
+	t.Parallel()
+	const path = "../../web/src/app/shared/lib/stagedResult.ts"
+	src, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range stagedResultPrefixes {
+		if !strings.Contains(string(src), `"`+p+`"`) {
+			t.Errorf("%s does not list %q", path, p)
+		}
+	}
+	if got := strings.Count(string(src), `:"`); got != len(stagedResultPrefixes) {
+		t.Errorf("%s lists %d prefixes, want %d", path, got, len(stagedResultPrefixes))
 	}
 }

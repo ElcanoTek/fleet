@@ -23,7 +23,6 @@ import { MemoryTeamChatsBar } from "@/app/shared/memories/MemoryTeamChatsBar";
 import { MemorySuggestions } from "@/app/shared/memories/MemorySuggestions";
 import { filterMemories, isSuggestion, type MemoryFilter } from "@/app/shared/memories/memoryStatus";
 import type { ProposalOutcome } from "@/app/shared/memories/useMemoryProposalActions";
-import { Button } from "@/components/ui/button";
 import { memoryModalSubtitle } from "./memoryModalCopy";
 import { TeamLearningsPanel } from "./ProjectHome";
 import { openedByTouch } from "./toolsPicker";
@@ -43,6 +42,8 @@ export function MemoryManagerDialog({
   teamSharedProjects,
   userEmail,
   onSuggestionsResolved,
+  onMemoryEdited,
+  onMemoryDeleted,
 }: {
   mem: ChatMemories;
   /** memoryView, falling back to "list" outside a project (see chat-experience). */
@@ -54,6 +55,9 @@ export function MemoryManagerDialog({
   userEmail: string;
   /** A suggestion answered here: the open chat may show it as well. */
   onSuggestionsResolved?: (ids: string[], outcome: ProposalOutcome) => void;
+  /** A saved memory changed here: the open chat may note it as saved. */
+  onMemoryEdited?: (id: string, content: string) => void;
+  onMemoryDeleted?: (id: string) => void;
 }) {
   const {
     memories,
@@ -208,6 +212,7 @@ export function MemoryManagerDialog({
               <textarea
                 ref={textareaRef}
                 rows={3}
+                aria-label={tr("Memory text")}
                 className="min-h-[4.5rem] w-full resize-y rounded-[var(--radius-md)] border border-[var(--color-border-strong)] bg-[var(--color-surface-1)] px-3 py-2 text-[0.84rem] leading-[1.5] text-[var(--color-text-primary)] outline-none placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-accent)]"
                 placeholder={tr("Remember that deal names may contain intentional typos.")}
                 value={memoryDraft}
@@ -254,7 +259,11 @@ export function MemoryManagerDialog({
                     type="button"
                     className="btn btn-primary btn-sm"
                     disabled={!memoryDraft.trim() || isSavingMemory}
-                    onClick={() => void saveMemory()}
+                    onClick={() =>
+                      void saveMemory().then((edited) => {
+                        if (edited) onMemoryEdited?.(edited.id, edited.content);
+                      })
+                    }
                   >
                     {isSavingMemory
                       ? tr("Saving...")
@@ -302,7 +311,11 @@ export function MemoryManagerDialog({
                     memory={memory}
                     inTeam={team !== ""}
                     onPatch={(patch) => void patchMemory(memory.id, patch)}
-                    onEdit={() => editMemory(memory)}
+                    onEdit={() => {
+                      editMemory(memory);
+                      // The field is at the top, out of sight on a long list.
+                      textareaRef.current?.focus();
+                    }}
                     onMove={
                       teamSharedProjects.length === 0
                         ? undefined
@@ -312,15 +325,10 @@ export function MemoryManagerDialog({
                             else setPromoteMemoryId(memory.id);
                           }
                     }
-                    deleteButton={
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        className="hit-area-touch border-border hover:text-[var(--color-danger)]"
-                        onClick={() => void deleteMemory(memory.id)}
-                      >
-                        {tr("Delete")}
-                      </Button>
+                    onDelete={() =>
+                      void deleteMemory(memory.id).then((gone) => {
+                        if (gone) onMemoryDeleted?.(memory.id);
+                      })
                     }
                   />
                 ))}

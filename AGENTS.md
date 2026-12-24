@@ -438,6 +438,14 @@ same PR.
   `internal/apispec/orchestrator/operations.go`, then `make api-contracts`
   (`TestOpenAPIGenerated` and the CI `contracts` job fail otherwise). See
   [`docs/HTTP-CONTRACTS.md`](docs/HTTP-CONTRACTS.md).
+- **No silent improvements: ship safe UX upgrades ON by default.** When a
+  user-facing improvement is safe and reversible, turn it on for everyone,
+  existing users included, with a visible notice where it acts, an Undo and a
+  clean opt-out. An opt-in switch nobody knows to flip means nobody gets the
+  upgrade. Off by default is only for changes that are irreversible,
+  destructive or widen a security boundary, and for work that is genuinely
+  experimental or unfinished; the PR says which one applies. A person's own
+  explicit choice of the setting is never overwritten.
 - **Ship features with honest scope.** Every feature lands with a design note
   recording what shipped, what deviated from the issue, and what was deliberately
   deferred — in a dedicated `docs/<FEATURE>.md` (plus an ADR when an invariant is

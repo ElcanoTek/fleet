@@ -655,6 +655,30 @@ func TestAutoIndexMemories_UndoSticks(t *testing.T) {
 	}
 }
 
+// A fact on the topic of a card still waiting (the agent may have put it up
+// this very turn), or of one the user undid, is asked about, never saved.
+func TestAutoIndexMemories_AutoSaveAsksOnAnOpenTopic(t *testing.T) {
+	t.Parallel()
+	for name, settle := range map[string]func(*testing.T, *indexFixture){
+		"waiting": func(t *testing.T, f *indexFixture) { f.propose(t, f.conv, "tool", "prefers short bullet summaries") },
+		"undone":  func(t *testing.T, f *indexFixture) { f.dismiss(t, f.conv, "prefers short bullet summaries") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newIndexFixture(t)
+			f.autoSaveOn(t, true)
+			settle(t, f)
+			sink := f.extract(
+				agent.ExtractedFact{Content: "always prefers short bullet summaries over tables", Kind: "preference"},
+				agent.ExtractedFact{Content: "lives in Seattle", Kind: "identity"},
+			)
+			if want := []string{"memory.proposed", "memory.auto_saved"}; !slices.Equal(sink.events, want) {
+				t.Errorf("events %v, want %v", sink.events, want)
+			}
+		})
+	}
+}
+
 // An expired memory is not shown to the extractor as known, and what it said
 // may be saved again.
 func TestAutoIndexMemories_ExpiredIsNotKnown(t *testing.T) {

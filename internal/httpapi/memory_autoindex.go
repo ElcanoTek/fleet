@@ -129,7 +129,10 @@ func (s *Server) autoIndexMemories(ctx context.Context, sink agent.EventSink, co
 	// its card preselects Team learnings, so where a fact goes is asked.
 	// A project that could not be read may be a team's.
 	autoSave := prefs.AutoSavePreferences && (conv.ProjectID == "" || proj != nil && proj.TeamID == "")
-	saved := newFactIndex(st.allSavedContents)
+	// What an automatic save must not touch on: what the user has, what still
+	// waits for their answer (the agent may have put up a card this very turn),
+	// and what they declined or undid. A new wording of any of these is asked.
+	settled := newFactIndex(st.allSavedContents, st.undecided, declined)
 	proposer := &memoryProposer{ctx: ctx, store: s.store, conversationID: conv.ID, userEmail: user, sink: sink, origin: "auto",
 		// A Lockdown chat is outside the setting that shares chats by default.
 		teamChatsByDefault: !conv.Lockdown && s.teamChatsByDefault(ctx, user)}
@@ -144,14 +147,15 @@ func (s *Server) autoIndexMemories(ctx context.Context, sink agent.EventSink, co
 		st.seen[key] = true
 		decided.add(f.Content)
 		// Saved without a click only when it is about how to work for the user,
-		// replaces nothing, and does not read like a memory they already have:
-		// that is a rewording or a correction, and theirs to judge (ADR-0128).
+		// replaces nothing, and is not on the topic of a memory they have, were
+		// asked about or declined: that is a rewording or a correction, and
+		// theirs to judge (ADR-0128).
 		// The extractor has already checked its quote (factGrounded).
-		if autoSave && !f.ReplaceClaimed && f.Replaces == 0 && standingRule(store.NormalizeMemoryKind(f.Kind)) && !saved.overlaps(f.Content) {
+		if autoSave && !f.ReplaceClaimed && f.Replaces == 0 && standingRule(store.NormalizeMemoryKind(f.Kind)) && !settled.overlaps(f.Content) {
 			if err := proposer.autoSave(f.Content, f.Kind); err != nil {
 				logging.From(ctx).Error("autoIndexMemories: auto-save failed", "user", safe.LogSafe(user), "conv_id", safe.LogSafe(conv.ID), "err", err)
 			} else {
-				saved.add(f.Content)
+				settled.add(f.Content)
 			}
 			continue
 		}
@@ -170,6 +174,7 @@ func (s *Server) autoIndexMemories(ctx context.Context, sink agent.EventSink, co
 			logging.From(ctx).Error("autoIndexMemories: propose failed", "user", safe.LogSafe(user), "conv_id", safe.LogSafe(conv.ID), "err", err)
 			continue
 		}
+		settled.add(f.Content)
 		room--
 	}
 }

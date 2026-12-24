@@ -7,8 +7,10 @@ import "strings"
 // proposal, or an email draft preview) instead of running a tool. The gate
 // answers through the blocked path, so the result is marked as an error, but
 // nothing failed. MEMORY_NOT_NEEDED is the memory gate saying no card was due
-// (MemoryProposalSkippedError), which is not a failure either. Their _FAILED and _UNAVAILABLE siblings are real failures
-// and are deliberately not listed.
+// (MemoryProposalSkippedError), which is not a failure either. Their _FAILED and
+// _UNAVAILABLE siblings are real failures and are deliberately not listed. The
+// web UI keeps the same list, per tool (web/src/app/shared/lib/stagedResult.ts),
+// and TestStagedResultPrefixesMatchWeb compares the two.
 const (
 	MemoryProposedPrefix   = "MEMORY_PROPOSED:"
 	MemoryNotNeededPrefix  = "MEMORY_NOT_NEEDED:"

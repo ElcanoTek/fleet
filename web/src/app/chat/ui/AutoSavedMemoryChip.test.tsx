@@ -14,7 +14,8 @@ function show(reply: () => Response) {
   vi.stubGlobal("location", { ...window.location, assign });
   function Harness() {
     const [undone, setUndone] = useState(false);
-    return <AutoSavedMemoryChip memory={{ ...memory, undone }} onUndone={() => setUndone(true)} />;
+    const [content, setContent] = useState(memory.content);
+    return <AutoSavedMemoryChip memory={{ ...memory, content, undone }} onUndone={() => setUndone(true)} onEdited={setContent} />;
   }
   render(<Harness />);
   return fetchMock;
@@ -30,14 +31,17 @@ describe("AutoSavedMemoryChip", () => {
   it("undoes the save", async () => {
     const fetchMock = show(() => new Response(null, { status: 204 }));
     expect(screen.getByText("Saved to memory: never email clients")).toBeInTheDocument();
+    screen.getByRole("button", { name: "Undo" }).focus();
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     expect(await screen.findByText("Undone")).toBeInTheDocument();
+    // The pressed button is gone: the focus is on what it became, not lost.
+    expect(screen.getByText("Undone")).toHaveFocus();
     expect(fetchMock).toHaveBeenCalledWith("/api/memories/m1/undo", { method: "POST" });
     expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("says when team chats use it as well", () => {
-    render(<AutoSavedMemoryChip memory={{ ...memory, teamChats: true }} onUndone={() => {}} />);
+    render(<AutoSavedMemoryChip memory={{ ...memory, teamChats: true }} onUndone={() => {}} onEdited={() => {}} />);
     expect(screen.getByText("Saved to memory, for team chats too: never email clients")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
   });
@@ -59,6 +63,60 @@ describe("AutoSavedMemoryChip", () => {
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     expect(await screen.findByText("Unable to undo (500)")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
+  });
+});
+
+describe("editing an auto-saved memory", () => {
+  const edit = (text: string) => {
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const field = screen.getByRole("textbox", { name: "Memory text" });
+    expect(field).toHaveValue(memory.content);
+    expect(field).toHaveFocus();
+    fireEvent.change(field, { target: { value: text } });
+    return field;
+  };
+
+  it("saves the new wording on Enter and keeps Undo", async () => {
+    const fetchMock = show(() => Response.json({}));
+    fireEvent.keyDown(edit("  never email clients on Fridays "), { key: "Enter" });
+    expect(await screen.findByText("Saved to memory: never email clients on Fridays")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith("/api/memories/m1", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: "never email clients on Fridays" }),
+    });
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.getByRole("button", { name: "Edit" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
+  });
+
+  it("asks the server nothing on Escape, an unchanged text or an empty one", () => {
+    const fetchMock = show(() => Response.json({}));
+    fireEvent.keyDown(edit("something else"), { key: "Escape" });
+    expect(screen.getByText("Saved to memory: never email clients")).toBeInTheDocument();
+    fireEvent.keyDown(edit(memory.content), { key: "Enter" });
+    expect(screen.queryByRole("textbox")).toBeNull();
+    edit("   ");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    // Enter that ends a word in an input method does not save.
+    const field = screen.getByRole("textbox");
+    fireEvent.change(field, { target: { value: "にほん" } });
+    fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+    expect(field).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the draft when saving fails, and says so when the memory is gone", async () => {
+    show(() => new Response("", { status: 500 }));
+    fireEvent.keyDown(edit("draft"), { key: "Enter" });
+    expect(await screen.findByText("Unable to update memory (500)")).toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toHaveValue("draft");
+    cleanup();
+    show(() => new Response("not found", { status: 404 }));
+    fireEvent.keyDown(edit("draft"), { key: "Enter" });
+    expect(await screen.findByText("This memory was already removed.")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });
 

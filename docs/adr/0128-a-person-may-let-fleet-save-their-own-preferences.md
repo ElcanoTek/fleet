@@ -29,7 +29,8 @@ We save a noticed fact without a click only when **all** of these hold:
 2. Its kind is `preference`, `constraint` or `identity`. Facts and context are
    always proposed.
 3. It claims to replace no memory, and does not read like one the person already
-   has (the word-overlap check). Nothing is retired without a click.
+   has, one still waiting for their answer, or one they declined or undid (the
+   word-overlap check). Nothing is retired without a click.
 4. The conversation is not in a team's project, or in one fleet could not read.
 5. It passed the extractor's checks on its quote.
 
