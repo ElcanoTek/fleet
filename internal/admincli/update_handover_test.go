@@ -89,7 +89,15 @@ func newUpdateBox(t *testing.T) *updateBox {
 	}
 	home := filepath.Join(base, "home") // git_trust_dir writes --global config
 	put(filepath.Join(home, ".keep"), "", 0o600)
-	gitEnv := append(os.Environ(), "HOME="+home, "GIT_CONFIG_NOSYSTEM=1",
+	// Strip ambient FLEET_* variables (e.g. CI's FLEET_CLIENT_CONFIG_DIR) so
+	// update.sh reads only the synthetic box's own env file and overrides.
+	baseEnv := make([]string, 0, len(os.Environ()))
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "FLEET_") {
+			baseEnv = append(baseEnv, kv)
+		}
+	}
+	gitEnv := append(baseEnv, "HOME="+home, "GIT_CONFIG_NOSYSTEM=1",
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid")
 	git := func(dir string, args ...string) {
 		t.Helper()
