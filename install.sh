@@ -129,10 +129,43 @@ release_arch() {
   esac
 }
 
+# private_dir DIR — verify DIR is owned by the current user, mode 0700, not a
+# symlink, and every ancestor up to / is owned by root or this user and is not
+# group/world-writable without the sticky bit. Mirrors fleet_release_private_dir
+# in scripts/lib/release.sh so no other local user can swap verified downloads
+# before root runs them.
+private_dir() {
+  local dir me owner mode p
+  [[ -d "$1" && ! -L "$1" ]] || { echo "staging dir $1 must be a real directory — refusing it" >&2; return 1; }
+  dir="$(readlink -f "$1")" || return 1
+  me="$(id -u)"
+  read -r owner mode < <(stat -c '%u %a' "$dir") || return 1
+  if [[ ! -d "$dir" || -L "$dir" || "$owner" != "$me" || "$mode" != "700" ]]; then
+    echo "staging dir $dir must be a directory owned by uid $me with mode 0700 — refusing it" >&2
+    return 1
+  fi
+  p="$dir"
+  while [[ "$p" != "/" ]]; do
+    p="$(dirname "$p")"
+    read -r owner mode < <(stat -c '%u %a' "$p") || return 1
+    if [[ "$owner" != "0" && "$owner" != "$me" ]]; then
+      echo "staging dir $dir sits under $p, owned by uid $owner — another user could replace it" >&2
+      return 1
+    fi
+    if (( (8#$mode & 8#022) != 0 && (8#$mode & 8#1000) == 0 )); then
+      echo "staging dir $dir sits under $p (mode $mode), which others can write to — they could replace it" >&2
+      return 1
+    fi
+  done
+}
+
 # pinned_cosign CACHE ARCH — print the path of the pinned cosign, downloading
 # it when the cached copy is absent or is not the pinned bytes.
 pinned_cosign() {
   local cache="$1" arch="$2" want="$COSIGN_SHA256_AMD64" path
+  [[ -d "$cache" && ! -L "$cache" ]] || { echo "staging dir $cache must be a real directory — refusing it" >&2; return 1; }
+  chmod 0700 "$cache" || return 1
+  private_dir "$cache" || return 1
   [[ "$arch" == arm64 ]] && want="$COSIGN_SHA256_ARM64"
   path="$cache/cosign-${COSIGN_VERSION}-linux-${arch}"
   if [[ ! -f "$path" || "$(sha256sum "$path" | cut -d' ' -f1)" != "$want" ]]; then
@@ -142,6 +175,7 @@ pinned_cosign() {
     fi
   fi
   chmod 0755 "$path"
+  private_dir "$cache" || return 1
   printf '%s' "$path"
 }
 
@@ -168,6 +202,8 @@ fetch_release() {
   cosign="$(pinned_cosign "$cache" "$arch")" || return 1
   rm -rf "$dir"
   install -d -m 0700 "$cache/release" "$dir"
+  private_dir "$cache/release" || return 1
+  private_dir "$dir" || return 1
   for name in SHA256SUMS SHA256SUMS.sigstore.json release.json "$bin.sigstore.json" "$bin"; do
     max=4194304; [[ "$name" == "$bin" ]] && max=536870912
     get "${FLEET_RELEASE_BASE_URL:-https://github.com/${RELEASE_REPO}/releases/download}/$tag/$name" "$dir/$name" "$max" || return 1

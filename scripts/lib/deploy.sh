@@ -82,7 +82,7 @@ bundle_is_generic() {
 # Reads only: the env file's bundle path, the systemd units, and an env file
 # a no-service install kept inside the checkout.
 fleet_legacy_src_users() {
-  local src="$1" env_file="$2" bundle unit
+  local src="$1" env_file="$2" bundle unit env_real env_dir
   bundle="$(env_get FLEET_CLIENT_CONFIG_DIR "$env_file")"
   if [[ -n "$bundle" ]] && { [[ "$bundle" == "$src"/* ]] || bundle_is_in_checkout "$bundle" "$src"; }; then
     printf 'FLEET_CLIENT_CONFIG_DIR in %s is %s\n' "$env_file" "$bundle"
@@ -93,7 +93,17 @@ fleet_legacy_src_users() {
       printf '%s names a path under it\n' "$unit"
     fi
   done
-  [[ -f "$src/.env.local" ]] && printf '%s/.env.local holds settings of an install without a service\n' "$src"
+  if [[ -n "$env_file" ]]; then
+    env_dir="$(dirname "$env_file")"
+    if env_real="$(cd "$env_dir" 2>/dev/null && printf '%s/%s' "$(pwd -P)" "$(basename "$env_file")")"; then
+      if [[ "$env_real" == "$src"/* ]]; then
+        printf 'FLEET_ENV_FILE (%s) lives inside the checkout\n' "$env_file"
+      fi
+    elif [[ "$env_file" == "$src"/* ]]; then
+      printf 'FLEET_ENV_FILE (%s) lives inside the checkout\n' "$env_file"
+    fi
+  fi
+  [[ -f "$src/.env.local" && "$env_file" != "$src/.env.local" ]] && printf '%s/.env.local holds settings of an install without a service\n' "$src"
   if [[ -n "${FLEET_STATE_DIR:-}" && "$FLEET_STATE_DIR" == "$src"/* ]]; then
     printf 'FLEET_STATE_DIR is set to %s\n' "$FLEET_STATE_DIR"
   fi
