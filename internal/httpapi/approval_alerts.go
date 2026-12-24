@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -305,6 +306,29 @@ func (s *Server) authorizedAlertParticipants(ctx context.Context, conv *store.Co
 	return out
 }
 
+// approvalAlertRecipientCanSignIn reports whether email names an enabled
+// account, the bar membershipMiddleware sets for opening any chat. The owner
+// and the person whose card it is are added to an alert without the
+// Multiplayer check participants go through, and a Multiplayer chat stays
+// open to its participants after its owner's account is disabled, so this is
+// what keeps a disabled owner from being sent the chat's title, link and
+// roster. A failed lookup counts as no (the alert discloses the chat). With
+// no store there is no directory to ask, so every recipient passes.
+func (s *Server) approvalAlertRecipientCanSignIn(ctx context.Context, email string) bool {
+	if s.store == nil {
+		return true
+	}
+	u, err := s.store.GetUser(ctx, email)
+	if err != nil {
+		if !errors.Is(err, store.ErrUserNotFound) {
+			logging.From(ctx).Warn("approval alert: recipient account check failed; not alerting them",
+				"err", safe.LogSafe(err.Error()))
+		}
+		return false
+	}
+	return u != nil && u.Enabled
+}
+
 func activeMultiplayerParticipants(conv *store.Conversation) []string {
 	if conv == nil || !conv.Multiplayer || conv.Lockdown || conv.ArchivedAt != nil {
 		return nil
@@ -430,6 +454,16 @@ func (s *Server) dispatchApprovalAlerts(ctx context.Context, rules []clientconfi
 		}
 		return prefs.IsRuleMuted(ruleName)
 	}
+	liveCache := map[string]bool{}
+	canSignIn := func(email string) bool {
+		key := pgtext.EmailKey(email)
+		live, ok := liveCache[key]
+		if !ok {
+			live = s.approvalAlertRecipientCanSignIn(ctx, email)
+			liveCache[key] = live
+		}
+		return live
+	}
 	for i := range rules {
 		rule := rules[i]
 		if !rule.IsEnabled() {
@@ -448,6 +482,14 @@ func (s *Server) dispatchApprovalAlerts(ctx context.Context, rules []clientconfi
 			}
 			if isMutedFor(recipient, rule.Name) {
 				log.Debug("approval alert: muted by user preference; skipping",
+					"rule", safe.LogSafe(rule.Name),
+					"conv_id", safe.LogSafe(data.ConversationID))
+				continue
+			}
+			// A rule addressed to people (not a shared channel) reaches only
+			// someone who can still sign in to open the chat.
+			if !channelOnce && !canSignIn(recipient) {
+				log.Debug("approval alert: recipient account is not enabled; skipping",
 					"rule", safe.LogSafe(rule.Name),
 					"conv_id", safe.LogSafe(data.ConversationID))
 				continue

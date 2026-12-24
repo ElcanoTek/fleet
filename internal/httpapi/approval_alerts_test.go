@@ -544,3 +544,65 @@ func TestResolveApprovalAlertMetadata_OnlyParticipantsWhoCanOpenTheChat(t *testi
 		t.Fatalf("participants with the switch off again = %v, want [%s %s %s]", got, owner, mate, peer)
 	}
 }
+
+// A Multiplayer chat stays open to its participants after its owner's
+// account is disabled, so a participant can still stage a card there. The
+// owner can no longer sign in to open it, so no audience emails them: not
+// participants, which always adds the owner, and not owner, which names
+// only them. The participant whose card it is still gets theirs.
+func TestApprovalAlerts_DisabledOwnerIsNotAlerted(t *testing.T) {
+	t.Parallel()
+
+	const (
+		owner = "owner@x.com"
+		mate  = "mate@x.com"
+	)
+	db := fleetdb.New(t)
+	s := serverFixtureOn(t, db)
+	seedUsers(t, s, owner, mate)
+	st := s.concreteStore(t)
+	ctx := context.Background()
+	conv, err := st.CreateConversation(ctx, owner, "Q4 plan", "default", "", false)
+	if err != nil {
+		t.Fatalf("CreateConversation: %v", err)
+	}
+	if _, err := st.SetConversationMultiplayer(ctx, owner, conv.ID, true, []string{mate}, nil); err != nil {
+		t.Fatalf("SetConversationMultiplayer: %v", err)
+	}
+	if _, err := rawChatDB(t, db).ExecContext(ctx, `UPDATE core.users SET enabled = FALSE WHERE email = $1`, owner); err != nil {
+		t.Fatalf("disable %s: %v", owner, err)
+	}
+	if mc, err := st.GetMultiplayerConversation(ctx, mate, conv.ID); err != nil || mc == nil {
+		t.Fatalf("the participant lost the chat with its owner: %v, %v", mc, err)
+	}
+
+	broker := &alertRecordingBroker{}
+	s.agent = newAlertEngine(broker, []mcp.ServerTool{{ServerName: "ses_outbound", Tool: mcp.Tool{Name: "send_email"}}})
+	zero := 0
+	rule := func(name, audience string) clientconfig.ApprovalAlertRule {
+		return clientconfig.ApprovalAlertRule{
+			Name: name, Server: "ses_outbound", Source: clientconfig.ApprovalAlertSourceBundle, Tool: "send_email",
+			Audience: audience, CooldownSeconds: &zero,
+			Args: map[string]any{"to_email": "{{.RecipientEmail}}", "subject": name},
+		}
+	}
+	s.clientConfig = &clientconfig.Bundle{ApprovalAlerts: []clientconfig.ApprovalAlertRule{
+		rule("email-participants", clientconfig.ApprovalAlertAudienceParticipants),
+		rule("email-owner", clientconfig.ApprovalAlertAudienceOwner),
+	}}
+	s.approvalAlertEnv = func(string) string { return "" }
+
+	s.fireApprovalAlerts(&store.Approval{
+		ID: "ap-owner-gone", ConversationID: conv.ID, UserEmail: mate, ToolName: "mcp_pubmatic_update_deal", MCPServer: "pubmatic",
+	}, owner, "")
+	s.background.wg.Wait()
+
+	calls := broker.snapshot()
+	got := make([]string, 0, len(calls))
+	for _, c := range calls {
+		got = append(got, c.Args["subject"].(string)+" -> "+c.Args["to_email"].(string))
+	}
+	if want := []string{"email-participants -> " + mate}; !slices.Equal(got, want) {
+		t.Fatalf("sent %v, want %v (nothing to the disabled owner)", got, want)
+	}
+}
