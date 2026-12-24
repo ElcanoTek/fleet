@@ -240,6 +240,10 @@ func check(src fs.FS, dst string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	dst, err = release.CheckTrustedDir(dst)
+	if err != nil {
+		return "", err
+	}
 	root, err := os.OpenRoot(dst)
 	if err != nil {
 		return "", err

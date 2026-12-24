@@ -189,6 +189,18 @@ func TestCheckNamesTheDifference(t *testing.T) {
 	if _, err := check(src, filepath.Join(t.TempDir(), "absent")); err == nil {
 		t.Error("check of an absent tree reported no error")
 	}
+	// A world-writable operator tree root (or ancestor) must be rejected even
+	// when every file inside matches.
+	writableDst, err := extract(src, filepath.Join(t.TempDir(), "fleet"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(writableDst, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := check(src, writableDst); err == nil {
+		t.Error("check of a world-writable root reported no error")
+	}
 }
 
 // TestEmbeddedScriptsAreSelfContained — a script that sources or runs a sibling
