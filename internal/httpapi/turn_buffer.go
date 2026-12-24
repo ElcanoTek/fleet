@@ -49,6 +49,9 @@ type turnBuffer struct {
 	convID    string
 	turnID    string
 	inputKind string
+	// patrolFullHistory is set, for a patrol run, from its schedule before the
+	// turn starts (agent.TurnInput.PatrolFullHistory).
+	patrolFullHistory bool
 
 	// logCtx carries the turn's correlation (conv_id, turn_id, and — once
 	// attachPersister has run — the starting request's attributes) for the

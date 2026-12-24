@@ -32,7 +32,7 @@ export default function PatrolsPage() {
       <div className="flex min-h-0 min-w-0 flex-col overflow-hidden">
         <PageTopBar
           title={tr("Patrols")}
-          subtitle={tr("Chats that check in on a schedule, with full history, workspace files and enabled connectors.")}
+          subtitle={tr("Chats that check in on a schedule, with their history, workspace files and enabled connectors.")}
           icon="sparkles"
           onMenu={() => setSidebarOpen(true)}
           actions={!canWrite ? null : (

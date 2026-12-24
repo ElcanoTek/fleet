@@ -118,6 +118,18 @@ describe("chatPatrolCard", () => {
     expect(settled.card.footer).toBeUndefined();
   });
 
+  it("says when a card changes how much of the chat each run rereads, and only then", () => {
+    const created = chatPatrolCard({ action: "create", kind: "patrol", title: "T", cron: "0 * * * *", allow_multiple: true, full_history: true }, []);
+    expect(created.card.items[0].settings).toContainEqual({ label: "Chat history", value: "Reread in full on every run" });
+    const changed = chatPatrolCard({ action: "update", schedule_id: "cs-1", full_history: false }, [live({ full_history: true })]);
+    expect(changed.card.items[0].changes).toEqual([
+      { label: "Chat history", before: "Reread in full on every run", after: "Shortened after an idle hour" },
+    ]);
+    const silent = chatPatrolCard({ action: "update", schedule_id: "cs-1", prompt: "New task." }, [live({ full_history: true })]);
+    expect(silent.card.items[0].changes).toEqual([]);
+    expect(parseChatPatrolSummary({ action: "update", full_history: "yes" })).toEqual({ action: "update" });
+  });
+
   it("a timer: once, how long after approval", () => {
     const view = chatPatrolCard({ action: "create", kind: "timer", title: "Backfill", duration_seconds: 5400, prompt: "Check it." }, []);
     expect(view.card.title).toBe("Set the timer “Backfill”");

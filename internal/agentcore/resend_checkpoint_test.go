@@ -314,11 +314,11 @@ func TestCompactionSummarizeInput_FollowsTheActiveModel(t *testing.T) {
 	primary := &namedMockModel{name: "primary"}
 	fallback := &namedMockModel{name: "fallback"}
 	e := newMockEngine(t, primary)
-	if in := e.compactionSummarizeInput(nil); in.Model == nil || in.Model.Model() != "primary" {
+	if in := e.compactionSummarizeInput(nil, nil); in.Model == nil || in.Model.Model() != "primary" {
 		t.Fatalf("before any swap the summary input must name the primary, got %v", in.Model)
 	}
 	e.activeModel = fallback
-	if in := e.compactionSummarizeInput(nil); in.Model == nil || in.Model.Model() != "fallback" {
+	if in := e.compactionSummarizeInput(nil, nil); in.Model == nil || in.Model.Model() != "fallback" {
 		t.Fatalf("after a swap the summary input must name the fallback, got %v", in.Model)
 	}
 }
@@ -347,7 +347,7 @@ func TestPreviewRoundModel_CircuitOpenPicksFallbackBeforePreRoundCompaction(t *t
 		t.Fatalf("already swapped: preview = %q, want the active model unchanged", got.Model())
 	}
 	e.noteActiveModel(e.previewRoundModel(primary, false))
-	if in := e.compactionSummarizeInput(nil); in.Model == nil || in.Model.Model() != "cp-fallback" {
+	if in := e.compactionSummarizeInput(nil, nil); in.Model == nil || in.Model.Model() != "cp-fallback" {
 		t.Fatalf("summary input after preview = %v, want the fallback", in.Model)
 	}
 }

@@ -16,7 +16,7 @@ import (
 // ordinary turn's entry is byte-for-byte what it was before (no "kind" key).
 func TestAssembleTurnMessages_InputKind(t *testing.T) {
 	const notice = "[Approval resolved] mcp_deals_update_deal approval_id=a1 outcome=approved."
-	msgs, entry, err := assembleTurnMessages(context.Background(), TurnInput{UserMessage: notice, InputKind: InputKindApprovalResume}, time.Now())
+	msgs, entry, _, err := assembleTurnMessages(context.Background(), TurnInput{UserMessage: notice, InputKind: InputKindApprovalResume}, "", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestAssembleTurnMessages_InputKind(t *testing.T) {
 		t.Fatalf("the model must read the notice as the turn's user message, got %+v", last)
 	}
 
-	_, plain, err := assembleTurnMessages(context.Background(), TurnInput{UserMessage: "hello"}, time.Now())
+	_, plain, _, err := assembleTurnMessages(context.Background(), TurnInput{UserMessage: "hello"}, "", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -130,12 +130,15 @@ func (c *turnCommits) hasCommittedUser() bool {
 	return c.userID > 0
 }
 
+// errJournalIncomplete: the journal lost a write, so it cannot say what ran.
+var errJournalIncomplete = errors.New("the turn journal lost a write; refusing to record success for an incompletely journaled turn")
+
 // commitTerminal transactionally projects the turn's transcript before the
 // terminal event is advertised (TurnInput.CommitTerminal). A degraded journal
 // refuses success outright: the turn's side-effect record is incomplete.
 func (c *turnCommits) commitTerminal(entries []agent.HistoryEntry, _ bool) error {
 	if c.journal.Degraded() {
-		return fmt.Errorf("the turn journal lost a write; refusing to record success for an incompletely journaled turn")
+		return errJournalIncomplete
 	}
 	var err error
 	for attempt := 1; attempt <= 3; attempt++ {

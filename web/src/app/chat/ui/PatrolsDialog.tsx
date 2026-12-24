@@ -163,6 +163,8 @@ export type PatrolFormValues = {
    *  An edit's mode left alone follows the chat's (see PatrolForm), so a
    *  save does not put back a mode changed elsewhere meanwhile. */
   approvalModeChanged: boolean;
+  /** An edit's "Reread the whole chat on every run". */
+  fullHistory?: boolean;
 };
 
 // The extra ask before a chat with a running patrol goes Autonomous: its
@@ -281,6 +283,8 @@ export function PatrolForm({
     isEdit ? null : approvalMode === "manual" ? "auto" : approvalMode,
   );
   const approval = approvalPicked ?? approvalMode;
+  const [historyPicked, setFullHistory] = useState<boolean | null>(null);
+  const fullHistory = historyPicked ?? schedule?.full_history === true;
   const [submitting, setSubmitting] = useState(false);
   const [scheduleChanged, setScheduleChanged] = useState(false);
   const [confirmingAutonomous, setConfirmingAutonomous] = useState(false);
@@ -392,6 +396,7 @@ export function PatrolForm({
             approvalMode: approval,
             scheduleChanged,
             approvalModeChanged: approval !== approvalMode,
+            fullHistory,
           });
         } finally {
           setSubmitting(false);
@@ -587,6 +592,26 @@ export function PatrolForm({
           className="h-[42px] bg-[var(--color-surface-1)] px-3 text-[0.875rem]"
         />
       </label>
+
+      {isEdit ? (
+        <div className="flex items-start gap-3">
+          <Switch
+            id={`${idPrefix}-full-history`}
+            checked={fullHistory}
+            onCheckedChange={setFullHistory}
+            aria-describedby={`${idPrefix}-full-history-hint`}
+            className="mt-0.5 shrink-0"
+          />
+          <div className="grid gap-0.5">
+            <label htmlFor={`${idPrefix}-full-history`} className="text-[0.8125rem] text-[var(--color-text-primary)]">
+              {tr("Reread the whole chat on every run")}
+            </label>
+            <p id={`${idPrefix}-full-history-hint`} className="m-0 text-[0.78rem] leading-[1.45] text-[var(--color-text-muted)]">
+              {tr("When off, a run that starts more than an hour after the last turn reads notes the last run saved instead of the whole chat, which costs less.")}
+            </p>
+          </div>
+        </div>
+      ) : null}
 
       <div className="flex flex-wrap items-center gap-2.5 border-t border-[var(--color-divider)] pt-4">
         <div className="flex min-w-[12.5rem] flex-1 items-start gap-2">
@@ -842,7 +867,7 @@ export function PatrolsDialog({
               {tr("Patrols & timers")}
             </h2>
             <p className="m-0 text-[0.8125rem] leading-[1.45] text-[var(--color-text-muted)]">
-              {tr("Wake this conversation on your cadence with full history, workspace files, and enabled connectors.")}
+              {tr("Wake this conversation on your cadence with its history, workspace files, and enabled connectors.")}
             </p>
           </div>
           <CloseButton label={tr("Close patrols")} onClick={onClose} className="any-pointer-coarse:size-11" />
@@ -1186,6 +1211,7 @@ export function editBody(sc: ChatSchedule, v: PatrolFormValues): UpdateScheduleB
   const body: UpdateScheduleBody = {};
   if (v.title !== sc.title) body.title = v.title;
   if (v.prompt !== sc.prompt) body.prompt = v.prompt;
+  if (v.fullHistory !== undefined && v.fullHistory !== (sc.full_history === true)) body.full_history = v.fullHistory;
   if (!v.scheduleChanged) return body;
   if (v.kind === "patrol") {
     const cur = (sc.cron ?? sc.cron_expr ?? "").trim();

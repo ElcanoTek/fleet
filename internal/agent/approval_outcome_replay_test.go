@@ -39,11 +39,11 @@ func stagedThenApprovedHistory() []HistoryEntry {
 // changed yet", and that the executed result arrived after that reply.
 func TestAssembleTurnMessages_ApprovalResumeKeepsStagedTimeline(t *testing.T) {
 	const resume = "[Approval resolved] " + stagedToolName + " approval_id=a1 outcome=approved. The result is in the conversation; continue the task."
-	msgs, _, err := assembleTurnMessages(context.Background(), TurnInput{
+	msgs, _, _, err := assembleTurnMessages(context.Background(), TurnInput{
 		History:     stagedThenApprovedHistory(),
 		UserMessage: resume,
 		InputKind:   InputKindApprovalResume,
-	}, time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC))
+	}, "", time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}

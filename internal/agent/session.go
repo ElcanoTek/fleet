@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"charm.land/fantasy"
@@ -130,6 +129,11 @@ type TextContent struct {
 	// the chat's owner, and SenderEmail drives the per-participant privacy
 	// filter, which would hide the turn's work from the owner.
 	AdminEmail string `json:"admin_email,omitempty"`
+	// Wake is set on a patrol's message when the wake rewrote the replayed
+	// history ahead of it, and says how, so every later replay rewrites it the
+	// same way (wake_replay.go). It holds no conversation content: this entry
+	// is what every reader of a shared chat receives.
+	Wake *WakeRecord `json:"wake,omitempty"`
 }
 
 // InputKindApprovalResume is TextContent.Kind / TurnInput.InputKind for the
@@ -315,6 +319,14 @@ type TurnSummaryContent struct {
 	// compaction summary instead of reverting to the uncompacted history and
 	// re-running the uncached summarizer on every turn).
 	Compactions []agentcore.CompactionRecord `json:"compactions,omitempty"`
+	// TokenRate is the measured size of this conversation's history on Model
+	// over the plain estimate (agentcore.TokenCalibration), for the next
+	// turn's first size check. 0 when it was not measured.
+	TokenRate float64 `json:"token_rate,omitempty"`
+	// CarryForward is what a finished patrol run left for the next one
+	// (carry_forward.go). Replay reads it only at a later patrol message whose
+	// Wake says the run started from it.
+	CarryForward *CarryForward `json:"carry_forward,omitempty"`
 }
 
 // TurnFailure is the persisted form of a turn.model_required event: the
@@ -500,17 +512,7 @@ func extractSingleToolExchange(messages []fantasy.Message, callID string) ([]fan
 
 func applyTurnSummaryCompactions(out []fantasy.Message, summaryIdx, turnStartUserIdx, lastSummaryIdx int, compactions []agentcore.CompactionRecord, sel toolResultSelection, deferred map[int][][]fantasy.Message) []fantasy.Message {
 	compacted := agentcore.ApplyCompactionRecords(out, compactions)
-	callIDs := make([]string, 0, len(sel.chosenIdx))
-	for callID := range sel.chosenIdx {
-		callIDs = append(callIDs, callID)
-	}
-	slices.SortFunc(callIDs, func(a, b string) int {
-		if d := sel.chosenIdx[a] - sel.chosenIdx[b]; d != 0 {
-			return d
-		}
-		return strings.Compare(a, b)
-	})
-	for _, callID := range callIDs {
+	for _, callID := range sel.callsByResult() {
 		resIdx := sel.chosenIdx[callID]
 		res := sel.chosen[callID]
 		if !sel.isOutOfBandResolution[callID] || strings.HasPrefix(res.Text, "APPROVAL_REQUIRED:") {
@@ -550,6 +552,16 @@ func applyTurnSummaryCompactions(out []fantasy.Message, summaryIdx, turnStartUse
 // as a synthetic assistant message. Pre-summary entries remain in the
 // DB and the UI; they just stop entering the model's context.
 func replayHistory(ctx context.Context, entries []HistoryEntry, uploadsRoot string) ([]fantasy.Message, error) {
+	out, _, err := replayHistoryState(ctx, entries, uploadsRoot, false)
+	return out, err
+}
+
+// replayHistoryState is replayHistory with what a patrol waking on this
+// history could start from. restore replays it as a patrol that rereads the
+// whole chat is sent it (WakeRecord.FullHistory): no earlier wake's rewrite is
+// applied.
+func replayHistoryState(ctx context.Context, entries []HistoryEntry, uploadsRoot string, restore bool) ([]fantasy.Message, wakeState, error) {
+	wake := wakeState{turnStart: -1}
 	// Find the index of the most recent summary entry. Anything before
 	// it is supplanted by the summary itself.
 	startIdx := 0
@@ -563,10 +575,11 @@ func replayHistory(ctx context.Context, entries []HistoryEntry, uploadsRoot stri
 
 	sel, err := selectToolResults(effective)
 	if err != nil {
-		return nil, err
+		return nil, wakeState{}, err
 	}
 	chosenResult := sel.chosen
 	deferredExchanges := map[int][][]fantasy.Message{}
+	wake.restoredBefore = restoredBefore(effective, restore)
 
 	var out []fantasy.Message
 	var pendingAssistant []fantasy.MessagePart
@@ -624,7 +637,7 @@ func replayHistory(ctx context.Context, entries []HistoryEntry, uploadsRoot stri
 			flushAssistant()
 			var c SummaryContent
 			if err := json.Unmarshal(e.Content, &c); err != nil {
-				return nil, err
+				return nil, wakeState{}, err
 			}
 			text := strings.TrimSpace(c.Text)
 			if text == "" {
@@ -640,15 +653,19 @@ func replayHistory(ctx context.Context, entries []HistoryEntry, uploadsRoot stri
 		case "text":
 			var c TextContent
 			if err := json.Unmarshal(e.Content, &c); err != nil {
-				return nil, err
+				return nil, wakeState{}, err
 			}
 			switch e.Role {
 			case "user":
 				flushAssistant()
+				if c.Wake != nil {
+					out = wake.replay(out, *c.Wake, i, sel, deferredExchanges)
+				}
 				isSteer := c.Steered || (!c.TurnStart && turnStartUserIdx > lastSummaryIdx && c.RuntimeToday == "")
 				if !isSteer {
 					turnStartUserIdx = i
 				}
+				wake.noteUser(c, i, isSteer)
 				parts := loadHistoryImageParts(ctx, c.Images, uploadsRoot)
 				// The model sees what it saw the first time: the user's text
 				// plus that turn's injected context (rows written before
@@ -661,12 +678,23 @@ func replayHistory(ctx context.Context, entries []HistoryEntry, uploadsRoot stri
 				}
 			case "assistant":
 				pendingAssistant = append(pendingAssistant, fantasy.TextPart{Text: c.Text})
+				wake.noteAssistantText(c.Text)
 			}
 		case "turn_summary":
 			var c TurnSummaryContent
-			if err := json.Unmarshal(e.Content, &c); err == nil && len(c.Compactions) > 0 {
-				flushAssistant()
-				out = applyTurnSummaryCompactions(out, i, turnStartUserIdx, lastSummaryIdx, c.Compactions, sel, deferredExchanges)
+			if err := json.Unmarshal(e.Content, &c); err == nil {
+				// A compaction made on top of a rewrite that is not applied
+				// counts messages this history does not have, and its summary
+				// covers only what the rewrite had left.
+				if len(c.Compactions) > 0 && !wake.skipping {
+					flushAssistant()
+					out = applyTurnSummaryCompactions(out, i, turnStartUserIdx, lastSummaryIdx, c.Compactions, sel, deferredExchanges)
+					wake.noteCompaction()
+				}
+				if c.CarryForward != nil {
+					flushAssistant()
+					wake.noteCarryForward(*c.CarryForward, i, len(out))
+				}
 			}
 			lastSummaryIdx = i
 			continue
@@ -679,13 +707,14 @@ func replayHistory(ctx context.Context, entries []HistoryEntry, uploadsRoot stri
 		case entryTypeToolCall:
 			var c ToolCallContent
 			if err := json.Unmarshal(e.Content, &c); err != nil {
-				return nil, err
+				return nil, wakeState{}, err
 			}
 			// A stored input that is not a JSON object (the model streamed
 			// one) would 400 every later turn of this conversation on
 			// Anthropic/Bedrock; replay a normalized copy (agentcore
 			// tool_input_sanitize.go explains the failure).
 			input, _ := agentcore.NormalizeToolCallInput(c.Input)
+			wake.noteToolCall()
 			pendingAssistant = append(pendingAssistant, fantasy.ToolCallPart{
 				ToolCallID: c.ID,
 				ToolName:   c.Name,
@@ -707,7 +736,8 @@ func replayHistory(ctx context.Context, entries []HistoryEntry, uploadsRoot stri
 		}
 	}
 	flushAssistant()
-	return out, nil
+	wake.sel, wake.end = sel, len(effective)
+	return out, wake, nil
 }
 
 // loadImageAttachments reads each attachment's bytes off disk and returns

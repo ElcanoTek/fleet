@@ -88,6 +88,9 @@ type InputQueueRow struct {
 	// the resume carries on began with (resumeAdminEmail, ADR-0115): the turn
 	// runs in Manual approvals like the message's own. "" on every other row.
 	SenderEmail string
+	// PatrolFullHistory is the schedule's full_history as the launch read it
+	// (RefreshClaimedPatrolInput); not a column of the queue.
+	PatrolFullHistory bool
 }
 
 // AcceptedInputSeq returns the acceptance counter's current value: every row

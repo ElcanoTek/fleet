@@ -380,6 +380,19 @@ describe("PatrolsDialog", () => {
     await waitFor(() => expect(screen.queryByTestId("patrol-form-edit")).toBeNull());
   });
 
+  it("turns rereading the whole chat on for one patrol", async () => {
+    const props = renderDialog();
+    fireEvent.click(cardToggle(0));
+    fireEvent.click(screen.getByRole("button", { name: "Edit schedule & task" }));
+    const form = screen.getByTestId("patrol-form-edit");
+    const toggle = within(form).getByRole("switch", { name: "Reread the whole chat on every run" });
+    expect(toggle).not.toBeChecked();
+    expect(toggle).toHaveAccessibleDescription(/reads notes the last run saved/);
+    fireEvent.click(toggle);
+    fireEvent.click(within(form).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(props.onSave).toHaveBeenCalledWith("sched-1", { full_history: true }, "auto"));
+  });
+
   // An edit can stay open, hidden, while other cards are looked at; what
   // changed meanwhile and was left alone in the form is not put back.
   it("shows and sends only what was changed in the form, not what changed elsewhere since it opened", async () => {
@@ -810,6 +823,22 @@ describe("editBody", () => {
         approvalModeChanged: false,
       }),
     ).toEqual({ title: "New name" });
+  });
+
+  it("sends full_history only when the edit changed it", () => {
+    const edit = (schedule: typeof sampleSchedule, fullHistory: boolean) =>
+      editBody(schedule, {
+        title: schedule.title,
+        prompt: schedule.prompt,
+        kind: "patrol",
+        approvalMode: "auto",
+        scheduleChanged: false,
+        approvalModeChanged: false,
+        fullHistory,
+      });
+    expect(edit(sampleSchedule, false)).toEqual({});
+    expect(edit(sampleSchedule, true)).toEqual({ full_history: true });
+    expect(edit({ ...sampleSchedule, full_history: true }, false)).toEqual({ full_history: false });
   });
 
   it("sends a new cron with its zone, and turns a timer into a patrol", () => {

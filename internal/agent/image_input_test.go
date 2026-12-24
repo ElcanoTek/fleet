@@ -55,10 +55,10 @@ func TestAssembleTurnMessages_EmptyUploadsRootSkipsImages(t *testing.T) {
 	if err := os.WriteFile(p, []byte{0x89, 0x50, 0x4e, 0x47}, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, entry, err := assembleTurnMessages(context.Background(), TurnInput{
+	_, entry, _, err := assembleTurnMessages(context.Background(), TurnInput{
 		UserMessage:      "see this",
 		ImageAttachments: []ImageAttachment{{Path: p, MediaType: "image/png", Name: "shot.png"}},
-	}, time.Now())
+	}, "", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

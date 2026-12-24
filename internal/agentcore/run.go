@@ -127,6 +127,12 @@ type RunConfig struct {
 	// history across runs and pays a cold-cache resend on every tick before ever
 	// reaching the 90% window threshold.
 	EnableResendBudget bool
+	// TokenCalibration, when non-nil, scales the size estimate a turn is
+	// checked with before its first provider call by the rate measured on the
+	// conversation's earlier turns, and measures a fresh one
+	// (token_calibration.go). The interactive driver sets it; nil leaves the
+	// plain estimate.
+	TokenCalibration *TokenCalibration
 	// SpendCheckpoint opts the run into the one-time soft spend checkpoint
 	// (FLEET_CHAT_TURN_CHECKPOINT_USD, spendCheckpointStep). The notice asks
 	// the user a question, so the interactive driver sets it only for a turn a
@@ -247,6 +253,14 @@ type Deps struct {
 	// see CompactionSummarizeInput.
 	CompactionSummarizer func(ctx context.Context, in CompactionSummarizeInput) fantasy.Message
 
+	// SleepSummarizer, when set, is asked once, when the run has finished
+	// normally and its prompt is still cached, for the notes the next run
+	// should start from (docs/PATROL-COST-CONTROLS.md). The input is a
+	// compaction's, over the whole conversation; its call is metered into the
+	// run the same way. It returns "" to write none, and no outcome of it can
+	// fail the run. The text comes back as Result.SleepNotes.
+	SleepSummarizer func(ctx context.Context, in SleepSummarizeInput) string
+
 	// TurnJournal, when set, is the durable side-effect journal (#798): tool
 	// intents commit before dispatch (fail closed) and governed results before
 	// the next provider step. The interactive driver persists it to the chat
@@ -331,6 +345,12 @@ type Result struct {
 	// Compactions lists the head/summary/tail compactions applied to the message
 	// history during this run, in the order they occurred.
 	Compactions []CompactionRecord
+
+	// SleepNotes is what Deps.SleepSummarizer wrote, "" when it wrote nothing.
+	SleepNotes string
+	// TokenRate is the measured token calibration to carry to the next turn on
+	// ModelSlug, 0 when none was measured for it (RunConfig.TokenCalibration).
+	TokenRate float64
 
 	// AuditAborted is true when the run's last confirm_audit declared
 	// success=false. The agent is deliberately ALLOWED to finish after that —
@@ -541,6 +561,7 @@ func Run(ctx context.Context, mode Mode, cfg RunConfig, deps Deps) (result Resul
 	eng.logger = logging.From(ctx)
 	defer func() {
 		result.Compactions = eng.compactionsSnapshot()
+		result.TokenRate = eng.tokenCalibrationFor(result.ModelSlug)
 	}()
 
 	// basePrompt is the driver's system prompt as authored (persona, protocols,
@@ -677,6 +698,7 @@ func Run(ctx context.Context, mode Mode, cfg RunConfig, deps Deps) (result Resul
 	// never diverge.
 	systemPrompt := withRosterSections(basePrompt, roster, cfg)
 	eng.setModelContextPrefix(systemPrompt, fantasyTools)
+	eng.seedTokenCalibration(cfg.TokenCalibration)
 
 	buildAgent := func(m fantasy.LanguageModel) fantasy.Agent {
 		return fantasy.NewAgent(withModelTracing(m),
@@ -908,6 +930,8 @@ func Run(ctx context.Context, mode Mode, cfg RunConfig, deps Deps) (result Resul
 			canFinish = len(enforcementMsgs) == 0
 		}
 		if canFinish {
+			// Before completeRun, whose usage snapshot must hold its cost.
+			sleepNotes := eng.sleepNotes(ctx, deps.SleepSummarizer, messages, finalResult, finalText)
 			res, cerr := completeRun(ctx, runCompletion{
 				engine:            eng,
 				config:            cfg,
@@ -923,6 +947,7 @@ func Run(ctx context.Context, mode Mode, cfg RunConfig, deps Deps) (result Resul
 				swappedToFallback: swappedToFallback,
 				label:             label,
 			})
+			res.SleepNotes = sleepNotes
 			if cerr != nil {
 				return res, cerr
 			}

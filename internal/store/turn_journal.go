@@ -81,6 +81,10 @@ func (s *Store) LoadTurnJournal(ctx context.Context, turnID string) ([]TurnJourn
 	if err != nil {
 		return nil, err
 	}
+	return scanTurnJournal(rows)
+}
+
+func scanTurnJournal(rows *sql.Rows) ([]TurnJournalRow, error) {
 	defer func() { _ = rows.Close() }()
 	var out []TurnJournalRow
 	for rows.Next() {
@@ -92,6 +96,33 @@ func (s *Store) LoadTurnJournal(ctx context.Context, turnID string) ([]TurnJourn
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// conversationJournalResultRunes bounds each result LoadConversationJournal
+// returns: its reader quotes the start of one, and a chat can hold thousands.
+const conversationJournalResultRunes = 4096
+
+// LoadConversationJournal returns the journal rows of every turn of convID
+// written at or after since (zero: all that are kept), oldest turn first and
+// each turn in seq order. Results are cut to their start. Rows of turns past
+// the turn-ledger retention are gone (SweepTurnEvents).
+func (s *Store) LoadConversationJournal(ctx context.Context, convID string, since time.Time) ([]TurnJournalRow, error) {
+	var from int64
+	if !since.IsZero() {
+		from = since.Unix()
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT j.turn_id, j.seq, j.kind, j.call_id, j.tool_name,
+		        CASE WHEN j.kind = $3 THEN LEFT(j.content, $4) ELSE j.content END,
+		        j.is_err, j.synthesized, j.created_at
+		   FROM turn_journal j JOIN turns t ON t.turn_id = j.turn_id
+		  WHERE t.conversation_id = $1 AND j.created_at >= $2
+		  ORDER BY t.started_at, t.turn_id, j.seq`,
+		convID, from, TurnJournalResult, conversationJournalResultRunes)
+	if err != nil {
+		return nil, err
+	}
+	return scanTurnJournal(rows)
 }
 
 // CommitUserMessage durably persists the turn's user entry with provenance

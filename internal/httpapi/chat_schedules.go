@@ -100,6 +100,7 @@ func toChatPatrolScheduleView(sc store.ChatSchedule) tools.ChatPatrolScheduleVie
 		LastRunAt:       sc.LastRunAt,
 		RunCount:        sc.RunCount,
 		MaxRuns:         sc.MaxRuns,
+		FullHistory:     sc.FullHistory,
 	}
 }
 
@@ -265,6 +266,7 @@ func (s *Server) chatPatrolCreate(ctx context.Context, conv *store.Conversation,
 		DurationSeconds: params.DurationSeconds,
 		MaxRuns:         maxRuns,
 		AllowMultiple:   params.AllowMultiple,
+		FullHistory:     params.FullHistory,
 	})
 	if err != nil {
 		return nil, err
@@ -315,6 +317,7 @@ func buildChatPatrolUpdatePatch(params tools.ChatPatrolParams) store.ChatSchedul
 		m := *params.MaxRuns
 		patch.MaxRuns = &m
 	}
+	patch.FullHistory = params.FullHistory
 	return patch
 }
 
@@ -563,6 +566,7 @@ func (s *Server) handleScheduleCreate(w http.ResponseWriter, r *http.Request, us
 		AutoApprove     *bool   `json:"auto_approve"`
 		ApprovalMode    *string `json:"approval_mode"`
 		AllowMultiple   bool    `json:"allow_multiple"`
+		FullHistory     *bool   `json:"full_history"`
 	}
 	if !decodeJSONBody(w, r, &req) {
 		return
@@ -589,6 +593,7 @@ func (s *Server) handleScheduleCreate(w http.ResponseWriter, r *http.Request, us
 		DurationSeconds: req.DurationSeconds,
 		MaxRuns:         req.MaxRuns,
 		AllowMultiple:   req.AllowMultiple,
+		FullHistory:     req.FullHistory,
 	})
 	if err != nil {
 		writeScheduleError(w, r, err)
@@ -619,6 +624,7 @@ func (s *Server) handleSchedulePatch(w http.ResponseWriter, r *http.Request, use
 		DurationSeconds *int    `json:"duration_seconds"`
 		MaxRuns         *int    `json:"max_runs"`
 		Status          *string `json:"status"`
+		FullHistory     *bool   `json:"full_history"`
 		AutoApprove     *bool   `json:"auto_approve"`
 		ApprovalMode    *string `json:"approval_mode"`
 	}
@@ -645,6 +651,7 @@ func (s *Server) handleSchedulePatch(w http.ResponseWriter, r *http.Request, use
 		DurationSeconds: req.DurationSeconds,
 		MaxRuns:         req.MaxRuns,
 		Status:          req.Status,
+		FullHistory:     req.FullHistory,
 	}
 	switch strings.ToLower(strings.TrimSpace(req.Action)) {
 	case "pause":

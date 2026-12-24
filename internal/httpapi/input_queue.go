@@ -931,6 +931,7 @@ func (s *Server) launchQueuedTurn(convID string, row *store.InputQueueRow) bool 
 		// The turn fleet starts when an in-chat patrol or timer schedule fires
 		// (chat_schedules.go): its input is a patrol header, not a user bubble.
 		req.inputKind = agent.InputKindChatPatrol
+		req.patrolFullHistory = row.PatrolFullHistory
 	case store.InputModeAdmin:
 		// A message an administrator sent with the admin tools (ADR-0115):
 		// the turn runs as the owner (the row's user) and records the
