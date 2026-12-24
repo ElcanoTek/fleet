@@ -168,7 +168,11 @@ When an allowed participant submits `POST /chat` on a multiplayer conversation:
     the owner's. The copy shares a turn of the approver's that is running
     (`joinHeldPrivateWorkspace`), so a card approved mid-turn still sends at
     once, and waits for a turn running with someone else's view until the
-    approval is stopped or its approver loses access. The connector itself
+    approval is stopped or its approver loses access. An approved bash command
+    or file-reference read waits for any running turn (the approver's own
+    included) and stops waiting the same way, or when its timeout ends or its
+    account is being deleted; nothing is swapped in once it has stopped
+    waiting. The connector itself
     still receives the conversation directory as `${FLEET_WORKSPACE}` without
     that isolation, so a connector that reads files there by path during a
     participant's approved call sees the owner's.

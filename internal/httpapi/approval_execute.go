@@ -770,7 +770,14 @@ func (s *Server) takeApprovalSandbox(ctx context.Context, approval *store.Approv
 		if conv == nil {
 			return nil, func() {}, fmt.Errorf("resolve conversation for approval workspace: conversation %s not found", approval.ConversationID)
 		}
-		if err := s.activateTurnPrivateWorkspace(conv, approval.UserEmail); err != nil {
+		// The wait for a turn that holds the workspace ends with ctx (a Stop,
+		// the approver losing access to the chat, the call's timeout, or the
+		// account being deleted, which waits for this approval before it
+		// stops that turn), and nothing is swapped once it has.
+		if err := s.activateApprovalPrivateWorkspace(ctx, conv, approval.UserEmail); err != nil {
+			if ctx.Err() != nil {
+				return nil, func() {}, err
+			}
 			// The detail can name host paths: log it (a link refusal is
 			// already logged by the opener), return a fixed message.
 			if !errors.Is(err, tools.ErrWorkspaceDirLink) {
