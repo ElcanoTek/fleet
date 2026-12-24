@@ -7684,5 +7684,10 @@
   "This conversation only": "仅此对话",
   "Already on here, nothing to approve:": "已在此处启用，无需批准：",
   "Couldn't update the counters: {0}": "无法更新计数器：{0}",
-  "What each connector can do": "每个连接器可以做什么"
+  "What each connector can do": "每个连接器可以做什么",
+  "{0} needs you to sign in again": "{0} 需要你重新登录",
+  "Reconnect {0}": "重新连接 {0}",
+  "It no longer accepts your sign-in, so this reply could not use it. Reconnect, then ask again.": "它不再接受你的登录，因此本次回复无法使用它。请重新连接，然后再次提问。",
+  "The shared {0} connection needs its owner to sign in again": "共享的 {0} 连接需要其所有者重新登录",
+  "Only the owner can reconnect it. Ask them to sign in again, or connect your own account in Settings → Connections.": "只有所有者可以重新连接。请对方重新登录，或在“设置 → 连接”中连接你自己的账号。"
 }

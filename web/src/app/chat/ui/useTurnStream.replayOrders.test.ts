@@ -241,6 +241,28 @@ describe("a memory saved without a click", () => {
   });
 });
 
+describe("a connector that needs signing in again", () => {
+  it("shows one card on the turn's reply, with the server's destination", async () => {
+    const reauth: Frame = {
+      event: "connector.reauth_required",
+      data: { id: "r1", connector: "Microsoft 365", can_reconnect: true, shared: false, reconnect_path: "/settings/connections?reconnect=c-1" },
+    };
+    const out = await reattachReplay(reload([]), [
+      turnStarted,
+      reauth,
+      reauth,
+      { event: "text.delta", data: { text: "I could not read your mail." } },
+      { event: "turn.completed", data: { model: "m" } },
+    ]);
+    const cards = out.filter((m) => m.connectorReauths?.length);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({ role: "assistant", content: "I could not read your mail." });
+    expect(cards[0].connectorReauths).toEqual([
+      { id: "r1", connector: "Microsoft 365", shared: false, reconnectPath: "/settings/connections?reconnect=c-1" },
+    ]);
+  });
+});
+
 describe("a supersede naming a card held back for an older page", () => {
   const user = (id: number, text: string): HistoryEntry => ({ id, role: "user", type: "text", content: { text } }) as HistoryEntry;
   const call = (id: number, callId: string): HistoryEntry =>

@@ -1,4 +1,4 @@
-import type { Approval, AutoSavedMemory, MemoryProposal, Message } from "./history";
+import type { Approval, AutoSavedMemory, ConnectorReauth, MemoryProposal, Message } from "./history";
 
 // One card per approval, and one per memory proposal, wherever the transcript
 // got them from.
@@ -122,17 +122,51 @@ export function placeAutoSavedMemory(messages: Message[], assistantId: number, i
   );
 }
 
-// keepAutoSaved carries the auto-saved notes over a reload of the transcript:
-// the server's history does not hold them, and a refresh on returning to the
-// tab must not take the Undo away. Match by persisted dbId (set by
-// history.persisted) so turns added or removed in another tab never shift a
-// note onto a different reply; if the originating reply is absent, drop it.
-export function keepAutoSaved(before: Message[], loaded: Message[]): Message[] {
-  const byDbId = new Map<number, AutoSavedMemory[]>();
+// placeConnectorReauth puts a "sign in again" card on the reply whose tool call
+// found the connection dead. A replay of the event leaves a dismissed card so.
+export function placeConnectorReauth(messages: Message[], assistantId: number, incoming: ConnectorReauth): Message[] {
+  return place(
+    messages,
+    assistantId,
+    incoming,
+    (m) => m.connectorReauths,
+    (m, connectorReauths) => ({ ...m, connectorReauths }),
+    (existing) => existing,
+  );
+}
+
+// keepLiveNotes carries the auto-saved notes and the sign-in cards over a
+// reload of the transcript: the server's history does not hold them, and a
+// refresh on returning to the tab must not take the Undo or the Reconnect
+// away. Match by persisted dbId (set by history.persisted) so turns added or
+// removed in another tab never shift a note onto a different reply; if the
+// originating reply is absent, drop it.
+export function keepLiveNotes(before: Message[], loaded: Message[]): Message[] {
+  const withMemories = keepLive(
+    before,
+    loaded,
+    (m) => m.autoSavedMemories,
+    (m, autoSavedMemories) => ({ ...m, autoSavedMemories }),
+  );
+  return keepLive(
+    before,
+    withMemories,
+    (m) => m.connectorReauths,
+    (m, connectorReauths) => ({ ...m, connectorReauths }),
+  );
+}
+
+function keepLive<T extends Keyed>(
+  before: Message[],
+  loaded: Message[],
+  read: (m: Message) => T[] | undefined,
+  write: (m: Message, items: T[]) => Message,
+): Message[] {
+  const byDbId = new Map<number, T[]>();
   for (const m of before) {
-    if (m.role !== "assistant" || !m.autoSavedMemories?.length || m.dbId === undefined) continue;
-    const prev = byDbId.get(m.dbId);
-    byDbId.set(m.dbId, prev ? [...prev, ...m.autoSavedMemories] : [...m.autoSavedMemories]);
+    const items = read(m);
+    if (m.role !== "assistant" || !items?.length || m.dbId === undefined) continue;
+    byDbId.set(m.dbId, [...(byDbId.get(m.dbId) ?? []), ...items]);
   }
   if (byDbId.size === 0) return loaded;
   let changed = false;
@@ -141,10 +175,9 @@ export function keepAutoSaved(before: Message[], loaded: Message[]): Message[] {
     const notes = byDbId.get(m.dbId);
     if (!notes?.length) return m;
     changed = true;
-    const existing = m.autoSavedMemories ?? [];
+    const existing = read(m) ?? [];
     const seen = new Set(existing.map((n) => n.id));
-    const merged = [...notes.filter((n) => !seen.has(n.id)), ...existing];
-    return { ...m, autoSavedMemories: merged };
+    return write(m, [...notes.filter((n) => !seen.has(n.id)), ...existing]);
   });
   return changed ? out : loaded;
 }
@@ -208,6 +241,17 @@ export function patchAutoSavedMemory(
     update,
     (m) => m.autoSavedMemories,
     (m, autoSavedMemories) => ({ ...m, autoSavedMemories }),
+  );
+}
+
+// dismissConnectorReauth hides the card the user closed.
+export function dismissConnectorReauth(messages: Message[], id: string): Message[] {
+  return patchCards(
+    messages,
+    id,
+    (c: ConnectorReauth) => ({ ...c, dismissed: true }),
+    (m) => m.connectorReauths,
+    (m, connectorReauths) => ({ ...m, connectorReauths }),
   );
 }
 

@@ -1143,6 +1143,20 @@ How the invariants hold:
   result when the project has not enabled `drivemcp.googleapis.com`; the mount
   succeeds, one log line notes the disagreement, and the tool calls that follow
   carry Google's real "the caller does not have permission").
+- **Connections mount concurrently, and the result does not depend on who answers
+  first** (`internal/agent/remote_mcp_mount.go`). Choosing seats and applying the
+  8-connection cap stay sequential; only each connection's token, `initialize` and
+  `tools/list` run at the same time, so a slow vendor delays a turn's first token
+  by its own time rather than everyone's. Outcomes are recorded in connection
+  order and the catalog is sorted by server name, so the tool list keeps the same
+  bytes for the prompt cache. A connection that fails frees its slot for the next
+  in line, in a second wave. One that fails, hangs or panics costs only itself,
+  and a cancelled turn stops them all. Scheduled runs' connect retries overlap
+  too: the shared allowance (`mcp.MaxConnectRetryBudget`) is charged for elapsed
+  time, once.
+- **A Microsoft 365 sign-in refused during a call is renewed there**, or ends in
+  `needs_reauth`, a breaker for the rest of the run and a card in the chat:
+  [`MS365-MCP.md`](MS365-MCP.md#a-sign-in-microsoft-refuses-during-a-call).
 - **Refresh failures are classified, not lumped together.** The split decides
   whether the user is asked to do something, so it errs toward *not* bothering
   them (`mcpoauth.IsTerminalRefreshError`):

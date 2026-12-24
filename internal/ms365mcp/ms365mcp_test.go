@@ -1073,3 +1073,33 @@ func TestReview5833885603Findings(t *testing.T) {
 		}
 	}
 }
+
+func TestActiveServesAndToolReadOnly(t *testing.T) {
+	RegisterActiveHandler(nil)
+	if ActiveServes("https://fleet.example.com/mcp") || ActiveToolReadOnly("list-mail-messages") {
+		t.Fatal("no active handler: nothing is served or known")
+	}
+	h := NewHandler(Config{ClientID: "c", PublicURL: "https://fleet.example.com"})
+	RegisterActiveHandler(h)
+	t.Cleanup(func() { RegisterActiveHandler(nil) })
+	for u, want := range map[string]bool{
+		"https://fleet.example.com/mcp":      true,
+		"https://fleet.example.com/token":    false,
+		"https://m365.evil.example/mcp":      false,
+		"https://fleet.example.com.evil/mcp": false,
+		"::":                                 false,
+	} {
+		if got := ActiveServes(u); got != want {
+			t.Errorf("ActiveServes(%q) = %t, want %t", u, got, want)
+		}
+	}
+	specs, _, _ := h.snapshotCatalog()
+	for _, s := range specs {
+		if got := ActiveToolReadOnly(s.Name); got == s.Critical {
+			t.Errorf("ActiveToolReadOnly(%s) = %t, but critical = %t", s.Name, got, s.Critical)
+		}
+	}
+	if ActiveToolReadOnly("no-such-tool") {
+		t.Error("an unknown tool must not be replayed")
+	}
+}

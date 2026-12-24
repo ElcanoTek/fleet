@@ -7684,5 +7684,10 @@
   "This conversation only": "Только этот разговор",
   "Already on here, nothing to approve:": "Уже включено здесь, одобрять не нужно:",
   "Couldn't update the counters: {0}": "Не удалось обновить счётчики: {0}",
-  "What each connector can do": "Что может делать каждый коннектор"
+  "What each connector can do": "Что может делать каждый коннектор",
+  "{0} needs you to sign in again": "{0}: нужно войти снова",
+  "Reconnect {0}": "Переподключить {0}",
+  "It no longer accepts your sign-in, so this reply could not use it. Reconnect, then ask again.": "Ваш вход больше не принимается, поэтому этот ответ не смог использовать подключение. Подключитесь снова и повторите запрос.",
+  "The shared {0} connection needs its owner to sign in again": "Общее подключение {0}: владельцу нужно войти снова",
+  "Only the owner can reconnect it. Ask them to sign in again, or connect your own account in Settings → Connections.": "Переподключить его может только владелец. Попросите его войти снова или подключите свою учётную запись в разделе «Настройки → Подключения»."
 }

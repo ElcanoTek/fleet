@@ -40,12 +40,13 @@ import {
   type MemoryProject,
 } from "@/app/shared/memories/MemoryDestination";
 import { AutoSavedMemoryChip } from "./AutoSavedMemoryChip";
+import { ConnectorReauthCard } from "./ConnectorReauthCard";
 import { MemoryProposalGroup } from "./MemoryProposalGroup";
 import { ConnectorNamesContext } from "./approvalToolLabel";
 import { ApprovalGroupCard } from "./ApprovalGroupCard";
 import { retryFailedPrompt } from "./ApprovalResultCard";
 import { approvalRenderItems } from "./approvalGroups";
-import { patchApproval, patchAutoSavedMemory, patchMemoryProposal } from "./transcriptCards";
+import { dismissConnectorReauth, patchApproval, patchAutoSavedMemory, patchMemoryProposal } from "./transcriptCards";
 import { MessageMinimap, MINIMAP_MAX, type MinimapEntry } from "./MessageMinimap";
 // The assistant markdown pipeline (react-markdown + micromark, ~43 KiB
 // transfer) is lazy-loaded: nothing renders it until a transcript message is
@@ -1601,6 +1602,16 @@ export function ChatTranscript({
                                   onSaved={() => void loadMemories()}
                                 />
                               ) : null}
+
+                              {(message.connectorReauths ?? []).map((card) => (
+                                <ConnectorReauthCard
+                                  key={card.id}
+                                  card={card}
+                                  onDismiss={() =>
+                                    patchConvMessages(currentConvKey, (messages) => dismissConnectorReauth(messages, card.id))
+                                  }
+                                />
+                              ))}
 
                               {(message.autoSavedMemories ?? []).map((saved) => (
                                 <AutoSavedMemoryChip

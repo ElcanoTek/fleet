@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,8 +17,11 @@ import (
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/config"
+	"github.com/ElcanoTek/fleet/internal/connstatus"
 	"github.com/ElcanoTek/fleet/internal/mcp"
 	"github.com/ElcanoTek/fleet/internal/mcpbroker"
+	"github.com/ElcanoTek/fleet/internal/ms365mcp"
+	"github.com/ElcanoTek/fleet/internal/store"
 	"github.com/ElcanoTek/fleet/internal/testdb/fleetdb"
 	"github.com/ElcanoTek/fleet/internal/tools"
 )
@@ -159,6 +163,7 @@ type brokerRemoteResolver struct {
 	listErr  error
 	token    string
 	tokenErr error
+	mu       sync.Mutex // mounts run concurrently
 	asked    []string
 }
 
@@ -167,6 +172,8 @@ func (r *brokerRemoteResolver) ConnectedServersForUser(context.Context, string) 
 }
 
 func (r *brokerRemoteResolver) AcquireTokenByID(_ context.Context, _, id string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.asked = append(r.asked, id)
 	return r.token, r.tokenErr
 }
@@ -553,5 +560,66 @@ func TestRemoteScopeEgressDecodesThePostureOrSeals(t *testing.T) {
 		if e := remoteScopeEgress(mcpbroker.RemoteScopeSpec{HostEgress: p}); !e.Sealed() {
 			t.Errorf("posture %q decoded as not sealed", p)
 		}
+	}
+}
+
+// refusedGrantResolver is a user's Microsoft 365 connection whose grant is
+// dead: every renewal says it needs its owner.
+type refusedGrantResolver struct {
+	brokerRemoteResolver
+	renewals atomic.Int32
+}
+
+func (r *refusedGrantResolver) RenewRejectedCredential(context.Context, string, string, string) (string, error) {
+	r.renewals.Add(1)
+	return "", store.ErrRemoteMCPNeedsReauth
+}
+
+func (r *refusedGrantResolver) RetireRejectedCredential(context.Context, string, string, string, connstatus.Detail) (string, error) {
+	return "", store.ErrRemoteMCPNeedsReauth
+}
+
+// The child owns the token, so the child's scope is where a Microsoft 365
+// sign-in refused mid-run is renewed and, when it cannot be, where the calls
+// stop. Not parallel: the active handler is process-wide.
+func TestBrokerBackend_RemoteScopeStopsOnADeadMicrosoftSignIn(t *testing.T) {
+	var graphCalls atomic.Int32
+	graph := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		graphCalls.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(graph.Close)
+	var handler http.Handler
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handler.ServeHTTP(w, r) }))
+	t.Cleanup(front.Close)
+	h := ms365mcp.NewHandler(ms365mcp.Config{ClientID: "c", PublicURL: front.URL, GraphBaseURL: graph.URL})
+	handler = h
+	ms365mcp.RegisterActiveHandler(h)
+	t.Cleanup(func() { ms365mcp.RegisterActiveHandler(nil) })
+
+	resolver := &refusedGrantResolver{brokerRemoteResolver: brokerRemoteResolver{
+		conns: []agent.RemoteMCPConn{{ID: "ms", Name: "m365", URL: front.URL + "/mcp"}},
+		token: "test-dead-bearer",
+	}}
+	b := newBrokerBackendForScopeTest(t)
+	b.remoteMCP = resolver
+	t.Cleanup(func() { _ = b.Close() })
+	id, _, skipped, err := b.OpenScope(context.Background(), mcpbroker.ScopeSpec{Remote: &mcpbroker.RemoteScopeSpec{UserEmail: "user@example.com"}})
+	if err != nil || len(skipped) != 0 {
+		t.Fatalf("OpenScope: %v, skipped %v", err, skipped)
+	}
+	for i := range 5 {
+		_, _, cerr := b.CallMCPInScope(context.Background(), id, "m365", "list-mail-messages", nil)
+		var hosted *mcpbroker.HostedCallError
+		var auth *mcp.CallAuthError
+		if !errors.As(cerr, &hosted) || !errors.As(cerr, &auth) || auth.Failure != mcp.CallAuthReauthRequired {
+			t.Fatalf("call %d: err = %v, want a hosted reauth-required error", i, cerr)
+		}
+		if mcp.RequestNotSent(cerr) != (i > 0) {
+			t.Fatalf("call %d: not sent = %t", i, i == 0)
+		}
+	}
+	if graphCalls.Load() != 1 || resolver.renewals.Load() != 1 {
+		t.Fatalf("graph calls = %d, renewals = %d, want 1 and 1", graphCalls.Load(), resolver.renewals.Load())
 	}
 }

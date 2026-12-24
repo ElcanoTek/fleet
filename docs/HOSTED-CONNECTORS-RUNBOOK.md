@@ -217,6 +217,13 @@ both carry `trace_id` when tracing is on). The lines that matter, by message:
   announced as exactly that (F10). `RunTurn: remote MCP servers not
   mounted` (`user`, `skipped` = `<name> (<reason>)`) carries the class
   per connector.
+- `remote-mcp: the server refused the sign-in during a call; renewed it`
+  (`reg_name`) — the built-in Microsoft 365 connector got a 401 and one refresh
+  fixed it; nothing to do. `remote-mcp: the connection needs its owner to sign in
+  again; refusing further calls this run` — it did not: the row is *Sign-in
+  needed* and the owner clicks Sign in (or **Reconnect** on the card in their
+  chat). `remote-mcp: could not renew a refused sign-in` (`reason`) — the refresh
+  failed for a passing reason; the connection stays connected.
 - `mcpbroker: call failed (passed to the caller with a safe message)` with `op="tool call"`,
   `told="…"` and an `err` quoting … `HTTP 422` …
   — the vendor refused the tool arguments, and since F8 the model was told

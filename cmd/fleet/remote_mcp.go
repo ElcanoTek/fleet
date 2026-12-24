@@ -124,10 +124,12 @@ func productionRemoteMCPOverlayOpener(svc *remotemcp.Service, runtime *productio
 		// the pre-#988 default-seat record.
 		if conns, cerr := svc.ConnectedServersForUser(ctx, email); cerr == nil {
 			overlay.Seats = make(map[string]agentcore.MCPChoice, len(overlay.Servers))
+			overlay.Conns = make(map[string]agent.RemoteMCPConnRef, len(overlay.Servers))
 			for _, c := range conns {
 				reg := agentcore.RegisteredMCPName(c.Name, c.Account)
 				if overlay.Servers[reg] {
 					overlay.Seats[reg] = agentcore.MCPChoice{Server: c.Name, Account: c.Account}
+					overlay.Conns[reg] = c.ConnRef()
 				}
 			}
 		}

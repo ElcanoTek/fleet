@@ -70,6 +70,9 @@ func describeCallError(err error) string {
 	if !errors.As(err, &hosted) {
 		return errBrokerCallFailed
 	}
+	if auth := hostedAuthError(err); auth != nil {
+		return auth.Error() // fleet's own fixed text
+	}
 	var hs *mcp.HTTPStatusError
 	if errors.As(err, &hs) {
 		switch {
@@ -96,6 +99,17 @@ func describeCallError(err error) string {
 		return "mcpbroker: the server returned an error: " + msg
 	}
 	return errBrokerCallFailed
+}
+
+// hostedAuthError is the sign-in failure of a hosted connection's call, or
+// nil. Like every other detail it crosses only from a remote scope.
+func hostedAuthError(err error) *mcp.CallAuthError {
+	var hosted *HostedCallError
+	var auth *mcp.CallAuthError
+	if errors.As(err, &hosted) && errors.As(err, &auth) {
+		return auth
+	}
+	return nil
 }
 
 // Credential carriers a vendor can echo back verbatim in an error body — a

@@ -851,6 +851,23 @@ describe("ConnectionsPage needs-setup connectors", () => {
     expect(await screen.findByTestId("remote-group-gamma")).toHaveAttribute("id", "connector-gamma");
   });
 
+  // The chat's "sign in again" card links ?reconnect=<connection id>.
+  it("brings the user to the sign-in button of the connection a chat card named", async () => {
+    vi.stubGlobal("fetch", mockFetch(undefined, CATALOG, { ...EMPTY_LIST, servers: [GAMMA_PRIMARY, { ...GAMMA_WORK, status: "needs_reauth" }] }));
+    visit("?reconnect=g2");
+    const button = await screen.findByRole("button", { name: "Sign in" });
+    await waitFor(() => expect(button).toHaveFocus());
+    expect(button).toHaveAttribute("id", "signIn-g2");
+    expect(window.location.search).toBe("");
+  });
+
+  it("does nothing for a connection that is not the user's", async () => {
+    vi.stubGlobal("fetch", mockFetch(undefined, CATALOG, { ...EMPTY_LIST, servers: [GAMMA_PRIMARY] }));
+    visit("?reconnect=someone-elses");
+    expect(await screen.findByTestId("remote-group-gamma")).toBeInTheDocument();
+    expect(document.body).toHaveFocus();
+  });
+
   it("opens a hidden #connector- deep link and follows another fragment on the same page", async () => {
     const preview = Array.from({ length: 4 }, (_, i) => ({ ...BUNDLED_IMG, name: `image-${i}` }));
     vi.stubGlobal("fetch", mockFetch(undefined, { ...CATALOG, bundled: [...preview, BQ] }));

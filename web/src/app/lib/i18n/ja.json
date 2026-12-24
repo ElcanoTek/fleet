@@ -7684,5 +7684,10 @@
   "This conversation only": "この会話のみ",
   "Already on here, nothing to approve:": "ここではすでに有効（承認不要）:",
   "Couldn't update the counters: {0}": "カウンターを更新できませんでした: {0}",
-  "What each connector can do": "各コネクタでできること"
+  "What each connector can do": "各コネクタでできること",
+  "{0} needs you to sign in again": "{0} に再度サインインしてください",
+  "Reconnect {0}": "{0} を再接続",
+  "It no longer accepts your sign-in, so this reply could not use it. Reconnect, then ask again.": "サインインが受け付けられなくなったため、この返信では使用できませんでした。再接続してから、もう一度質問してください。",
+  "The shared {0} connection needs its owner to sign in again": "共有の {0} 接続は、所有者が再度サインインする必要があります",
+  "Only the owner can reconnect it. Ask them to sign in again, or connect your own account in Settings → Connections.": "再接続できるのは所有者だけです。所有者に再サインインを依頼するか、「設定 → 接続」で自分のアカウントを接続してください。"
 }

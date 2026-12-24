@@ -125,6 +125,11 @@ export type MemoryProposal = {
 };
 
 /** A memory saved without a click (memory.auto_saved, ADR-0128). */
+/**
+ * A connector.reauth_required card (docs/MS365-MCP.md). The server writes every
+ * field; reconnectPath is set only when this user owns the connection.
+ */
+export type ConnectorReauth = { id: string; connector: string; shared?: boolean; reconnectPath?: string; dismissed?: boolean };
 export type AutoSavedMemory = { id: string; content: string; kind?: string; teamChats?: boolean; undone?: boolean };
 
 /** One record on a readable approval card (docs/APPROVAL-CARD-DESCRIBERS.md). */
@@ -1196,8 +1201,10 @@ export type Message = {
   pythonStreams?: PythonStream[];
   approvals?: Approval[];
   memoryProposals?: MemoryProposal[];
-  /** Live only: the server's history does not hold these (keepAutoSaved). */
+  /** Live only: the server's history does not hold these (keepLiveNotes). */
   autoSavedMemories?: AutoSavedMemory[];
+  /** Live only, like autoSavedMemories. */
+  connectorReauths?: ConnectorReauth[];
   summary?: TurnSummary;
   /** Populated when kind === "summary" — drives the summary banner chip. */
   summaryMeta?: SummaryMeta;

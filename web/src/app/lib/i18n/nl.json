@@ -7684,5 +7684,10 @@
   "This conversation only": "Alleen dit gesprek",
   "Already on here, nothing to approve:": "Hier al ingeschakeld, niets goed te keuren:",
   "Couldn't update the counters: {0}": "De tellers konden niet worden bijgewerkt: {0}",
-  "What each connector can do": "Wat elke connector kan doen"
+  "What each connector can do": "Wat elke connector kan doen",
+  "{0} needs you to sign in again": "Log opnieuw in bij {0}",
+  "Reconnect {0}": "{0} opnieuw verbinden",
+  "It no longer accepts your sign-in, so this reply could not use it. Reconnect, then ask again.": "Je aanmelding wordt niet meer geaccepteerd, dus dit antwoord kon er geen gebruik van maken. Maak opnieuw verbinding en stel je vraag nog een keer.",
+  "The shared {0} connection needs its owner to sign in again": "De eigenaar van de gedeelde {0}-verbinding moet opnieuw inloggen",
+  "Only the owner can reconnect it. Ask them to sign in again, or connect your own account in Settings → Connections.": "Alleen de eigenaar kan opnieuw verbinding maken. Vraag diegene om opnieuw in te loggen of verbind je eigen account via Instellingen → Verbindingen."
 }

@@ -7684,5 +7684,10 @@
   "This conversation only": "השיחה הזו בלבד",
   "Already on here, nothing to approve:": "כבר פעיל כאן, אין מה לאשר:",
   "Couldn't update the counters: {0}": "לא ניתן היה לעדכן את המונים: {0}",
-  "What each connector can do": "מה כל מחבר יכול לעשות"
+  "What each connector can do": "מה כל מחבר יכול לעשות",
+  "{0} needs you to sign in again": "נדרשת התחברות מחדש אל {0}",
+  "Reconnect {0}": "חיבור מחדש של {0}",
+  "It no longer accepts your sign-in, so this reply could not use it. Reconnect, then ask again.": "ההתחברות שלך כבר לא מתקבלת, ולכן התשובה הזו לא יכלה להשתמש בחיבור. יש להתחבר מחדש ואז לשאול שוב.",
+  "The shared {0} connection needs its owner to sign in again": "בעלי החיבור המשותף של {0} צריכים להתחבר מחדש",
+  "Only the owner can reconnect it. Ask them to sign in again, or connect your own account in Settings → Connections.": "רק הבעלים יכולים לחבר אותו מחדש. אפשר לבקש מהם להתחבר שוב, או לחבר חשבון משלך בהגדרות ← חיבורים."
 }
