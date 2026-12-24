@@ -185,7 +185,7 @@ func runInteractive(client *Client, cfg Config, convID string) int {
 // runOneShot buffers one turn's authoritative reply and writes plain text to out
 // when the turn ends, so text.replace can retract superseded drafts. The
 // message is --message or, if empty, all of stdin. Tool-call/▸ progress, staged
-// approval notices, and the conversation id go to errOut so a pipe capturing
+// approval notices, automatic memory saves, and the conversation id go to errOut so a pipe capturing
 // stdout gets only the agent's prose. This is the scriptable/CI path — it
 // exercises auth + SSE parsing without a terminal.
 func runOneShot(client *Client, convID, message string, in io.Reader, out, errOut io.Writer) int {
@@ -226,6 +226,10 @@ func runOneShot(client *Client, convID, message string, in io.Reader, out, errOu
 			// refused spec (UI_INVALID) draws nothing anywhere.
 			if ev.Str("name") == showUITool && strings.HasPrefix(ev.Str("text"), "UI_DISPLAYED") {
 				fmt.Fprintln(errOut, "  ◧ interactive card shown — open this chat on the web to use it")
+			}
+		case "memory.auto_saved":
+			if saved, ok := parseSavedMemory(ev); ok {
+				fmt.Fprintln(errOut, saved.oneShotNotice())
 			}
 		case "tool.approval_required":
 			// Critical tool staged for human review. One-shot has no card to

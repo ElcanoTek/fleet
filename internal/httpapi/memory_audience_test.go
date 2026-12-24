@@ -329,7 +329,7 @@ func TestAutoIndexMemoriesInATeamChat(t *testing.T) {
 			{Content: tc.fact, Kind: "fact"},
 		}}
 		sink := &captureSink{}
-		s.autoIndexMemories(ctx, sink, tc.conv, audAlice, tc.preference+", "+tc.fact)
+		s.autoIndexMemories(ctx, sink, tc.conv, audAlice, tc.preference+", "+tc.fact, true)
 		if !slices.Equal(sink.events, []string{"memory.auto_saved", "memory.proposed"}) {
 			t.Fatalf("%s: events %v", tc.conv.Title, sink.events)
 		}
@@ -382,7 +382,7 @@ func TestMemoriesDefaultToTeamChats(t *testing.T) {
 		t.Helper()
 		s.agent = &fakeTurnEngine{extractFacts: []agent.ExtractedFact{{Content: preference, Kind: "preference"}}}
 		sink := &captureSink{}
-		s.autoIndexMemories(ctx, sink, c, audAlice, preference)
+		s.autoIndexMemories(ctx, sink, c, audAlice, preference, true)
 		if !slices.Equal(sink.events, []string{"memory.auto_saved"}) {
 			t.Fatalf("%s: events %v", c.Title, sink.events)
 		}

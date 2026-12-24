@@ -2,12 +2,15 @@ package httpapi
 
 import (
 	"context"
+	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/memtext"
+	"github.com/ElcanoTek/fleet/internal/principal"
 	"github.com/ElcanoTek/fleet/internal/safe"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
@@ -30,6 +33,22 @@ const (
 	// conversation end automatic suggestions there.
 	maxConversationDismissals = 3
 )
+
+// fromWebUI reports a request the web UI made: a browser session, naming no
+// other client. (The gateway authenticates it; an API key never is one.)
+func fromWebUI(r *http.Request) bool {
+	p, _ := principal.From(r.Context())
+	return p.AuthMethod == principal.MethodSession && strings.TrimSpace(r.Header.Get("X-Fleet-Client")) == ""
+}
+
+// clientShowsAutoSaveNotice reports whether the client behind a POST /chat
+// shows memory.auto_saved with an Undo, which is what stands in for the click
+// when a memory is saved without a card (ADR-0128): the web UI and `fleet
+// chat` do. `fleet acp` ends its prompt at the turn's last frame, before the
+// save, and an unknown client or a script promises nothing.
+func clientShowsAutoSaveNotice(r *http.Request) bool {
+	return fromWebUI(r) || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Fleet-Client")), "fleet-chat")
+}
 
 // autoIndexMemories mines the user's message of a completed turn for durable
 // facts (#234) and surfaces each NEW one as a memory PROPOSAL through the SAME
@@ -57,6 +76,9 @@ const (
 // into. Claims against PINNED memories are dropped at claim time (the user
 // protected them). Nothing is retired until the human accepts the proposal.
 //
+// showsNotice says the client that sent the message shows memory.auto_saved
+// with an Undo; for any other, every fact is asked about (ADR-0128).
+//
 // The user's own settings (store.UserMemoryPrefs) come first: with suggestions
 // off nothing is loaded or asked, and with automatic saving on, a personal
 // preference, constraint or identity is saved without a card (ADR-0128).
@@ -66,7 +88,7 @@ const (
 // dismissals can't be loaded it proposes nothing (a missed suggestion beats
 // duplicate-spamming the same fact every turn). The caller gates it on
 // cfg.MemoryAutoIndexEnabled and on the turn being one a person typed.
-func (s *Server) autoIndexMemories(ctx context.Context, sink agent.EventSink, conv *store.Conversation, user, userInput string) {
+func (s *Server) autoIndexMemories(ctx context.Context, sink agent.EventSink, conv *store.Conversation, user, userInput string, showsNotice bool) {
 	prefs, err := s.store.GetUserMemoryPrefs(ctx, user)
 	if err != nil {
 		logging.From(ctx).Warn("autoIndexMemories: preferences load failed; skipping this turn", "user", safe.LogSafe(user), "err", err)
@@ -128,7 +150,7 @@ func (s *Server) autoIndexMemories(ctx context.Context, sink agent.EventSink, co
 	// A chat in a team's project may be about the team rather than the user:
 	// its card preselects Team learnings, so where a fact goes is asked.
 	// A project that could not be read may be a team's.
-	autoSave := prefs.AutoSavePreferences && (conv.ProjectID == "" || proj != nil && proj.TeamID == "")
+	autoSave := showsNotice && prefs.AutoSavePreferences && (conv.ProjectID == "" || proj != nil && proj.TeamID == "")
 	// What an automatic save must not touch on: what the user has, what still
 	// waits for their answer (the agent may have put up a card this very turn),
 	// and what they declined or undid. A new wording of any of these is asked.

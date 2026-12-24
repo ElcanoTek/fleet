@@ -58,8 +58,10 @@ when they reviewed it.
 - With automatic saving on by default, a sentence a person pasted may be saved
   as theirs. It is announced inline and can be undone with one click, and any
   person can turn it off in Settings → Memories.
-- A client that does not show `memory.auto_saved` must not offer the setting:
-  the notice is what stands in for the click.
+- The notice is what stands in for the click, so the server checks the client:
+  the web UI and `fleet chat` show `memory.auto_saved` with an Undo and
+  auto-save; `fleet acp` and every other client get suggestions instead
+  (`clientShowsAutoSaveNotice`, `TestAutoSaveNeedsAClientThatShowsTheNotice`).
 - Dismissals live with their conversation, so an Undo is forgotten when that
   conversation is deleted.
 

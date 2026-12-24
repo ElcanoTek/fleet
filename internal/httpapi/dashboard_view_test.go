@@ -86,24 +86,25 @@ func TestQueuedViewContextRoundTrips(t *testing.T) {
 	t.Parallel()
 
 	board := []dashboardBoardPanel{{Title: "Revenue", CardID: "c1", Panel: "revenue"}, {Title: "Pinned", CardID: "c2", Pinned: true}}
-	raw := encodeQueuedViewContext(chatRequest{View: chatViewDashboard, Board: board})
-	view, got := decodeQueuedViewContext(raw)
+	raw := encodeQueuedViewContext(chatRequest{View: chatViewDashboard, Board: board}, false)
+	vc := decodeQueuedViewContext(raw)
+	view, got := vc.View, vc.Board
 	if view != chatViewDashboard || len(got) != 2 || got[1] != board[1] {
 		t.Fatalf("round trip = %q %+v from %s", view, got, raw)
 	}
-	if encodeQueuedViewContext(chatRequest{View: "chat", Board: board}) != "" {
+	if encodeQueuedViewContext(chatRequest{View: "chat", Board: board}, false) != "" {
 		t.Error("a non-dashboard submission stored a view context")
 	}
 	for _, junk := range []string{"", "not json", `{"view":"chat"}`, `[]`} {
-		if v, b := decodeQueuedViewContext(junk); v != "" || b != nil {
-			t.Errorf("%q decoded to %q %+v", junk, v, b)
+		if vc := decodeQueuedViewContext(junk); vc.View != "" || vc.Board != nil || vc.Web {
+			t.Errorf("%q decoded to %+v", junk, vc)
 		}
 	}
 	many := make([]dashboardBoardPanel, 200)
 	for i := range many {
 		many[i] = dashboardBoardPanel{Title: "P", CardID: fmt.Sprintf("c%d", i)}
 	}
-	if _, b := decodeQueuedViewContext(encodeQueuedViewContext(chatRequest{View: chatViewDashboard, Board: many})); len(b) != maxDashboardBoardPanels+1 {
-		t.Errorf("stored board has %d entries, want it trimmed to %d", len(b), maxDashboardBoardPanels+1)
+	if vc := decodeQueuedViewContext(encodeQueuedViewContext(chatRequest{View: chatViewDashboard, Board: many}, false)); len(vc.Board) != maxDashboardBoardPanels+1 {
+		t.Errorf("stored board has %d entries, want it trimmed to %d", len(vc.Board), maxDashboardBoardPanels+1)
 	}
 }

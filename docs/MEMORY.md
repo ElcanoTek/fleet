@@ -127,7 +127,10 @@ the body leaves out keeps its value.
 applies to a `preference`, `constraint` or `identity` that replaces nothing, was
 not said in a team's project, and is not on the topic (by shared words) of a
 memory the person has, a suggestion still waiting for their answer, or one they
-declined or undid. Everything else is still a card. The chat stream carries
+declined or undid. Everything else is still a card. It also needs a client that
+shows the notice with an Undo: the web UI and `fleet chat` (`/undo-memory`)
+auto-save, while `fleet acp`, any other `X-Fleet-Client`, a script with an API
+key, and a message a terminal left in the queue fall back to a suggestion. The chat stream carries
 `memory.auto_saved` (`{id, content, kind, conversation_id, team_chats}`, to that person only),
 and `POST /memories/{id}/undo` deletes the memory and records it as dismissed. It
 does so for any saved memory the extractor wrote (`origin: auto`), an accepted

@@ -59,7 +59,7 @@ func TestAutoIndexMemories_DedupAndPropose(t *testing.T) {
 	}}
 
 	sink := &captureSink{}
-	s.autoIndexMemories(ctx, sink, conv, user, "we use ruff")
+	s.autoIndexMemories(ctx, sink, conv, user, "we use ruff", true)
 
 	pending, err := s.store.ListPendingMemoryProposalsForConversation(ctx, user, conv.ID)
 	if err != nil {
@@ -85,7 +85,7 @@ func TestAutoIndexMemories_DedupAndPropose(t *testing.T) {
 	// A second identical pass proposes nothing new — the pending proposals are
 	// themselves deduped against.
 	sink2 := &captureSink{}
-	s.autoIndexMemories(ctx, sink2, conv, user, "we use ruff")
+	s.autoIndexMemories(ctx, sink2, conv, user, "we use ruff", true)
 	if len(sink2.events) != 0 {
 		t.Errorf("a repeat pass should propose nothing (already pending), emitted %d", len(sink2.events))
 	}
@@ -163,7 +163,7 @@ func TestAutoIndexMemories_SupersedeCandidate(t *testing.T) {
 		{Content: "timezone is PST", Kind: "fact", Replaces: 1},
 	}}
 	sink := &captureSink{}
-	s.autoIndexMemories(ctx, sink, conv, user, "we moved")
+	s.autoIndexMemories(ctx, sink, conv, user, "we moved", true)
 
 	pending, err := s.store.ListPendingMemoryProposalsForConversation(ctx, user, conv.ID)
 	if err != nil {
@@ -254,7 +254,7 @@ func (f *indexFixture) index(facts ...string) int {
 		f.eng.extractFacts = append(f.eng.extractFacts, agent.ExtractedFact{Content: c})
 	}
 	sink := &captureSink{}
-	f.s.autoIndexMemories(context.Background(), sink, f.conv, f.user, "whatever the user said")
+	f.s.autoIndexMemories(context.Background(), sink, f.conv, f.user, "whatever the user said", true)
 	return len(sink.events)
 }
 
@@ -367,7 +367,7 @@ func TestAutoIndexMemories_TeamLearnings(t *testing.T) {
 
 	const outsider = "outsider@x.com"
 	seedUser(t, st, outsider)
-	f.s.autoIndexMemories(ctx, &captureSink{}, f.conv, outsider, "hello")
+	f.s.autoIndexMemories(ctx, &captureSink{}, f.conv, outsider, "hello", true)
 	if got := f.eng.extractions[1].TeamLearnings; len(got) != 0 {
 		t.Errorf("an outsider's extraction was given %q", got)
 	}
@@ -526,7 +526,7 @@ func (f *indexFixture) memory(t *testing.T, content string) *store.Memory {
 func (f *indexFixture) extract(facts ...agent.ExtractedFact) *captureSink {
 	f.eng.extractFacts = facts
 	sink := &captureSink{}
-	f.s.autoIndexMemories(context.Background(), sink, f.conv, f.user, "whatever the user said")
+	f.s.autoIndexMemories(context.Background(), sink, f.conv, f.user, "whatever the user said", true)
 	return sink
 }
 

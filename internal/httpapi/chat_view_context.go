@@ -102,26 +102,31 @@ func dashboardBoardLines(board []dashboardBoardPanel) []string {
 	return lines
 }
 
-// queuedViewContext is what a queued submission keeps of its view
-// (chat_input_queue.view_context, migration 094).
+// queuedViewContext is what a queued submission keeps of its view and of the
+// client that sent it (chat_input_queue.view_context, migration 094).
 type queuedViewContext struct {
-	View  string                `json:"view"`
+	View  string                `json:"view,omitempty"`
 	Board []dashboardBoardPanel `json:"board,omitempty"`
+	// Web: the web UI sent it, and shows the drained turn's
+	// memory.auto_saved. The other clients leave once a message is queued.
+	Web bool `json:"web,omitempty"`
 }
 
 // encodeQueuedViewContext keeps a dashboard-view submission's view and board
 // on its queue row, so the turn that drains it carries the same note as a
-// direct send. "" for every other submission. The board is trimmed to what
-// the note can list.
-func encodeQueuedViewContext(req chatRequest) string {
-	if req.View != chatViewDashboard {
+// direct send, and whether the web UI sent it. "" when there is neither. The
+// board is trimmed to what the note can list.
+func encodeQueuedViewContext(req chatRequest, web bool) string {
+	vc := queuedViewContext{Web: web}
+	if req.View == chatViewDashboard {
+		vc.View, vc.Board = req.View, req.Board
+		if len(vc.Board) > maxDashboardBoardPanels+1 {
+			vc.Board = vc.Board[:maxDashboardBoardPanels+1]
+		}
+	} else if !web {
 		return ""
 	}
-	board := req.Board
-	if len(board) > maxDashboardBoardPanels+1 {
-		board = board[:maxDashboardBoardPanels+1]
-	}
-	raw, err := json.Marshal(queuedViewContext{View: req.View, Board: board})
+	raw, err := json.Marshal(vc)
 	if err != nil {
 		return ""
 	}
@@ -129,16 +134,17 @@ func encodeQueuedViewContext(req chatRequest) string {
 }
 
 // decodeQueuedViewContext reads a queue row's view context back. Anything
-// unreadable is no context: the turn runs without a dashboard note.
-func decodeQueuedViewContext(raw string) (string, []dashboardBoardPanel) {
-	if raw == "" {
-		return "", nil
-	}
+// unreadable is no context: the turn runs without a dashboard note, and asks
+// about every memory.
+func decodeQueuedViewContext(raw string) queuedViewContext {
 	var vc queuedViewContext
-	if json.Unmarshal([]byte(raw), &vc) != nil || vc.View != chatViewDashboard {
-		return "", nil
+	if raw == "" || json.Unmarshal([]byte(raw), &vc) != nil {
+		return queuedViewContext{}
 	}
-	return vc.View, vc.Board
+	if vc.View != chatViewDashboard {
+		vc.View, vc.Board = "", nil
+	}
+	return vc
 }
 
 // appendDashboardViewBlock notes a dashboard-view turn in the injected
