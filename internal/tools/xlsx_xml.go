@@ -290,8 +290,10 @@ func renameXLSXSheet(pkg *xlsxPackage, oldName, newName string) error {
 // renameSheetRefs rewrites the references to a sheet in a defined name's
 // formula, quoted ('Old name'!A1) or bare (Old!A1). The new name is always
 // quoted, which is valid whatever it contains. The formula is scanned token by
-// token, because a sheet's name inside a string literal ("Old!") is text, and a
-// double quote inside a quoted sheet name does not open a string.
+// token, because a sheet's name inside a string literal ("Old!") is text, one
+// inside brackets is a table's column header (Table1[[Old!Amount]]) or part of
+// a workbook's file name, and a double quote inside a quoted sheet name does
+// not open a string.
 func renameSheetRefs(formula, oldName, newName string) string {
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'!" }
 	oldQuoted, oldBare, renamed := quote(oldName), oldName+"!", quote(newName)
@@ -302,6 +304,8 @@ func renameSheetRefs(formula, oldName, newName string) string {
 		switch {
 		case rest[0] == '"':
 			n = quotedLen(rest)
+		case rest[0] == '[':
+			n = bracketedLen(rest)
 		case rest[0] == '\'':
 			n = quotedLen(rest)
 			if strings.HasPrefix(rest[n:], "!") {
@@ -338,6 +342,27 @@ func quotedLen(s string) int {
 			continue
 		}
 		return i + 1
+	}
+	return len(s)
+}
+
+// bracketedLen is the length of the bracketed run s opens with, nested brackets
+// included. In a structured reference an apostrophe escapes the character after
+// it ('[ '] '# ”), so an escaped bracket does not count; an unclosed run goes
+// to the end.
+func bracketedLen(s string) int {
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\'':
+			i++
+		case '[':
+			depth++
+		case ']':
+			if depth--; depth == 0 {
+				return i + 1
+			}
+		}
 	}
 	return len(s)
 }

@@ -194,15 +194,21 @@ func TestXLSXInspectCountsFormulas(t *testing.T) {
 func TestRenameSheetRefs(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]string{
-		`IF(A1="Data!",Data!$A$1,0)`:              `IF(A1="Data!",'Report'!$A$1,0)`,
-		`IF(A1="'Data'!",'Data'!$A$1,0)`:          `IF(A1="'Data'!",'Report'!$A$1,0)`,
-		`IF(A1="say ""Data!"" now",Data!A1,0)`:    `IF(A1="say ""Data!"" now",'Report'!A1,0)`,
-		`IF(A1="""Data!",Data!A1,"Data!""")`:      `IF(A1="""Data!",'Report'!A1,"Data!""")`,
-		`""&Data!A1&"it's"&Data!B1`:               `""&'Report'!A1&"it's"&'Report'!B1`,
-		`'My "x'!A1+Data!A1+'It''s Data'!A1`:      `'My "x'!A1+'Report'!A1+'It''s Data'!A1`,
-		`SUM(Data!A1:Data!B2,MyData!A1,éData!A1)`: `SUM('Report'!A1:'Report'!B2,MyData!A1,éData!A1)`,
-		`[1]Data!A1+Data!A1`:                      `[1]Data!A1+'Report'!A1`,
-		`Data!A1&"unclosed Data!`:                 `'Report'!A1&"unclosed Data!`,
+		`IF(A1="Data!",Data!$A$1,0)`:                       `IF(A1="Data!",'Report'!$A$1,0)`,
+		`IF(A1="'Data'!",'Data'!$A$1,0)`:                   `IF(A1="'Data'!",'Report'!$A$1,0)`,
+		`IF(A1="say ""Data!"" now",Data!A1,0)`:             `IF(A1="say ""Data!"" now",'Report'!A1,0)`,
+		`IF(A1="""Data!",Data!A1,"Data!""")`:               `IF(A1="""Data!",'Report'!A1,"Data!""")`,
+		`""&Data!A1&"it's"&Data!B1`:                        `""&'Report'!A1&"it's"&'Report'!B1`,
+		`'My "x'!A1+Data!A1+'It''s Data'!A1`:               `'My "x'!A1+'Report'!A1+'It''s Data'!A1`,
+		`SUM(Data!A1:Data!B2,MyData!A1,éData!A1)`:          `SUM('Report'!A1:'Report'!B2,MyData!A1,éData!A1)`,
+		`[1]Data!A1+Data!A1`:                               `[1]Data!A1+'Report'!A1`,
+		`Data!A1&"unclosed Data!`:                          `'Report'!A1&"unclosed Data!`,
+		`SUM(Table1[[Data!Amount]])+Data!A1`:               `SUM(Table1[[Data!Amount]])+'Report'!A1`,
+		`T[Data!x]+T[[#All],[a]:[Data!b]]+Data!A1`:         `T[Data!x]+T[[#All],[a]:[Data!b]]+'Report'!A1`,
+		`T[[a'] Data!b]]+T['[Data!c]+Data!A1`:              `T[[a'] Data!b]]+T['[Data!c]+'Report'!A1`,
+		`T[it''s "Data!]+Data!A1&"[Data!"&Data!B1`:         `T[it''s "Data!]+'Report'!A1&"[Data!"&'Report'!B1`,
+		`[Data!.xlsx]Data!A1+'[Book.xlsx]Data'!A1+Data!A1`: `[Data!.xlsx]Data!A1+'[Book.xlsx]Data'!A1+'Report'!A1`,
+		`Data!A1+T[[Data!`:                                 `'Report'!A1+T[[Data!`,
 	} {
 		if got := renameSheetRefs(in, "Data", "Report"); got != want {
 			t.Errorf("%s:\n got %s\nwant %s", in, got, want)
