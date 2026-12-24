@@ -652,7 +652,12 @@ describe("ConversationSidebar — one list for all chats", () => {
   // near the end of its window, in either layout, and the list says how many.
   describe("the warning before a temporary chat is deleted", () => {
     const DAY = 86_400;
-    const idleFor = (days: number) => Math.floor(Date.now() / 1000) - days * DAY - 3600;
+    const FIXED_NOW_MS = Date.UTC(2026, 5, 17, 12, 0, 0);
+    const FIXED_NOW_SEC = Math.floor(FIXED_NOW_MS / 1000);
+    beforeEach(() => {
+      vi.spyOn(Date, "now").mockReturnValue(FIXED_NOW_MS);
+    });
+    const idleFor = (days: number) => FIXED_NOW_SEC - days * DAY - 3600;
     const retention = { ...SERVER_CONFIG, conversationTtlDays: 90, conversationExpiryWarningDays: 14 };
     const mine = [
       conv({ id: "fresh", title: "Started today", updated_at: idleFor(0) }),
@@ -934,7 +939,14 @@ describe("ConversationSidebar — one list for all chats", () => {
   // ── One status per row ────────────────────────────────────────────────────
   describe("one status per row", () => {
     const DAY = 86_400;
-    const now = () => Math.floor(Date.now() / 1000);
+    // Pin Date.now() so a second boundary between building the patrol fixture
+    // and rendering ConversationSidebar can never turn 19h into 18h.
+    const FIXED_NOW_MS = Date.UTC(2026, 5, 17, 12, 0, 0);
+    const FIXED_NOW_SEC = Math.floor(FIXED_NOW_MS / 1000);
+    beforeEach(() => {
+      vi.spyOn(Date, "now").mockReturnValue(FIXED_NOW_MS);
+    });
+    const now = () => FIXED_NOW_SEC;
     // Each chat is several things at once; its row says the most pressing.
     const mine = () => [
       conv({ id: "s-work", title: "Being answered", multiplayer: true, team_visible: true, updated_at: now() }),
