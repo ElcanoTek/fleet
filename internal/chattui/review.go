@@ -200,6 +200,7 @@ func (c *Client) loadApprovals(ctx context.Context, conversation string, approva
 		ExpiresAt   int64           `json:"expires_at"`
 		Executing   bool            `json:"executing"`
 		Status      string          `json:"status"`
+		NoSession   bool            `json:"no_session_approval"`
 	}
 	var body struct {
 		Approvals []approvalWire `json:"pending_approvals"`
@@ -232,17 +233,18 @@ func (c *Client) loadApprovals(ctx context.Context, conversation string, approva
 		}
 		args, complete, present := parseFrozenArgs(a.FrozenArgs)
 		pending = append(pending, pendingApproval{
-			id:             a.ID,
-			settled:        a.Status == "approved" || a.Status == "rejected",
-			tool:           a.Tool,
-			summary:        approvalSummaryLine(a.Tool, a.Summary),
-			details:        a.Summary,
-			patternArgs:    parsePatternArgs(a.PatternArgs),
-			frozenArgs:     args,
-			frozenComplete: complete,
-			frozenPresent:  present,
-			expiresAt:      a.ExpiresAt,
-			executing:      a.Executing,
+			id:                a.ID,
+			settled:           a.Status == "approved" || a.Status == "rejected",
+			tool:              a.Tool,
+			summary:           approvalSummaryLine(a.Tool, a.Summary),
+			details:           a.Summary,
+			patternArgs:       parsePatternArgs(a.PatternArgs),
+			frozenArgs:        args,
+			frozenComplete:    complete,
+			frozenPresent:     present,
+			expiresAt:         a.ExpiresAt,
+			executing:         a.Executing,
+			noSessionApproval: a.NoSession,
 		})
 	}
 	return pending, nil
@@ -288,7 +290,11 @@ func (m *model) showApprovals() tea.Cmd {
 		}
 		b.WriteString(frozenApprovalReview(a))
 		b.WriteByte('\n')
-		b.WriteString("\n/approve [id] [session|pattern arg=glob] · /deny [id]\n")
+		if a.noSessionApproval {
+			b.WriteString("\nThis action needs its own decision each time: /approve " + a.id + " · /deny " + a.id + "\n")
+		} else {
+			b.WriteString("\n/approve [id] [session|pattern arg=glob] · /deny [id]\n")
+		}
 	}
 	return m.reviewNote(b.String())
 }
@@ -419,6 +425,9 @@ func (m *model) decideApproval(fields []string, approve bool) tea.Cmd {
 		default:
 			return m.reviewNote("usage: /approve|/deny [id] [session|pattern arg=glob]")
 		}
+		if m.pending[idx].noSessionApproval && !m.pending[idx].executing {
+			return m.reviewNote(noSessionApprovalRefusal(m.pending[idx].id))
+		}
 	}
 	a := m.pending[idx]
 	if approve && !a.executing {
@@ -473,6 +482,12 @@ func approvalCommandFields(text string) []string {
 	return fields
 }
 
+// noSessionApprovalRefusal mirrors the server's refusal of session and
+// pattern scope on a no_session_approval card.
+func noSessionApprovalRefusal(id string) string {
+	return "This action needs its own decision for each call, so it cannot be approved or denied for the rest of the chat. Use /approve " + id + " or /deny " + id + "."
+}
+
 func patternKeyUnavailable(key string) string {
 	return "Pattern key " + key + " is unavailable; this card has no handler pattern_args. Older servers cannot match patterns. Available keys: none."
 }
@@ -489,7 +504,9 @@ func (m *model) autoResolveCard() tea.Cmd {
 	}
 	now := time.Now().Unix()
 	for _, a := range m.pending {
-		if a.autoBlocked || a.executing {
+		// A per-call card waits for a human even when an earlier card's
+		// session or pattern decision would match it.
+		if a.autoBlocked || a.executing || a.noSessionApproval {
 			continue
 		}
 		if a.expiresAt > 0 && now >= a.expiresAt {

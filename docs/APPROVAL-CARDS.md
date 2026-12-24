@@ -114,6 +114,19 @@ agent_policy:
   outcome, as before. `maybeRegisterSessionPolicy` also skips such a tool, in
   case a later caller reaches it without that check. The terminal client
   shows the 400 text and keeps the card.
+- **The terminal client enforces it for handler-only cards.** `fleet chat`
+  settles `schedule_task`, `manage_tasks`, `preview_email` and
+  `suggest_advanced_model` cards one at a time on the server and keeps
+  `/approve session` and `/approve pattern …` for them as its own policy,
+  applied card by card. The server only ever sees one-off decisions there, so
+  it cannot refuse the scope. The terminal therefore reads
+  `no_session_approval` from the `tool.approval_required` event and from
+  every reloaded `pending_approvals` row: it refuses session and pattern
+  scope on such a card before posting (approve or deny, the card stays
+  pending), records no policy from it, and never settles it automatically
+  from a policy an earlier card left behind (in an Autonomous chat a
+  `manage_tasks` `show` card allows session scope, a mutating one does not).
+  `/approvals` lists only `/approve <id>` and `/deny <id>` for it.
 - **Staging ignores a session policy for it.** `approvalStager.Stage` skips
   the registry for a matching tool, so a policy registered before the rule
   existed (or by any path that missed the refusal) cannot pre-approve or
@@ -133,10 +146,10 @@ agent_policy:
   the two.
 - **`FLEET_AUTO_APPROVE_IN_TEST` is untouched.** It is a test-only escape
   hatch, not a session policy, and still auto-approves executable tools.
-- **The terminal client does not pre-check the flag.** It sends what the
-  user typed, and the server's 400 is the answer. Hiding `/approve <id>
-  session` locally would need the flag threaded through two TUI event
-  parsers for no change in what is enforced.
+- **The terminal client pre-checks the flag only where it must.** For a tool
+  the server settles itself, it sends what the user typed and the server's
+  400 is the answer. For a handler-only card the scope never reaches the
+  server, so the check lives in the terminal (above).
 - **Boot-time only**, like every other `agent_policy` value: a change needs a
   restart. Bundles adopt the key after the release that understands it,
   because the manifest decoder is strict.
