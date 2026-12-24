@@ -91,12 +91,11 @@ the fix: the one run an operator gets only once. `--adopt-units` and
 `--no-timers` were dropped the same way.
 
 All three are forwarded now (`FLEET_SANDBOX_MAX_AGE_DAYS`,
-`FLEET_UPDATE_ADOPT_UNITS`, `FLEET_UPDATE_OFFER_TIMERS`). The deliberate
-non-forwards are documented at the call site: `--no-pull` (forwarding it would
-skip the client-bundle pull the re-exec exists to preserve), `--dry-run` (never
-reaches the re-exec — it skips the fast-forward), `--src` (re-derives from the
-script path the exec names) and `--yes` (hardcoded to 1: the operator already
-confirmed this commit range). `TestUpdateReexecForwardsFlagState` derives the
+`FLEET_UPDATE_ADOPT_UNITS`, `FLEET_UPDATE_OFFER_TIMERS`). Since ADR-0132 the
+re-exec is the hand-over to the new release's own `update.sh`, which happens on
+every update. The one flag it does not forward is `--dry-run`, which downloads
+nothing and so never reaches it.
+`TestUpdateHandoverForwardsFlagState` derives the
 flag-settable variables from the arg parser itself, so a NEW flag fails the
 test until it is either forwarded or exempted with a reason.
 

@@ -495,7 +495,7 @@ func buildRunnerEnv() []string {
 	}
 	if !hasNodePath {
 		var nodeDirs []string
-		for _, rel := range []string{"web/node_modules", "../web/node_modules", "../../web/node_modules", "/opt/fleet/src/web/node_modules"} {
+		for _, rel := range []string{"web/node_modules", "../web/node_modules", "../../web/node_modules"} {
 			if abs, err := filepath.Abs(rel); err == nil {
 				if info, serr := os.Stat(abs); serr == nil && info.IsDir() {
 					nodeDirs = append(nodeDirs, abs)
@@ -1499,7 +1499,6 @@ function loadPlaywright() {
     path.resolve(process.cwd(), "web/node_modules"),
     path.resolve(process.cwd(), "../web/node_modules"),
     path.resolve(process.cwd(), "../../web/node_modules"),
-    "/opt/fleet/src/web/node_modules",
   ];
   for (const modName of ["playwright", "playwright-core"]) {
     try {

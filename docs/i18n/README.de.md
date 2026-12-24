@@ -302,8 +302,8 @@ Absturzwiederherstellung nutzt Single-Owner-DB-Leases und das Worker-Limit ist
 ein prozesslokales Semaphor, sodass fleet über eine größere Maschine statt über
 weitere Replikate skaliert.
 
-Auf einem frischen Fedora-Host genügt eine Zeile – sie klont `main` nach
-`/opt/fleet/src` und startet das interaktive Bootstrap (Dienst, Web-UI +
+Auf einem frischen Fedora-Host genügt eine Zeile – sie lädt das neueste
+signierte Release herunter, prüft es und startet das interaktive Bootstrap (Dienst, Web-UI +
 TLS-Domain, OpenRouter-Key, SSO-Key, Admins):
 
 ```sh

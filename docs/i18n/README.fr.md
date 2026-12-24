@@ -309,8 +309,8 @@ unique et le plafond de workers est un sémaphore par processus, de sorte que
 fleet monte en charge sur une machine plus puissante plutôt qu'en multipliant
 les réplicas.
 
-Sur une machine Fedora vierge, une seule ligne — elle clone `main` dans
-`/opt/fleet/src` et lance le bootstrap interactif (service, interface web +
+Sur une machine Fedora vierge, une seule ligne — elle télécharge la dernière
+version signée, la vérifie et lance le bootstrap interactif (service, interface web +
 domaine TLS, clé OpenRouter, clé SSO, administrateurs) :
 
 ```sh

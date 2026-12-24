@@ -24,9 +24,9 @@ fleet timers install --dry-run             # print the plan; no root needed
 
 What one run does, idempotently:
 
-1. Installs the **missing** unit files from the checkout's `deploy/`
-   (resolved via `--src`, `FLEET_ROOT`, the working directory, or the
-   bootstrap layout's `<install-dir>/src`). A unit that is **already
+1. Installs the **missing** unit files from the operator files' `deploy/`
+   (resolved via `--src`, `FLEET_ROOT`, `/usr/local/lib/fleet` or the working
+   directory). A unit that is **already
    installed is never overwritten** — reconciling drift between an installed
    unit and `deploy/` stays `fleet doctor` / `fleet update --adopt-units`
    territory, both of which gate an overwrite on explicit consent, so this

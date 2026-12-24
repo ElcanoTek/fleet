@@ -130,8 +130,8 @@ The `dev` sentinel is deliberate: an unstamped binary says so instead of
 claiming a release it was not built from.
 
 > **Tags are load-bearing for builds.** A clone with no tags stamps `dev+g<sha>`.
-> `scripts/update.sh` fetches `--tags` on every update for exactly this reason
-> (it also moves the checkout to the release tag it installs). If you build from a source tarball with
+> Boxes build nothing and keep no clone (ADR-0132), so this concerns
+> development machines only. If you build from a source tarball with
 > no `.git`, you get `dev` — visibly unversioned rather than silently wrong.
 
 ### "My box says `dev+g<sha>`"
@@ -142,8 +142,7 @@ development machine right after a merge can — release.yml tags a push to
 `main` only once its `CI` run has gone green, minutes after the push, so a
 build of the new commit finds no tag and stamps `dev+g<sha>`. Rebuild once the
 tag exists. `fleet doctor` (step 9)
-reports the installed release against the newest published one and the
-checkout's.
+reports the installed release against the newest published one.
 
 ### "…and `.dirty`, but I edited nothing"
 

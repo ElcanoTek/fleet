@@ -101,7 +101,7 @@ func TestClientBundleCheck(t *testing.T) {
 		t.Chdir(base)
 		for _, r := range []string{link, "src", "./current"} {
 			t.Setenv("FLEET_ROOT", r)
-			if out, stale := capture(t, clientBundleCheck); stale || strings.Contains(out, "not of this checkout") {
+			if out, stale := capture(t, clientBundleCheck); stale || strings.Contains(out, "not of this fleet's") {
 				t.Errorf("FLEET_ROOT=%s: a copy of this very checkout read as stale: %q", r, out)
 			}
 		}
@@ -392,7 +392,7 @@ func testStagedCopyCheck(t *testing.T) {
 	// so the check must call this one stale rather than current.
 	t.Setenv("FLEET_ROOT", "/root/fleet")
 	out, stale = capture(t, clientBundleCheck)
-	if !stale || !strings.Contains(out, "not of this checkout") {
+	if !stale || !strings.Contains(out, "not of this fleet's") {
 		t.Errorf("a copy staged from another checkout read as current (stale=%v): %q", stale, out)
 	}
 }

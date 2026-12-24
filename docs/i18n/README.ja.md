@@ -133,7 +133,7 @@ scripts/run_workflow_live.sh docs/examples/local-task.yaml    # または：サ�
 
 fleet は**単一の垂直スケールホスト**上で**1 つの** `fleet` プロセスとして動作します。同じプロセスがバイナリに組み込まれた React SPA である Web UI とその `/api/*` ルートを提供し、チャットおよびオーケストレーターのバックエンドをプロセス内で直接呼び出します（[ADR-0091](../adr/0091-go-serves-the-browser-tier.md)）。前面の Caddy が TLS を終端し、公開 `/v1` API（および `/api-info`、A2A エージェントカード、`/triggers/*`、`/webhooks/*`）をそれらのバックエンドへ直接ルーティングします。単一ホスト設計は意図的なものです——クラッシュリカバリは単一オーナーの DB リースを使用し、ワーカー上限はプロセス内セマフォで制御されるため、レプリカを増やすのではなくより大きなホストへスケールアップします。
 
-新規の Fedora ホストでは 1 行で導入できます。`main` を `/opt/fleet/src` にクローンし、対話式ブートストラップ（サービス、Web UI + TLS ドメイン、OpenRouter キー、SSO キー、管理者設定）を実行します。
+新規の Fedora ホストでは 1 行で導入できます。最新の署名付きリリースをダウンロードして検証し、対話式ブートストラップ（サービス、Web UI + TLS ドメイン、OpenRouter キー、SSO キー、管理者設定）を実行します。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ElcanoTek/fleet/main/install.sh | sudo bash

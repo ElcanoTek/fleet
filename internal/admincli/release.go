@@ -202,7 +202,7 @@ func (f *releaseFlags) parse(argv []string) (release.Tag, int) {
 func releaseFetch(ctx context.Context, argv []string) int {
 	f := newReleaseFlags("fetch")
 	f.fs.BoolVar(&f.allowDowngrade, "allow-downgrade", false, "allow a release older than the running one")
-	f.fs.StringVar(&f.commit, "commit", "", "the commit the tag resolves to in this checkout; release.json must name the same")
+	f.fs.StringVar(&f.commit, "commit", "", "the commit the tag must name; release.json must name the same (optional)")
 	tag, rc := f.parse(argv)
 	if rc != 0 {
 		return rc
@@ -556,9 +556,11 @@ func releaseRollback(ctx context.Context, argv []string) int {
 	}
 	if inf.noRestart {
 		fmt.Fprintf(os.Stderr, "rolled back: %s is the previous binary again — NOT restarted (--no-restart); restart it with your supervisor\n", filepath.Join(inf.installDir, "fleet"))
+		refreshDeployTree(ctx, filepath.Join(inf.installDir, "fleet"))
 		return 0
 	}
 	fmt.Fprintf(os.Stderr, "rolled back: %s is the previous binary again and ready (%s); the one it replaced is now fleet.prev\n", filepath.Join(inf.installDir, "fleet"), o.HealthURL)
+	refreshDeployTree(ctx, filepath.Join(inf.installDir, "fleet"))
 	return 0
 }
 

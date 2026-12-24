@@ -297,8 +297,8 @@ single-host è una scelta progettuale: il ripristino dopo un crash usa lease DB 
 proprietario singolo e il limite dei worker è un semaforo per processo, quindi
 fleet scala passando a una macchina più potente, non aggiungendo repliche.
 
-Su una macchina Fedora pulita basta una riga — clona `main` in `/opt/fleet/src` ed
-esegue il bootstrap interattivo (servizio, UI web + dominio TLS, chiave OpenRouter,
+Su una macchina Fedora pulita basta una riga — scarica l'ultima release firmata, la
+verifica ed esegue il bootstrap interattivo (servizio, UI web + dominio TLS, chiave OpenRouter,
 chiave SSO, amministratori):
 
 ```sh

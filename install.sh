@@ -4,33 +4,47 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/ElcanoTek/fleet/main/install.sh | sudo bash
 #
-# Clones main into /opt/fleet/src (or FLEET_SRC_DIR) and hands off to
-# scripts/bootstrap.sh. With no arguments on a terminal, bootstrap prompts for
-# the service / web / domain / key choices. Any arguments are passed straight
-# through and bootstrap runs non-interactively on them:
+# Downloads the newest signed fleet release (or --tag's), verifies it, unpacks
+# the scripts it carries and hands off to its scripts/bootstrap.sh. No git
+# clone: a box holds the signed binary and the files extracted from it, never
+# fleet's source (ADR-0132). With no arguments on a terminal, bootstrap prompts
+# for the service / web / domain / key choices. Any arguments are passed
+# straight through and bootstrap runs non-interactively on them:
 #
 #   curl -fsSL https://raw.githubusercontent.com/ElcanoTek/fleet/main/install.sh \
 #     | sudo bash -s -- --postgres=local --enable-web --domain fleet.example.com \
 #         --client-config https://github.com/ElcanoTek/example-config.git
 #
-# --dry-run changes nothing on the host: it runs the same checkout preparation
-# as a real install (against a throwaway copy where that would write), then
-# bootstrap's own dry run. Re-running on a box with a clean main checkout
-# fast-forwards it and re-runs bootstrap (which is idempotent); a dirty or
-# non-main checkout is left alone. Everything lives inside functions, and the
-# call on the last line is wrapped in { …; } so a truncated download is a
-# syntax error rather than a partial run.
+# --dry-run changes nothing on the host: it downloads and verifies the same
+# release into a temporary directory and runs its bootstrap's own dry run.
+# Re-running on an installed box re-runs bootstrap (which is idempotent) from
+# the newest release. Everything lives inside functions, and the call on the
+# last line is wrapped in { …; } so a truncated download is a syntax error
+# rather than a partial run.
 set -euo pipefail
-# Paths to remove on exit (a .partial clone, a dry-run copy). One global list and
+# Paths to remove on exit (a dry run's download, a scratch file). One global list and
 # one trap, so no step can drop another step's cleanup by resetting the trap.
 CLEANUP=()
 trap 'rm -rf "${CLEANUP[@]}"' EXIT
+
+# Who may sign a release, and the one cosign build that checks it. This script
+# runs before anything of fleet is on the box, so it carries its own copy of
+# what scripts/lib/release.sh and internal/release/cosign.lock pin;
+# scripts/install_sh_test.go fails when they differ, and
+# scripts/update-pins.sh moves both cosign pins together.
+RELEASE_REPO="ElcanoTek/fleet"
+RELEASE_IDENTITY="https://github.com/ElcanoTek/fleet/.github/workflows/release.yml@refs/heads/main"
+RELEASE_ISSUER="https://token.actions.githubusercontent.com"
+COSIGN_VERSION="v3.1.4"
+COSIGN_SHA256_AMD64="424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa"
+COSIGN_SHA256_ARM64="ade83b7aac62e131cacfe96d958948b2150cc9efec46a570a2649b8e27dedad2"
 
 usage() {
   cat <<EOF
 Usage: curl -fsSL https://raw.githubusercontent.com/ElcanoTek/fleet/main/install.sh | sudo bash [-s -- BOOTSTRAP_FLAGS...]
 
-Clones fleet main into $1 and runs scripts/bootstrap.sh with BOOTSTRAP_FLAGS.
+Downloads and verifies the newest signed fleet release, then runs its
+bootstrap.sh with BOOTSTRAP_FLAGS.
 With no flags on a terminal, bootstrap asks for everything it needs. With flags
 and no terminal on stdin (curl | bash, CI, or </dev/null) it runs unattended; run
 directly from a terminal, it still asks about anything the flags leave unset.
@@ -38,12 +52,13 @@ For automation, download first so a failed fetch is an error:
   curl -fsSLo /tmp/fleet-install.sh https://raw.githubusercontent.com/ElcanoTek/fleet/main/install.sh \\
     && sudo bash /tmp/fleet-install.sh FLAGS... </dev/null
 Common flags: --postgres=local|external  --enable-service  --enable-web --domain <host>
-              --client-config <git-url[#ref]|path>  --dry-run (changes nothing)
+              --client-config <git-url[#ref]|path>  --tag <vYYYY.MM.DD.N>
+              --dry-run (changes nothing)
 After install: fleet status; sudo fleet doctor; sudo fleet update.
 EOF
 }
 
-# absolutize FLAG VALUE CALLER_PWD — bootstrap runs from the checkout, so a
+# absolutize FLAG VALUE CALLER_PWD — bootstrap runs from another directory, so a
 # local path the caller gave relative to their own directory must be made
 # absolute first. URLs, absolute paths and non-path values pass through.
 absolutize() {
@@ -65,7 +80,7 @@ absolutize() {
 
 # absolutize_env CALLER_PWD — the same for bootstrap's path-valued environment
 # settings (the complete set it reads: every other FLEET_* is a URL, name or number). FLEET_CLIENT_CONFIG_DIR keeps bootstrap's own rule (the caller's
-# path when it exists there, else relative to the checkout), so it is only
+# path when it exists there, else relative to its own tree), so it is only
 # rewritten when it exists relative to the caller.
 absolutize_env() {
   local base="$1" name value
@@ -77,80 +92,117 @@ absolutize_env() {
   done
 }
 
-# redact URL — drop any userinfo (user:token@) before a URL is printed.
-redact() {
-  sed -E 's#(://)[^/@]+@#\1***@#' <<<"$1"
-}
-
-# checkout_state DIR — absent | clean-main | keep | occupied: the one decision
-# both the real run and --dry-run act on.
-checkout_state() {
-  local dir="$1"
-  if [[ -d "$dir/.git" ]]; then
-    # Untracked non-ignored files count as local changes: bootstrap would build them in.
-    if [[ "$(git -C "$dir" rev-parse --abbrev-ref HEAD)" == main && -z "$(git -C "$dir" status --porcelain)" ]]; then
-      echo clean-main
-    else
-      echo keep
-    fi
-  elif [[ -e "$dir" ]]; then
-    echo occupied
-  else
-    echo absent
+# get URL OUT MAX — download URL to OUT (0600) under a size ceiling; a failed
+# or oversized transfer leaves no partial file behind.
+get() {
+  rm -f "$2"
+  curl -fsSL --retry 3 --max-filesize "$3" -o "$2" "$1" || { rm -f "$2"; echo "could not download $1" >&2; return 1; }
+  if [[ "$(stat -c %s "$2")" -gt "$3" ]]; then
+    rm -f "$2"; echo "${1##*/} is larger than $3 bytes; refusing it" >&2; return 1
   fi
+  chmod 0600 "$2"
 }
 
-# prepare_checkout DIR REPO [GIT_OPT...] — act on checkout_state: clone into an absent DIR
-# (via a .partial dir renamed on success), fast-forward a clean main checkout
-# (aborting if it has diverged), keep anything else as-is, refuse a path that
-# exists but is not a checkout.
-prepare_checkout() {
-  local dir="$1" repo="$2"
-  shift 2
-  case "$(checkout_state "$dir")" in
-    clean-main)
-      echo "Updating existing checkout at $dir"
-      git "$@" -C "$dir" pull --ff-only ;;
-    keep)
-      echo "Keeping $dir as-is (not a clean main checkout); use sudo fleet update to move it." >&2 ;;
-    occupied)
-      echo "$dir exists but is not a git checkout; move it aside or set FLEET_SRC_DIR." >&2
-      return 1 ;;
-    absent)
-      mkdir -p "$(dirname "$dir")"
-      # Clone next to the target and rename, so an interrupted clone never leaves
-      # a half-populated dir that blocks the next run.
-      local partial="$dir.partial.$$"
-      CLEANUP+=("$partial")
-      git "$@" clone --branch main --single-branch "$repo" "$partial"
-      # -T: fail rather than move the clone INSIDE a $dir that another
-      # installer created meanwhile.
-      mv -T "$partial" "$dir" || { echo "$dir appeared during the clone (another install running?); not using it." >&2; return 1; } ;;
+# api_auth URL — a curl config line with GITHUB_TOKEN (else GH_TOKEN) for the
+# GitHub API only. Not needed (releases are public); it raises the rate limit.
+# On a file descriptor, never argv, where any local user could read it.
+api_auth() {
+  local tok="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+  [[ "$1" == https://api.github.com/* && "$tok" =~ ^[A-Za-z0-9_.-]+$ ]] || return 0
+  printf 'header = "Authorization: Bearer %s"\n' "$tok"
+}
+
+# latest_tag — the newest PUBLISHED release (never a draft or a prerelease).
+latest_tag() {
+  local url="${FLEET_RELEASE_LATEST_URL:-https://api.github.com/repos/${RELEASE_REPO}/releases/latest}" json
+  json="$(curl -fsSL --retry 3 --max-filesize 4194304 -H 'Accept: application/vnd.github+json' -K <(api_auth "$url") "$url")" || return 1
+  printf '%s' "$json" | grep -o '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n1 | sed 's/.*"\([^"]*\)"$/\1/'
+}
+
+valid_tag() { [[ "$1" =~ ^v[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[1-9][0-9]*$ ]]; }
+
+release_arch() {
+  case "$(uname -m)" in
+    x86_64|amd64)  echo amd64 ;;
+    aarch64|arm64) echo arm64 ;;
+    *) echo "no fleet release is published for $(uname -m) (amd64 and arm64 are)" >&2; return 1 ;;
   esac
+}
+
+# pinned_cosign CACHE ARCH — print the path of the pinned cosign, downloading
+# it when the cached copy is absent or is not the pinned bytes.
+pinned_cosign() {
+  local cache="$1" arch="$2" want="$COSIGN_SHA256_AMD64" path
+  [[ "$arch" == arm64 ]] && want="$COSIGN_SHA256_ARM64"
+  path="$cache/cosign-${COSIGN_VERSION}-linux-${arch}"
+  if [[ ! -f "$path" || "$(sha256sum "$path" | cut -d' ' -f1)" != "$want" ]]; then
+    get "${FLEET_COSIGN_URL:-https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}}/cosign-linux-${arch}" "$path" 536870912 || return 1
+    if [[ "$(sha256sum "$path" | cut -d' ' -f1)" != "$want" ]]; then
+      rm -f "$path"; echo "downloaded cosign ${COSIGN_VERSION} does not match its pinned digest; refusing to run it" >&2; return 1
+    fi
+  fi
+  chmod 0755 "$path"
+  printf '%s' "$path"
+}
+
+# verify_blob COSIGN FILE — FILE's .sigstore.json must be a signature by
+# fleet's release workflow on main.
+verify_blob() {
+  local extra=()
+  [[ -n "${FLEET_SIGSTORE_TRUSTED_ROOT:-}" ]] && extra=(--trusted-root "$FLEET_SIGSTORE_TRUSTED_ROOT")
+  "$1" verify-blob --bundle "$2.sigstore.json" --certificate-identity "$RELEASE_IDENTITY" \
+    --certificate-oidc-issuer "$RELEASE_ISSUER" ${extra[@]+"${extra[@]}"} "$2" >/dev/null 2>&1 \
+    || { echo "signature verification FAILED for ${2##*/} (signer must be ${RELEASE_IDENTITY}); refusing this release" >&2; return 1; }
+}
+
+# fetch_release TAG CACHE — download TAG's files into CACHE/release/TAG and
+# verify them: the signature on SHA256SUMS and on the binary, both files
+# against the signed sums, and that the signed manifest names TAG. Nothing
+# downloaded is run before that. Prints the binary's path. The staged files are
+# the ones bootstrap installs, which verifies them again.
+fetch_release() {
+  local tag="$1" cache="$2" arch bin dir cosign name max want
+  arch="$(release_arch)" || return 1
+  bin="fleet-linux-${arch}"
+  dir="$cache/release/$tag"
+  cosign="$(pinned_cosign "$cache" "$arch")" || return 1
+  rm -rf "$dir"
+  install -d -m 0700 "$cache/release" "$dir"
+  for name in SHA256SUMS SHA256SUMS.sigstore.json release.json "$bin.sigstore.json" "$bin"; do
+    max=4194304; [[ "$name" == "$bin" ]] && max=536870912
+    get "${FLEET_RELEASE_BASE_URL:-https://github.com/${RELEASE_REPO}/releases/download}/$tag/$name" "$dir/$name" "$max" || return 1
+  done
+  verify_blob "$cosign" "$dir/SHA256SUMS" || return 1
+  for name in release.json "$bin"; do
+    want="$(awk -v n="$name" '$2==n || $2=="*"n {print $1}' "$dir/SHA256SUMS")"
+    [[ ${#want} -eq 64 && "$want" == "$(sha256sum "$dir/$name" | cut -d' ' -f1)" ]] \
+      || { echo "$name does not match the signed SHA256SUMS; refusing it" >&2; return 1; }
+  done
+  grep -Eq "\"tag\"[[:space:]]*:[[:space:]]*\"${tag//./\\.}\"" "$dir/release.json" \
+    || { echo "release.json does not name $tag; refusing a release served under another tag" >&2; return 1; }
+  verify_blob "$cosign" "$dir/$bin" || return 1
+  chmod 0755 "$dir/$bin"
+  printf '%s' "$dir/$bin"
 }
 
 main() {
   local arg want="" dry_run=0 caller_pwd="$PWD"
-  local src="${FLEET_SRC_DIR:-/opt/fleet/src}"
-  # Absolute and normalized (no ./.., no trailing slash), so the .partial clone
-  # and the dry-run copy are always siblings of the checkout, never inside it.
-  [[ "$src" == /* ]] || src="$caller_pwd/$src"
-  src="$(realpath -m -- "$src")"
-  local repo="${FLEET_REPO_URL:-https://github.com/ElcanoTek/fleet.git}"
+  local tag="${FLEET_RELEASE_TAG:-}" cache bin tree dir
   local -a args=()
   # Parse the way bootstrap does, so a value-taking flag consumes the next word:
   # "--client-config --dry-run" is a (bad) client-config value, not a dry run.
   for arg in "$@"; do
     if [[ -n "$want" ]]; then
-      args+=("$(absolutize "$want" "$arg" "$caller_pwd")"); want=""; continue
+      args+=("$(absolutize "$want" "$arg" "$caller_pwd")"); [[ "$want" == --tag ]] && tag="$arg"; want=""; continue
     fi
     case "$arg" in
-      --help|-h) usage "$src"; exit 0 ;;
+      --help|-h) usage; exit 0 ;;
       --dry-run) dry_run=1; args+=("$arg") ;;
-      --client-config|--auth-pubkey|--domain|--admin|--db-name|--db-user)
+      --client-config|--auth-pubkey|--domain|--admin|--db-name|--db-user|--tag)
         want="$arg"; args+=("$arg") ;;
       --client-config=*|--auth-pubkey=*)
         args+=("${arg%%=*}=$(absolutize "${arg%%=*}" "${arg#*=}" "$caller_pwd")") ;;
+      --tag=*) tag="${arg#*=}"; args+=("$arg") ;;
       *) args+=("$arg") ;;
     esac
   done
@@ -160,60 +212,68 @@ main() {
   [[ $EUID == 0 ]] || { echo 'Run as root: curl -fsSL …/install.sh | sudo bash' >&2; exit 1; }
   command -v dnf >/dev/null || { echo 'fleet installs on Fedora/RHEL with dnf' >&2; exit 1; }
 
+  if [[ -n "${FLEET_SRC_DIR:-}${FLEET_REPO_URL:-}" ]]; then
+    echo 'FLEET_SRC_DIR / FLEET_REPO_URL were removed: this installer no longer clones fleet, it installs a signed release (ADR-0132). Unset them, and pick a release with --tag.' >&2
+    exit 1
+  fi
+  if ! command -v curl >/dev/null; then
+    [[ "$dry_run" == 1 ]] && { echo "[dry-run] would: dnf install -y curl ca-certificates (curl is needed for the rest of the plan)"; exit 0; }
+    dnf install -y curl ca-certificates
+  fi
+
+  if [[ -z "$tag" ]]; then
+    tag="$(latest_tag)" || { echo 'Could not ask GitHub which fleet release is newest (offline? rate-limited?). Retry, or name one with --tag vYYYY.MM.DD.N. Nothing was installed.' >&2; exit 1; }
+  fi
+  valid_tag "$tag" || { echo "not a fleet release tag: ${tag:-none} (want vYYYY.MM.DD.N)" >&2; exit 1; }
+
+  # The root-owned cache `fleet update` uses too. A dry run gets a temporary one.
+  cache="${FLEET_RELEASE_CACHE_DIR:-/var/cache/fleet}"
   if [[ "$dry_run" == 1 ]]; then
-    command -v git >/dev/null || { echo "[dry-run] would: dnf install -y git ca-certificates (git is needed for the rest of the plan)"; exit 0; }
-    local plan="$src" tmp
-    case "$(checkout_state "$src")" in
-      occupied)
-        prepare_checkout "$src" "$repo" || { echo "[dry-run] a real run would stop here." >&2; exit 1; } ;;
-      keep)
-        # A real run builds this tree unchanged, so preview it in place (read-only).
-        echo "[dry-run] would keep $src as-is (not a clean main checkout) and run its bootstrap" ;;
-      clean-main)
-        # A real run pulls, so rehearse on an exact copy of the checkout: same
-        # commits, same git config (the branch's real upstream, whatever remote
-        # it names) and the same ignored working-tree state bootstrap reads
-        # (.env.local). Hooks are disabled for the rehearsal pull (a post-merge
-        # hook could act on the host). It sits beside the checkout so --reflink makes it cheap
-        # on btrfs/xfs, and it is removed on exit. An ahead checkout previews
-        # its own commits; a diverged one fails the same --ff-only pull.
-        tmp="$(mktemp -d "$(dirname "$src")/.fleet-dry-run.XXXXXX")"
-        CLEANUP+=("$tmp")
-        plan="$tmp/src"
-        cp -a --reflink=auto "$src" "$plan"
-        echo "[dry-run] would: git -C $src pull --ff-only (rehearsed on a copy)"
-        prepare_checkout "$plan" "$repo" -c core.hooksPath=/dev/null || { echo "[dry-run] a real run would stop at the checkout step." >&2; exit 1; } ;;
-      absent)
-        tmp="$(mktemp -d)"
-        CLEANUP+=("$tmp")
-        plan="$tmp/src"
-        echo "[dry-run] would: git clone --branch main $(redact "$repo") $src (rehearsed in a temp dir)"
-        prepare_checkout "$plan" "$repo" -c core.hooksPath=/dev/null || { echo "[dry-run] a real run would stop at the checkout step." >&2; exit 1; } ;;
-    esac
-    cd "$plan"
+    cache="$(mktemp -d)"
+    CLEANUP+=("$cache")
+    echo "[dry-run] would download and verify fleet $tag into /var/cache/fleet (rehearsed in a temp dir)"
+  else
+    echo "Downloading and verifying fleet $tag"
+    install -d -m 0700 "$cache"
+  fi
+  bin="$(fetch_release "$tag" "$cache")" || { echo "fleet $tag was not verified; nothing was installed." >&2; exit 1; }
+  "$bin" extract-deploy --help >/dev/null 2>&1 \
+    || { echo "fleet $tag predates this installer (it carries no install scripts); use a newer release. Nothing was installed." >&2; exit 1; }
+  rm -rf "$cache/operator-tree"
+  tree="$("$bin" extract-deploy "$cache/operator-tree/$tag")" || { echo "fleet $tag could not unpack its scripts; nothing was installed." >&2; exit 1; }
+  # "Verified and unpacked; you are that release's own bootstrap.sh."
+  export FLEET_BOOTSTRAP_STAGED=1 FLEET_RELEASE_TAG="$tag"
+
+  # Run from one stable, root-owned directory so relative paths (a no-service
+  # install's .env.local) land in the same place across reruns, whatever
+  # directory curl was started from. Older installers ran from the source
+  # checkout: its .env.local is carried over once.
+  dir="${FLEET_INSTALL_DIR:-/opt/fleet}"
+  if [[ "$dry_run" == 1 ]]; then
+    cd "$dir" 2>/dev/null || cd /
     # Same stdin rule as the real run below, so a terminal-attached dry run is
-    # asked the same questions and prints the plan those answers produce.
+    # asked the same questions and prints the plan those answers produce. Not
+    # exec'd: the temporary directory is removed when it returns.
     if [[ $# == 1 && ! -t 0 ]] && { : </dev/tty; } 2>/dev/null; then
-      bash scripts/bootstrap.sh --dry-run </dev/tty
+      bash "$tree/scripts/bootstrap.sh" --dry-run </dev/tty
     else
-      bash scripts/bootstrap.sh "$@"
+      bash "$tree/scripts/bootstrap.sh" "$@"
     fi
     return
   fi
-
-  command -v git >/dev/null || dnf install -y git ca-certificates
-  prepare_checkout "$src" "$repo"
-
-  # Run from the checkout so relative paths (a dev-mode .env.local) land in one
-  # stable place across reruns, whatever directory curl was started from.
-  cd "$src"
+  mkdir -p "$dir"
+  if [[ -f "$dir/src/.env.local" && ! -e "$dir/.env.local" ]]; then
+    cp -p "$dir/src/.env.local" "$dir/.env.local"
+    echo "Copied $dir/src/.env.local to $dir/.env.local (fleet no longer keeps a source checkout)"
+  fi
+  cd "$dir"
   # curl | bash leaves stdin on the pipe. Only the no-argument form is the
   # interactive install, so only then reattach the terminal for bootstrap's
   # prompts; with flags, stdin stays non-interactive and bootstrap never asks.
   if [[ $# == 0 && ! -t 0 ]] && { : </dev/tty; } 2>/dev/null; then
-    exec bash scripts/bootstrap.sh </dev/tty
+    exec bash "$tree/scripts/bootstrap.sh" </dev/tty
   fi
-  exec bash scripts/bootstrap.sh "$@"
+  exec bash "$tree/scripts/bootstrap.sh" "$@"
 }
 # The call sits inside a group whose closing brace is the last byte that matters:
 # a download cut off anywhere before it is a syntax error, never a bare "main".

@@ -3,7 +3,10 @@
 ## What broke
 
 A bare `--enable-service` install points `FLEET_CLIENT_CONFIG_DIR` at the
-generic bundle inside the fleet checkout (`/opt/fleet/src/config/default`).
+generic bundle inside the fleet checkout boxes had then
+(`/opt/fleet/src/config/default`; since [ADR-0132](adr/0132-a-box-keeps-no-source-checkout.md)
+it is `/usr/local/lib/fleet/config/default`, extracted from the binary, and
+root-owned and read-only to the unit just the same).
 The sandbox bind-mounts that bundle's directories with an SELinux relabel
 (`:z`), which rootless Podman can only perform on files the service user owns,
 at a path the unit can write. The checkout is root-owned, and under
@@ -18,17 +21,17 @@ system` (podman exit 126). Found on the 2026-09-30 real deploy (RD2 in
   copies `config/default` to `/var/lib/fleet/bundle`, inside the unit's
   `StateDirectory`, so no new writable path is opened, and marks it with
   `.fleet-staged-from`, which names its source. Only the generic bundle is ever
-  staged; a client bundle placed inside the checkout gets a warning instead.
+  staged; a client bundle placed inside fleet's own files gets a warning instead.
 - **bootstrap** stages it on a bare `--enable-service` install and points
   `FLEET_CLIENT_CONFIG_DIR` at it. If staging fails, bootstrap stops before the
   env file or the unit is written.
-- **update** refreshes the copy from the checkout it just pulled, and moves a
+- **update** refreshes the copy from the release it just verified, and moves a
   box installed before staging existed onto it. The path comes from the
   unit's `StateDirectory`, not the account's passwd home (the unit runs with
   `ProtectHome=yes`). A staged copy that has gone missing while the env file
   still points at it is recreated. An update whose bundle did not actually
   move says so instead of reporting a refresh.
-- **doctor** reports a service still pointed at a checkout's generic bundle
+- **doctor** reports a service pointed at the generic bundle inside fleet's own files
   and names the repair. It checks that the bundle lies inside the unit's
   writable paths (`ReadWritePaths` and the state dir), and it checks ownership
   across the whole bundle tree, not just its top directory. Each of these is
@@ -36,11 +39,11 @@ system` (podman exit 126). Found on the 2026-09-30 real deploy (RD2 in
   relabels), and advice only where SELinux is disabled or absent, where no
   relabel is attempted and a world-readable bundle mounts fine.
 - **`fleet update --check`** calls a staged copy current only when its marker
-  names this checkout's `config/default` (both paths resolved, so a relative
+  names the operator tree's `config/default` (both paths resolved, so a relative
   or symlinked `FLEET_ROOT` matches) *and* its content still matches that
   source, file for file (bytes, entry types, link targets and the owner's
-  permission bits, which the refresh restores). A checkout fast-forwarded outside `fleet update`
-  leaves the marker naming the same path over old bytes, so that copy is
+  permission bits, which the refresh restores). Operator files replaced outside `fleet update`
+  leave the marker naming the same path over old bytes, so that copy is
   reported stale. The comparison reads the service-owned copy through an
   `os.Root`, so no symlink in it can lead the root-run check out of the tree.
   A marker that is there but unusable (a link, a FIFO, empty, a relative
@@ -53,7 +56,7 @@ system` (podman exit 126). Found on the 2026-09-30 real deploy (RD2 in
   except at the service's own staging path (the unit's `StateDirectory` plus
   `/bundle`), where only bootstrap and update write: a markerless copy there
   is one update will not refresh, so it is reported stale. The marker always
-  records an absolute path, a relative `--src` included.
+  records an absolute path.
 
 ## Safety properties
 

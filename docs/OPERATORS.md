@@ -86,12 +86,13 @@ fleet bootstrap   →   fleet update   →   fleet status / fleet doctor
   (provision a box)   (roll a new version)   (check health / repair drift)
 ```
 
-> **`bootstrap` and `update` use a fleet checkout for the units, scripts and
-> the generic bundle, and a signed release for the binary.** They download the
+> **`bootstrap` and `update` install one signed release; a box keeps no fleet
+> source checkout** ([ADR-0132](adr/0132-a-box-keeps-no-source-checkout.md)). They download the
 > release's `fleet` binary, verify it (signature by fleet's release workflow,
 > checksums, architecture, no host executor) and install it to
-> `FLEET_INSTALL_DIR` (default `/opt/fleet`, the unit's `ExecStart` dir); the
-> checkout is moved to the same release tag. No Go or Node on the box
+> `FLEET_INSTALL_DIR` (default `/opt/fleet`, the unit's `ExecStart` dir); its
+> scripts, units and generic bundle are extracted from that binary to
+> `/usr/local/lib/fleet`. No Go or Node on the box
 > ([RELEASE-ARTIFACTS.md](RELEASE-ARTIFACTS.md)). `status`, `restart`, `stop`,
 > and `logs` work off the installed binary alone.
 
@@ -367,14 +368,15 @@ version at all — it is a status endpoint (see
 ```
 sudo fleet update                       # the newest published release: verify, swap, restart, gate, roll back on failure
 sudo fleet update --tag v2026.11.07.3   # a specific release (older than running: add --allow-downgrade)
-sudo fleet update --no-pull             # reinstall the release the checkout is at
+sudo fleet update --no-pull             # reinstall the installed release; do not pull the bundle
 fleet update --dry-run                  # print the plan
-fleet update --check                    # read-only: running vs newest release, commits/bundle behind
+fleet update --check                    # read-only: running vs newest release, bundle freshness
 sudo fleet release rollback             # put the previous binary (fleet.prev) back, restart, gate
 ```
 
-`update` (ported from the `moc`/`gig` pattern) moves the fleet checkout to the
-release **tag** it installs and `git pull`s the client-config checkout, then:
+`update` (ported from the `moc`/`gig` pattern) asks before
+it installs a new release (`--yes` skips the question), `git pull`s the
+client-config checkout, and runs the new release's own `update.sh`. In detail it:
 
 1. **verifies the release before anything uses it** (`fleet release fetch`):
    `SHA256SUMS` signed by fleet's release workflow on `main` (keyless cosign,
@@ -416,9 +418,11 @@ with no operator-tunable parts, rewritten only when it differs from
 says so. (`fleet doctor` repairs the same file — see below — so either verb
 converges it.)
 
-If the pull changed `update.sh` itself, the script **re-execs the fresh copy**
-(bash holds the pre-pull inode open, so the fix would otherwise only land on the
-*next* update).
+**A box from before ADR-0132** still has `/opt/fleet/src`. Its next `fleet
+update` runs from there one last time, installs `/usr/local/lib/fleet`, copies
+the update state to `/etc/fleet/state` and ends by printing
+`sudo rm -rf /opt/fleet/src`. Update never deletes it, and names what still
+points into it if something does. `/opt/fleet/client` stays.
 
 **The drain is the binary's.** `systemctl restart` sends `SIGTERM`, and
 `cmd/fleet` handles it gracefully — it flips `/healthz` and `/readyz` to `503`,
@@ -445,7 +449,7 @@ and `fleet` and restarts behind the same `/readyz` gate (running it twice undoes
 itself). When the release you are leaving migrated the database past the
 version `fleet.prev` ran on, it refuses until you take a backup
 (`fleet backup --db=all`) and pass `--migrate-down`, which undoes those
-migrations — and what they stored — first. To go back further, or to realign the checkout too, install an older
+migrations — and what they stored — first. To go back further, or to put the older release's scripts back exactly, install an older
 release: `sudo fleet update --tag <tag> --allow-downgrade` (the newest ten
 releases stay downloadable).
 
@@ -455,8 +459,8 @@ release and nothing else; `--from-source` was removed
 A box that cannot reach GitHub, or finds no published release, stops without
 changing anything: retry once the network is back, or name a release with
 `--tag`. A box whose installed fleet predates `fleet release` is told to run
-`sudo scripts/bootstrap.sh --enable-service` again, with the flags it was
-installed with: bootstrap is idempotent and installs the release over the
+`install.sh` ([INSTALLER.md](INSTALLER.md)) with `--enable-service` and the
+flags it was installed with: bootstrap is idempotent and installs the release over the
 existing install. To run unreleased code, build it on a development machine
 with `make build`.
 

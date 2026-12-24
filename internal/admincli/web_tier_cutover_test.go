@@ -110,7 +110,7 @@ func (b *cutoverBox) runBootstrapCutover(t *testing.T) (string, error) {
 	script := "set -euo pipefail\n" +
 		"ok() { echo \"OK $*\"; }; warn() { echo \"WARN $*\"; }; info() { :; }\n" +
 		"die() { echo \"DIE $*\"; exit 1; }\n" +
-		"SERVICE_NAME=fleet; REPO_ROOT=" + root + "\n" +
+		"SERVICE_NAME=fleet; STARTED_FROM=" + root + "\n" +
 		". " + filepath.Join(root, "scripts", "lib", "web-tier.sh") + "\n" +
 		string(fn) + "\n" +
 		// bootstrap's enable-service section: stop before `enable --now`, then cut over.

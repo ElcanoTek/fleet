@@ -133,7 +133,7 @@ scripts/run_workflow_live.sh docs/examples/local-task.yaml    # 또는: 샌드�
 
 fleet은 **단일 수직 확장(vertically-scaled) 호스트** 위에서 **하나의** `fleet` 프로세스로 실행됩니다. 동일한 프로세스가 바이너리에 컴파일된 React SPA 웹 UI와 `/api/*` 라우트를 서빙하며, 채팅 및 오케스트레이터 백엔드를 프로세스 내에서 직접 호출합니다([ADR-0091](../adr/0091-go-serves-the-browser-tier.md)). Caddy가 앞단에서 TLS를 종단하고 공개 `/v1` API(및 `/api-info`, A2A 에이전트 카드, `/triggers/*`, `/webhooks/*`)를 해당 백엔드로 직접 라우팅합니다. 단일 호스트 설계는 의도된 구조입니다 — 장애 복구는 단일 소유자 DB 리스(lease)를 사용하고 워커 상한은 프로세스별 세마포어로 제어되므로, 복제본을 늘리는 대신 더 큰 호스트로 스케일업합니다.
 
-새로운 Fedora 호스트에서는 한 줄로 설치할 수 있습니다. `main`을 `/opt/fleet/src`에 클론하고 대화형 부트스트랩(서비스, 웹 UI + TLS 도메인, OpenRouter 키, SSO 키, 관리자)을 실행합니다.
+새로운 Fedora 호스트에서는 한 줄로 설치할 수 있습니다. 최신 서명된 릴리스를 다운로드해 검증한 뒤 대화형 부트스트랩(서비스, 웹 UI + TLS 도메인, OpenRouter 키, SSO 키, 관리자)을 실행합니다.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ElcanoTek/fleet/main/install.sh | sudo bash

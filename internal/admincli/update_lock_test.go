@@ -14,14 +14,16 @@ import (
 )
 
 // TestUpdateRunsOneAtATime — a second `fleet update` while one holds the
-// lock refuses before touching the checkout.
+// lock refuses before fetching anything.
 func TestUpdateRunsOneAtATime(t *testing.T) {
 	if _, err := exec.LookPath("flock"); err != nil {
 		t.Skip("flock not available")
 	}
-	_, env, sha := realignFixture(t)
-	state := t.TempDir()
-	f, err := os.OpenFile(filepath.Join(state, "update.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	b := newUpdateBox(t)
+	if err := os.MkdirAll(b.state, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(filepath.Join(b.state, "update.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,22 +31,20 @@ func TestUpdateRunsOneAtATime(t *testing.T) {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
 		t.Fatal(err)
 	}
-	before := sha("HEAD")
-	out, err := runScript(t, append(env, "FLEET_STATE_DIR="+state), "update.sh", "--yes")
+	out, err := b.run(t, filepath.Join(b.src, "scripts", "update.sh"), nil, "--yes")
 	if err == nil || !strings.Contains(out, "another fleet update is running") {
 		t.Fatalf("want a refusal while another update holds the lock, got err=%v\n%s", err, out)
 	}
-	if sha("HEAD") != before {
-		t.Fatal("the refused update moved the checkout")
+	if calls, _ := os.ReadFile(b.log); strings.Contains(string(calls), "release fetch") {
+		t.Fatal("the refused update fetched a release")
 	}
 }
 
 // TestUpdateLockNotHeldByGitChildren — a background process git leaves behind
-// must not keep the update lock. `git fetch` starts `git maintenance run
+// must not keep the update lock. The bundle's `git pull` starts `git maintenance run
 // --auto`, which detaches and outlives the update; when it inherited fd 9 it
-// kept the lock, and the self-update re-exec on sandbox.reklaimfleet.com
-// (2026-12-18) refused with "another fleet update is running". A shimmed git
-// leaves a sleeper behind on fetch the same way (stdio closed, every other fd
+// kept the lock, and the next run on such a box (2026-12-18) refused with "another fleet update is running". A shimmed git
+// leaves a sleeper behind on pull the same way (stdio closed, every other fd
 // kept), and once update.sh exits the lock must be free while it still runs.
 func TestUpdateLockNotHeldByGitChildren(t *testing.T) {
 	if _, err := exec.LookPath("flock"); err != nil {
@@ -54,12 +54,11 @@ func TestUpdateLockNotHeldByGitChildren(t *testing.T) {
 	if err != nil {
 		t.Skip("git not available")
 	}
-	_, env, _ := realignFixture(t)
-	state := t.TempDir()
+	b := newUpdateBox(t)
 	shim := t.TempDir()
 	pidFile := filepath.Join(shim, "sleeper.pid")
 	script := "#!/bin/sh\n" +
-		"case \" $* \" in *\" fetch \"*)\n" +
+		"case \" $* \" in *\" pull \"*)\n" +
 		"  sleep 30 </dev/null >/dev/null 2>&1 &\n" +
 		"  echo $! >> '" + pidFile + "' ;;\n" +
 		"esac\n" +
@@ -76,13 +75,14 @@ func TestUpdateLockNotHeldByGitChildren(t *testing.T) {
 		}
 	})
 
-	// The fixture cannot verify a release, so the update stops after the
-	// fetch; what matters is the lock once it has exited.
-	out, _ := runScript(t, append(env, "FLEET_STATE_DIR="+state, "PATH="+shim+":"+os.Getenv("PATH")), "update.sh", "--yes")
-	if pids, _ := os.ReadFile(pidFile); len(strings.TrimSpace(string(pids))) == 0 {
-		t.Fatalf("fixture: update.sh never ran git fetch through the shim\n%s", out)
+	out, err := b.run(t, filepath.Join(b.src, "scripts", "update.sh"), []string{"PATH=" + shim + ":" + filepath.Join(filepath.Dir(b.install), "shim") + ":" + os.Getenv("PATH")}, "--yes")
+	if err != nil {
+		t.Fatalf("update: %v\n%s", err, out)
 	}
-	f, err := os.OpenFile(filepath.Join(state, "update.lock"), os.O_RDWR, 0o600)
+	if pids, _ := os.ReadFile(pidFile); len(strings.TrimSpace(string(pids))) == 0 {
+		t.Fatalf("fixture: update.sh never ran git pull through the shim\n%s", out)
+	}
+	f, err := os.OpenFile(filepath.Join(b.state, "update.lock"), os.O_RDWR, 0o600)
 	if err != nil {
 		t.Fatalf("update.sh did not take the lock: %v\n%s", err, out)
 	}

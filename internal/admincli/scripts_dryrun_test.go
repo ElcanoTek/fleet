@@ -628,43 +628,32 @@ func TestOnBoxBuildIsGone(t *testing.T) {
 	}
 }
 
-// TestUpdateDryRunOnATaglessCheckout — CI checks the repo out shallow, with no
-// tags, so `--no-pull` has no release to reinstall there. The plan must still
-// print and exit 0 (the dry-run contract), naming that as the blocker rather
-// than dying.
-func TestUpdateDryRunOnATaglessCheckout(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not available")
-	}
-	root := repoRootFromTest(t)
-	src := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(src, "scripts"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	v, err := os.ReadFile(filepath.Join(root, "scripts", "version.sh"))
+// TestUpdateDryRunNoPullWithoutARelease — --no-pull reinstalls the installed
+// release. With no released fleet installed the real run stops; the dry run
+// still prints its whole plan, exits 0 and names that as the blocker.
+func TestUpdateDryRunNoPullWithoutARelease(t *testing.T) {
+	t.Parallel()
+
+	out, err := runScript(t, []string{"FLEET_INSTALL_DIR=" + t.TempDir()}, "update.sh", "--dry-run", "--no-pull")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("a dry run must exit 0: %v\n--- output ---\n%s", err, out)
 	}
-	if err := os.WriteFile(filepath.Join(src, "scripts", "version.sh"), v, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, args := range [][]string{
-		{"init", "-q"},
-		{"-c", "user.email=t@example.invalid", "-c", "user.name=t", "add", "."},
-		{"-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "fixture"},
-	} {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = src
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	out, err := runScript(t, []string{"SRC_DIR=" + src}, "update.sh", "--dry-run", "--no-pull")
-	if err != nil {
-		t.Fatalf("a dry run on a tagless checkout must exit 0: %v\n--- output ---\n%s", err, out)
-	}
-	if !strings.Contains(out, "BLOCKER: no release tag is reachable") || !strings.Contains(out, "a BLOCKER above would stop the real run") {
+	if !strings.Contains(out, "is not a released fleet, so --no-pull has no release to reinstall") || !strings.Contains(out, "a BLOCKER above would stop the real run") {
 		t.Errorf("the plan must name the missing release as its blocker\n--- output ---\n%s", out)
+	}
+}
+
+// TestUpdateRefusesTheCheckoutFlags — --src and --branch acted on a source
+// checkout boxes no longer keep (ADR-0132). They stop with the reason instead
+// of being ignored.
+func TestUpdateRefusesTheCheckoutFlags(t *testing.T) {
+	t.Parallel()
+
+	for _, args := range [][]string{{"--src", "/opt/fleet/src"}, {"--src=/x"}, {"--branch", "main"}, {"--branch=main"}} {
+		out, err := runScript(t, nil, "update.sh", append(args, "--dry-run")...)
+		if err == nil || !strings.Contains(out, "was removed") || !strings.Contains(out, "ADR-0132") {
+			t.Errorf("%v: err=%v\n%s", args, err, out)
+		}
 	}
 }
 
@@ -1044,7 +1033,7 @@ func TestUpdateAdoptsBackupUnits(t *testing.T) {
 		`for unit in fleet.service fleet-backup.service fleet-backup.timer fleet-maintenance.service fleet-maintenance.timer; do`,
 		`case "$unit" in fleet-backup.*|fleet-maintenance.*) is_timer_unit=1 ;; esac`,
 		// The timer-unit adopt hint ends at daemon-reload — no restart clause.
-		`warn "  adopt:  install -m 0644 $shipped $installed && systemctl daemon-reload"`,
+		`warn "  adopt:  install -m 0644 $shown $installed && systemctl daemon-reload"`,
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("update.sh must contain %q", want)
@@ -1076,7 +1065,7 @@ func TestUpdateOffersMissingTimers(t *testing.T) {
 		`OFFER_TIMERS="${FLEET_UPDATE_OFFER_TIMERS:-1}"`,
 		`[[ "$OFFER_TIMERS" != "0" ]]`,
 		`if systemctl cat "fleet-${_name}.service" >/dev/null 2>&1 || systemctl cat "fleet-${_name}.timer" >/dev/null 2>&1; then`,
-		`"$fleet_bin" timers install "--${_name}" --src "$SRC_DIR"`,
+		`"$fleet_bin" timers install "--${_name}" --src "$REPO_ROOT"`,
 		`(y/N)`,
 	} {
 		if !strings.Contains(script, want) {
@@ -1103,18 +1092,16 @@ func sliceBetween(t *testing.T, s, start, end string) string {
 	return rest[:j]
 }
 
-// TestUpdateReexecForwardsFlagState — the self-update re-exec (update.sh
-// re-running the copy the pull just installed) passes NO argv, so every
-// setting a command-line flag can change must be restated as its env
-// equivalent on the `exec env` line. A flag missed there is silently
-// downgraded to its default on exactly the run that pulled the fix — the
-// hardest run to notice it on, and one the operator only gets once. That is
-// how --sandbox-max-age, --adopt-units and --no-timers were all dropped.
+// TestUpdateHandoverForwardsFlagState — the hand-over to the update.sh of the
+// release being installed passes NO argv, so every setting a command-line flag
+// can change must be restated as its env equivalent on the `exec env` line. A
+// flag missed there is silently reset to its default on every update. That is
+// how --sandbox-max-age, --adopt-units and --no-timers were once dropped.
 //
 // So this derives the flag-settable variables from the arg parser itself
 // rather than hardcoding a list: a NEW flag fails this test until it is either
 // forwarded or given a documented reason not to be.
-func TestUpdateReexecForwardsFlagState(t *testing.T) {
+func TestUpdateHandoverForwardsFlagState(t *testing.T) {
 	t.Parallel()
 
 	root := repoRootFromTest(t)
@@ -1126,14 +1113,11 @@ func TestUpdateReexecForwardsFlagState(t *testing.T) {
 
 	// Deliberate non-forwards, each with the reason it is safe to omit.
 	exempt := map[string]string{
-		"SRC_DIR":    "re-derives from the script path the exec names",
-		"NO_PULL":    "forwarding it would skip the client-bundle pull the re-exec exists to preserve",
-		"DRY_RUN":    "a dry run never fast-forwards, so it never reaches the re-exec",
-		"ASSUME_YES": "hardcoded to 1 on the exec line: the operator already confirmed this commit range",
+		"DRY_RUN": "a dry run downloads nothing, so it never reaches the hand-over",
 	}
 
 	parser := sliceBetween(t, script, "while [[ $# -gt 0 ]]; do", "\ndone\n")
-	reexec := sliceBetween(t, script, "exec env FLEET_UPDATE_REEXEC=1", `bash "$SRC_DIR/scripts/update.sh"`)
+	reexec := sliceBetween(t, script, "exec env FLEET_UPDATE_STAGED=1", `bash "$_tree/scripts/update.sh"`)
 
 	assigned := regexp.MustCompile(`\b([A-Z][A-Z0-9_]{2,})=(?:"|[0-9])`)
 	seen := map[string]bool{}
@@ -1147,7 +1131,7 @@ func TestUpdateReexecForwardsFlagState(t *testing.T) {
 			continue
 		}
 		if !strings.Contains(reexec, `="$`+v+`"`) {
-			t.Errorf("--flag sets %s but the self-update re-exec does not forward it: add FLEET_…=%q to the `exec env` line, or add %s to the exempt map with the reason it is safe to drop", v, "$"+v, v)
+			t.Errorf("--flag sets %s but the hand-over does not forward it: add FLEET_…=%q to the `exec env` line, or add %s to the exempt map with the reason it is safe to drop", v, "$"+v, v)
 		}
 	}
 	if len(seen) < 8 {
@@ -1161,7 +1145,7 @@ func TestUpdateReexecForwardsFlagState(t *testing.T) {
 		`FLEET_UPDATE_OFFER_TIMERS="$OFFER_TIMERS"`,
 	} {
 		if !strings.Contains(reexec, want) {
-			t.Errorf("the self-update re-exec must forward %s", want)
+			t.Errorf("the hand-over must forward %s", want)
 		}
 	}
 }

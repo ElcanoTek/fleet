@@ -295,8 +295,8 @@ tasarım gereğidir — çökme kurtarma tek sahipli veritabanı kiralamaları k
 işçi sınırı süreç başına bir semafor ile yönetilir; bu nedenle fleet daha fazla
 kopya ekleyerek değil, daha güçlü bir sunucuya geçerek ölçeklenir.
 
-Temiz bir Fedora sunucusunda tek satır yeterlidir — `main` dalını `/opt/fleet/src`
-dizinine klonlar ve etkileşimli bootstrap'i çalıştırır (servis, web arayüzü + TLS
+Temiz bir Fedora sunucusunda tek satır yeterlidir — en yeni imzalı sürümü indirir,
+doğrular ve etkileşimli bootstrap'i çalıştırır (servis, web arayüzü + TLS
 alan adı, OpenRouter anahtarı, SSO anahtarı, yöneticiler):
 
 ```sh

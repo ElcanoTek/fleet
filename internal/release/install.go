@@ -1096,10 +1096,14 @@ var afterInstallDirCheck = func() {}
 // CheckPrivateDir rule for parents). Unlike a staging dir it may be readable
 // (0755): the service user runs the binary from it. It returns the resolved
 // directory it checked, which is the only path the caller may use afterwards.
-func checkInstallDir(dir string) (string, error) {
+func checkInstallDir(dir string) (string, error) { return CheckTrustedDir(dir) }
+
+// CheckTrustedDir is that rule for any directory root executes files from; it
+// also guards where the operator scripts are extracted (internal/deployfiles).
+func CheckTrustedDir(dir string) (string, error) {
 	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return "", fmt.Errorf("install dir %s: %w", dir, err)
+		return "", fmt.Errorf("directory %s: %w", dir, err)
 	}
 	resolved, err = filepath.Abs(resolved)
 	if err != nil {
@@ -1111,7 +1115,7 @@ func checkInstallDir(dir string) (string, error) {
 	}
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !fi.IsDir() || !ok || (st.Uid != 0 && int(st.Uid) != os.Geteuid()) || fi.Mode().Perm()&0o022 != 0 {
-		return "", fmt.Errorf("install dir %s must be a directory owned by root (or uid %d) that no one else can write to (is %v) — refusing it", resolved, os.Geteuid(), fi.Mode())
+		return "", fmt.Errorf("directory %s must be a directory owned by root (or uid %d) that no one else can write to (is %v) — refusing it", resolved, os.Geteuid(), fi.Mode())
 	}
 	for p := filepath.Dir(resolved); ; p = filepath.Dir(p) {
 		fi, err := os.Lstat(p)
@@ -1120,10 +1124,10 @@ func checkInstallDir(dir string) (string, error) {
 		}
 		st, ok := fi.Sys().(*syscall.Stat_t)
 		if !ok || (st.Uid != 0 && int(st.Uid) != os.Geteuid()) {
-			return "", fmt.Errorf("install dir %s sits under %s, owned by another user — refusing it", resolved, p)
+			return "", fmt.Errorf("directory %s sits under %s, owned by another user — refusing it", resolved, p)
 		}
 		if fi.Mode().Perm()&0o022 != 0 && fi.Mode()&os.ModeSticky == 0 {
-			return "", fmt.Errorf("install dir %s sits under %s (mode %v), which others can write to — refusing it", resolved, p, fi.Mode())
+			return "", fmt.Errorf("directory %s sits under %s (mode %v), which others can write to — refusing it", resolved, p, fi.Mode())
 		}
 		if p == "/" || p == filepath.Dir(p) {
 			return resolved, nil

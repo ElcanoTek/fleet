@@ -70,13 +70,22 @@ Division of labor across the three health verbs:
   offer `fleet update` (`--node`) is gone with the on-box web build. What it
   checks instead is the installed binary itself — no host executor compiled
   in, a web bundle embedded (`fleet version --build-info`) — and the release
-  it runs against the newest published one and the checkout's.
+  it runs against the newest published one. Step 4 compares the operator files
+  at `/usr/local/lib/fleet` with the ones inside the binary and puts them back
+  when they differ.
+
+- **A binary-only box** ([ADR-0132](adr/0132-a-box-keeps-no-source-checkout.md)).
+  Step 9 passes when there is no `/opt/fleet/src` and no `go` or `node`. A
+  leftover is advice, never a failure and never removed by doctor:
+  `sudo rm -rf /opt/fleet/src` is printed only once the operator files are in
+  place and no env file or unit still points into the checkout. The client
+  bundle at `/opt/fleet/client` is not part of this check.
 
 - **Repairs are shell, diagnosis is Go.** The repair pass needs root and is
   genuinely shell-shaped (dnf, useradd, install, systemctl), so it lives in
   `scripts/doctor.sh` like bootstrap/update — wrapped by `cmdDoctor` exactly
   as `update` wraps `update.sh`, with a graceful fallback to the in-process
-  `status` checks on a checkout-less box. The web endpoint deliberately
+  `status` checks where the script is not found. The web endpoint deliberately
   **cannot** repair: the service user has no privilege to, and a browser
   button that mutates the host would be a footgun. The UI says so and names
   the command instead.

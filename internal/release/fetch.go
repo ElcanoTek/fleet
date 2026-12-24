@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -111,31 +112,58 @@ func IsNotFound(err error) bool {
 // assets are uploaded, so this never names a tag whose files are still being
 // built.
 func (d *Downloader) LatestTag(ctx context.Context) (Tag, error) {
-	url := DefaultLatestURL
+	endpoint := DefaultLatestURL
 	if v := envreg.Get("FLEET_RELEASE_LATEST_URL"); v != "" {
-		url = v
+		endpoint = v
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil) // #nosec G704 — the GitHub API, or the operator's FLEET_RELEASE_LATEST_URL
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil) // #nosec G704 — the GitHub API, or the operator's FLEET_RELEASE_LATEST_URL
 	if err != nil {
 		return Tag{}, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "fleet-update")
+	if tok := githubToken(req.URL); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
 	resp, err := d.Client.Do(req) // #nosec G704 — see above
 	if err != nil {
 		return Tag{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return Tag{}, &HTTPError{URL: url, Status: resp.StatusCode}
+		return Tag{}, &HTTPError{URL: endpoint, Status: resp.StatusCode}
 	}
 	var body struct {
-		TagName string `json:"tag_name"`
+		TagName    string `json:"tag_name"`
+		Draft      bool   `json:"draft"`
+		Prerelease bool   `json:"prerelease"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxMetaBytes)).Decode(&body); err != nil {
 		return Tag{}, fmt.Errorf("latest release: %w", err)
 	}
+	// GitHub's releases/latest never names a draft or a prerelease; a mirror
+	// behind FLEET_RELEASE_LATEST_URL might.
+	if body.Draft || body.Prerelease {
+		return Tag{}, fmt.Errorf("latest release: %q is a draft or a prerelease — refusing it", body.TagName)
+	}
 	return ParseTag(body.TagName)
+}
+
+// githubToken is the operator's GITHUB_TOKEN (else GH_TOKEN) for a request to
+// the GitHub API, which rate-limits anonymous callers by address. Fleet's
+// releases are public, so none is needed. It is sent over https to
+// api.github.com only: never to a mirror, and net/http drops it on a redirect
+// to another host.
+func githubToken(u *url.URL) string {
+	if u.Scheme != "https" || u.Host != "api.github.com" {
+		return ""
+	}
+	for _, name := range []string{"GITHUB_TOKEN", "GH_TOKEN"} {
+		if v := strings.TrimSpace(envreg.Get(name)); v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // FetchOptions selects and checks one release download.

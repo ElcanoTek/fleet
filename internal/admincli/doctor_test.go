@@ -42,8 +42,10 @@ func TestDoctorDryRunSmoke(t *testing.T) {
 		"root package cache",
 		"60-fleet-journal-cap.conf",
 		"Sandbox smoke",
-		"Release + checkout",
-		"staged copy under", // the client bundle must be service-owned and outside the checkout (#1655)
+		"Release + binary-only box",
+		"extract-deploy --check",
+		"no leftover source checkout",
+		"staged copy under", // the client bundle must be service-owned and outside fleet's own files (#1655)
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("doctor --dry-run checklist missing %q\n--- output ---\n%s", want, out)
@@ -124,8 +126,8 @@ func TestDoctorLoadBearingStrings(t *testing.T) {
 		// podman attempts only where SELinux is enabled: a failure there,
 		// advice on a host without it, never a broken report of a healthy box.
 		`bundle_report=advise`,
-		`"$bundle_report" "client bundle $bundle_dir is the generic bundle inside a fleet checkout`,
-		`"$bundle_report" "client bundle $bundle_dir is inside the fleet checkout`,
+		`"$bundle_report" "client bundle $bundle_dir is the generic bundle inside fleet's own files`,
+		`"$bundle_report" "client bundle $bundle_dir is inside fleet's own files`,
 		// The one migration ledger (#2049 M6): read through the CLI, a dirty
 		// ledger fails (fleet will not start on it), not adopted is advice.
 		`"$id_cli" migrate status --json`,

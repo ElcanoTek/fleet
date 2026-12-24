@@ -248,7 +248,7 @@ update_pypi() { # NAME PROJECT
 }
 
 update_cosign() { # REPO ASSET SUMS ID ISS
-  local repo="$1" asset_t="$2" sums_t="$3" id="$4" iss="$5" lock cur tag base arch sha out
+  local repo="$1" asset_t="$2" sums_t="$3" id="$4" iss="$5" lock cur tag base arch sha out inst
   lock="$ROOT/internal/release/cosign.lock"
   cur="$(awk '$1=="version"{print $2}' "$lock")"
   tag="$(newest_github "$repo")" || { fail "COSIGN: could not list $repo releases"; return; }
@@ -270,6 +270,14 @@ update_cosign() { # REPO ASSET SUMS ID ISS
     sha="$(checked_sha "$WORK/$sums_t" "${asset_t//\{arch\}/$arch}" "$base")" || { fail "COSIGN: cosign-linux-$arch did not verify — not updating"; return; }
     printf 'linux/%s %s\n' "$arch" "$sha" >> "$out"
   done
+  # install.sh runs before anything of fleet is on the box, so it carries the
+  # same digests itself (scripts/install_sh_test.go keeps the two equal); its
+  # version line is a pin-docs.tsv row, rewritten below.
+  inst="$WORK/install.sh"
+  sed -E -e "s/^COSIGN_SHA256_AMD64=.*/COSIGN_SHA256_AMD64=\"$(awk '$1=="linux/amd64"{print $2}' "$out")\"/" \
+    -e "s/^COSIGN_SHA256_ARM64=.*/COSIGN_SHA256_ARM64=\"$(awk '$1=="linux/arm64"{print $2}' "$out")\"/" \
+    "$ROOT/install.sh" > "$inst" || { fail "COSIGN: could not rewrite install.sh — not updating"; return; }
+  cat "$inst" > "$ROOT/install.sh"
   cp "$out" "$lock"
   rewrite_docs COSIGN "${cur#v}" "${tag#v}"
   CHANGES+=("COSIGN $cur → $tag")

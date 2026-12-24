@@ -1274,7 +1274,6 @@ function loadPlaywright() {
     path.resolve(process.cwd(), "web/node_modules"),
     path.resolve(process.cwd(), "../web/node_modules"),
     path.resolve(process.cwd(), "../../web/node_modules"),
-    "/opt/fleet/src/web/node_modules",
   ];
   for (const modName of ["playwright", "playwright-core"]) {
     try {

@@ -42,14 +42,11 @@ func resolveClientBundleDir() string {
 	if dir := strings.TrimSpace(envreg.Get("FLEET_CLIENT_CONFIG_DIR")); dir != "" {
 		return dir
 	}
-	stateDir := strings.TrimSpace(envreg.Get("FLEET_STATE_DIR"))
-	if stateDir == "" && repoRoot() != "" {
-		stateDir = filepath.Join(repoRoot(), ".fleet-state")
-	}
+	stateDir := operatorStateDir()
 	if stateDir == "" {
 		return ""
 	}
-	//nolint:gosec // G304: fixed basename under a directory that is operator config (FLEET_STATE_DIR, else the fleet checkout's own .fleet-state) — never request input. This is the file bootstrap wrote for exactly this read.
+	//nolint:gosec // G304: fixed basename under a directory that is operator config (operatorStateDir) — never request input. This is the file bootstrap wrote for exactly this read.
 	b, err := os.ReadFile(filepath.Join(stateDir, "client-config.dir"))
 	if err != nil {
 		return ""
