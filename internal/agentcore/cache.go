@@ -176,6 +176,9 @@ func WithCompactionSummaryBreakpoint(isSummary func(fantasy.Message) bool) Cache
 //  3. Last two non-system messages — rolling recency window. Skipped for
 //     Gemini (stablePrefixOnly), where only the last breakpoint counts and a
 //     moving one re-writes the whole prompt every request.
+//  4. The most recent other turn start, in the slot the compaction summary
+//     leaves free (only while there is no summary, and only in a
+//     conversation that carries runtime_today notes).
 //
 // Gemini drops 1 and 2 as well once the rest of the prompt is estimated larger
 // than the prefix they mark (tailOutgrowsMarkedPrefix).
@@ -259,20 +262,24 @@ func PromptCachingStep(model string, opts ...CacheOption) fantasy.PrepareStepFun
 		}
 
 		// Spare 4th breakpoint when no compaction summary is present: anchor
-		// the most recent unmarked runtime_today message before the rolling
+		// the most recent unmarked turn start (isTurnStart) before the rolling
 		// tail. During a multi-step tool turn this keeps the turn-start prefix
-		// (system + prior history + current user message + runtime_today)
+		// (system + prior history + current user message)
 		// refreshed across every tool round; on the NEXT user turn (after
 		// replayHistory strips extended-thinking blocks from the tool rounds)
 		// it gives Anthropic an explicit breakpoint directly on that turn-start
 		// boundary even when the turn made >10 tool calls (>20 content blocks,
 		// past Anthropic's 20-block lookback window).
-		if rolling > 0 && summaryIdx < 0 {
+		//
+		// Only a conversation that carries runtime_today notes has turns to
+		// anchor. The note is sent once a day, not once a turn, so the turn
+		// start is the user message itself on the turns without one.
+		if rolling > 0 && summaryIdx < 0 && slices.ContainsFunc(msgs, isRuntimeDateMessage) {
 			for i := len(msgs) - 1; i >= 0; i-- {
 				if msgs[i].ProviderOptions != nil {
 					continue
 				}
-				if isRuntimeDateMessage(msgs[i]) {
+				if isTurnStart(msgs, i) {
 					msgs[i].ProviderOptions = cc
 					break
 				}
@@ -382,6 +389,20 @@ func isRuntimeDateMessage(m fantasy.Message) bool {
 	}
 	tp, ok := fantasy.AsMessagePart[fantasy.TextPart](m.Content[0])
 	return ok && strings.HasPrefix(tp.Text, runtimeDateMessagePrefix)
+}
+
+// isTurnStart reports whether msgs[i] ends the user input that opened a turn
+// (or an enforcement round): a user message that does not follow a tool result,
+// where only a mid-turn steer or a request-local notice sits. A turn's
+// runtime_today note, on the turns that carry one, is its last user message and
+// so the one found first when scanning backwards. A note-less turn after one that
+// ended on a tool result is not recognized; the breakpoint then falls back to an
+// earlier turn start, which costs cache reads and nothing else.
+func isTurnStart(msgs []fantasy.Message, i int) bool {
+	if msgs[i].Role != fantasy.MessageRoleUser || isBudgetWindDownNotice(msgs[i]) {
+		return false
+	}
+	return i == 0 || msgs[i-1].Role != fantasy.MessageRoleTool
 }
 
 // withAssistantTextCoalesced collapses an assistant message whose Content

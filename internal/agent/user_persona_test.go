@@ -25,12 +25,15 @@ func TestBuildLayeredSystemPrompt_UserPersonaLayer(t *testing.T) {
 	}
 	base := strings.Index(got, "# Persona: victoria")
 	mine := strings.Index(got, "# Personal persona: Brad's Twin")
-	date := strings.Index(got, "Today")
+	date := strings.Index(got, "## Runtime Date Context")
 	if base < 0 || mine < base {
 		t.Fatalf("layer missing or before the base persona (base=%d layer=%d)", base, mine)
 	}
-	if date >= 0 && date < mine {
-		t.Error("layer should precede the runtime date context")
+	// The base persona is deployment-wide; the user's layer is not, so it goes
+	// after the static sections and the date (docs/PROMPT-CACHE-CONTRACT.md).
+	static := strings.Index(got, "## Memory Proposal Tool")
+	if base >= static || static >= date || date >= mine {
+		t.Errorf("want base persona (%d) < static sections (%d) < runtime date (%d) < personal layer (%d)", base, static, date, mine)
 	}
 	for _, want := range []string{"digital twin", "never claim to be the user", "Autonomy: advise", "Lead with the margin number."} {
 		if !strings.Contains(got, want) {

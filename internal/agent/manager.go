@@ -1879,11 +1879,14 @@ func (m *Manager) composeTurnSystemPrompt(ctx context.Context, in TurnInput, per
 }
 
 // assembleTurnMessages replays the persisted history and appends this turn's
-// user message (with any image attachments) and its runtime_today note as the
-// outgoing model messages. It also returns the user HistoryEntry: the new user
-// message + its image refs + the day the note names are persisted as the first
-// entry of the turn; the run loop's accumulated entries follow. Persisting the
-// day is what lets the next turn replay the note in place
+// user message (with any image attachments) as the outgoing model messages,
+// followed by the runtime_today note when the replayed history does not already
+// end its notes on today: the first turn, the first one after UTC midnight, and
+// a turn whose earlier note a compaction summarized away. It also returns the
+// user HistoryEntry: the new user message + its image refs + the day of the
+// note, if one was sent, are persisted as the first entry of the turn; the run
+// loop's accumulated entries follow. Persisting the day exactly when the note
+// was sent is what lets the next turn replay it in place
 // (agentcore.RuntimeDateMessage), so this request is a prefix of the next.
 func assembleTurnMessages(ctx context.Context, in TurnInput, now time.Time) ([]fantasy.Message, HistoryEntry, error) {
 	history, err := replayHistory(ctx, in.History, in.UploadsRoot)
@@ -1897,11 +1900,17 @@ func assembleTurnMessages(ctx context.Context, in TurnInput, now time.Time) ([]f
 	// entry keeps them apart so the branch copy and the transcript can tell
 	// the user's own words from server-injected context (ADR-0058).
 	messages = append(messages, fantasy.NewUserMessage(ComposeUserMessage(in.UserMessage, in.InjectedContext), imageParts...))
-	today := agentcore.RuntimeToday(now)
-	note, _ := agentcore.RuntimeDateMessage(today) // RuntimeToday always yields a valid day
-	messages = append(messages, note)
-	initialSender := in.SenderEmail
-	userEntry := mustEntry("user", "text", TextContent{Text: in.UserMessage, Images: imageRefs, Kind: in.InputKind, RuntimeToday: today, SenderEmail: initialSender, AdminEmail: in.AdminEmail})
+	noteDay := ""
+	if today := agentcore.RuntimeToday(now); agentcore.LastRuntimeDate(history) != today {
+		note, _ := agentcore.RuntimeDateMessage(today) // RuntimeToday always yields a valid day
+		messages = append(messages, note)
+		noteDay = today
+	}
+	userEntry := mustEntry("user", "text", TextContent{
+		Text: in.UserMessage, Images: imageRefs, Kind: in.InputKind,
+		RuntimeToday: noteDay, TurnStart: noteDay == "",
+		SenderEmail: in.SenderEmail, AdminEmail: in.AdminEmail,
+	})
 	userEntry.InjectedContext = in.InjectedContext
 	return messages, userEntry, nil
 }
@@ -2192,7 +2201,7 @@ func (m *Manager) RunTurn(ctx context.Context, in TurnInput, sink EventSink) (*T
 	tc := TurnConfig{
 		SystemPrompt: systemPrompt,
 		Messages:     messages,
-		// assembleTurnMessages ended Messages with this turn's persisted
+		// assembleTurnMessages made sure Messages carries today's persisted
 		// runtime_today note; Run must not add a request-local one.
 		RuntimeDateInMessages: true,
 		EnableResendBudget:    in.InputKind == InputKindChatPatrol,

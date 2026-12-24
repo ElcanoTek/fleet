@@ -36,7 +36,12 @@ type WebSearchTool struct {
 	endpoint string
 }
 
-// rateLimiter implements simple rate limiting for web requests
+// rateLimitPerMinute is the most requests one key may make a minute.
+const rateLimitPerMinute = 10
+
+// rateLimiter spaces web requests: at least minInterval apart, and at most
+// rateLimitPerMinute per key in a one-minute window. It is safe for concurrent
+// use, which it must be: web_search and web_fetch are parallel tools.
 type rateLimiter struct {
 	mu            sync.Mutex
 	lastRequest   time.Time
@@ -53,60 +58,44 @@ func newRateLimiter(minInterval time.Duration) *rateLimiter {
 	}
 }
 
+// wait blocks until the next request may go out and claims that slot. A caller
+// that slept asks again rather than assuming the slot it waited for is still
+// free: several calls sleeping for one slot wake together, and all but one of
+// them must go back to waiting.
 func (rl *rateLimiter) wait(ctx context.Context, key string) error {
-	// The mutex is released before every blocking wait and re-acquired after.
-	// `locked` tracks whether we currently hold it so the deferred Unlock never
-	// fires on an already-unlocked mutex — a fatal, unrecoverable runtime error
-	// that would take down the whole process. An early return on ctx.Done()
-	// happens while unlocked, so the defer must be a no-op on that path.
+	for {
+		delay := rl.claim(key, time.Now())
+		if delay <= 0 {
+			return nil
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		}
+	}
+}
+
+// claim takes the slot at now and returns 0, or takes nothing and returns how
+// long to wait before asking again.
+func (rl *rateLimiter) claim(key string, now time.Time) time.Duration {
 	rl.mu.Lock()
-	locked := true
-	defer func() {
-		if locked {
-			rl.mu.Unlock()
-		}
-	}()
-
-	// Reset counts every minute
-	if time.Now().After(rl.resetTime) {
+	defer rl.mu.Unlock()
+	if !now.Before(rl.resetTime) {
 		rl.requestCounts = make(map[string]int)
-		rl.resetTime = time.Now().Add(time.Minute)
+		rl.resetTime = now.Add(time.Minute)
 	}
-
-	// Check if we've exceeded the per-minute limit (max 10 requests per minute)
-	if rl.requestCounts[key] >= 10 {
-		waitTime := time.Until(rl.resetTime)
-		rl.mu.Unlock()
-		locked = false
-		select {
-		case <-time.After(waitTime):
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-		rl.mu.Lock()
-		locked = true
-		rl.requestCounts = make(map[string]int)
-		rl.resetTime = time.Now().Add(time.Minute)
+	if rl.requestCounts[key] >= rateLimitPerMinute {
+		return rl.resetTime.Sub(now)
 	}
-
-	// Wait for minimum interval between requests
-	elapsed := time.Since(rl.lastRequest)
-	if elapsed < rl.minInterval {
-		waitTime := rl.minInterval - elapsed
-		rl.mu.Unlock()
-		locked = false
-		select {
-		case <-time.After(waitTime):
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-		rl.mu.Lock()
-		locked = true
+	if elapsed := now.Sub(rl.lastRequest); elapsed < rl.minInterval {
+		return rl.minInterval - elapsed
 	}
-
-	rl.lastRequest = time.Now()
+	rl.lastRequest = now
 	rl.requestCounts[key]++
-	return nil
+	return 0
 }
 
 // NewWebSearchTool creates a new web search tool

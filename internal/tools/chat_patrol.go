@@ -88,18 +88,11 @@ func chatPatrolHandlerFromContext(ctx context.Context) ChatPatrolHandler {
 	return h
 }
 
-const chatPatrolDescription = `Manage in-chat recurring patrols and one-shot timers for THIS conversation.
+const chatPatrolDescription = `Manages recurring patrols and one-shot timers in THIS conversation. When one fires you wake up here, with the chat history, workspace files and connectors. For a standalone job outside this chat, use schedule_task.
 
-Unlike schedule_task (which creates a standalone headless job on the Background tasks page), chat_patrol schedules recurring cron turns or one-shot wakeups directly inside the current chat conversation. Each time a patrol or timer fires, you wake up in this same conversation with full access to prior chat history, workspace files, persistent Python state, and enabled MCP connectors.
+Use it when the user wants something watched on a cadence in this chat ("check these every 2 hours": cron="0 */2 * * *"), a check back after a delay ("in 30 minutes": duration_seconds=1800), or to see, change, pause or stop what is scheduled here.
 
-Use chat_patrol when a user asks you to:
-- Patrol deals, campaigns, pacing, margin, or pages every N hours in chat ("patrol this every 2 hours", "keep an eye on these deals every 4 hours and update the page")
-- Check back after a delay in the same conversation ("check back in 30 minutes", "wake up in 2 hours and verify the backfill")
-- View, pause, resume, update, or stop an active patrol/timer in this chat
-
-Best practices:
-1. Calling chat_patrol(action="create", ...) or chat_patrol(action="update", ...) stages an approval card so the conversation owner can confirm the recurring schedule and prompt; actions 'list', 'pause', 'resume', and 'cancel' run immediately without a card. When a user asks you to start a patrol AND do an initial check, perform the initial check in the same turn and stage the patrol schedule card for their confirmation.
-2. Check approval_mode in the tool result ("manual", "auto", or "autonomous"). In "manual" mode, critical tools pause on approval cards; in "auto" mode, routine workspace actions run without cards while external platform writes still pause; in "autonomous" mode, bundle-configured critical tools, optional connectors, self-addressed emails to the owner, and prefilled show_ui forms run without asking (recording receipt cards in chat), while external emails/chats/invites, recurring schedules, destructive deletions/permission changes, and git push still stage an approval card. Tell the user which mode to select in the Patrol bar or composer when their patrol needs unattended actions.`
+'create' and 'update' stage an approval card; 'list', 'pause', 'resume' and 'cancel' run at once. The result's approval_mode ('manual', 'auto' or 'autonomous') says what a run may do without asking; tell the user if the patrol needs a different mode.`
 
 // NewChatPatrolTool constructs the interactive chat_patrol tool.
 func NewChatPatrolTool() fantasy.AgentTool {

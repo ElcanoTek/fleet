@@ -70,13 +70,15 @@ type Agent struct {
 	overlay          *RemoteMCPOverlay
 	nativeTools      []fantasy.AgentTool
 	systemPrompt     string
-	persona          string
-	maxIterations    int
-	logSession       *LogSession
-	sb               *sandbox.Sandbox
-	notesProvider    agentcore.NotesProvider
-	noteProposer     agentcore.NoteProposer
-	skillProposer    agentcore.SkillProposer
+	// runPromptSections is Options.RunPromptSections.
+	runPromptSections string
+	persona           string
+	maxIterations     int
+	logSession        *LogSession
+	sb                *sandbox.Sandbox
+	notesProvider     agentcore.NotesProvider
+	noteProposer      agentcore.NoteProposer
+	skillProposer     agentcore.SkillProposer
 
 	// mcpRosterNarrowing is Options.MCPRosterNarrowing ("" = none).
 	mcpRosterNarrowing string
@@ -156,9 +158,14 @@ type Options struct {
 	// Config.MCPServers (the local compatibility path).
 	MCPToolAllowlist agentcore.MCPAllowlist
 	NativeTools      []fantasy.AgentTool
-	SystemPrompt     string
-	Persona          string
-	MaxIterations    int
+	// SystemPrompt is the static base: the same for every task on one persona.
+	SystemPrompt string
+	// RunPromptSections is what belongs to this one run (a previous run's
+	// output, the output schema, the owner's skills, the shared files). It is
+	// sent after SystemPrompt and the Agent Notes, never before them.
+	RunPromptSections string
+	Persona           string
+	MaxIterations     int
 	// MaxCostUSD / MaxTotalTokens are the TASK's own per-run ceilings (#1533):
 	// 0 = inherit the deployment ceiling; >0 replaces it for this run through
 	// the same checkCeilings path the deployment ceiling uses.
@@ -270,6 +277,7 @@ func NewAgent(opts Options) *Agent {
 		overlay:                 opts.Overlay,
 		nativeTools:             opts.NativeTools,
 		systemPrompt:            opts.SystemPrompt,
+		runPromptSections:       opts.RunPromptSections,
 		persona:                 opts.Persona,
 		maxIterations:           maxIter,
 		costCeilingOverride:     opts.MaxCostUSD,
@@ -1306,17 +1314,19 @@ func (a *Agent) Execute(ctx context.Context, task string) (retErr error) {
 	}
 
 	// Inject the admin-curated knowledge base into the system prompt (both modes
-	// inject the same notes; here we append to the scheduled base prompt before
-	// the run). Failure to read notes is non-fatal — the run proceeds without
+	// inject the same notes). They go after the static base prompt and before
+	// the sections of this one run, so runs of different tasks and owners share
+	// the longest prefix (docs/PROMPT-CACHE-CONTRACT.md). Failure to read notes is non-fatal — the run proceeds without
 	// the notes section rather than aborting.
-	systemPrompt := a.systemPrompt
+	var notes []agentcore.Note
 	if a.notesProvider != nil {
-		if notes, err := a.notesProvider.PublishedNotes(ctx); err != nil {
+		var err error
+		if notes, err = a.notesProvider.PublishedNotes(ctx); err != nil {
 			logging.From(ctx).Warn("agent notes unavailable; running without notes section", "err", err)
-		} else {
-			systemPrompt = appendScheduledAgentNotes(systemPrompt, notes)
+			notes = nil
 		}
 	}
+	systemPrompt := scheduledSystemPrompt(a.systemPrompt, notes, a.runPromptSections)
 
 	// Scheduled policy: audit gating + finish enforcement (agentcore) + verifier.
 	var maxCostUSD float64
@@ -1690,10 +1700,19 @@ func (a *Agent) selection() agentcore.MCPSelection {
 	return sel
 }
 
+// scheduledSystemPrompt joins a scheduled run's prompt, most static part first:
+// the base prompt, the admin notes, then the run's own sections
+// (Options.RunPromptSections).
+func scheduledSystemPrompt(base string, notes []agentcore.Note, runSections string) string {
+	if len(notes) == 0 {
+		return base + runSections
+	}
+	return strings.TrimRight(appendScheduledAgentNotes(base, notes), "\n") + "\n" + runSections
+}
+
 // appendScheduledAgentNotes appends the admin-notes section to the scheduled
 // base prompt, reusing the SAME helper the interactive prompt uses (so both
-// modes inject identical text). Notes render after the base prompt; scheduled
-// runs have no user-memories block.
+// modes inject identical text). Scheduled runs have no user-memories block.
 func appendScheduledAgentNotes(base string, notes []agentcore.Note) string {
 	var sb strings.Builder
 	sb.WriteString(base)

@@ -107,7 +107,7 @@ var branchNameRe = regexp.MustCompile(`^[a-z][a-z0-9/-]{1,59}$`)
 
 // NewSuggestBranchNameTool returns the suggest_branch_name tool.
 func NewSuggestBranchNameTool(resolver ModelResolver, model string) fantasy.AgentTool {
-	return fantasy.NewAgentTool(SuggestBranchNameToolName, suggestBranchNameDescription,
+	return fantasy.NewParallelAgentTool(SuggestBranchNameToolName, suggestBranchNameDescription,
 		func(ctx context.Context, params SuggestBranchNameParams, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			raw, err := generateMetadata(ctx, resolver, model, branchNameSysPrompt, params.Context, branchNameMaxTokens)
 			if err != nil {
@@ -169,7 +169,7 @@ var commitSubjectRe = regexp.MustCompile(`^(feat|fix|docs|chore|refactor|test|pe
 
 // NewSuggestCommitMessageTool returns the suggest_commit_message tool.
 func NewSuggestCommitMessageTool(resolver ModelResolver, model string) fantasy.AgentTool {
-	return fantasy.NewAgentTool(SuggestCommitMessageToolName, suggestCommitMessageDescription,
+	return fantasy.NewParallelAgentTool(SuggestCommitMessageToolName, suggestCommitMessageDescription,
 		func(ctx context.Context, params SuggestCommitMessageParams, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			prompt := params.DiffSummary
 			if c := strings.TrimSpace(params.Context); c != "" {
@@ -233,7 +233,7 @@ Rules:
 
 // NewSuggestPRDescriptionTool returns the suggest_pr_description tool.
 func NewSuggestPRDescriptionTool(resolver ModelResolver, model string) fantasy.AgentTool {
-	return fantasy.NewAgentTool(SuggestPRDescriptionToolName, suggestPRDescriptionDescription,
+	return fantasy.NewParallelAgentTool(SuggestPRDescriptionToolName, suggestPRDescriptionDescription,
 		func(ctx context.Context, params SuggestPRDescriptionParams, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			prompt := params.Changes
 			if c := strings.TrimSpace(params.Context); c != "" {

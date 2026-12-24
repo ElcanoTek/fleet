@@ -38,20 +38,11 @@ type ScheduleTaskParams struct {
 	Tags                 []string `json:"tags,omitempty" description:"Optional tags for organizing/filtering the task in the scheduler (lowercase alphanumeric, '-', and '.', e.g. 'pages', 'daily-refresh')."`
 }
 
-const scheduleTaskDescription = `Creates a new SCHEDULED task in the Fleet orchestrator (the Background tasks page, formerly the Operations Center), so work the user wants run later — or on a repeating cadence — runs unattended without them leaving chat.
+const scheduleTaskDescription = `Creates a NEW scheduled task that runs unattended, later or on a repeating cadence, on the Background tasks page. For work now, just do it. To patrol, monitor or check back IN THIS CHAT, use chat_patrol instead.
 
-IMPORTANT — translate the user's natural-language schedule to cron yourself BEFORE calling this tool:
-  "every weekday at 9am"     → cron = "0 9 * * MON-FRI"
-  "every day at midnight"    → cron = "0 0 * * *"
-  "every Monday at 8:30"     → cron = "30 8 * * MON"
-  "once tomorrow at 3pm UTC" → run_at = "<tomorrow's ISO-8601 datetime>"
+Turn the user's words into cron (recurring: "every weekday at 9am" is "0 9 * * MON-FRI") or run_at (one time), never both; omit both to run once, immediately. If the time, cadence or timezone is unclear, ask instead of guessing.
 
-Supply EITHER cron (recurring) OR run_at (one-time), never both. Omit both only if the user wants it to run once, immediately. If the user's phrasing is ambiguous (no time, unclear cadence, unclear timezone), ASK a clarifying question instead of guessing.
-
-This is a CRITICAL action: the user sees an approval card (task name, prompt preview, schedule, estimated run frequency) and must click Approve before the task is created. After approval the tool returns the new task's id and a pointer to view it on the Background tasks page. Do NOT call this tool to do work right now — it enqueues a NEW independent scheduled task; for work in the current conversation, just do it directly.
-
-NOTE — In-chat patrols vs. background tasks:
-If the user wants you to patrol, monitor, or check back IN THIS CHAT CONVERSATION (e.g. "patrol this every 2 hours in chat", "check back in 30 minutes", or "keep watching these deals every few hours here"), prefer the chat_patrol tool instead of schedule_task so each run wakes up in this same conversation with full chat history and workspace state.`
+The user must approve a card showing the name, prompt, schedule and run frequency before the task is created. The result has the new task's id.`
 
 // NewScheduleTaskTool returns the schedule_task tool. Its Run is an explicit
 // error because the interactive orchestration layer intercepts every call,

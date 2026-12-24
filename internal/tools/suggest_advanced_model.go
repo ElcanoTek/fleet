@@ -18,25 +18,14 @@ const SuggestAdvancedModelToolName = "suggest_advanced_model"
 // and returns a SUGGESTION_DISPLAYED blocking response. The user picks
 // Switch & retry / Just switch / Dismiss in the UI.
 type SuggestAdvancedModelParams struct {
-	Reason string `json:"reason" description:"One short sentence the user will see on the suggestion card, explaining why switching to the fallback frontier model would help here. Keep it concrete (e.g. 'I'm uncertain about the CPDPV formula for this client and switching to the fallback frontier model would give a fresh cross-check.'). Required."`
+	Reason string `json:"reason" description:"One short sentence the user will see on the suggestion card, explaining why switching to the fallback frontier model would help here. Keep it concrete (e.g. 'I am not certain how this contract defines margin; the fallback frontier model would give a fresh cross-check.'). Required."`
 }
 
-const suggestAdvancedModelDescription = `Recommend the user switch this conversation to the FALLBACK frontier model for the rest of the session (our second smart frontier model, or back to a frontier model when the user is on a cheaper/free model). The runtime renders an inline card with three actions — Switch & retry (default), Just switch, Dismiss — and the user picks. You do NOT switch the model yourself; you only stage the suggestion.
+const suggestAdvancedModelDescription = `Suggests that the user switch this conversation to the fallback frontier model. It shows a card (Switch & retry, Just switch, Dismiss); you do not switch anything yourself.
 
-When to call:
-- You've hit a domain-specific KPI / formula / business rule you're uncertain about and the answer matters (a client's primary KPI in a tracking sheet, a contract-specific margin definition, etc.).
-- The user has corrected you twice on the same point and you suspect the issue is depth of reasoning, not a formatting/presentation glitch.
-- The workload is known to push against your context limits (large workbook + multi-tab analysis, very long historical thread).
-- You have tried several different approaches to the same step and none worked (repeated tool failures, code that keeps erroring for reasons you cannot pin down).
+Call it when the answer matters and you are stuck: a domain formula or business rule you are unsure of, the user correcting you twice on the same point, several approaches to one step all failing, or work that strains your context. Do not call it for routine questions, after a first correction, or once the user has dismissed it. Fleet may show the same card on its own.
 
-Fleet also watches for these on its own and may show the same card after your reply; that does not change when you should call this.
-
-When NOT to call:
-- Routine questions you can answer directly.
-- The user's first correction — try once before escalating; a single fix is rarely a stuckness signal.
-- After the user has dismissed a previous suggestion in this conversation. The runtime gates re-suggestions automatically (cool-down by user turns); respect the gate and don't try to bypass it. If suppressed, a SUGGESTION_SUPPRESSED message comes back — do NOT retry the call, just keep working.
-
-Pass a single one-line user-facing reason. After calling, briefly summarize what you've already done in this turn and stop iterating — wait for the user to act on the card.`
+Then summarize briefly what you have done, stop, and wait for the user. If it answers SUGGESTION_SUPPRESSED, no card was shown: do not retry, just keep working.`
 
 // NewSuggestAdvancedModelTool returns the suggest_advanced_model tool.
 // Run errors loudly — orchestration must intercept before this fires.

@@ -94,21 +94,13 @@ type ManageTasksParams struct {
 	RemoveTags    []string     `json:"remove_tags,omitempty" description:"Tags to remove (update only; lowercase alphanumeric, '-', and '.')."`
 }
 
-const manageTasksDescription = `Reads, changes or stops EXISTING scheduled tasks in the Fleet orchestrator (the Background tasks page, formerly the Operations Center), so a user can maintain their jobs from chat instead of opening each one by hand.
+const manageTasksDescription = `Reads, changes or stops EXISTING scheduled tasks (the Background tasks page). Use schedule_task to create one.
 
-action="show" — read-only: returns the current prompt, schedule, model and tags of the tasks you select by id OR by match. Runs immediately, with no approval card. ALWAYS show a task before changing its prompt: you cannot see a stored prompt any other way, and your memory of the conversation is not the prompt.
+- "show" (no approval card): the current prompt, schedule, model and tags of tasks selected by task_ids or match. ALWAYS show a task before changing its prompt; what you remember of it is not the stored prompt.
+- "update": change the prompt, schedule, model, step cap or tags of tasks selected by task_ids or match, many in one call. Pick the narrowest prompt change: prompt_edits ([{old, new}], old copied verbatim from "show") for any adjustment, prompt_append to add a section, and prompt, which deletes everything not in it, only when the user asked for a rewrite.
+- "stop": cancel tasks. A recurring one stops recurring; a running one halts at its next checkpoint. It cannot be undone from chat, so it needs explicit task_ids.
 
-action="update" — change the prompt, schedule, model, step cap, or tags on tasks you select by id OR by match (e.g. every task tagged "pages", every task still pinned to a retired model). This is the bulk path: "change all the dashboard update jobs to run at 7am" is one call.
-  Prompt changes — pick the narrowest:
-  • prompt_edits: [{old, new}] — exact-text replacements applied to each task's CURRENT stored prompt at approval. Copy old verbatim from action="show". Use this for any adjustment ("also include the last 14 days", "change the subject line"); every other word of the prompt is kept.
-  • prompt_append — add a section at the end, keeping the rest.
-  • prompt — a FULL replacement: everything not in your text is deleted. Use it only when the user asked for a rewrite, never for a "slight adjustment".
-
-action="stop" — cancel tasks. A recurring job stops recurring; a running one halts at its next checkpoint. This ALWAYS requires explicit task_ids: stopping cannot be undone from chat, so it never runs against a filter the user has not seen resolved.
-
-Use schedule_task to CREATE a task; this tool only touches ones that already exist.
-
-"update" and "stop" are CRITICAL actions: the user sees an approval card naming exactly what will change (each prompt edit as old → new) and must click Approve before anything is written. After approval the tool reports every task it touched, by name, and any it skipped with the reason. If you do not know a task's id, describe it with match rather than guessing — a wrong id silently edits somebody else's job.`
+"update" and "stop" wait for the user to approve a card naming exactly what changes, then report each task touched and any skipped. If you do not know an id, use match; a guessed id edits somebody else's job.`
 
 // ManagedTaskView is one task as action="show" returns it to the model.
 type ManagedTaskView struct {

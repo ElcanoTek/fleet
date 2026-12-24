@@ -32,21 +32,9 @@ type PreviewEmailParams struct {
 	ContentType string   `json:"content_type,omitempty" description:"MIME type — defaults to text/html. Set text/plain for plain-text previews."`
 }
 
-const previewEmailDescription = `Shows the user an inbox-style preview of an email you're drafting WITHOUT sending.
-
-Use this when the user asks to "see the draft", "preview the email", "how would this look", etc. It takes the same fields as mcp_sendgrid_send_email — to_email, subject, content — and renders them in the same approval card + sandboxed iframe that a real send uses, except the only action is "Dismiss". No SendGrid call is made.
-
-REQUIRED FIELDS — the call is rejected before staging if both are missing:
-- ` + "`content`" + ` (an HTML or plain-text string), OR
-- ` + "`content_file`" + ` (path to a file in your workspace; an absolute /opt/chat/workspace/<convID>/email.html works, so does the bare filename ` + "`email.html`" + `).
-Don't pass only headers (to_email/subject/inline_attachments) — the iframe renders empty and the user reports "I can't see the preview".
-
-Prefer this over:
-- Pasting raw HTML into your reply (renders as escaped text).
-- Writing HTML to workspace/ and telling the user a file path (they can't open it from chat).
-- Calling mcp_sendgrid_send_email just for the preview — that implies intent to send.
-
-After the user reviews the preview, they'll either ask for edits or tell you to send it — at which point call mcp_sendgrid_send_email for real (passing the same content/content_file).`
+const previewEmailDescription = "Shows the user an inbox-style preview of an email draft WITHOUT sending it. Use it when they ask to see or preview a draft, rather than pasting HTML into your reply, pointing at a file, or calling the send tool.\n\n" +
+	"It takes the same fields as the email connector's send tool. `content` or `content_file` (a workspace path) is REQUIRED: with only headers the call is rejected.\n\n" +
+	"If the user then tells you to send it, call the send tool with the same content."
 
 // NewPreviewEmailTool returns the preview_email tool. Its Run is an
 // explicit error because orchestration should intercept before we get

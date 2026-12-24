@@ -31,61 +31,13 @@ type RunPythonParams struct {
 	ResetKernel    bool     `json:"reset_kernel,omitempty" description:"Set true to wipe the kernel (discard all variables/imports) and start fresh before running this code. Only meaningful in persistent REPL mode; in per-turn mode the kernel is fresh each turn anyway."`
 }
 
-const runPythonDescription = "Executes Python code in an IPython kernel inside a sandbox container. " +
-	"Use for: pandas DataFrames, numpy/scipy calculations, charts (matplotlib/seaborn), Excel I/O, PDF read/generate, " +
-	"image manipulation (Pillow), HTML/XML parsing (BeautifulSoup, lxml), ML (scikit-learn). " +
-	"DO NOT use to: import MCP tools (they are separate callable tools), import from mcp/* or internal/* directories. " +
-	"Other tools (search_emails, send_email, etc.) are called directly, NOT via Python imports.\n\n" +
-	"PRE-INSTALLED — these are guaranteed available, no pip install needed (and pip won't work — see NETWORK):\n" +
-	"  Data:      pandas, numpy, scipy, pyarrow\n" +
-	"  Plotting:  matplotlib, seaborn\n" +
-	"  ML:        scikit-learn\n" +
-	"  Documents: openpyxl, xlsxwriter (Excel), pypdf, reportlab (PDF), python-pptx (PowerPoint), python-docx (Word)\n" +
-	"  Images:    pillow (PIL)\n" +
-	"  Parsing:   beautifulsoup4, lxml, pyyaml, requests, tabulate\n\n" +
-	"KERNEL LIFETIME — depends on the server's FLEET_PYTHON_REPL_MODE. In the default 'per-turn' mode (and in lockdown chats) " +
-	"the kernel is FRESH at the start of every turn and DESTROYED at turn end: in-memory variables, imports, and objects DO NOT " +
-	"survive into the next turn, so to carry state across turns or patrol cycles write to disk (every workspace file in your " +
-	"per-conversation scratch directory persists across all turns and patrols). When FLEET_PYTHON_REPL_MODE='persistent' is " +
-	"enabled on the server, the IPython kernel itself survives across turns and patrol cycles of this conversation (`df = pd.read_csv(...)` " +
-	"built in one turn remains in scope turns or hours later). Either way, within ONE turn " +
-	"multiple run_python calls share the same kernel. Pass reset_kernel=true to deliberately wipe a persistent kernel back " +
-	"to a clean slate. NOTE: a cancelled or timed-out cell retires the whole sandbox — the container is " +
-	"killed so nothing the cell started keeps running, kernel variables are lost (in persistent mode prior-turn " +
-	"variables too), and further sandbox calls this turn are refused; workspace FILES survive, so keep durable state " +
-	"in a workspace file if a long cell might be interrupted.\n\n" +
-	"ALWAYS LEAVE A TRACE — end EVERY call with a verifiable checkpoint: print() row counts / key values / len(html), " +
-	"or write the artifact to a workspace file and print its path and size. NEVER end a call with only assignments or " +
-	"comments: a silent success gives you nothing to verify, and re-running identical code is blocked by a loop guard.\n\n" +
-	"NETWORK — normal chats have outbound HTTP via rootless slirp4netns: `requests`, `urllib`, `socket`, " +
-	"and `pip install` (in a child process) all reach the public internet. Lockdown chats run with the network " +
-	"namespace sealed; those calls fail at the kernel layer. The webfetch MCP works in both modes and stages " +
-	"the download into your workspace, so prefer it for one-off fetches when you don't know which mode you're in.\n\n" +
-	"FILESYSTEM — your cwd is a private per-conversation scratch directory. Bare writes like `open('foo.html', 'w')` " +
-	"land in THIS chat's scratch and are invisible to other chats. Files from supporting docs — `protocols/`, `personas/`, " +
-	"`system_prompts/`, `skills/` — are exposed via symlinks inside your scratch so relative reads still work. For attachments the " +
-	"user uploaded or the email MCP downloaded, use the absolute path from the tool that produced them.\n\n" +
-	"DISPLAYING IMAGES — matplotlib figures are captured AUTOMATICALLY: any `plt.show()` / `display(fig)` (image/png) is " +
-	"saved to your workspace and rendered inline in the chat by the tool itself — you do NOT need plt.savefig() and you do " +
-	"NOT need to reference the file in your reply for it to appear. (The saved paths come back in the result's image_files " +
-	"field if you want to reference one later.) You may still save explicitly with `plt.savefig('chart.png')` and reference " +
-	"it as `![caption](chart.png)` when you want a named, durable artifact. Either way, DO NOT base64-encode an image into an " +
-	"HTML <img src=\"data:...\"> block — that wastes thousands of tokens and thrashes the renderer.\n\n" +
-	"GIVING THE USER A DOWNLOAD LINK — to hand the user any workspace file (CSV, xlsx, PDF, .md, .html, .zip, ...), write a " +
-	"normal markdown link whose target is the BARE relative filename exactly as it sits on disk: `[Report.xlsx](Report.xlsx)`. " +
-	"The chat UI rewrites that to an authenticated per-conversation download URL and renders it as a click-to-download link — " +
-	"the SAME rewrite that makes `![](chart.png)` work for images. Rules: (1) use the plain filename only — NO `sandbox:` " +
-	"scheme, NO absolute path like `/opt/chat/workspace/<id>/file`, NO `file://`. Those are not download links and confuse the " +
-	"rewrite. (2) Do NOT hand-percent-encode the filename: write `[My Report.csv](My Report.csv)`, not `My%20Report.csv` — the " +
-	"UI encodes it for you. (3) The link text can be anything; only the target must be the on-disk name. (4) If the file is in a " +
-	"subdir of the workspace, use the relative path (`out/report.csv`). This is the ONLY supported in-chat download mechanism — " +
-	"do not tell the user a raw filesystem path, and do not detour through fast.io unless the user explicitly wants durable cross-chat storage.\n\n" +
-	"PASSING DATA TO OTHER TOOLS — read this before chaining run_python into an MCP/native call:\n" +
-	"  ⚠️  There is NO `${tool:...}`, `${var.name}`, or any other server-side placeholder substitution. " +
-	"If you write `\"content_base64\": \"${tool:abc123.vars.payload}\"` into a downstream argument, that literal string is what the next tool receives — fast.io and friends will reject it as malformed input. " +
-	"This is the single most common chaining mistake; do not make it.\n" +
-	"  For SMALL values, set `return_vars=[\"payload\"]` and use the returned `vars` value in the next call. All tool results share a final model-visible size boundary: a large `vars` response is always replaced by a valid bounded envelope with byte counts, never partial JSON/base64. Governed non-binary text may offer a `view_file` recovery path; encoded/binary values intentionally do not.\n" +
-	"  For payloads larger than about 10 KB, write them to a workspace file and pass the path/URL/blob id (a path-taking upload tool, image tools that accept a workspace path, etc.). This keeps bytes out of model context and avoids corruption. The server actively rejects oversized inline base64 uploads to fast.io; do not try to drive the upload yourself via `mcp_fast_io_upload action=stream-upload`."
+const runPythonDescription = "Runs Python in an IPython kernel inside the sandbox: data work, charts, Excel and PDF files, images, parsing, ML.\n\n" +
+	"PRE-INSTALLED: pandas, numpy, scipy, pyarrow, matplotlib, seaborn, scikit-learn, openpyxl, xlsxwriter, pypdf, reportlab, python-pptx, python-docx, pillow, beautifulsoup4, lxml, pyyaml, requests, tabulate. Fleet's other tools are not Python modules; call them directly. Workspace and network are the same as bash's.\n\n" +
+	"KERNEL: calls within one turn share it. By default ('per-turn' mode, and always in Lockdown chats) it is destroyed when the turn ends, so write to a workspace file whatever a later turn needs; if the server runs FLEET_PYTHON_REPL_MODE='persistent', variables also survive across turns. A cancelled or timed-out cell kills the whole sandbox: variables are lost and further sandbox calls this turn are refused, but files survive.\n\n" +
+	"OUTPUT: end every call with something you can check (print a row count or key value, or the path of the file written). Re-running identical code is blocked.\n\n" +
+	"IMAGES: figures shown with `plt.show()` or `display(fig)` appear inline in the chat by themselves, and their paths come back in image_files. For a named file use `plt.savefig('chart.png')` and `![caption](chart.png)`. Never base64-encode an image into HTML.\n\n" +
+	"DOWNLOAD LINKS: to give the user a workspace file, link its bare relative path as it is on disk: `[Report.xlsx](Report.xlsx)`, `[Data](out/data.csv)`. No `sandbox:`, `file://` or absolute path, and no percent-encoding. This is the only way to offer a download in chat.\n\n" +
+	"PASSING DATA ON: there is NO `${tool:...}` or other placeholder substitution; the next tool gets that text literally. Return small values with return_vars and copy them into the next call. For more than about 10 KB, write a workspace file and pass its path; oversized results are cut to a bounded summary."
 
 const defaultPythonTimeoutSeconds = 900
 

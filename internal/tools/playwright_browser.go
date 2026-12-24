@@ -54,17 +54,13 @@ func playwrightBrowserContextFrom(ctx context.Context) PlaywrightBrowserContext 
 	return v
 }
 
-const playwrightBrowserDescription = `Drive a built-in headless Chromium browser via Playwright, inspect rendered DOM and XHR/JSON network traffic, or open a Co-Piloted Live Browser View link so the user can solve a login, CAPTCHA, or 2FA in real time — with no Browserbase account or external API key required.
+const playwrightBrowserDescription = `Drives a built-in headless Chromium browser with Playwright. No external account or API key is needed.
 
-Actions:
-- 'run' (default): Navigate to 'url', run optional declarative 'steps' (fill, click, wait_for, press, select, extract), and return rendered page text, extracted data, interactive DOM selectors ('inspect_dom': true), and background XHR/fetch/JSON network calls ('capture_network': true).
-- 'start_session': Launch a persistent Co-Piloted Live Browser Session at 'url' and return 'session_id' + 'live_view_url'. Share 'live_view_url' as a markdown link with the user whenever a page needs human help (CAPTCHA, 2FA/MFA, SSO login, or complex consent wall), tell them what to do in the live browser tab, and END YOUR TURN so they can reply when done.
-- 'snapshot': Inspect the current page of an active 'session_id' after the user finishes logging in or solving a CAPTCHA in the Co-Pilot Live View.
-- 'steps': Execute additional Playwright 'steps' inside an active 'session_id' (preserving the user's logged-in cookies and session state).
-- 'close_session': Close 'session_id' when the task is complete.
+- 'run' (default): open 'url', run optional 'steps' (fill, click, wait_for, press, select, extract) and return the page text and extracted data, plus interactive selectors ('inspect_dom') and background JSON calls ('capture_network').
+- 'start_session': open a live session a person can drive. When a page needs one (CAPTCHA, 2FA, SSO, consent wall), give the user 'live_view_url' as a markdown link, say what to do there, and END YOUR TURN.
+- 'snapshot': inspect a 'session_id' after the user is done. 'steps': run more steps in it, still logged in. 'close_session': close it when finished.
 
-Credentials:
-- Collect passwords/tokens via show_ui with format='password' (which vaults the value host-side as '$secret:<field_id>'), with the site's URL in the same form (a text_input with id 'portal_url', format='url', prefilled with the target): the reference is used only at a site named in that submission, and a URL in the card's text does not count. Pass that reference in 'password_ref', using '{{USERNAME}}' and '{{PASSWORD}}' inside step values.`
+SECRETS: collect them with show_ui fields of format='password', with the site's URL in the same form (a text_input with id 'portal_url', format='url', prefilled): the '$secret:<field_id>' you get back works only at a site named in that submission, and a URL in the card's text does not count. Pass it in 'password_ref' and write '{{USERNAME}}' and '{{PASSWORD}}' in step values.`
 
 // NewPlaywrightBrowserTool constructs the built-in playwright_browser tool,
 // held to the run's network posture (ADR-0126): its Chromium runs on the

@@ -69,6 +69,13 @@ prompt cache misses whenever it does; the chosen memories keep a fixed order so
 that an unchanged choice does not. Team learnings are not selected this way: the
 first 50 unexpired ones are injected, pinned first.
 
+**Where they go.** `## User Memories` is the last section of the chat system
+prompt, so a change to it leaves the sections before it as they were
+([the prompt's layers](PROMPT-CACHE-CONTRACT.md#system-prompt-layers)). It tells
+the model to apply memories without announcing them, and that what the user says
+now, the admin Agent Notes, the safety and approval rules and the Project
+Instructions win over a memory that conflicts with them.
+
 ## In a shared chat
 
 A reply can repeat a memory, and in a shared (team-visible or Multiplayer) chat
