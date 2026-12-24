@@ -336,6 +336,9 @@ type chatStore interface {
 	// check on ClaimApproval is what makes the deny authoritative.
 	ListExpiredApprovals(ctx context.Context, now int64) ([]store.Approval, error)
 	LatestApprovalByTool(ctx context.Context, convID, toolName string) (*store.Approval, error)
+	// SuggestionDismissals is what the user already said no to, for the gate on
+	// model-switch cards fleet stages itself (docs/CHAT-ESCALATION.md).
+	SuggestionDismissals(ctx context.Context, userEmail, convID string, now time.Time, window time.Duration) (store.SuggestionDismissals, error)
 	SupersedePendingApprovals(ctx context.Context, userEmail, convID, toolName string, keepIDs ...string) ([]string, error)
 	// Resume after approval (docs/RESUME-AFTER-APPROVAL.md): arm a staged
 	// card of an opted-in tool, and claim the settled armed cards of a

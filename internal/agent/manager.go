@@ -918,8 +918,12 @@ func buildSandboxPool(cfg *config.Config, personasDir, protocolsDir, systemPromp
 		filepath.Join(filepath.Dir(workspaceRoot), "data", "sandbox-keepid-prewarm"))
 	slog.Info("sandbox: container mode", "image", poolCfg.Container.Image, "pool", poolCfg.Size, "workspace", poolCfg.Container.WorkspaceHostDir, "runtime", defaultIfEmpty(poolCfg.Container.Runtime, "podman default"))
 	if poolCfg.PersistentREPL {
-		slog.Info("sandbox: run_python REPL mode=persistent — one kernel per conversation survives across turns", "idle_ttl", poolCfg.PersistentIdleTTL, "max_sessions", cfg.PythonREPLMaxSessions)
-		warnPersistentMemoryBudget(poolCfg.PersistentMaxSessions, poolCfg.Container.MemoryLimit)
+		memoryLimit := defaultIfEmpty(poolCfg.Container.MemoryLimit, sandbox.DefaultMemoryLimit)
+		// An unreadable host RAM reads as 0, which leaves the default alone.
+		hostRAM, _ := hostMemoryBytes()
+		poolCfg.PersistentMaxSessions = persistentMaxSessions(cfg.PythonREPLMaxSessions, cfg.PythonREPLMaxSessionsSet, memoryLimit, hostRAM)
+		slog.Info("sandbox: run_python REPL mode=persistent — one kernel per conversation survives across turns", "idle_ttl", poolCfg.PersistentIdleTTL, "max_sessions", poolCfg.PersistentMaxSessions, "operator_set", cfg.PythonREPLMaxSessionsSet)
+		warnPersistentMemoryBudget(poolCfg.PersistentMaxSessions, memoryLimit)
 	} else {
 		slog.Info("sandbox: run_python REPL mode=per-turn — kernel is fresh each turn (the default)")
 	}
@@ -2522,6 +2526,11 @@ func mapRunEntriesWithSender(entries []agentcore.RunEntry, senderEmail string) [
 // its spend limit.
 const CreditsExhaustedMessage = "You're out of included credits. Top up your API key, or contact licensing@elcanotek.com to add more credits and keep going."
 
+// ToolUseUnsupportedMessage is the card shown when the chat's model cannot use
+// tools. A chat can still be pinned to one: from before the picker hid them, by
+// a typed slug, or through an operator's pin.
+const ToolUseUnsupportedMessage = "The selected model can't use tools, and every chat here needs them. Pick a different model to continue."
+
 // emitModelSelectionRequired tells the frontend to reopen its model picker
 // because the current model can't complete the turn. Mirrors chat's helper of
 // the same name; the HTTP layer detects ErrModelSelectionRequired and suppresses
@@ -2535,8 +2544,8 @@ func emitModelSelectionRequired(sink EventSink, reason agentcore.StreamErrorReas
 		raw = streamErr.Error()
 	}
 	failure := turnFailureFor(reason, failedModel, status, streamErr)
-	if failure.Reason == string(agentcore.ReasonCreditsExhausted) {
-		raw = ""
+	if failure.Reason == string(agentcore.ReasonCreditsExhausted) || agentcore.IsToolUseUnsupportedError(streamErr) {
+		raw = "" // the message already says all of it
 	}
 	sink.Emit("turn.model_required", map[string]any{
 		"reason":       failure.Reason,
@@ -2584,6 +2593,9 @@ func turnFailureFor(reason agentcore.StreamErrorReason, failedModel string, stat
 // what that attempt hit and counts nothing: a reset followed by one expiry,
 // or an expiry followed by a reset, must not be reported as two timeouts.
 func humanMessageForReason(reason agentcore.StreamErrorReason, status int, streamErr error) string {
+	if agentcore.IsToolUseUnsupportedError(streamErr) {
+		return ToolUseUnsupportedMessage
+	}
 	switch reason {
 	case agentcore.ReasonCreditsExhausted:
 		return CreditsExhaustedMessage
@@ -2661,15 +2673,38 @@ const mcpScopeCloseTimeout = 5 * time.Second
 // moment" rather than a hung spinner. The user-facing text is the error itself.
 var ErrAtCapacity = fmt.Errorf("the workspace is at capacity right now — please resend your message in a moment")
 
+// persistentMaxSessions resolves the persistent-session cap for the podman
+// backend. An operator's own FLEET_PYTHON_REPL_MAX (set) is returned unchanged.
+// The default is lowered to the number of containers whose memory limits fit in
+// two thirds of host RAM — the threshold warnPersistentMemoryBudget warns at —
+// and never below 1: persistent containers live for hours (the idle TTL), so a
+// default sized for a large box would OOM a small one. With no usable limit or
+// host RAM figure there is nothing to budget against and def stands.
+func persistentMaxSessions(def int, set bool, memoryLimit string, hostRAM uint64) int {
+	if set || hostRAM == 0 {
+		return def
+	}
+	perSession, err := sandbox.ParseMemoryLimitBytes(memoryLimit)
+	if err != nil || perSession == 0 {
+		return def
+	}
+	fit := hostRAM / 3 * 2 / perSession
+	if fit >= uint64(max(def, 1)) {
+		return def
+	}
+	return max(int(fit), 1) //nolint:gosec // G115: fit < def, an int
+}
+
 // warnPersistentMemoryBudget flags a persistent-REPL configuration whose worst
 // case oversubscribes host RAM.
 //
 // The ceiling is arithmetic, not a guess: PersistentMaxSessions conversations
 // may each hold a container capped at MemoryLimit, so the pool's worst case is
-// their product — and the DEFAULTS multiply out to 32 x 512 MiB = 16 GiB before
-// the fleet process, Postgres, or the warm pool have taken a byte. On a smaller
-// box that is an OOM waiting for a busy afternoon, and nothing said so: the cap
-// was reported as a session count, which reads as harmless.
+// their product: 64 x 512 MiB = 32 GiB before the fleet process, Postgres, or
+// the warm pool have taken a byte. On a smaller box that is an OOM waiting for a
+// busy afternoon. persistentMaxSessions keeps the DEFAULT under the threshold,
+// so this fires for an operator's own FLEET_PYTHON_REPL_MAX (or a single
+// container limit larger than the box can hold).
 //
 // Advisory only. It never clamps the operator's configuration — a box may
 // legitimately be sized for it, and containers rarely reach their cap — it just

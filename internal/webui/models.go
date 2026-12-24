@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -116,12 +117,14 @@ func isTextCompletion(e agentcore.ModelInfo) bool {
 	return true
 }
 
-// listAllowed: every text-completion model, most expensive first (a proxy
-// for quality), slug as the tiebreak.
-func listAllowed(c *orCatalog) []agentcore.ModelInfo {
+// listAllowed: every text-completion model a chat can run on
+// (agentcore.ModelInfo.UsableInChat: takes tools, not a ":batch" variant), most
+// expensive first (a proxy for quality), slug as the tiebreak. An operator's
+// pin stays listed whatever the catalog says about its tools.
+func listAllowed(c *orCatalog, pinned []string) []agentcore.ModelInfo {
 	var out []agentcore.ModelInfo
 	for _, e := range c.entries {
-		if isTextCompletion(e) {
+		if isTextCompletion(e) && (e.UsableInChat() || isPinned(e, pinned)) {
 			out = append(out, e)
 		}
 	}
@@ -134,6 +137,12 @@ func listAllowed(c *orCatalog) []agentcore.ModelInfo {
 	return out
 }
 
+// isPinned reports whether an operator pinned exactly this entry, by its id or
+// its dated canonical slug.
+func isPinned(e agentcore.ModelInfo, pinned []string) bool {
+	return slices.Contains(pinned, e.ID) || (e.CanonicalSlug != "" && slices.Contains(pinned, e.CanonicalSlug))
+}
+
 // baseSlug strips an OpenRouter ":variant" suffix.
 func baseSlug(slug string) string {
 	if i := strings.IndexByte(slug, ':'); i >= 0 {
@@ -142,8 +151,8 @@ func baseSlug(slug string) string {
 	return slug
 }
 
-// listLatestPerLab: per lab, the newest text-only model that is not a pinned
-// tier slug and not a ":free" variant; ties on created go to the higher
+// listLatestPerLab: per lab, the newest text-only model a chat can run on
+// (UsableInChat) that is not a pinned tier slug and not a ":free" variant; ties on created go to the higher
 // completion price. The tier slugs are excluded because they already have a
 // row of their own.
 //
@@ -172,7 +181,7 @@ func listLatestPerLab(c *orCatalog, tiers, relabelled []string) []agentcore.Mode
 		var best *agentcore.ModelInfo
 		for i := range c.entries {
 			e := c.entries[i]
-			if !strings.HasPrefix(e.ID, prefix) || in(skip, e) || in(alsoSkip, e) || strings.HasSuffix(e.ID, ":free") || !isTextCompletion(e) {
+			if !strings.HasPrefix(e.ID, prefix) || in(skip, e) || in(alsoSkip, e) || strings.HasSuffix(e.ID, ":free") || !isTextCompletion(e) || !e.UsableInChat() {
 				continue
 			}
 			if best == nil || e.Created > best.Created || (e.Created == best.Created && e.CompletionPerToken > best.CompletionPerToken) {
@@ -259,7 +268,7 @@ func (g *Gateway) registerModels(mux *http.ServeMux) {
 			return
 		}
 		models := []catalogModel{}
-		for _, e := range listAllowed(c) {
+		for _, e := range listAllowed(c, g.cfg.PinnedSlugs) {
 			models = append(models, catalogModel{e.ID, displayName(e), e.ContextLength, e.Created, e.CompletionPerToken, e.PromptPerToken})
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"models": models, "cached_at": c.fetchedAt.UnixMilli()})
@@ -373,6 +382,15 @@ func (g *Gateway) handleModelCheck(w http.ResponseWriter, r *http.Request) {
 	// An unknown slug is allowed: a newly released model keeps working while
 	// the cache is stale.
 	entry, known := c.bySlug[slug]
+	if known && !entry.UsableInChat() && !isPinned(entry, g.cfg.PinnedSlugs) {
+		// Known not to work: say so now, before a message is sent into it.
+		reason, message := "no_tool_support", "This model can't use tools, and every chat here needs them. Pick a different model."
+		if agentcore.IsBatchVariant(entry.ID) {
+			reason, message = "batch_only", "This is a batch-only variant of the model and can't answer in chat. Pick a different model."
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"allowed": false, "slug": slug, "reason": reason, "message": message, "models_url": modelsPageURL})
+		return
+	}
 	var perMillion any
 	if known {
 		perMillion = entry.CompletionPerToken * 1_000_000

@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"time"
 
 	"charm.land/fantasy"
 
@@ -93,8 +94,14 @@ const (
 	AdvancedModelSlug = DefaultFallbackModel
 	// DefaultMaxCompletionTokens caps a single completion's output tokens.
 	DefaultMaxCompletionTokens = 16384
-	// SuggestAdvancedCooldownTurns is the chat suggest_advanced_model cooldown.
+	// SuggestAdvancedCooldownTurns is the chat suggest_advanced_model cooldown:
+	// how many user turns after a card is answered the assistant may ask again
+	// (and, after an ACCEPTED card, fleet itself). A dismissed card stops
+	// fleet's own cards for the rest of the conversation instead.
 	SuggestAdvancedCooldownTurns = 3
+	// SuggestAdvancedMuteWindow: a user who dismisses two fleet-staged cards
+	// this close together gets no more of them, in any chat, for this long.
+	SuggestAdvancedMuteWindow = 14 * 24 * time.Hour
 )
 
 // CompletionTokensForModel returns the per-call output allowance for slug: the

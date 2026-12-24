@@ -219,3 +219,33 @@ func TestToModelInfo_PickerFields(t *testing.T) {
 		t.Fatalf("%+v", info)
 	}
 }
+
+// A present supported_parameters without "tools" rules a model out; an absent
+// (or null) one says nothing, so a partial catalog keeps its models.
+func TestModelInfo_ToolSupport(t *testing.T) {
+	t.Parallel()
+
+	for body, want := range map[string]bool{
+		`{"id":"a/b"}`: true,
+		`{"id":"a/b","supported_parameters":null}`:                          true,
+		`{"id":"a/b","supported_parameters":[]}`:                            false,
+		`{"id":"a/b","supported_parameters":["temperature","tool_choice"]}`: false,
+		`{"id":"a/b","supported_parameters":["temperature","tools"]}`:       true,
+	} {
+		var e orModelEntry
+		if err := json.Unmarshal([]byte(body), &e); err != nil {
+			t.Fatal(err)
+		}
+		info := e.toModelInfo()
+		if info.SupportsTools() != want || info.UsableInChat() != want {
+			t.Errorf("%s: SupportsTools = %v, UsableInChat = %v, want %v", body, info.SupportsTools(), info.UsableInChat(), want)
+		}
+	}
+	batch := ModelInfo{ID: "openai/gpt-x:batch", SupportedParameters: []string{"tools"}}
+	if !batch.SupportsTools() || batch.UsableInChat() {
+		t.Error("a :batch variant takes tools but is not usable in chat")
+	}
+	if !(ModelInfo{ID: "openai/gpt-x:free"}).UsableInChat() {
+		t.Error(":free must stay usable")
+	}
+}

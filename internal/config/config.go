@@ -894,6 +894,11 @@ type Config struct {
 	// live count can overshoot. Only meaningful when PythonREPLMode ==
 	// "persistent". 0 disables the cap.
 	PythonREPLMaxSessions int
+	// PythonREPLMaxSessionsSet is true when the operator set
+	// FLEET_PYTHON_REPL_MAX. When false, the podman backend lowers the default
+	// to what two thirds of host RAM can hold (agent.persistentMaxSessions); an
+	// operator's own number is never changed.
+	PythonREPLMaxSessionsSet bool
 
 	WorkspaceRoot string
 	LockdownOnly  bool
@@ -1443,6 +1448,7 @@ func Load(envFile string) (*Config, error) {
 		PythonCellTimeoutSeconds: lp.getenvFleetInt("PYTHON_CELL_TIMEOUT", 0),
 		PythonREPLIdleTTLSeconds: lp.getenvFleetInt("PYTHON_REPL_IDLE_TTL", 21600),
 		PythonREPLMaxSessions:    lp.getenvFleetInt("PYTHON_REPL_MAX", 64),
+		PythonREPLMaxSessionsSet: lp.fleetIntSet("PYTHON_REPL_MAX"),
 
 		WorkspaceRoot:         getenvFleet("WORKSPACE_ROOT"),
 		LockdownOnly:          lp.getenvFleetBool("LOCKDOWN_ONLY", false),

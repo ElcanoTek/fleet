@@ -734,6 +734,16 @@ type confirmAuditInput struct {
 	UserVisibleSummary            string                 `json:"user_visible_summary,omitempty" description:"When success=false, a concise final summary. Abort ONLY while declared critical work is still undone: once every declared action has executed, an abort is refused — finish and put reservations in your final summary instead."`
 }
 
+// ungatedToolsNote tells the model that tools it declared need no approval
+// (ungatedTypedActions). Without it the reply was "All 0 critical actions
+// executed. Finish now.", which ended runs before the declared write was made.
+func ungatedToolsNote(declared []string) string {
+	if len(declared) == 1 {
+		return declared[0] + " does not require audit approval; call it now and then finish."
+	}
+	return strings.Join(declared, ", ") + " do not require audit approval; call them now and then finish."
+}
+
 func buildConfirmAuditTool(orch *orchestrationState) fantasy.AgentTool {
 	return fantasy.NewAgentTool(
 		toolNameConfirmAudit,
@@ -760,6 +770,9 @@ func buildConfirmAuditTool(orch *orchestrationState) fantasy.AgentTool {
 				orch.selfAuditRequested = true
 				fp := fingerprintConfirmAuditArgs(args)
 				if fp != "" && fp == orch.lastSuccessfulAuditFP && len(orch.pendingCriticalActions) == 0 {
+					if ungated := orch.ungatedTypedActions(input.CriticalActions); len(ungated) > 0 {
+						return fantasy.NewTextResponse("Audit already confirmed. " + ungatedToolsNote(ungated) + " If you already called them, finish now."), nil
+					}
 					return fantasy.NewTextResponse("Audit already confirmed. Finish now without further tool calls."), nil
 				}
 
@@ -791,10 +804,14 @@ func buildConfirmAuditTool(orch *orchestrationState) fantasy.AgentTool {
 						// declares that nothing needs unlocking: accept the
 						// audit for completion, and let the EMPTY typed gate
 						// below make it authorize nothing (fail closed).
+						// So does a well-formed name of a tool that is simply not
+						// gated, even one whose text contains a critical suffix
+						// (create_deal_preview): it is told to go ahead below.
 						for _, a := range input.CriticalActions {
-							if orch.matchCriticalSuffix(a.Tool) == "" {
+							if orch.matchCriticalSuffix(a.Tool) == "" || orch.isUngatedServerTool(strings.TrimSpace(a.Tool)) {
 								continue
 							}
+							orch.log().Warn("WARNING: confirm_audit's typed critical_actions resolved to no full server-qualified critical tool — the audit is REFUSED (fail closed). Use the literal MCP tool name in each entry's `tool` field.", "actions", len(input.CriticalActions), "tool", a.Tool, "audit_protocol_clause", orch.auditProtocolClause())
 							return fantasy.NewTextErrorResponse(
 								"Audit Rejected: the typed critical_actions named no full server-qualified critical MCP " +
 									"tool. Each entry's `tool` MUST be the literal tool name copied verbatim (e.g. " +
@@ -840,6 +857,10 @@ func buildConfirmAuditTool(orch *orchestrationState) fantasy.AgentTool {
 						"Declared and not yet executed: %s. Execute exactly what was declared now — the tool and the "+
 						"records each declaration names — then finish.%s%s",
 						input.Reasoning, evidence, strings.Join(outstanding, ", "), standIns, orch.settledFailedNote())), nil
+				}
+				if ungated := orch.ungatedTypedActions(input.CriticalActions); len(ungated) > 0 {
+					return fantasy.NewTextResponse(fmt.Sprintf("Audit Confirmed: \"%s\".\n%s\n%s",
+						input.Reasoning, evidence, ungatedToolsNote(ungated))), nil
 				}
 				if orch.criticalExecutedCount == 1 {
 					return fantasy.NewTextResponse(fmt.Sprintf("Audit Confirmed: \"%s\".\n%s\n"+

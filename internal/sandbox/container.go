@@ -106,6 +106,11 @@ func (s *syncBuffer) Snapshot() string {
 	return s.buf.String()
 }
 
+// DefaultMemoryLimit is the per-container --memory limit when the operator sets
+// none (FLEET_SANDBOX_MEMORY). Exported so the persistent-session cap budgets
+// host RAM against the limit containers really get.
+const DefaultMemoryLimit = "512m"
+
 // ContainerConfig configures one Sandbox container. Most fields have
 // sensible defaults; only Image and WorkspaceHostDir are required.
 type ContainerConfig struct {
@@ -137,7 +142,7 @@ type ContainerConfig struct {
 	// PodmanBinary overrides the executable used (default "podman").
 	PodmanBinary string
 
-	// MemoryLimit defaults to "512m" if empty.
+	// MemoryLimit defaults to DefaultMemoryLimit if empty.
 	MemoryLimit string
 
 	// CPULimit defaults to "1.0" if empty.
@@ -517,7 +522,7 @@ func applyContainerDefaults(cfg ContainerConfig) ContainerConfig {
 		cfg.Runtime, _ = NormalizeRuntime(cfg.Runtime)
 	}
 	if cfg.MemoryLimit == "" {
-		cfg.MemoryLimit = "512m"
+		cfg.MemoryLimit = DefaultMemoryLimit
 	}
 	if cfg.CPULimit == "" {
 		cfg.CPULimit = "1.0"
@@ -1191,21 +1196,31 @@ func (c *containerImpl) poisoned() bool {
 	return c.execPoisoned.Load()
 }
 
-// reapDetachedProcesses kills any process inside the container that is not PID 1
-// (sleep infinity) and not the root persistent Python bridge process
-// (python3 /opt/bridge/bridge.py) when a persistent turn releases its borrow.
-// If the reap fails or cannot be confirmed, it poisons and kills the container
-// so no detached background process can survive across turns.
-func (c *containerImpl) reapDetachedProcesses() bool {
-	containerID := c.currentContainerID()
-	if containerID == "" {
-		return false
-	}
-	reapCtx, cancel := context.WithTimeout(context.Background(), execReapTimeout)
-	defer cancel()
-	const script = `import os, signal
+// reapDetachedScript kills every process in the container's PID namespace except
+// the ones a persistent container needs to outlive a turn:
+//
+//   - PID 1, which is podman's --init (catatonit), NOT the container command;
+//   - the container command itself (`sleep infinity`), PID 1's original child.
+//     catatonit exits when that child does, taking the whole container down with
+//     exit 137, so killing it here would end every persistent container at the
+//     first turn release;
+//   - the root Python bridge and its kernel, which hold the conversation's
+//     run_python state;
+//   - this script.
+//
+// The container command is identified as the OLDEST direct child of PID 1 (start
+// time from /proc/<pid>/stat field 22; the lower pid breaks a same-tick tie),
+// never by its command line: a stray that daemonized is reparented to PID 1 too,
+// and model code can name itself "sleep infinity", but it cannot have started
+// before the process whose container it runs in.
+//
+// stat's second field (comm) is chosen by the process and may hold spaces and
+// parentheses, so the fields are split after the LAST ')'.
+const reapDetachedScript = `import os, signal
 self_pid = os.getpid()
 bridge_pid = None
+main_pid = None
+main_key = None
 kernel_pids = set()
 proc_info = {}
 for entry in os.listdir('/proc'):
@@ -1215,24 +1230,24 @@ for entry in os.listdir('/proc'):
     if pid in (1, self_pid):
         continue
     try:
+        with open(f'/proc/{pid}/stat', 'rb') as f:
+            stat = f.read()
+        fields = stat[stat.rindex(b')') + 1:].split()
+        ppid, started = int(fields[1]), int(fields[19])
         with open(f'/proc/{pid}/cmdline', 'rb') as f:
             cmd = f.read()
-        ppid = 0
-        with open(f'/proc/{pid}/status', 'rb') as f:
-            for line in f:
-                if line.startswith(b'PPid:'):
-                    ppid = int(line.split()[1])
-                    break
-        proc_info[pid] = (ppid, cmd)
-        if b'/opt/bridge/bridge.py' in cmd and bridge_pid is None:
-            bridge_pid = pid
     except Exception:
-        pass
+        continue
+    proc_info[pid] = (ppid, cmd)
+    if ppid == 1 and (main_key is None or (started, pid) < main_key):
+        main_key, main_pid = (started, pid), pid
+    if b'/opt/bridge/bridge.py' in cmd and bridge_pid is None:
+        bridge_pid = pid
 if bridge_pid is not None:
     for pid, (ppid, cmd) in proc_info.items():
         if ppid == bridge_pid and b'ipykernel_launcher' in cmd:
             kernel_pids.add(pid)
-keep = {1, self_pid, bridge_pid} | kernel_pids
+keep = {1, self_pid, main_pid, bridge_pid} | kernel_pids
 for pid in proc_info:
     if pid in keep:
         continue
@@ -1241,7 +1256,18 @@ for pid in proc_info:
     except ProcessLookupError:
         pass
 `
-	args := c.podmanArgs([]string{"exec", containerID, "python3", "-c", script})
+
+// reapDetachedProcesses runs reapDetachedScript when a persistent turn releases
+// its borrow. If the reap fails or cannot be confirmed, it poisons and kills the
+// container so no detached background process can survive across turns.
+func (c *containerImpl) reapDetachedProcesses() bool {
+	containerID := c.currentContainerID()
+	if containerID == "" {
+		return false
+	}
+	reapCtx, cancel := context.WithTimeout(context.Background(), execReapTimeout)
+	defer cancel()
+	args := c.podmanArgs([]string{"exec", containerID, "python3", "-c", reapDetachedScript})
 	out, err := exec.CommandContext(reapCtx, c.cfg.PodmanBinary, args...).CombinedOutput() //nolint:gosec // fixed podman binary + generated containerID + constant script
 	if err != nil {
 		if containerAlreadyGone(string(out)) {

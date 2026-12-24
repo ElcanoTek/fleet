@@ -294,7 +294,7 @@
             "FLEET_PUSH_ON_TASK_COMPLETE": { "type": ["string", "number", "boolean"], "description": "Push when a task finishes. Default: true." },
             "FLEET_PYTHON_CELL_TIMEOUT": { "type": ["string", "number", "boolean"], "description": "Per-cell timeout in seconds; 0 uses the tool default. Default: 0." },
             "FLEET_PYTHON_REPL_IDLE_TTL": { "type": ["string", "number", "boolean"], "description": "Seconds an idle persistent REPL lives. Default: 21600." },
-            "FLEET_PYTHON_REPL_MAX": { "type": ["string", "number", "boolean"], "description": "Maximum persistent REPL sessions. Default: 64." },
+            "FLEET_PYTHON_REPL_MAX": { "type": ["string", "number", "boolean"], "description": "Maximum persistent REPL sessions; 0 removes the cap. Unset, the podman backend lowers the default to what two thirds of host RAM can hold. Default: 64." },
             "FLEET_PYTHON_REPL_MODE": { "type": ["string", "number", "boolean"], "description": "Python REPL lifetime: a fresh interpreter per turn, or one per conversation. Default: per-turn." },
             "FLEET_RECURRING_TASK_MODEL": { "type": ["string", "number", "boolean"], "description": "Model that drafts recurring tasks. Default: inherited from FLEET_METADATA_MODEL." },
             "FLEET_REMOTE_MCP_ALLOW_INSECURE_HTTP": { "type": ["string", "number", "boolean"], "description": "Allow remote MCP servers over plain http (development only). Default: false." },

@@ -550,6 +550,7 @@ func run() error {
 		return err
 	}
 	startSearchBackfill(ownedCtx, cfg.SearchEnabled, chatStore)
+	startPinnedModelCheck(ownedCtx, cfg.PinnedModels)
 
 	// Persist every recovered panic (#241, #795) to the chat DB's panic_events
 	// table. Only the value-free class and opaque attribution cross this seam.
@@ -1225,6 +1226,35 @@ func syncSharedFilesAtBoot(ctx context.Context, chatSrv *httpapi.Server) {
 	if err := chatSrv.SyncSharedFiles(context.WithoutCancel(ctx)); err != nil {
 		logging.From(ctx).Warn("shared files: boot sync failed (the hourly maintenance pass will retry)", "err", err)
 	}
+}
+
+// startPinnedModelCheck warns, in the background, about FLEET_PINNED_MODELS
+// slugs the OpenRouter listing says a turn cannot run on. The pins stay offered:
+// the operator chose them, and the listing can be wrong.
+func startPinnedModelCheck(ctx context.Context, pins []config.PinnedModel) {
+	if len(pins) == 0 {
+		return
+	}
+	safe.Go("models.pinned-check", func() {
+		for _, slug := range unusablePins(agentcore.SharedModelsCache().AllEntries(), pins) {
+			logging.From(ctx).Warn("FLEET_PINNED_MODELS: OpenRouter lists this model without tool support (or as a batch-only variant), so chats and tasks on it will fail; it stays in the picker because it is pinned", "slug", slug)
+		}
+	})
+}
+
+// unusablePins returns the pinned slugs whose catalog entry cannot run a turn.
+// A slug the catalog does not list (another provider's model) is not judged.
+func unusablePins(entries []agentcore.ModelInfo, pins []config.PinnedModel) []string {
+	var out []string
+	for _, pin := range pins {
+		for _, e := range entries {
+			if (e.ID == pin.Slug || e.CanonicalSlug == pin.Slug) && !e.UsableInChat() {
+				out = append(out, pin.Slug)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // startSearchBackfill (#308) indexes, in the background, the messages written
