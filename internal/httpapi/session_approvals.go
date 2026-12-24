@@ -29,6 +29,83 @@ type SessionApprovalPolicy struct {
 type SessionApprovalRegistry struct {
 	mu      sync.Mutex
 	entries map[string][]SessionApprovalPolicy // convID + "\x00" + toolName → policies
+	// grants are the decisions being made now (Reserve): each one is marked
+	// revoked by any forget that would have dropped the policy it may record.
+	grants map[*SessionGrant]struct{}
+}
+
+// SessionGrant is one approve/deny-for-this-chat click, from the moment its
+// request is decided until the policy it asked for is recorded or dropped.
+// An approved call records its policy only when the call ends, which can be
+// minutes after the click; every forget in between (a participant removed,
+// Multiplayer turned off, the chat archived, transferred, deleted or binned,
+// the account's access revoked) marks the grant revoked, and a revoked grant
+// records nothing, even when the access comes back before the call ends.
+// The mark is the forget itself, so no path that forgets can be missed.
+type SessionGrant struct {
+	r       *SessionApprovalRegistry
+	convID  string
+	userKey string
+	revoked bool // guarded by r.mu
+}
+
+// Reserve starts a grant for userEmail in convID: call it when the decision
+// is admitted, before the approver's access is relied on, and Release it
+// when the decision is over. Nil-safe: a nil registry gives a nil grant,
+// which records nothing.
+func (r *SessionApprovalRegistry) Reserve(convID, userEmail string) *SessionGrant {
+	if r == nil {
+		return nil
+	}
+	g := &SessionGrant{r: r, convID: convID, userKey: pgtext.EmailKey(userEmail)}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.grants == nil {
+		r.grants = make(map[*SessionGrant]struct{})
+	}
+	r.grants[g] = struct{}{}
+	return g
+}
+
+// Release ends the grant. Nil-safe and idempotent.
+func (g *SessionGrant) Release() {
+	if g == nil {
+		return
+	}
+	g.r.mu.Lock()
+	defer g.r.mu.Unlock()
+	delete(g.r.grants, g)
+}
+
+// Register records p for the grant's approver and chat, unless a forget has
+// revoked the grant since Reserve, and reports whether it did. The check
+// and the write share the registry's lock with every forget, so a policy is
+// either recorded before a forget (which then drops it) or refused.
+func (g *SessionGrant) Register(toolName string, p SessionApprovalPolicy) bool {
+	if g == nil {
+		return false
+	}
+	g.r.mu.Lock()
+	defer g.r.mu.Unlock()
+	if g.revoked {
+		return false
+	}
+	if _, live := g.r.grants[g]; !live {
+		return false
+	}
+	k := sessionKey(g.convID, g.userKey, toolName)
+	g.r.entries[k] = append(g.r.entries[k], p)
+	return true
+}
+
+// revokeGrantsLocked marks revoked every grant drop reports true for.
+// r.mu must be held.
+func (r *SessionApprovalRegistry) revokeGrantsLocked(drop func(g *SessionGrant) bool) {
+	for g := range r.grants {
+		if drop(g) {
+			g.revoked = true
+		}
+	}
 }
 
 // NewSessionApprovalRegistry builds an empty registry.
@@ -74,6 +151,7 @@ func (r *SessionApprovalRegistry) Forget(convID string) {
 			delete(r.entries, k)
 		}
 	}
+	r.revokeGrantsLocked(func(g *SessionGrant) bool { return g.convID == convID })
 }
 
 // ForgetUnauthorizedUsers drops every pre-decision recorded for convID whose
@@ -101,6 +179,9 @@ func (r *SessionApprovalRegistry) ForgetUnauthorizedUsers(convID, ownerEmail str
 		}
 		delete(r.entries, k)
 	}
+	r.revokeGrantsLocked(func(g *SessionGrant) bool {
+		return g.convID == convID && g.userKey != "" && g.userKey != ownerKey && !allowed[g.userKey]
+	})
 }
 
 // ForgetUsersExcept drops every pre-decision recorded for an email that is
@@ -119,6 +200,9 @@ func (r *SessionApprovalRegistry) ForgetUsersExcept(accounts map[string]bool) {
 			delete(r.entries, k)
 		}
 	}
+	r.revokeGrantsLocked(func(g *SessionGrant) bool {
+		return g.userKey != "" && !accounts[identity.NormalizeEmail(g.userKey)]
+	})
 }
 
 // ForgetUser drops every pre-decision recorded for userEmail across all
@@ -139,6 +223,7 @@ func (r *SessionApprovalRegistry) ForgetUser(userEmail string) {
 			delete(r.entries, k)
 		}
 	}
+	r.revokeGrantsLocked(func(g *SessionGrant) bool { return g.userKey == userKey })
 }
 
 // Match returns the first policy covering (convID, toolName, rawInput), or

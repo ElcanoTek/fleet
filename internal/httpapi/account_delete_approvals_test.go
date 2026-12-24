@@ -26,10 +26,17 @@ type heldCallServer struct {
 	mcpbroker.Backend
 	once    sync.Once
 	entered chan struct{}
+	// finish, when set, holds every call until it is closed, whatever stops
+	// or cancels it: a server still finishing its current step after a Stop.
+	finish chan struct{}
 }
 
 func (c *heldCallServer) CallMCP(ctx context.Context, _, _ string, _ map[string]any) (string, bool, error) {
 	c.once.Do(func() { close(c.entered) })
+	if c.finish != nil {
+		<-c.finish
+		return `{"success":true}`, false, nil
+	}
 	select {
 	case <-mcp.StopSignal(ctx):
 		return `{"success":true,"stopped_reason":"stopped_by_user"}`, false, nil

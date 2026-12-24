@@ -47,7 +47,7 @@ func TestMaybeRegisterSessionPolicy(t *testing.T) {
 	s, c1 := sessionPolicyFixture(t, "u@e.com")
 
 	// session approve → policy present, mode approve.
-	s.maybeRegisterSessionPolicy(context.Background(), c1, "u@e.com", "mcp_t", approvalRequest{Approved: true, Scope: "session"})
+	registerClicked(s, c1, "u@e.com", "mcp_t", approvalRequest{Approved: true, Scope: "session"})
 	if p, ok := s.sessionApprovals.MatchForUser(c1, "u@e.com", "mcp_t", `{}`); !ok || p.Mode != "approve" {
 		t.Errorf("session approve should register an approve policy: ok=%v mode=%q", ok, p.Mode)
 	}
@@ -56,7 +56,7 @@ func TestMaybeRegisterSessionPolicy(t *testing.T) {
 	}
 
 	// session deny → mode deny.
-	s.maybeRegisterSessionPolicy(context.Background(), c1, "u@e.com", "mcp_d", approvalRequest{Approved: false, Scope: "session"})
+	registerClicked(s, c1, "u@e.com", "mcp_d", approvalRequest{Approved: false, Scope: "session"})
 	if p, ok := s.sessionApprovals.MatchForUser(c1, "u@e.com", "mcp_d", `{}`); !ok || p.Mode != "deny" {
 		t.Errorf("session deny should register a deny policy: ok=%v mode=%q", ok, p.Mode)
 	}
@@ -65,13 +65,13 @@ func TestMaybeRegisterSessionPolicy(t *testing.T) {
 	}
 
 	// "once" (and empty) → nothing registered.
-	s.maybeRegisterSessionPolicy(context.Background(), c1, "u@e.com", "mcp_o", approvalRequest{Approved: true, Scope: "once"})
+	registerClicked(s, c1, "u@e.com", "mcp_o", approvalRequest{Approved: true, Scope: "once"})
 	if _, ok := s.sessionApprovals.MatchForUser(c1, "u@e.com", "mcp_o", `{}`); ok {
 		t.Error(`scope "once" must not register a session policy`)
 	}
 
 	// pattern scope carries the glob.
-	s.maybeRegisterSessionPolicy(context.Background(), c1, "u@e.com", "mcp_p", approvalRequest{Approved: true, Scope: "pattern", Pattern: "to=*@ok.com"})
+	registerClicked(s, c1, "u@e.com", "mcp_p", approvalRequest{Approved: true, Scope: "pattern", Pattern: "to=*@ok.com"})
 	if _, ok := s.sessionApprovals.MatchForUser(c1, "u@e.com", "mcp_p", `{"to":"x@ok.com"}`); !ok {
 		t.Error("pattern policy should match a conforming call")
 	}
@@ -126,12 +126,74 @@ func TestMaybeRegisterSessionPolicy_RequiresAccess(t *testing.T) {
 	t.Parallel()
 
 	s, c1 := sessionPolicyFixture(t, "u@e.com")
-	s.maybeRegisterSessionPolicy(context.Background(), c1, "stranger@e.com", "mcp_t", approvalRequest{Approved: true, Scope: "session"})
+	registerClicked(s, c1, "stranger@e.com", "mcp_t", approvalRequest{Approved: true, Scope: "session"})
 	if _, ok := s.sessionApprovals.MatchForUser(c1, "stranger@e.com", "mcp_t", `{}`); ok {
 		t.Error("a decision was recorded for someone with no access to the chat")
 	}
-	s.maybeRegisterSessionPolicy(context.Background(), "no-such-chat", "u@e.com", "mcp_t", approvalRequest{Approved: true, Scope: "session"})
+	registerClicked(s, "no-such-chat", "u@e.com", "mcp_t", approvalRequest{Approved: true, Scope: "session"})
 	if _, ok := s.sessionApprovals.MatchForUser("no-such-chat", "u@e.com", "mcp_t", `{}`); ok {
 		t.Error("a decision was recorded for a chat that does not exist")
+	}
+}
+
+// registerClicked is one approve/deny click with req's scope, decided now:
+// its grant is reserved, the decision recorded through it, and the grant
+// released, as decideAdmittedApproval and executeClaimedApproval do.
+func registerClicked(s *Server, convID, user, toolName string, req approvalRequest) {
+	req.grant = s.sessionApprovals.Reserve(convID, user)
+	defer req.grant.Release()
+	s.maybeRegisterSessionPolicy(context.Background(), convID, user, toolName, req)
+}
+
+// A grant that any forget reached since it was reserved records nothing,
+// even after the access comes back; one no forget reached records its
+// policy, and a released grant records nothing.
+func TestSessionGrant_RevokedByEveryForget(t *testing.T) {
+	t.Parallel()
+	p := SessionApprovalPolicy{Mode: "approve"}
+	for _, tc := range []struct {
+		name    string
+		forget  func(r *SessionApprovalRegistry)
+		revoked bool
+	}{
+		{"nothing forgotten", func(*SessionApprovalRegistry) {}, false},
+		{"the chat forgotten", func(r *SessionApprovalRegistry) { r.Forget("c1") }, true},
+		{"another chat forgotten", func(r *SessionApprovalRegistry) { r.Forget("c2") }, false},
+		{"the approver no longer allowed", func(r *SessionApprovalRegistry) {
+			r.ForgetUnauthorizedUsers("c1", "owner@e.com", map[string]bool{"other@e.com": true})
+		}, true},
+		{"the approver still allowed", func(r *SessionApprovalRegistry) {
+			r.ForgetUnauthorizedUsers("c1", "owner@e.com", map[string]bool{"u@e.com": true})
+		}, false},
+		{"the approver's account forgotten", func(r *SessionApprovalRegistry) { r.ForgetUser("U@e.com") }, true},
+		{"another account forgotten", func(r *SessionApprovalRegistry) { r.ForgetUser("other@e.com") }, false},
+		{"the approver's account gone", func(r *SessionApprovalRegistry) {
+			r.ForgetUsersExcept(map[string]bool{"owner@e.com": true})
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := NewSessionApprovalRegistry()
+			g := r.Reserve("c1", "u@e.com")
+			defer g.Release()
+			tc.forget(r)
+			if got := g.Register("mcp_t", p); got == tc.revoked {
+				t.Fatalf("Register = %v, want %v", got, !tc.revoked)
+			}
+			if _, ok := r.MatchForUser("c1", "u@e.com", "mcp_t", `{}`); ok == tc.revoked {
+				t.Fatalf("policy recorded = %v, want %v", ok, !tc.revoked)
+			}
+		})
+	}
+
+	r := NewSessionApprovalRegistry()
+	g := r.Reserve("c1", "u@e.com")
+	g.Release()
+	if g.Register("mcp_t", p) {
+		t.Error("a released grant recorded a policy")
+	}
+	var none *SessionGrant
+	if none.Register("mcp_t", p) {
+		t.Error("a nil grant recorded a policy")
 	}
 }

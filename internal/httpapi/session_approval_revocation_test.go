@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,11 +13,11 @@ import (
 
 // These tests cover an approve-for-this-chat decision ("session" scope) on a
 // call that is still running when the approver loses access to the chat. The
-// decision is recorded once the call ends, and only if the approver may
-// still decide in the chat then: a revocation that lands while the call runs
-// clears the decisions of everyone it removes, and the ending call must not
-// put one back, or the person would auto-approve critical calls again as
-// soon as they were let back in.
+// decision is recorded once the call ends, and only if no revocation reached
+// it since the click: a revocation that lands while the call runs clears the
+// decisions of everyone it removes, and the ending call must not put one
+// back, even when the access was given back before the call ended, or the
+// person would auto-approve critical calls again.
 
 const revokedSessionTool = "mcp_ix_execute_plan"
 
@@ -28,15 +29,36 @@ const revokedSessionArgs = `{"deal_ids":["a","b"]}`
 // "executing" at once: the call may be stopped, so its running card shows.
 func startSessionApproval(t *testing.T, f *accountApprovalFixture) (convID string) {
 	t.Helper()
+	return startSessionApprovalBy(t, f, "u@x.com")
+}
+
+// startSessionApprovalBy is startSessionApproval for approver, the chat's
+// owner or its participant.
+func startSessionApprovalBy(t *testing.T, f *accountApprovalFixture, approver string) (convID string) {
+	t.Helper()
 	prev := approvalProgressEarlyReplyAfter
 	approvalProgressEarlyReplyAfter = 20 * time.Millisecond
 	t.Cleanup(func() { approvalProgressEarlyReplyAfter = prev })
-	convID, approvalID := f.card(t, "owner@x.com", "u@x.com", revokedSessionTool)
-	if w := f.approve(t, "u@x.com", convID, approvalID, "session"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"executing":true`) {
+	convID, approvalID := f.card(t, "owner@x.com", approver, revokedSessionTool)
+	if w := f.approve(t, approver, convID, approvalID, "session"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"executing":true`) {
 		t.Fatalf("approve: status %d body %s, want an early executing answer", w.Code, w.Body.String())
 	}
 	f.waitForCall(t)
 	return convID
+}
+
+// finishingFixture is newAccountApprovalFixture whose MCP server holds the
+// approved call, Stop and cancellation included, until finish is called: a
+// server finishing its current step after a revocation stopped the call.
+func finishingFixture(t *testing.T) (f *accountApprovalFixture, finish func()) {
+	t.Helper()
+	f = newAccountApprovalFixture(t)
+	ch := make(chan struct{})
+	f.server.finish = ch
+	var once sync.Once
+	finish = func() { once.Do(func() { close(ch) }) }
+	t.Cleanup(finish)
+	return f, finish
 }
 
 // waitForApprovalRuns waits until no approved action is executing any more,
@@ -82,22 +104,38 @@ func TestSessionApprovalNotRecordedAfterTheApproverLosesAccess(t *testing.T) {
 			restoreBody: map[string]any{"archived": false},
 		},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newAccountApprovalFixture(t)
-			convID := startSessionApproval(t, f)
+		for _, restoreFirst := range []bool{false, true} {
+			name := tc.name + ", access given back after the call ends"
+			if restoreFirst {
+				name = tc.name + ", access given back before the call ends"
+			}
+			t.Run(name, func(t *testing.T) {
+				f, finish := finishingFixture(t)
+				convID := startSessionApproval(t, f)
+				restore := func() {
+					t.Helper()
+					if w := do(t, f.s.Routes(), http.MethodPost, "/conversations/"+convID+tc.restorePath, tc.restoreBody, "owner@x.com"); w.Code/100 != 2 {
+						t.Fatalf("restore: status %d body %q", w.Code, w.Body.String())
+					}
+				}
 
-			if w := do(t, f.s.Routes(), http.MethodPost, "/conversations/"+convID+tc.path, tc.body, "owner@x.com"); w.Code/100 != 2 {
-				t.Fatalf("revoke: status %d body %q", w.Code, w.Body.String())
-			}
-			waitForApprovalRuns(t, f.s)
-			if w := do(t, f.s.Routes(), http.MethodPost, "/conversations/"+convID+tc.restorePath, tc.restoreBody, "owner@x.com"); w.Code/100 != 2 {
-				t.Fatalf("restore: status %d body %q", w.Code, w.Body.String())
-			}
+				if w := do(t, f.s.Routes(), http.MethodPost, "/conversations/"+convID+tc.path, tc.body, "owner@x.com"); w.Code/100 != 2 {
+					t.Fatalf("revoke: status %d body %q", w.Code, w.Body.String())
+				}
+				if restoreFirst {
+					restore()
+				}
+				finish()
+				waitForApprovalRuns(t, f.s)
+				if !restoreFirst {
+					restore()
+				}
 
-			if _, ok := f.s.sessionApprovals.MatchForUser(convID, "u@x.com", revokedSessionTool, revokedSessionArgs); ok {
-				t.Error("the approve-for-this-chat decision of a participant who lost access was recorded after the revocation")
-			}
-		})
+				if _, ok := f.s.sessionApprovals.MatchForUser(convID, "u@x.com", revokedSessionTool, revokedSessionArgs); ok {
+					t.Error("the approve-for-this-chat decision of a participant who lost access was recorded after the revocation")
+				}
+			})
+		}
 	}
 }
 
@@ -105,7 +143,7 @@ func TestSessionApprovalNotRecordedAfterTheApproverLosesAccess(t *testing.T) {
 // call ends: the check refuses only a decision its approver may no longer
 // make.
 func TestSessionApprovalRecordedWhenTheApproverKeepsAccess(t *testing.T) {
-	f := newAccountApprovalFixture(t)
+	f, finish := finishingFixture(t)
 	convID := startSessionApproval(t, f)
 
 	// Another participant's removal leaves u@x.com in the chat.
@@ -115,8 +153,8 @@ func TestSessionApprovalRecordedWhenTheApproverKeepsAccess(t *testing.T) {
 	if w := do(t, f.s.Routes(), http.MethodPost, "/conversations/"+convID+"/multiplayer", map[string]any{"remove": []string{"boss@x.com"}}, "owner@x.com"); w.Code != http.StatusOK {
 		t.Fatalf("remove: status %d body %q", w.Code, w.Body.String())
 	}
-	// The call ends on its own (Stop, here), not by a revocation.
-	stopAllApprovals(f.s)
+	// The call ends on its own, not by a revocation.
+	finish()
 	waitForApprovalRuns(t, f.s)
 
 	if p, ok := f.s.sessionApprovals.MatchForUser(convID, "u@x.com", revokedSessionTool, revokedSessionArgs); !ok || p.Mode != "approve" {
@@ -129,27 +167,74 @@ func TestSessionApprovalRecordedWhenTheApproverKeepsAccess(t *testing.T) {
 // decisions, and the call that ends afterwards must not record one, or
 // restoring the chat would bring it back.
 func TestSessionApprovalNotRecordedAfterTheChatIsBinned(t *testing.T) {
-	f := newAccountApprovalFixture(t)
-	prev := approvalProgressEarlyReplyAfter
-	approvalProgressEarlyReplyAfter = 20 * time.Millisecond
-	t.Cleanup(func() { approvalProgressEarlyReplyAfter = prev })
-	convID, approvalID := f.card(t, "owner@x.com", "owner@x.com", revokedSessionTool)
-	if w := f.approve(t, "owner@x.com", convID, approvalID, "session"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"executing":true`) {
-		t.Fatalf("approve: status %d body %s, want an early executing answer", w.Code, w.Body.String())
-	}
-	f.waitForCall(t)
+	for _, restoreFirst := range []bool{false, true} {
+		name := "restored after the call ends"
+		if restoreFirst {
+			name = "restored before the call ends"
+		}
+		t.Run(name, func(t *testing.T) {
+			f, finish := finishingFixture(t)
+			convID := startSessionApprovalBy(t, f, "owner@x.com")
+			restore := func() {
+				t.Helper()
+				if err := f.st.AdminRestoreChat(context.Background(), convID); err != nil {
+					t.Fatalf("restore: %v", err)
+				}
+			}
 
-	if _, err := f.s.adminMoveToBin(context.Background(), f.st, store.AdminRequest{ConversationID: convID}); err != nil {
-		t.Fatalf("move to bin: %v", err)
+			if _, err := f.s.adminMoveToBin(context.Background(), f.st, store.AdminRequest{ConversationID: convID}); err != nil {
+				t.Fatalf("move to bin: %v", err)
+			}
+			if restoreFirst {
+				restore()
+			}
+			finish()
+			waitForApprovalRuns(t, f.s)
+			if !restoreFirst {
+				restore()
+			}
+
+			if _, ok := f.s.sessionApprovals.MatchForUser(convID, "owner@x.com", revokedSessionTool, revokedSessionArgs); ok {
+				t.Error("the owner's approve-for-this-chat decision was recorded after an administrator binned the chat")
+			}
+		})
 	}
-	stopAllApprovals(f.s)
+}
+
+// The owner's access to fleet is revoked while their approved call runs
+// (Central Auth's revoke, which forgets the account's decisions), and given
+// back before the call ends: the decision the click asked for is not
+// recorded, as the revocation forgot it.
+func TestSessionApprovalNotRecordedAfterTheAccountsAccessIsRevoked(t *testing.T) {
+	f, finish := finishingFixture(t)
+	convID := startSessionApprovalBy(t, f, "owner@x.com")
+
+	// What handleExternalAccess does once the revoke is applied; the row is
+	// enabled again by the time the call ends.
+	f.s.sessionApprovals.ForgetUser("owner@x.com")
+	finish()
 	waitForApprovalRuns(t, f.s)
-	if err := f.st.AdminRestoreChat(context.Background(), convID); err != nil {
-		t.Fatalf("restore: %v", err)
-	}
 
 	if _, ok := f.s.sessionApprovals.MatchForUser(convID, "owner@x.com", revokedSessionTool, revokedSessionArgs); ok {
-		t.Error("the owner's approve-for-this-chat decision was recorded after an administrator binned the chat")
+		t.Error("the owner's approve-for-this-chat decision was recorded after their access was revoked")
+	}
+}
+
+// An approver made read-only (a viewer) by the time the call ends records
+// nothing, though the chat itself is still theirs: a viewer decides nothing.
+func TestSessionApprovalNotRecordedForAReadOnlyAccount(t *testing.T) {
+	f, finish := finishingFixture(t)
+	convID := startSessionApprovalBy(t, f, "owner@x.com")
+
+	viewer := "viewer"
+	if _, err := f.st.SetUserRoleTeam(context.Background(), "owner@x.com", &viewer, nil); err != nil {
+		t.Fatal(err)
+	}
+	finish()
+	waitForApprovalRuns(t, f.s)
+
+	if _, ok := f.s.sessionApprovals.MatchForUser(convID, "owner@x.com", revokedSessionTool, revokedSessionArgs); ok {
+		t.Error("a read-only account's approve-for-this-chat decision was recorded")
 	}
 }
 
@@ -166,18 +251,9 @@ func TestSessionApprovalRefusedWhenARevocationLandsDuringItsCheck(t *testing.T) 
 		}
 	}
 
-	f.s.maybeRegisterSessionPolicy(context.Background(), convID, "u@x.com", revokedSessionTool, approvalRequest{Approved: true, Scope: "session"})
+	registerClicked(f.s, convID, "u@x.com", revokedSessionTool, approvalRequest{Approved: true, Scope: "session"})
 
 	if _, ok := f.s.sessionApprovals.MatchForUser(convID, "u@x.com", revokedSessionTool, revokedSessionArgs); ok {
 		t.Error("a decision whose access check raced a revocation was recorded after the revocation forgot it")
-	}
-}
-
-// stopAllApprovals presses Stop on every running call that may be stopped.
-func stopAllApprovals(s *Server) {
-	s.approvalStops.mu.Lock()
-	defer s.approvalStops.mu.Unlock()
-	for _, h := range s.approvalStops.m {
-		h.stop()
 	}
 }

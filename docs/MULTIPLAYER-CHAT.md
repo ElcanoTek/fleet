@@ -298,10 +298,11 @@ Operators can enable **Multiplayer team chats by default** via
   any individual chat. Either one, like archiving the chat, forgets the
   approve/deny-for-this-chat decisions of everyone who loses access. A
   decision clicked on an action that is still running is recorded only when
-  the action ends, and only if its approver can still use the chat then, so
-  a revocation during the action is never undone by it; the same holds when
-  an administrator moves the chat to the recycle bin
-  (`registerSessionPolicyChecked`,
+  the action ends, and only if no revocation reached its approver since the
+  click (a removal, Multiplayer turned off, the chat archived or binned, the
+  account's access revoked), even one undone before the action ended, and
+  the approver can still use the chat on an account that is not read-only
+  (`SessionGrant`, `registerSessionPolicyChecked`,
   `internal/httpapi/session_approval_revocation_test.go`).
 
 ### Web UI & API surface

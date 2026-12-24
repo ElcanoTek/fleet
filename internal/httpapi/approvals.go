@@ -2169,6 +2169,10 @@ type approvalRequest struct {
 	// action card). It attests which card the person approved; the call then
 	// tells its server (approvalCardRequestMeta). Absent: no card is attested.
 	CardSHA256 string `json:"card_sha256,omitempty"`
+	// grant is the approve/deny-for-this-chat decision this request may
+	// record (SessionGrant), reserved when the decision is admitted
+	// (decideAdmittedApproval); nil records nothing. Never decoded.
+	grant *SessionGrant
 }
 
 // sanitizeTaskTagSlice normalizes common agent separator characters (':' and
@@ -2285,11 +2289,13 @@ type scheduleTaskEdits struct {
 // (lost on restart, by design). Logged as the audit record (this POST has no
 // live SSE buffer to emit into — the staging turn has finished).
 //
-// The decision is recorded only if user may still decide in the chat now
+// The decision is recorded only through req.grant, reserved when the click
+// was admitted, and only if user may still decide in the chat now
 // (registerSessionPolicyChecked): an approved call records it when the call
 // ends, which can be long after the click, and a revocation in between (the
-// person removed, Multiplayer turned off, the chat archived, transferred or
-// deleted) has already forgotten every decision of the people it removed.
+// person removed, Multiplayer turned off, the chat archived, transferred,
+// deleted or binned, the account's access revoked) has already forgotten
+// every decision of the people it removed, even if it was undone since.
 func (s *Server) maybeRegisterSessionPolicy(ctx context.Context, convID, user, toolName string, req approvalRequest) {
 	scope := strings.TrimSpace(req.Scope)
 	if scope == "" || scope == "once" || s.sessionApprovals == nil {
@@ -2311,7 +2317,7 @@ func (s *Server) maybeRegisterSessionPolicy(ctx context.Context, convID, user, t
 	case scope == "pattern":
 		pattern = strings.TrimSpace(req.Pattern)
 	}
-	granted, err := s.registerSessionPolicyChecked(ctx, convID, user, toolName, SessionApprovalPolicy{Mode: mode, Pattern: pattern, CreatedAt: time.Now()})
+	granted, err := s.registerSessionPolicyChecked(ctx, convID, user, toolName, req.grant, SessionApprovalPolicy{Mode: mode, Pattern: pattern, CreatedAt: time.Now()})
 	if err != nil {
 		logging.From(ctx).Error("session approval not recorded: access re-check failed", "user", safe.LogSafe(user), "tool", safe.LogSafe(toolName), "conv_id", safe.LogSafe(convID), "err", safe.LogSafe(err.Error()))
 		return
@@ -2323,29 +2329,37 @@ func (s *Server) maybeRegisterSessionPolicy(ctx context.Context, convID, user, t
 	logging.From(ctx).Info("audit: session approval pre-granted", "user", safe.LogSafe(user), "mode", safe.LogSafe(mode), "tool", safe.LogSafe(toolName), "conv_id", safe.LogSafe(convID), "scope", safe.LogSafe(scope), "pattern", safe.LogSafe(pattern))
 }
 
-// registerSessionPolicyChecked records p for user in convID if user is, at
-// this moment, the chat's owner or one of its active Multiplayer
-// participants (getOwnedOrMultiplayerConversation: not deleted, and for a
-// participant not archived and not locked down), and reports whether it did.
+// reserveSessionGrant reserves the grant of a click whose scope reaches past
+// this one call (SessionGrant), or returns nil for a one-off decision.
+func (s *Server) reserveSessionGrant(convID, user, scope string) *SessionGrant {
+	if scope = strings.TrimSpace(scope); scope == "" || scope == "once" {
+		return nil
+	}
+	return s.sessionApprovals.Reserve(convID, user)
+}
+
+// registerSessionPolicyChecked records p for user in convID through grant,
+// and reports whether it did. It does only while both hold:
 //
-// Re-reading the chat is not enough on its own: a revocation commits its
-// change and then forgets the removed people's decisions
-// (enforceMultiplayerRevocation, adminMoveToBin), so a decision whose re-read
-// saw the chat just before the commit would be recorded just after the
-// forget and outlive it. The epochs every revocation advances under
-// inflightMu are read before the re-read and compared again, under that lock,
-// as the decision is recorded: either the decision is recorded before the
-// revocation advances them, and its forget then removes it, or the
-// revocation has advanced them and the decision is refused. That is the
-// same fence registerTurnChecked puts round a turn admitted before a
-// revocation.
-func (s *Server) registerSessionPolicyChecked(ctx context.Context, convID, user, toolName string, p SessionApprovalPolicy) (bool, error) {
-	if s.store == nil {
+//   - grant has not been revoked: no forget that would have dropped the
+//     policy (enforceMultiplayerRevocation, a delete or a move to the
+//     recycle bin, the account's deletion or revoked access) has run since
+//     the click was admitted (SessionGrant). This is what refuses a
+//     decision whose approver lost access while the call ran and got it back
+//     before it ended: the access read below would pass.
+//   - user may decide in the chat now: its owner or an active Multiplayer
+//     participant (getOwnedOrMultiplayerConversation: not deleted, and for a
+//     participant not archived and not locked down), on an enabled account
+//     that is not read-only. This covers a revocation that committed and
+//     forgot just before the grant was reserved, which no mark reached.
+//
+// A revocation commits its change before it forgets, so between them every
+// order is covered: a forget after the reservation revokes the grant, and
+// one before it follows a commit this read sees.
+func (s *Server) registerSessionPolicyChecked(ctx context.Context, convID, user, toolName string, grant *SessionGrant, p SessionApprovalPolicy) (bool, error) {
+	if grant == nil || s.store == nil {
 		return false, nil
 	}
-	s.inflightMu.Lock()
-	mpEpoch, ownerEpoch, removalSeen := s.multiplayerEpochs[convID], s.ownershipEpochs[convID], s.removalSeq
-	s.inflightMu.Unlock()
 	conv, err := s.getOwnedOrMultiplayerConversation(ctx, user, convID)
 	if err != nil {
 		return false, err
@@ -2353,18 +2367,20 @@ func (s *Server) registerSessionPolicyChecked(ctx context.Context, convID, user,
 	if conv == nil {
 		return false, nil
 	}
+	account, err := s.store.GetUser(ctx, user)
+	if errors.Is(err, store.ErrUserNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if account == nil || account.Role == "viewer" {
+		return false, nil
+	}
 	if s.beforeSessionPolicyRegister != nil {
 		s.beforeSessionPolicyRegister()
 	}
-	s.inflightMu.Lock()
-	defer s.inflightMu.Unlock()
-	if s.multiplayerEpochs[convID] != mpEpoch || s.ownershipEpochs[convID] != ownerEpoch ||
-		s.transferring[convID] || s.removing[convID] > 0 || s.removedSeq[convID] > removalSeen ||
-		s.turnAccountClosed(user, conv.UserEmail) {
-		return false, nil
-	}
-	s.sessionApprovals.RegisterForUser(convID, user, toolName, p)
-	return true, nil
+	return grant.Register(toolName, p), nil
 }
 
 // approvalHandler runs the staged tool when the user approves, or marks it
@@ -2477,6 +2493,13 @@ func (s *Server) decideApproval(ctx context.Context, done <-chan struct{}, user,
 // decideAdmittedApproval is decideApproval once the decision has been
 // admitted (beginApprovalDecision).
 func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{}, user, convID, approvalID string, req approvalRequest) approvalDecision {
+	// An approve/deny-for-this-chat click reserves its grant first, before
+	// anything relies on the approver's access, so every revocation from
+	// here on reaches it (SessionGrant). It ends with the decision, or, for
+	// an approval whose call runs on, with that call.
+	req.grant = s.reserveSessionGrant(convID, user, req.Scope)
+	releaseGrant := req.grant.Release
+	defer func() { releaseGrant() }()
 	approval, err := s.store.GetApproval(ctx, user, approvalID)
 	if err != nil {
 		return approvalInternalError(ctx, err)
@@ -2643,9 +2666,11 @@ func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{
 	// the request (and the web proxy in front of it) open for its whole
 	// budget.
 	reply := make(chan map[string]any, 1)
-	admitted = false // the goroutine leaves the gate
+	admitted = false         // the goroutine leaves the gate
+	releaseGrant = func() {} // and releases the grant
 	go func() {
 		defer s.approvalRuns.leave()
+		defer req.grant.Release()
 		defer s.disarmApprovalStop(approvalID)
 		defer s.executingApprovals.unregister(approvalID)
 		defer safe.RecoverContext(ctx, "httpapi.approval_execute", func(any) {
