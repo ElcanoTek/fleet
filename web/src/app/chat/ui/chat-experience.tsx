@@ -185,6 +185,10 @@ type TeamMembership = "loading" | "no_team" | "has_team";
 // How a shared/team list is read. Only one read of each is out at a time, so
 // one that never answers (a dead connection) is given up, not waited on.
 const TEAM_LIST_TIMEOUT_MS = 30_000;
+// How long the team list waits for the account read to say whether there is a
+// team. That read has no timeout of its own and is shared, so waiting on a
+// stalled one would hold up every later refresh too.
+const TEAM_LOOKUP_WAIT_MS = 5_000;
 const teamListRequest = (): RequestInit => ({
   cache: "no-store",
   ...(typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
@@ -3136,13 +3140,24 @@ export function ChatExperience({
   }, [userEmail, setTeamSharedConversations]);
   // The per-project counts (`?scope=team`), skipped for a caller known to
   // have no team: theirs are a KNOWN empty, not an unknown.
-  const loadTeamChatCounts = useCallback(async () => {
+  const loadTeamChatCounts = useCallback(async function load(): Promise<void> {
     const noTeam = () =>
       setTeamSharedChatCounts((cur) => (cur && Object.keys(cur).length === 0 ? cur : {}));
     try {
       // Not known yet: the account read says (one request, shared with every
-      // other caller). If it cannot be read, the list's own answer does.
-      if (teamMembershipRef.current.status === "loading") await loadMyTeam();
+      // other caller). If it cannot be read, or not soon enough, the list's
+      // own answer does; a late account answer is still applied.
+      if (teamMembershipRef.current.status === "loading") {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const waited = new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, TEAM_LOOKUP_WAIT_MS);
+        });
+        try {
+          await Promise.race([loadMyTeam(), waited]);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
       const asked = teamMembershipRef.current;
       if (asked.status === "no_team") {
         noTeam();
@@ -3152,8 +3167,12 @@ export function ChatExperience({
       const data = res.ok
         ? ((await res.json()) as { conversations?: { project_id?: string; user_email?: string }[] })
         : null;
-      // The team changed while this was out: the change reads again.
-      if (teamMembershipRef.current.epoch !== asked.epoch) return;
+      // The team changed while this was out: the change reads again. Not when
+      // it was only learned meanwhile (a slow account read), so this does.
+      if (teamMembershipRef.current.epoch !== asked.epoch) {
+        if (asked.status === "loading") await load();
+        return;
+      }
       if (res.status === 400) {
         // "no team": they left it, or were removed, since it was read. The
         // cached account record still names the old one.
@@ -4679,7 +4698,7 @@ export function ChatExperience({
   // Joining, leaving or changing team (Settings → Team in another tab, an
   // administrator) reaches this tab when it is shown or focused again;
   // fetchMe's short cache keeps repeated focus events to one read. The first
-  // answer is not a change: the load above already waited for it.
+  // answer is not a change: the load above waited for it, or asked without it.
   useEffect(() => {
     const reread = () => {
       if (document.visibilityState === "visible") void loadMyTeam();
