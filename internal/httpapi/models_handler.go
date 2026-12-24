@@ -74,7 +74,7 @@ func buildModelsResponse(entries []agentcore.ModelInfo, allow []string, pinned [
 		if len(allow) > 0 && !config.ModelAllowed(e.ID, allow) {
 			continue
 		}
-		isPin := func(p config.PinnedModel) bool { return p.Slug == e.ID || p.Slug == e.CanonicalSlug }
+		isPin := func(p config.PinnedModel) bool { return e.HasSlug(p.Slug) }
 		if !e.UsableInChat() && !slices.ContainsFunc(pinned, isPin) {
 			continue
 		}

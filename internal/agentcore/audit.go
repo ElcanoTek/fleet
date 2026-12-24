@@ -835,6 +835,13 @@ func buildConfirmAuditTool(orch *orchestrationState) fantasy.AgentTool {
 				orch.typedAuditActive = typedProvided
 				orch.lastSuccessfulAuditFP = fp
 				evidence := summarizeConfirmAuditEvidence(args)
+				// Declared beside critical work, the ungated tools still have to be
+				// named, or the model finishes without calling them.
+				ungated := orch.ungatedTypedActions(input.CriticalActions)
+				ungatedAlso := ""
+				if len(ungated) > 0 {
+					ungatedAlso = " Before finishing, also call what you declared that needs no audit approval: " + strings.Join(ungated, ", ") + "."
+				}
 				numPending := len(orch.pendingCriticalActions)
 				numCompleted := len(orch.completedCriticalActions)
 
@@ -844,8 +851,8 @@ func buildConfirmAuditTool(orch *orchestrationState) fantasy.AgentTool {
 						names = append(names, p.toolName)
 					}
 					return fantasy.NewTextResponse(fmt.Sprintf("Audit Confirmed: \"%s\".\n%s\n"+
-						"Pending: %d, completed: %d. Retry blocked actions: %v.",
-						input.Reasoning, evidence, numPending, numCompleted, names)), nil
+						"Pending: %d, completed: %d. Retry blocked actions: %v.%s",
+						input.Reasoning, evidence, numPending, numCompleted, names, ungatedAlso)), nil
 				}
 				// The trailer must describe the ledger, not assume it: a fresh
 				// audit that just DECLARED work used to end "All 0 critical
@@ -855,10 +862,10 @@ func buildConfirmAuditTool(orch *orchestrationState) fantasy.AgentTool {
 					standIns := orch.standInClause()
 					return fantasy.NewTextResponse(fmt.Sprintf("Audit Confirmed: \"%s\".\n%s\n"+
 						"Declared and not yet executed: %s. Execute exactly what was declared now — the tool and the "+
-						"records each declaration names — then finish.%s%s",
-						input.Reasoning, evidence, strings.Join(outstanding, ", "), standIns, orch.settledFailedNote())), nil
+						"records each declaration names — then finish.%s%s%s",
+						input.Reasoning, evidence, strings.Join(outstanding, ", "), standIns, orch.settledFailedNote(), ungatedAlso)), nil
 				}
-				if ungated := orch.ungatedTypedActions(input.CriticalActions); len(ungated) > 0 {
+				if len(ungated) > 0 {
 					return fantasy.NewTextResponse(fmt.Sprintf("Audit Confirmed: \"%s\".\n%s\n%s",
 						input.Reasoning, evidence, ungatedToolsNote(ungated))), nil
 				}

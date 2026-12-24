@@ -58,15 +58,31 @@ func TestConfirmAudit_UngatedToolIsToldToGoAhead(t *testing.T) {
 	}
 }
 
-// With a real critical action declared too, the ledger message wins.
+// Declared beside a critical action, whether still to run or blocked before the
+// audit, the ungated tool is named too, so the model does not finish without it.
 func TestConfirmAudit_UngatedToolBesideACriticalOne(t *testing.T) {
+	const also = "Before finishing, also call what you declared that needs no audit approval: mcp_pages_record_refresh_check."
 	o := newOrchStateForTest()
 	resp := confirmAudit(t, o, []criticalActionStruct{{Tool: "mcp_pages_record_refresh_check"}, {Tool: typedCreateToolA}}, nil)
-	if resp.IsError || !strings.Contains(resp.Content, "Declared and not yet executed: "+typedCreateToolA) {
+	if resp.IsError || !strings.Contains(resp.Content, "Declared and not yet executed: "+typedCreateToolA) || !strings.Contains(resp.Content, also) {
 		t.Fatalf("response = %+v", resp)
 	}
 	if o.committedCriticalActions["create_prepared_deal"] != 1 {
 		t.Errorf("commitments = %v", o.committedCriticalActions)
+	}
+
+	o = newOrchStateForTest()
+	if blocked, _ := o.checkCriticalTool(typedCreateToolA, "", `{}`); !blocked {
+		t.Fatal("an unaudited critical call must be blocked")
+	}
+	resp = confirmAudit(t, o, []criticalActionStruct{{Tool: "mcp_pages_record_refresh_check"}, {Tool: typedCreateToolA}}, nil)
+	if resp.IsError || !strings.Contains(resp.Content, "Retry blocked actions") || !strings.Contains(resp.Content, also) {
+		t.Errorf("with a blocked call pending: %+v", resp)
+	}
+
+	// Without an ungated tool the reply is unchanged.
+	if resp := confirmAudit(t, newOrchStateForTest(), []criticalActionStruct{{Tool: typedCreateToolA}}, nil); strings.Contains(resp.Content, "needs no audit approval") {
+		t.Errorf("critical-only reply = %s", resp.Content)
 	}
 }
 

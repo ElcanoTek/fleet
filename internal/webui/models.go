@@ -93,7 +93,9 @@ func (m *modelCatalogs) loadOpenRouter() (*orCatalog, error) {
 		}
 		c.entries = append(c.entries, e)
 		c.bySlug[e.ID] = e
-		if e.CanonicalSlug != "" {
+		// Variants (":batch", ":free") share their base model's canonical slug,
+		// which names the base whatever the listing's order.
+		if _, taken := c.bySlug[e.CanonicalSlug]; e.CanonicalSlug != "" && (!taken || e.HasSlug(e.CanonicalSlug)) {
 			c.bySlug[e.CanonicalSlug] = e
 		}
 	}
@@ -140,7 +142,7 @@ func listAllowed(c *orCatalog, pinned []string) []agentcore.ModelInfo {
 // isPinned reports whether an operator pinned exactly this entry, by its id or
 // its dated canonical slug.
 func isPinned(e agentcore.ModelInfo, pinned []string) bool {
-	return slices.Contains(pinned, e.ID) || (e.CanonicalSlug != "" && slices.Contains(pinned, e.CanonicalSlug))
+	return slices.ContainsFunc(pinned, e.HasSlug)
 }
 
 // baseSlug strips an OpenRouter ":variant" suffix.
@@ -380,12 +382,14 @@ func (g *Gateway) handleModelCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// An unknown slug is allowed: a newly released model keeps working while
-	// the cache is stale.
+	// the cache is stale. A ":batch" slug says what it is without the catalog.
 	entry, known := c.bySlug[slug]
-	if known && !entry.UsableInChat() && !isPinned(entry, g.cfg.PinnedSlugs) {
+	batch := agentcore.IsBatchVariant(slug) || (known && agentcore.IsBatchVariant(entry.ID))
+	pinned := slices.Contains(g.cfg.PinnedSlugs, slug) || (known && isPinned(entry, g.cfg.PinnedSlugs))
+	if (batch || (known && !entry.SupportsTools())) && !pinned {
 		// Known not to work: say so now, before a message is sent into it.
 		reason, message := "no_tool_support", "This model can't use tools, and every chat here needs them. Pick a different model."
-		if agentcore.IsBatchVariant(entry.ID) {
+		if batch {
 			reason, message = "batch_only", "This is a batch-only variant of the model and can't answer in chat. Pick a different model."
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"allowed": false, "slug": slug, "reason": reason, "message": message, "models_url": modelsPageURL})

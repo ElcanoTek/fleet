@@ -160,6 +160,13 @@ func IsBatchVariant(slug string) bool {
 	return strings.HasSuffix(strings.ToLower(strings.TrimSpace(slug)), ":batch")
 }
 
+// HasSlug reports whether slug names this entry: its id, or its dated canonical
+// slug. A ":variant" entry shares the canonical slug of its base model, so only
+// the base answers to that.
+func (m ModelInfo) HasSlug(slug string) bool {
+	return m.ID == slug || (slug != "" && m.CanonicalSlug == slug && !strings.Contains(m.ID, ":"))
+}
+
 // UsableInChat reports whether a model picker may offer the model.
 func (m ModelInfo) UsableInChat() bool {
 	return m.SupportsTools() && !IsBatchVariant(m.ID)
