@@ -1,111 +1,25 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
 )
 
-// Edit and Retry re-send the conversation's last prompt with
-// POST /truncate?mode=edit_last&keep=<id>, where keep is the newest row the
-// client still shows above that prompt. The server deletes the latest stored
-// user turn and everything after it, and only when that turn is newer than
-// keep: a prompt the server never stored (a refused send, or a turn that
-// failed before it committed its input) leaves the latest stored user turn at
-// or below keep, so nothing is deleted. The client cannot reliably tell a
-// stored prompt from an unstored one (F-110); the row ids can.
+// Edit and Retry re-send a prompt with POST /truncate?mode=edit_last&row=<id>,
+// naming the stored user row of the turn to delete. Only that turn goes: the
+// turn before it keeps its answer, and a prompt the server never stored has
+// no row to name (the client then sends no truncate). Deleting "the latest
+// user turn" by position instead removed the turn before an unstored prompt,
+// and every ordinary Retry also took the previous turn's answer (F-110).
 func TestConversationTruncateEditLast(t *testing.T) {
-	t.Parallel()
-
-	const owner = "alice@x.com"
-	two := []agent.HistoryEntry{
-		textEntry("user", "first question"),
-		textEntry("assistant", "first answer"),
-		textEntry("user", "second question"),
-		textEntry("assistant", "second answer"),
-	}
-	one := two[:2]
-
-	cases := []struct {
-		name string
-		seed []agent.HistoryEntry
-		// keep picks the keep parameter from the seeded row ids; "" sends none.
-		keep func(ids []int64) string
-		want []string
-	}{
-		{
-			// The ordinary Edit or Retry of a stored second turn: that turn
-			// goes, and the first turn keeps its answer.
-			name: "a stored prompt and its reply are deleted",
-			seed: two,
-			keep: func(ids []int64) string { return fmt.Sprint(ids[1]) },
-			want: []string{"first question", "first answer"},
-		},
-		{
-			// The prompt being re-sent was never stored: the latest stored
-			// user turn is one the client still shows.
-			name: "an unstored prompt deletes nothing",
-			seed: one,
-			keep: func(ids []int64) string { return fmt.Sprint(ids[1]) },
-			want: []string{"first question", "first answer"},
-		},
-		{
-			// Without keep the latest user turn still goes, and only it: the
-			// turn before keeps its answer.
-			name: "without keep only the latest user turn goes",
-			seed: two,
-			keep: func([]int64) string { return "" },
-			want: []string{"first question", "first answer"},
-		},
-		{
-			name: "the first turn of a chat is deleted whole",
-			seed: one,
-			keep: func([]int64) string { return "0" },
-			want: nil,
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			srv := serverFixture(t)
-			seedUsers(t, srv, owner)
-			st := srv.concreteStore(t)
-			ctx := t.Context()
-			conv, err := st.CreateConversation(ctx, owner, "Report", "victoria", "m", false)
-			if err != nil {
-				t.Fatalf("CreateConversation: %v", err)
-			}
-			ids, err := st.AppendHistory(ctx, conv.ID, tc.seed)
-			if err != nil {
-				t.Fatalf("AppendHistory: %v", err)
-			}
-			path := "/conversations/" + conv.ID + "/truncate?mode=edit_last"
-			if k := tc.keep(ids); k != "" {
-				path += "&keep=" + k
-			}
-			if w := do(t, srv.Routes(), http.MethodPost, path, nil, owner); w.Code != http.StatusNoContent {
-				t.Fatalf("POST %s = %d %s, want 204", path, w.Code, w.Body.String())
-			}
-			history, err := st.LoadHistory(ctx, conv.ID)
-			if err != nil {
-				t.Fatalf("LoadHistory: %v", err)
-			}
-			got := make([]string, 0, len(history))
-			for _, e := range history {
-				got = append(got, textOf(t, e))
-			}
-			if !slices.Equal(got, tc.want) {
-				t.Fatalf("history after the truncate = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestConversationTruncateEditLastRejectsABadKeep(t *testing.T) {
 	t.Parallel()
 
 	const owner = "alice@x.com"
@@ -117,24 +31,53 @@ func TestConversationTruncateEditLastRejectsABadKeep(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateConversation: %v", err)
 	}
-	if _, err := st.AppendHistory(ctx, conv.ID, []agent.HistoryEntry{
+	ids, err := st.AppendHistory(ctx, conv.ID, []agent.HistoryEntry{
 		textEntry("user", "first question"),
 		textEntry("assistant", "first answer"),
-	}); err != nil {
+		textEntry("user", "second question"),
+		textEntry("assistant", "second answer"),
+	})
+	if err != nil {
 		t.Fatalf("AppendHistory: %v", err)
 	}
-	for _, keep := range []string{"-1", "abc", "1.5"} {
-		path := "/conversations/" + conv.ID + "/truncate?mode=edit_last&keep=" + keep
-		if w := do(t, srv.Routes(), http.MethodPost, path, nil, owner); w.Code != http.StatusBadRequest {
-			t.Fatalf("POST %s = %d %s, want 400", path, w.Code, w.Body.String())
+	h := srv.Routes()
+	history := func() []string {
+		t.Helper()
+		entries, err := st.LoadHistory(ctx, conv.ID)
+		if err != nil {
+			t.Fatalf("LoadHistory: %v", err)
+		}
+		out := make([]string, 0, len(entries))
+		for _, e := range entries {
+			out = append(out, textOf(t, e))
+		}
+		return out
+	}
+	post := func(query string, want int) {
+		t.Helper()
+		path := "/conversations/" + conv.ID + "/truncate?mode=edit_last" + query
+		if w := do(t, h, http.MethodPost, path, nil, owner); w.Code != want {
+			t.Fatalf("POST %s = %d %s, want %d", path, w.Code, w.Body.String(), want)
 		}
 	}
-	history, err := st.LoadHistory(ctx, conv.ID)
-	if err != nil {
-		t.Fatalf("LoadHistory: %v", err)
+
+	// No row, or one that is not a positive id, is refused and deletes nothing.
+	for _, q := range []string{"", "&row=", "&row=0", "&row=-1", "&row=abc", "&row=1.5"} {
+		post(q, http.StatusBadRequest)
 	}
-	if len(history) != 2 {
-		t.Fatalf("messages after the refused truncates = %d, want both", len(history))
+	// A row that is not a user row (the first answer) deletes nothing.
+	post(fmt.Sprintf("&row=%d", ids[1]), http.StatusNoContent)
+	all := []string{"first question", "first answer", "second question", "second answer"}
+	if got := history(); !slices.Equal(got, all) {
+		t.Fatalf("history after truncates naming no user turn = %q, want %q", got, all)
+	}
+
+	// Naming the second prompt deletes its turn, and the first turn keeps
+	// its answer.
+	post(fmt.Sprintf("&row=%d", ids[2]), http.StatusNoContent)
+	want := []string{"first question", "first answer"}
+	if got := history(); !slices.Equal(got, want) {
+		t.Fatalf("history after deleting the second turn = %q, want %q", got, want)
 	}
 }
 
@@ -146,4 +89,44 @@ func textOf(t *testing.T, e agent.HistoryEntry) string {
 		t.Fatalf("entry %d content %s: %v", e.ID, e.Content, err)
 	}
 	return c.Text
+}
+
+// commitThenFailEngine stores the turn's user entry, as a live turn does
+// before its first provider call, and then fails.
+type commitThenFailEngine struct{ *fakeEngine }
+
+func (e *commitThenFailEngine) RunTurn(ctx context.Context, in TurnInput, _ agent.EventSink) (*TurnResult, error) {
+	if err := in.CommitUser(ctx, textEntry("user", "go")); err != nil {
+		return nil, err
+	}
+	return nil, errors.New("the provider failed")
+}
+
+// A turn that stored its prompt and then failed sends no finished turn's
+// history.persisted, so the prompt's row id goes out the moment it is stored:
+// without it the client could not name the turn for Edit or Retry to delete,
+// and the re-send would store the prompt twice.
+func TestTurnThatFailsAfterStoringItsPromptNamesItsRow(t *testing.T) {
+	t.Parallel()
+
+	st := newFakeChatStore()
+	srv := newDefaultChatServer(t, &commitThenFailEngine{fakeEngine: &fakeEngine{}}, st)
+	conv, err := st.CreateConversation(context.Background(), "u@x.com", "t", "generic", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := postChatRequest(t, srv, map[string]any{"message": "go", "conversation_id": conv.ID})
+	body := w.Body.String()
+	history, err := st.LoadHistory(context.Background(), conv.ID)
+	if err != nil || len(history) != 1 {
+		t.Fatalf("stored history = %v, %v; want the one prompt", history, err)
+	}
+	// The fake store numbers rows from 1; the prompt is its first.
+	want := "event: history.persisted\ndata: {\"entries\":[{\"id\":1,\"role\":\"user\"}]}"
+	if !strings.Contains(body, want) {
+		t.Fatalf("no history.persisted naming the stored prompt (%q) in:\n%s", want, body)
+	}
+	if strings.Index(body, "event: history.persisted") > strings.Index(body, "event: turn.error") {
+		t.Fatalf("history.persisted came after turn.error:\n%s", body)
+	}
 }

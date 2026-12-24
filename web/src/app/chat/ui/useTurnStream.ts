@@ -4499,23 +4499,19 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   const resendBlocked = isStreaming || sendBlocked();
 
   // The /truncate?mode=edit_last URL that deletes, on the server, the turn
-  // Edit or Retry is about to re-send (null for a chat the server has not
-  // created yet). keep is the newest stored row the transcript keeps above
-  // that prompt (Message.dbId; 0 when it knows none). The server deletes its
-  // latest stored user turn and everything after it only when that turn is
-  // newer than keep, so a prompt it never stored deletes nothing. Whether the
-  // prompt was stored is not something this side can know reliably (a refused
-  // send, a turn that failed before it committed its input and a recovered
-  // turn look alike here), and guessing wrong deleted the turn before it for
-  // good (F-110). The row ids decide it on the server instead.
-  const lastTurnTruncateUrl = (kept: Message[]): string | null => {
+  // Edit or Retry is about to re-send, named by its stored user row
+  // (Message.dbId), or null when there is nothing stored to delete. The
+  // server stamps that id on the prompt the moment it stores it
+  // (history.persisted, sent even by a turn that then fails), and a prompt it
+  // never stored (refused before acceptance, or its turn failed before it
+  // committed its input) has none, so its re-send deletes nothing. Deleting
+  // "the latest user turn" by position instead removed the turn BEFORE an
+  // unstored prompt for good (F-110), and could reach turns this tab has not
+  // loaded; the server deletes only the named turn (store.TruncateUserTurn).
+  const promptTruncateUrl = (prompt: Message): string | null => {
     const convId = activeConversationIdRef.current;
-    if (!convId) return null;
-    const keep = kept.reduce(
-      (max, m) => (Number.isSafeInteger(m.dbId) ? Math.max(max, m.dbId as number) : max),
-      0,
-    );
-    return conversationApiUrl(convId, `/truncate?mode=edit_last&keep=${encodeURIComponent(String(keep))}`);
+    if (!convId || !Number.isSafeInteger(prompt.dbId) || (prompt.dbId as number) <= 0) return null;
+    return conversationApiUrl(convId, `/truncate?mode=edit_last&row=${encodeURIComponent(String(prompt.dbId))}`);
   };
 
   const resendUserMessage = async (
@@ -4543,12 +4539,12 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     const trimmed = history.slice(0, idx);
     setConvMessages(targetKey, trimmed);
 
-    const truncateUrl = lastTurnTruncateUrl(trimmed);
+    const truncateUrl = promptTruncateUrl(history[idx]);
     if (truncateUrl) {
       try {
-        // mode=edit_last drops the previous user turn AND its assistant
-        // tail, so submitPrompt below can start fresh with the edit as the
-        // current-last user message.
+        // mode=edit_last drops the edited prompt's stored turn AND its
+        // assistant tail, so submitPrompt below can start fresh with the
+        // edit as the current-last user message.
         const res = await fetch(truncateUrl, { method: "POST" });
         if (res.status === 401) {
           notifySessionExpired();
@@ -4593,11 +4589,12 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     const trimmed = history.slice(0, idx);
     setConvMessages(targetKey, trimmed);
 
-    const truncateUrl = lastTurnTruncateUrl(trimmed);
+    const truncateUrl = promptTruncateUrl(lastUser);
     if (truncateUrl) {
       try {
-        // mode=edit_last drops the last user turn AND its assistant tail
-        // server-side, so the re-submit below starts from a clean point.
+        // mode=edit_last drops the retried prompt's stored turn AND its
+        // assistant tail server-side, so the re-submit below starts from a
+        // clean point.
         const res = await fetch(truncateUrl, { method: "POST" });
         if (res.status === 401) {
           notifySessionExpired();

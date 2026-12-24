@@ -2791,19 +2791,27 @@ func (s *Store) MaxMessageIDForRole(ctx context.Context, convID, role string) (i
 	return id, nil
 }
 
-// TruncateLastUserTurn deletes the conversation's latest stored user turn and
-// everything after it: what Edit and Retry replace with the prompt they
-// re-send. keepThrough is the newest row id the client still shows ABOVE that
-// prompt (0 when it shows none, or knows no ids). A latest user row at or
-// below it is a turn the client keeps, which means the prompt being re-sent
-// was never stored (the server refused it, or its turn failed before it
-// committed the input), so nothing is deleted. The client cannot tell those
-// apart from a stored prompt reliably, and Postgres can: the row ids decide.
+// TruncateUserTurn deletes one stored user turn, named by its user row: that
+// row and the turn's rows after it, up to (not including) the user row that
+// starts the next turn. It is what Edit and Retry replace with the prompt
+// they re-send. A row id that is not a user row of this conversation (the
+// prompt was never stored, or is already gone) deletes nothing.
+//
+// The turn is named, never found by position. "The latest user turn" is the
+// wrong one whenever the prompt being re-sent was not stored (the server
+// refused it, or its turn failed before committing its input: then it is the
+// turn BEFORE it, F-110), and position-based deletes also reach turns the
+// client has not loaded (a patrol run, an administrator's message, a
+// teammate's or another tab's turn, possibly still running). Stopping at the
+// next turn's user row leaves those alone; a turn still running keeps the
+// user row its reply will be written under. Rows of one committed turn share
+// its turn_id, so a message steered into the turn mid-run is part of it, not
+// the next turn; rows with no turn_id (older or imported history) end the
+// turn at any later user row.
 //
 // The lookup and the delete run under the conversation row lock
-// (lockConversationForAppend), so a turn that commits its input in between
-// is either seen as the latest user turn or not deleted at all.
-func (s *Store) TruncateLastUserTurn(ctx context.Context, userEmail, convID string, keepThrough int64) error {
+// (lockConversationForAppend), so no turn commits in between.
+func (s *Store) TruncateUserTurn(ctx context.Context, userEmail, convID string, userRowID int64) error {
 	owned, err := s.Get(ctx, userEmail, convID)
 	if err != nil {
 		return err
@@ -2819,19 +2827,29 @@ func (s *Store) TruncateLastUserTurn(ctx context.Context, userEmail, convID stri
 	if err := lockConversationForAppend(ctx, tx, convID, time.Now().Unix()); err != nil {
 		return err
 	}
-	var lastUser int64
-	if err := tx.QueryRowContext(ctx,
-		`SELECT COALESCE(MAX(id), 0) FROM messages WHERE conversation_id = $1 AND role = 'user'`,
-		convID,
-	).Scan(&lastUser); err != nil {
-		return fmt.Errorf("truncate: last user turn: %w", err)
-	}
-	if lastUser == 0 || lastUser <= keepThrough {
+	var turnID sql.NullString
+	err = tx.QueryRowContext(ctx,
+		`SELECT turn_id FROM messages WHERE conversation_id = $1 AND id = $2 AND role = 'user'`,
+		convID, userRowID,
+	).Scan(&turnID)
+	if errors.Is(err, sql.ErrNoRows) {
 		return tx.Commit()
 	}
+	if err != nil {
+		return fmt.Errorf("truncate: user turn: %w", err)
+	}
+	var next int64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(MIN(id), 0) FROM messages
+		 WHERE conversation_id = $1 AND id > $2 AND role = 'user'
+		   AND ($3::text IS NULL OR turn_id IS DISTINCT FROM $3::text)`,
+		convID, userRowID, turnID,
+	).Scan(&next); err != nil {
+		return fmt.Errorf("truncate: next turn: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM messages WHERE conversation_id = $1 AND id >= $2`,
-		convID, lastUser,
+		`DELETE FROM messages WHERE conversation_id = $1 AND id >= $2 AND ($3 = 0 OR id < $3)`,
+		convID, userRowID, next,
 	); err != nil {
 		return fmt.Errorf("truncate: %w", err)
 	}

@@ -101,6 +101,13 @@ type turnCommits struct {
 	turnID  string
 	journal *turnJournalWriter
 
+	// onUserCommitted, when set, is told the user row's id as soon as
+	// commitUser stores it (runTurnAsync emits it as history.persisted), so a
+	// client knows the prompt is stored, and which row it is, even when the
+	// turn fails before its terminal commit: Edit and Retry name that row to
+	// delete it (store.TruncateUserTurn).
+	onUserCommitted func(id int64)
+
 	mu     sync.Mutex
 	userID int64
 	ids    []int64
@@ -118,6 +125,9 @@ func (c *turnCommits) commitUser(ctx context.Context, entry agent.HistoryEntry) 
 	c.mu.Lock()
 	c.userID = id
 	c.mu.Unlock()
+	if c.onUserCommitted != nil {
+		c.onUserCommitted(id)
+	}
 	return nil
 }
 

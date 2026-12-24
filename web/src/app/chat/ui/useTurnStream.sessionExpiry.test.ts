@@ -162,7 +162,7 @@ describe("useTurnStream session expiry (401)", () => {
 
   it("restores transcript and notifies expiry without calling /api/chat when /truncate returns 401", async () => {
     const turn: Message[] = [
-      { id: 1, role: "user", content: "Original prompt", state: "done" },
+      { id: 1, role: "user", content: "Original prompt", state: "done", dbId: 1 },
       { id: 2, role: "assistant", content: "Original reply", state: "done" },
     ];
     const h = createTurnStreamHarness({ conversationId: CONV, initial: turn });
@@ -186,7 +186,7 @@ describe("useTurnStream session expiry (401)", () => {
 
     expect(isSessionExpired()).toBe(true);
     expect(h.store.get(CONV)).toEqual(turn);
-    expect(calls).toEqual([`/api/conversations/${CONV}/truncate?mode=edit_last&keep=0`]);
+    expect(calls).toEqual([`/api/conversations/${CONV}/truncate?mode=edit_last&row=1`]);
 
     __resetSessionExpiryForTests();
     calls.length = 0;
@@ -197,6 +197,6 @@ describe("useTurnStream session expiry (401)", () => {
 
     expect(isSessionExpired()).toBe(true);
     expect(h.store.get(CONV)).toEqual(turn);
-    expect(calls).toEqual([`/api/conversations/${CONV}/truncate?mode=edit_last&keep=0`]);
+    expect(calls).toEqual([`/api/conversations/${CONV}/truncate?mode=edit_last&row=1`]);
   });
 });

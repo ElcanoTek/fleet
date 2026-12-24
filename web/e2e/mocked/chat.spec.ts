@@ -638,12 +638,11 @@ test("config-driven empty-state cards render from a stubbed /api/client-config",
 });
 
 // A follow-up the server refused before taking it (here a 429) is never
-// stored, yet its failed turn still offers Retry and its bubble Edit. Both
-// send /truncate?mode=edit_last with keep naming the newest stored row still
-// on screen above it (3, the earlier turn's summary row). The server deletes
-// its latest stored user turn only when that turn is newer than keep, so the
-// earlier turn and its reply stay in Postgres (F-110,
-// TestConversationTruncateEditLast pins the server side).
+// stored, yet its failed turn still offers Retry and its bubble Edit. A
+// re-send deletes a stored turn by naming its row
+// (/truncate?mode=edit_last&row=<id>), and this prompt has none, so both
+// re-send it and delete nothing: deleting "the latest user turn" by position
+// erased the earlier, completed turn and its reply for good (F-110).
 for (const action of ["Retry", "Edit"] as const) {
   test(`${action} on a refused follow-up re-sends it and deletes nothing`, async ({ page }) => {
     const conversation = { id: "conv-refused", title: "Report" };
@@ -694,15 +693,10 @@ for (const action of ["Retry", "Edit"] as const) {
       await editBox.press("Enter");
     }
 
-    // The re-send went out (and was refused again), and its truncate kept
-    // every row of the earlier turn.
-    await expect.poll(() => deletesAndSends.length).toBe(3);
+    // The re-send went out (and was refused again); nothing was truncated.
+    await expect.poll(() => deletesAndSends.length).toBe(2);
     await page.waitForTimeout(500);
-    expect(deletesAndSends).toEqual([
-      "/api/chat",
-      "/api/conversations/conv-refused/truncate?mode=edit_last&keep=3",
-      "/api/chat",
-    ]);
+    expect(deletesAndSends).toEqual(["/api/chat", "/api/chat"]);
     await expect(page.getByText("Here is the summary.")).toBeVisible();
   });
 }
