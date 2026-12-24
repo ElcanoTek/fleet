@@ -1586,3 +1586,179 @@ func TestQueue_UnconfirmedKeyedStopNeverRequeues(t *testing.T) {
 		})
 	}
 }
+
+// getInputByKey reads GET /conversations/{id}/queue/inputs/{key} as user.
+func getInputByKey(t *testing.T, s *Server, user, convID, key string) (int, string) {
+	t.Helper()
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/conversations/"+convID+"/queue/inputs/"+key, nil)
+	req = req.WithContext(asUser(req.Context(), user))
+	w := httptest.NewRecorder()
+	s.Routes().ServeHTTP(w, req)
+	var body struct {
+		Input struct {
+			State string `json:"state"`
+		} `json:"input"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &body)
+	return w.Code, body.Input.State
+}
+
+// The lookup by idempotency key tells a client what became of a send without
+// sending it again (a page reloaded over a held answer has no message to
+// resend): the same state a resend's replay reports, read-only, and 404 for a
+// key the server never received, so the client knows the send never arrived.
+func TestQueue_LookupInputByKey(t *testing.T) {
+	t.Parallel()
+
+	s := serverFixture(t)
+	seedUsers(t, s, "alice@x.com", "bob@x.com")
+	const user = "alice@x.com"
+	conv, err := s.store.CreateConversation(t.Context(), user, "q", "victoria", "openrouter/auto", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := &gatedEngine{started: make(chan struct{}, 4), release: make(chan struct{}, 4)}
+	s.agent = eng
+
+	if code, _ := getInputByKey(t, s, user, conv.ID, "never-sent"); code != http.StatusNotFound {
+		t.Fatalf("unknown key: %d, want 404", code)
+	}
+
+	first := make(chan int, 1)
+	go func() {
+		first <- postChatJSON(t, s, user, map[string]any{"message": "send the report", "conversation_id": conv.ID, "input_id": "direct-1"}).Code
+	}()
+	<-eng.started
+	if code, state := getInputByKey(t, s, user, conv.ID, "direct-1"); code != http.StatusOK || state != store.InputStateRunning {
+		t.Fatalf("running direct input: %d %q, want 200 running", code, state)
+	}
+	if w := postChatJSON(t, s, user, map[string]any{"message": "and the weekly one", "conversation_id": conv.ID, "input_id": "queued-1", "mode": "queue"}); w.Code != http.StatusAccepted {
+		t.Fatalf("queue: %d %s", w.Code, w.Body.String())
+	}
+	if code, state := getInputByKey(t, s, user, conv.ID, "queued-1"); code != http.StatusOK || state != store.InputStateQueued {
+		t.Fatalf("queued input: %d %q, want 200 queued", code, state)
+	}
+	// Another user reads nothing of it.
+	if code, _ := getInputByKey(t, s, "bob@x.com", conv.ID, "queued-1"); code != http.StatusNotFound {
+		t.Fatalf("another user's lookup: %d, want 404", code)
+	}
+	// Removed from the queue: settled as never run.
+	items, _ := s.store.ListQueuedInputs(context.Background(), user, conv.ID)
+	if len(items) != 1 {
+		t.Fatalf("queue = %+v, want the one queued input", items)
+	}
+	if ok, err := s.store.RemoveQueuedInput(context.Background(), user, conv.ID, items[0].ID); err != nil || !ok {
+		t.Fatalf("remove: %v %v", ok, err)
+	}
+	if code, state := getInputByKey(t, s, user, conv.ID, "queued-1"); code != http.StatusOK || state != store.InputStateCancelled {
+		t.Fatalf("removed input: %d %q, want 200 cancelled", code, state)
+	}
+
+	eng.release <- struct{}{}
+	if code := <-first; code != http.StatusOK {
+		t.Fatalf("first submission: %d", code)
+	}
+	waitFor(t, "direct claim settled", func() bool {
+		_, state := getInputByKey(t, s, user, conv.ID, "direct-1")
+		return state == store.InputStateCompleted
+	})
+	if n := eng.turns.Load(); n != 1 {
+		t.Fatalf("turns run = %d, want 1 (a lookup never runs anything)", n)
+	}
+}
+
+// In a shared chat a participant's input_id is scoped to them (the server
+// stores it under mp-user:<email>:<id>, as resolveExistingChatConversation
+// does for a send). The lookup applies the same scoping: a participant finds
+// their own send by the id they sent, under the same client_input_id, and
+// neither the owner nor anyone else reads it, even with the same id.
+func TestQueue_LookupInputByKey_SharedChatScoping(t *testing.T) {
+	t.Parallel()
+
+	s, conv, eng := participantQueueFixture(t)
+	seedUsers(t, s, "carol@x.com")
+	first := make(chan int, 1)
+	go func() {
+		first <- postChatJSON(t, s, mpOwner, map[string]any{"message": "long task", "conversation_id": conv.ID, "input_id": "owner-1"}).Code
+	}()
+	<-eng.started
+	if w := postChatJSON(t, s, mpParticipant, map[string]any{"message": "my card answer", "conversation_id": conv.ID, "input_id": "card-1", "mode": "queue"}); w.Code != http.StatusAccepted {
+		t.Fatalf("participant queue: %d %s", w.Code, w.Body.String())
+	}
+
+	req := httptest.NewRequestWithContext(asUser(context.Background(), mpParticipant), http.MethodGet,
+		"/conversations/"+conv.ID+"/queue/inputs/card-1", nil)
+	w := httptest.NewRecorder()
+	s.Routes().ServeHTTP(w, req)
+	var got struct {
+		Input struct {
+			ClientInputID string `json:"client_input_id"`
+			State         string `json:"state"`
+		} `json:"input"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("participant lookup: %d %s", w.Code, w.Body.String())
+	}
+	if got.Input.State != store.InputStateQueued || got.Input.ClientInputID != "card-1" {
+		t.Fatalf("participant lookup = %+v, want queued under client_input_id card-1", got.Input)
+	}
+	// The owner's "card-1" is another key: the participant's send is not theirs.
+	if code, _ := getInputByKey(t, s, mpOwner, conv.ID, "card-1"); code != http.StatusNotFound {
+		t.Fatalf("owner lookup of the participant's id: %d, want 404", code)
+	}
+	// Nor is it reachable by spelling out the participant's stored key.
+	if code, _ := getInputByKey(t, s, mpOwner, conv.ID, "mp-user:"+mpParticipant+":card-1"); code != http.StatusNotFound {
+		t.Fatalf("owner lookup by the stored key: %d, want 404", code)
+	}
+	// Someone outside the chat learns nothing.
+	if code, _ := getInputByKey(t, s, "carol@x.com", conv.ID, "card-1"); code == http.StatusOK {
+		t.Fatalf("outsider lookup: %d, want a refusal", code)
+	}
+	// The owner's own send is found by the owner under its own id.
+	if code, state := getInputByKey(t, s, mpOwner, conv.ID, "owner-1"); code != http.StatusOK || state != store.InputStateRunning {
+		t.Fatalf("owner's own lookup: %d %q, want 200 running", code, state)
+	}
+
+	eng.release <- struct{}{}
+	eng.release <- struct{}{}
+	if code := <-first; code != http.StatusOK {
+		t.Fatalf("owner submission: %d", code)
+	}
+}
+
+// A chat can change owner after a send (a transfer to the participant who
+// sent it, say). Their send was stored under the participant-scoped key, and
+// they now ask as the owner: the lookup still finds it, as Stop by input_id
+// does, instead of answering 404 ("never received"), which would have the
+// page offer to send an answer that already ran.
+func TestQueue_LookupInputByKey_AfterOwnershipTransfer(t *testing.T) {
+	t.Parallel()
+
+	s, conv, eng := participantQueueFixture(t)
+	first := make(chan int, 1)
+	go func() {
+		first <- postChatJSON(t, s, mpOwner, map[string]any{"message": "long task", "conversation_id": conv.ID}).Code
+	}()
+	<-eng.started
+	if w := postChatJSON(t, s, mpParticipant, map[string]any{"message": "my card answer", "conversation_id": conv.ID, "input_id": "card-1", "mode": "queue"}); w.Code != http.StatusAccepted {
+		t.Fatalf("participant queue: %d %s", w.Code, w.Body.String())
+	}
+	if _, err := s.concreteStore(t).Identity().DB().ExecContext(t.Context(),
+		`UPDATE conversations SET user_email = $2, multiplayer_participants = $3 WHERE id = $1`,
+		conv.ID, mpParticipant, `["`+mpOwner+`"]`); err != nil {
+		t.Fatal(err)
+	}
+	if code, state := getInputByKey(t, s, mpParticipant, conv.ID, "card-1"); code != http.StatusOK || state != store.InputStateQueued {
+		t.Fatalf("new owner's lookup of their own send: %d %q, want 200 queued", code, state)
+	}
+	// The former owner, now a participant, still cannot read it.
+	if code, _ := getInputByKey(t, s, mpOwner, conv.ID, "card-1"); code == http.StatusOK {
+		t.Fatalf("former owner's lookup: %d, want a refusal", code)
+	}
+
+	eng.release <- struct{}{}
+	eng.release <- struct{}{}
+	if code := <-first; code != http.StatusOK {
+		t.Fatalf("owner submission: %d", code)
+	}
+}

@@ -15,6 +15,17 @@ import {
 import { loadFixture } from "./fixtures";
 import { panelBeside } from "@/test/panelBeside";
 
+// What a card hands the chat with each send: its test for a copy of the
+// answer, and how to end the send's hold once it landed.
+const cardOptions = expect.objectContaining({ inputId: expect.any(String), onInputId: expect.any(Function), onLanded: expect.any(Function) });
+
+// A send the chat ran in a turn of its own: the chat reports it landed
+// before the send resolves (its stream showed the turn store the answer).
+const ranDirect = () =>
+  vi.fn(async (_m: string, _u?: () => void, _h?: unknown, _s?: unknown, _model?: string, card?: { onLanded?: () => void }) => {
+    card?.onLanded?.();
+    return true;
+  });
 type Case = { name: string; valid: boolean; card: unknown };
 
 beforeEach(() => {
@@ -152,7 +163,7 @@ describe("interaction", () => {
     render(<GenerativeCard cardId="c" spec={spec(form)} onSubmit={onSubmit} />);
     await user.click(screen.getByRole("button", { name: "Not now" }));
     // A quick reply carries a marker naming its card, then the fixed text.
-    expect(onSubmit).toHaveBeenCalledWith(buildReplyMessage("c", "nah", "Skip the order."), expect.any(Function), expect.any(Function), expect.any(Function));
+    expect(onSubmit).toHaveBeenCalledWith(buildReplyMessage("c", "nah", "Skip the order."), expect.any(Function), expect.any(Function), expect.any(Function), undefined, cardOptions);
   });
 
   it("re-checks the gates at confirmation time", async () => {
@@ -453,7 +464,7 @@ describe("third Codex pass", () => {
     });
     const view = render(<GenerativeCard cardId="qr" spec={s} onSubmit={onSubmit} />);
     await user.click(screen.getByRole("button", { name: "Option A" }));
-    expect(onSubmit).toHaveBeenCalledWith(buildReplyMessage("qr", "a", "A please"), expect.any(Function), expect.any(Function), expect.any(Function));
+    expect(onSubmit).toHaveBeenCalledWith(buildReplyMessage("qr", "a", "A please"), expect.any(Function), expect.any(Function), expect.any(Function), undefined, cardOptions);
     expect(await screen.findByTestId("genui-awaiting")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Option B" })).toBeNull();
     view.rerender(
@@ -1174,7 +1185,7 @@ describe("identical resend with storage full", () => {
     const user = userEvent.setup();
     const s = spec({ title: "I", components: [{ type: "text_input", id: "n", label: "Name" }], actions: [{ id: "go", label: "Go" }] });
     const first = { cardId: "irq", actionId: "go", values: { n: "a" }, messageId: 1 };
-    const view = render(<GenerativeCard cardId="irq" spec={s} submission={first} onSubmit={vi.fn().mockResolvedValue(true)} />);
+    const view = render(<GenerativeCard cardId="irq" spec={s} submission={first} onSubmit={ranDirect()} />);
     await user.click(screen.getByRole("button", { name: "Edit and resend" }));
     const box = screen.getByLabelText(/Name/);
     await user.type(box, "b");
@@ -1432,25 +1443,20 @@ describe("holds and other tabs", () => {
     await user.click(screen.getByRole("button", { name: "Yes" }));
     expect(await screen.findByTestId("genui-awaiting")).toBeTruthy();
     const stored = JSON.parse(window.localStorage.getItem("fleet.genui.pending.w") ?? "{}");
-    expect(stored.watch).toMatchObject({ conv: "conv1", sid: "sub-9" });
-    // A digest of the answer, never the answer itself.
-    expect(stored.watch.text).toBeUndefined();
-    expect(typeof stored.watch.digest).toBe("string");
+    // Where the server is asked about it, never the answer itself.
+    expect(stored.watch).toEqual({ conv: "conv1", input: "sub-9" });
     cleanupRender();
 
     // A reload: the hold comes back from storage, set by an earlier page load.
     resetPendingHolds();
     window.localStorage.setItem("fleet.genui.pending.w", JSON.stringify({ ...stored, send: "earlier-1" }));
     let release: () => void = () => {};
-    const onResumeHeld = vi.fn((_c: string, _m: (t: string) => boolean, _sid: string, onUnsent: () => void) => {
+    const onResumeHeld = vi.fn((_c: string, _sid: string, onUnsent: () => void) => {
       release = onUnsent;
     });
     render(<GenerativeCard cardId="w" spec={s} onSubmit={() => {}} onResumeHeld={onResumeHeld} />);
     expect(screen.getByTestId("genui-awaiting")).toBeTruthy();
-    expect(onResumeHeld).toHaveBeenCalledWith("conv1", expect.any(Function), "sub-9", expect.any(Function), expect.any(Function));
-    const matches = onResumeHeld.mock.calls[0][1] as (t: string) => boolean;
-    expect(matches(onSubmit.mock.calls[0][0])).toBe(true);
-    expect(matches("something else")).toBe(false);
+    expect(onResumeHeld).toHaveBeenCalledWith("conv1", "sub-9", expect.any(Function), expect.any(Function), expect.any(Function), false);
     // The server says the row is gone: the card is released.
     await act(async () => release());
     expect(screen.queryByTestId("genui-awaiting")).toBeNull();
@@ -1534,7 +1540,7 @@ describe("holds and other tabs", () => {
     const onResumeHeld = vi.fn();
     render(<GenerativeCard cardId="off" spec={s} onSubmit={() => {}} onResumeHeld={onResumeHeld} />);
     expect(screen.getByTestId("genui-awaiting")).toBeTruthy();
-    expect(onResumeHeld).toHaveBeenCalledWith("c1", expect.any(Function), "s9", expect.any(Function), expect.any(Function));
+    expect(onResumeHeld).toHaveBeenCalledWith("c1", "s9", expect.any(Function), expect.any(Function), expect.any(Function));
     // Taken: the chat no longer holds it.
     expect(retryHoldPending("off", "s9")).toBe(false);
   });
@@ -1568,7 +1574,7 @@ describe("holds and other tabs", () => {
       await detail.done;
     });
     expect(detail.handled).toBe(true);
-    expect(onSubmit).toHaveBeenCalledWith(message, expect.any(Function), expect.any(Function), expect.any(Function));
+    expect(onSubmit).toHaveBeenCalledWith(message, expect.any(Function), expect.any(Function), expect.any(Function), undefined, cardOptions);
     // Held like a click: a second press cannot queue a duplicate.
     expect(screen.getByTestId("genui-awaiting")).toBeTruthy();
     // Another card's retry is not this card's to take.
@@ -1595,6 +1601,7 @@ describe("holds and other tabs", () => {
       expect.any(Function),
       expect.any(Function),
       "adv/model",
+      cardOptions,
     );
   });
 
@@ -1735,7 +1742,7 @@ describe("identical resend", () => {
     const user = userEvent.setup();
     const s = spec({ title: "I", components: [{ type: "text_input", id: "n", label: "Name" }], actions: [{ id: "go", label: "Go" }] });
     const first = { cardId: "ir", actionId: "go", values: { n: "a" }, messageId: 1 };
-    const view = render(<GenerativeCard cardId="ir" spec={s} submission={first} onSubmit={vi.fn().mockResolvedValue(true)} />);
+    const view = render(<GenerativeCard cardId="ir" spec={s} submission={first} onSubmit={ranDirect()} />);
     await user.click(screen.getByRole("button", { name: "Edit and resend" }));
     const box = screen.getByLabelText(/Name/);
     await user.type(box, "b");
@@ -2162,6 +2169,8 @@ describe("self-contained interactive calculators, reactive tables/charts, and co
       expect.any(Function),
       expect.any(Function),
       expect.any(Function),
+      undefined,
+      cardOptions,
     );
   });
 

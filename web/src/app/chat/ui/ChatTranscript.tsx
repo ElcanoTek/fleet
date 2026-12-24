@@ -152,15 +152,21 @@ export type ChatTranscriptProps = {
       onHeld?: (convId: string, submissionId: string) => void;
       stillHeld?: () => boolean;
       model?: string;
+      inputId?: string;
+      onInputId?: (inputId: string) => void;
+      onLanded?: () => void;
     },
   ) => void | Promise<void | boolean>;
   /** Resumes the watch on a card answer held across a page load. */
   resumeHeldCardSend?: (
     convId: string,
-    text: string | ((text: string) => boolean),
     submissionId: string,
     onUnsent: () => void,
     stillHeld?: () => boolean,
+    onLanded?: () => void,
+    // The hold was stored by an earlier frontend, which named the send by
+    // its submission_id (generated apart from its input_id).
+    bySubmission?: boolean,
   ) => void;
   setPrompt: Dispatch<SetStateAction<string>>;
 
@@ -1253,8 +1259,8 @@ export function ChatTranscript({
                                           autoSubmit={owns ? (uiAutoSubmits?.get(tc.id) ?? null) : null}
                                           onPauseAutoSubmit={owns ? onPauseAutoSubmit : undefined}
                                           onAutoSubmitDue={owns ? onAutoSubmitDue : undefined}
-                                          onSubmit={(text, onUnsent, onHeld, stillHeld, model) =>
-                                            submitPrompt(text, { fromCard: true, onUnsent, onHeld, stillHeld, model })
+                                          onSubmit={(text, onUnsent, onHeld, stillHeld, model, card) =>
+                                            submitPrompt(text, { fromCard: true, onUnsent, onHeld, stillHeld, model, ...card })
                                           }
                                           onResumeHeld={resumeHeldCardSend}
                                         />

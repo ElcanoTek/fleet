@@ -52,10 +52,11 @@ export function createTurnStreamHarness(opts: {
     );
   };
 
-  const loadConversation = async (convId: string) => {
+  const loadConversation = async (convId: string, options?: { onApplied?: () => void }) => {
     loadConversationCalls.push(convId);
     const { historyToMessages } = await import("./history");
     store.set(convId, historyToMessages(opts.persisted ?? []));
+    options?.onApplied?.();
   };
 
   const noop = () => {};

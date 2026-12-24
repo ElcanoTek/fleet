@@ -9682,9 +9682,9 @@ export function ChatExperience({
               storageScope={dashboardConvId ?? currentConvKey}
               submissions={dashboardGenUi?.submissions ?? new Map()}
               replies={dashboardGenUi?.replies ?? new Map()}
-              onSubmit={(text, onUnsent, onHeld, stillHeld, model) => {
+              onSubmit={(text, onUnsent, onHeld, stillHeld, model, card) => {
                 if (sendsPaused) return Promise.resolve(false);
-                return submitPrompt(text, { fromCard: true, onUnsent, onHeld, stillHeld, model });
+                return submitPrompt(text, { fromCard: true, onUnsent, onHeld, stillHeld, model, ...card });
               }}
               onResumeHeld={resumeHeldCardSend}
               updatePrefs={updateBoardPrefs}

@@ -51,6 +51,13 @@ const queuedRow = (id: string, state = "queued"): QueuedInput => ({
   has_attachments: false,
 });
 
+// The server's record of an input, by its input_id (GET
+// .../queue/inputs/{id}): its state, or 404 for one it never received.
+const inputRecord = (state: string | null) =>
+  state === null
+    ? new Response("no input with this input_id", { status: 404 })
+    : new Response(JSON.stringify({ input: { state } }), { status: 200, headers: { "content-type": "application/json" } });
+
 // The transcript as it looks the instant the FIRST turn's stream ended: the
 // analysis is on screen, and the queued follow-up is nowhere yet.
 const answeredTranscript = (): Message[] => [
@@ -267,6 +274,57 @@ describe("followQueueDrain", () => {
     expect(msgs[3].state).toBe("done");
     // Streamed live — no need to re-read the transcript from Postgres.
     expect(h.loadConversationCalls).toEqual([]);
+  });
+
+  // The server names the turn a claimed row runs in. When that is the turn
+  // the follower streamed, the row's work is on screen: no reload.
+  it("does not reload when the running row's own turn is the one it streamed", async () => {
+    const h = makeHarness({
+      initial: answeredTranscript(),
+      persisted: drainedHistory(),
+      queue: [[{ ...queuedRow("q1", "running"), turn_id: "t2" }], []],
+      inflight: [{ inflight: true, turn_id: "t2" }],
+      streamBodies: [
+        () =>
+          closedStream([
+            sse(1, "turn.started", { turn_id: "t2", input_id: "q1", queued: true }),
+            sse(2, "user.message", { text: "keep it clear and concise" }),
+            sse(3, "text.delta", { text: "Rewritten for the client." }),
+            sse(4, "turn.completed", { cost_usd: 0.02, duration_ms: 20 }),
+          ]),
+      ],
+    });
+    const { result } = renderHook(() => useTurnStream(h.deps));
+    await result.current.followQueueDrain(CONV);
+    expect(convSlot(h, CONV).map((m) => m.content)).toContain("Rewritten for the client.");
+    expect(h.loadConversationCalls).toEqual([]);
+  });
+
+  // Told it has work it has not shown (a send this tab queued), the follower
+  // finds a later row already running and streams that turn. The work it was
+  // told of can be an earlier turn that drained and finished before any
+  // snapshot listed it, so streaming the later one does not show it.
+  it("still reloads for work it was told of after streaming a later running row", async () => {
+    const h = makeHarness({
+      initial: answeredTranscript(),
+      persisted: drainedHistory(),
+      queue: [[{ ...queuedRow("q1", "running"), turn_id: "t2" }], []],
+      inflight: [{ inflight: true, turn_id: "t2" }],
+      streamBodies: [
+        () =>
+          closedStream([
+            sse(1, "turn.started", { turn_id: "t2", input_id: "q1", queued: true }),
+            sse(2, "user.message", { text: "keep it clear and concise" }),
+            sse(3, "text.delta", { text: "Rewritten for the client." }),
+            sse(4, "turn.completed", { cost_usd: 0.02, duration_ms: 20 }),
+          ]),
+      ],
+    });
+    const { result } = renderHook(() => useTurnStream(h.deps));
+    const follow = result.current.followQueueDrain as (c: string, o?: { unseen?: boolean }) => Promise<void>;
+    await follow(CONV, { unseen: true });
+    expect(convSlot(h, CONV).map((m) => m.content)).toContain("Rewritten for the client.");
+    expect(h.loadConversationCalls).toEqual([CONV]);
   });
 
   it("text.replace retracts a superseded pre-audit draft", async () => {
@@ -814,18 +872,18 @@ describe("a card answer queued behind a running turn", () => {
 });
 
 // The server vaults a card's password fields before it queues the answer
-// (vaultUISubmissionSecrets): the stored copy reads "$secret:<field>" and its
-// JSON is re-encoded. When the queue row is gone before the drained turn is on
-// screen, the watch asks the history whether the answer landed, and that copy
-// must count as this answer, or the card would say "Not sent" over a
-// submission the server already ran.
+// (vaultUISubmissionSecrets): the stored copy reads "$secret:<field>", like
+// the answer before it. When the queue row is gone before the drained turn is
+// on screen, the watch asks the server about the send's own input_id; what the
+// transcript holds does not decide it, or the card would say "Not sent" over
+// a submission the server already ran.
 describe("a queued card answer with a password field, drained before it is on screen", () => {
-  it("is not reported unsent when the stored copy has its password vaulted", async () => {
+  it("is reported landed by the server's record of it, not unsent", async () => {
     const sentText = buildSubmissionMessage("c1", "go", { user: "ann", password: "hunter2" });
     const storedText = buildSubmissionMessage("c1", "go", { password: "$secret:password", user: "ann" });
     let ours = "";
     let queueReads = 0;
-    let historyReads = 0;
+    let lookups = 0;
     const h = makeHarness({
       initial: answeredTranscript(),
       persisted: [
@@ -844,28 +902,30 @@ describe("a queued card answer with a password field, drained before it is on sc
         if (url === "/api/chat") {
           ours = (JSON.parse(String(init?.body)) as { submission_id: string }).submission_id;
         }
+        if (url.includes("/queue/inputs/")) {
+          lookups += 1;
+          return inputRecord(url.endsWith(`/${ours}`) ? "completed" : null);
+        }
         if (url.includes("/queue")) {
           // The ack's own read lists the row; by the next one it has drained.
           queueReads += 1;
           const items = queueReads === 1 ? [{ ...queuedRow("q1"), submission_id: ours }] : [];
           return new Response(JSON.stringify({ items }), { status: 200, headers: { "content-type": "application/json" } });
         }
-        if (url.includes("/api/conversations/") && !url.includes("/inflight") && !url.includes("/stream")) historyReads += 1;
         return harnessFetch(input, init);
       }),
     );
     const onUnsent = vi.fn();
+    const onLanded = vi.fn();
     // The transcript has not caught up yet (the race the watch exists for):
     // a reload that has not landed leaves the local messages as they were.
     const deps = { ...h.deps, loadConversation: async () => {}, streamingConvsRef: { current: new Set([CONV]) } };
     const { result } = renderHook(() => useTurnStream(deps));
     await act(async () => {
-      expect(await result.current.submitPrompt(sentText, { fromCard: true, onUnsent, onHeld: () => {}, stillHeld: () => true })).toBe(true);
+      expect(await result.current.submitPrompt(sentText, { fromCard: true, onUnsent, onLanded, onHeld: () => {}, stillHeld: () => true })).toBe(true);
     });
-    await vi.waitFor(() => expect(historyReads).toBeGreaterThan(0), { timeout: 5000, interval: 10 });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
+    await vi.waitFor(() => expect(onLanded).toHaveBeenCalledTimes(1), { timeout: 5000, interval: 10 });
+    expect(lookups).toBeGreaterThan(0);
     expect(onUnsent).not.toHaveBeenCalled();
   });
 });
@@ -889,6 +949,7 @@ describe("a lost-ack submission while another submission's turn runs", () => {
           // A turn for SOMEONE ELSE's submission is running.
           return json({ inflight: true, turn_id: "t9", submission_id: `not-${ours}` });
         }
+        if (url.includes("/queue/inputs/")) return inputRecord(queueHasOurs && url.endsWith(`/${ours}`) ? "queued" : null);
         if (url.includes("/queue")) {
           return json({ items: queueHasOurs ? [{ ...queuedRow("q1"), submission_id: ours }] : [queuedRow("q2")] });
         }
@@ -945,6 +1006,10 @@ describe("a queued (busy-conversation) submission whose response was lost", () =
           expect(body.mode).toBe("steer");
           ours = body.submission_id ?? "";
           throw new TypeError("network error");
+        }
+        if (url.includes("/queue/inputs/")) {
+          if (!url.endsWith(`/${ours}`)) return inputRecord(null);
+          return inputRecord(queueHasOurs ? "queued" : persistedHasOurs ? "completed" : null);
         }
         if (url.includes("/queue")) {
           const items = queueHasOurs ? [{ ...queuedRow("q1"), submission_id: ours }] : [];
@@ -1053,10 +1118,11 @@ describe("a held card send that recovery later proves absent", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
-        if (url.includes("/queue")) {
+        if (url.includes("/queue/inputs/")) {
           if (queueFailures-- > 0) return new Response("upstream down", { status: 503 });
-          return json({ items: [] });
+          return inputRecord(landed ? "completed" : null);
         }
+        if (url.includes("/queue")) return json({ items: [] });
         if (url.includes("/inflight")) return json({ inflight: false, turn_id: "" });
         if (url.includes("/api/conversations/"))
           return json({
@@ -1115,6 +1181,7 @@ describe("a held queued card send", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
+        if (url.includes("/queue/inputs/")) return inputRecord(landed ? "completed" : null);
         if (url.includes("/queue")) return json({ items: [] });
         if (url.includes("/api/conversations/"))
           return json({ history: landed ? [{ role: "user", type: "text", content: { text } }] : [] });
@@ -1190,6 +1257,7 @@ describe("a queued card answer removed from the queue", () => {
           removed = true;
           return json({});
         }
+        if (url.includes("/queue/inputs/")) return inputRecord(removed ? "cancelled" : "queued");
         if (url.includes("/queue")) return json({ items: removed ? [] : [{ ...queuedRow("q1"), submission_id: sid }] });
         if (url.includes("/api/conversations/")) return json({ history: [] });
         return new Response("{}", { status: 404 });
@@ -1229,6 +1297,7 @@ describe("a queued card answer whose ack was lost, later removed", () => {
           removed = true;
           return json({});
         }
+        if (url.includes("/queue/inputs/")) return inputRecord(removed ? "cancelled" : "queued");
         if (url.includes("/queue")) return json({ items: removed ? [] : [{ ...queuedRow("q1"), submission_id: sid }] });
         if (url.includes("/api/conversations/")) return json({ history: [] });
         return new Response("{}", { status: 404 });
@@ -1262,6 +1331,7 @@ describe("a queued card answer held across a page load", () => {
           sid = (JSON.parse(String(init?.body)) as { submission_id: string }).submission_id;
           return json({ queued: true, input: { id: "q1", client_input_id: "c-q1", mode: "queued", state: "queued", position: 1 }, conversation_id: CONV }, 202);
         }
+        if (url.includes("/queue/inputs/")) return inputRecord(removed ? "cancelled" : "queued");
         if (url.includes("/queue")) return json({ items: removed ? [] : [{ ...queuedRow("q1"), submission_id: sid }] });
         if (url.includes("/api/conversations/")) return json({ history: [] });
         return new Response("{}", { status: 404 });
@@ -1274,6 +1344,7 @@ describe("a queued card answer held across a page load", () => {
     await act(async () => {
       expect(await first.result.current.submitPrompt(text, { fromCard: true, onUnsent: vi.fn(), onHeld })).toBe(true);
     });
+    // Where the server is asked about it: its conversation and input_id.
     expect(onHeld).toHaveBeenCalledWith(CONV, sid);
     first.unmount();
 
@@ -1281,7 +1352,8 @@ describe("a queued card answer held across a page load", () => {
     removed = true;
     const second = renderHook(() => useTurnStream(deps));
     const onUnsent = vi.fn();
-    act(() => second.result.current.resumeHeldCardSend(CONV, text, sid, onUnsent));
+    void text;
+    act(() => second.result.current.resumeHeldCardSend(CONV, sid, onUnsent));
     await vi.waitFor(() => expect(onUnsent).toHaveBeenCalledTimes(1));
   });
 });
