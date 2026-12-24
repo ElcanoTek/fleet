@@ -86,6 +86,11 @@ type engine struct {
 	// ceiling information — the pre-#1118 behavior.
 	runOrch *orchestrationState
 
+	// stepMessages is the latest step's history as sent, reasoning blocks
+	// included, ahead of the request-local notices and reducers. sleepNotes
+	// repeats it to stay behind the cached prompt.
+	stepMessages []fantasy.Message
+
 	// consecutiveCompactions counts CONSECUTIVE ROUNDS that needed a
 	// force-compaction. It increments (at most once per round) when
 	// forceCompactMessageHistory actually compacts, is reset only by a round
@@ -1385,6 +1390,9 @@ type roundState struct {
 
 func (r *roundState) checkpointStep(ctx context.Context, opts fantasy.PrepareStepFunctionOptions) (context.Context, fantasy.PrepareStepResult, error) {
 	r.recoveryMessages = messagesForReplay(opts.Messages[r.systemPrefix:])
+	if r.engine != nil {
+		r.engine.stepMessages = slices.Clone(opts.Messages[r.systemPrefix:])
+	}
 	r.recoveryMark = r.sink.mark()
 	r.recoverySteps = opts.StepNumber
 	return ctx, fantasy.PrepareStepResult{}, nil

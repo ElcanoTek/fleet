@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
+	"github.com/ElcanoTek/fleet/internal/pgtext"
 	"github.com/ElcanoTek/fleet/internal/store"
 	"github.com/ElcanoTek/fleet/internal/tools"
 )
@@ -140,6 +141,7 @@ func waitingApprovalSummary(a store.Approval) string {
 // ends up with two cards for one thing.
 const (
 	waitingApprovalStacksLine  = "; a new call to this tool does NOT replace this card, it adds another beside it: do not call it again for the same thing"
+	waitingApprovalOthersLine  = "; it waits on another person in this chat than the one that run was for, and a new call does NOT replace it"
 	waitingApprovalStacksCount = " (a new call does NOT replace these, it adds another: do not call it again for the same thing)"
 )
 
@@ -153,8 +155,10 @@ func waitingApprovalStacks(toolName, note string) string {
 }
 
 // waitingApprovalLines renders the list: the oldest maxWaitingApprovalsListed
-// cards one per line, then the rest counted by tool.
-func waitingApprovalLines(cards []store.Approval) []string {
+// cards one per line, then the rest counted by tool. A card that waits on
+// someone other than runsAs says so ("" when every card is the run's own): a
+// call this run makes never replaces it, whatever its tool.
+func waitingApprovalLines(cards []store.Approval, runsAs string) []string {
 	lines := make([]string, 0, min(len(cards), maxWaitingApprovalsListed)+1)
 	rest := map[string]int{}
 	restTotal := 0
@@ -176,8 +180,12 @@ func waitingApprovalLines(cards []store.Approval) []string {
 		if a.ExpiresAt > 0 {
 			expires = "expires " + waitingApprovalTime(a.ExpiresAt)
 		}
+		stacks := waitingApprovalStacks(a.ToolName, waitingApprovalStacksLine)
+		if runsAs != "" && !pgtext.SameEmail(a.UserEmail, runsAs) {
+			stacks = waitingApprovalOthersLine
+		}
 		line += fmt.Sprintf(" (approval_id %s; staged %s; %s%s)",
-			dashboardText(a.ID, maxDashboardCardIDLen), waitingApprovalTime(a.CreatedAt), expires, waitingApprovalStacks(a.ToolName, waitingApprovalStacksLine))
+			dashboardText(a.ID, maxDashboardCardIDLen), waitingApprovalTime(a.CreatedAt), expires, stacks)
 		lines = append(lines, line)
 	}
 	if restTotal > 0 {
@@ -241,7 +249,7 @@ func appendWaitingApprovalsBlock(injected, inputKind string, pending []store.App
 	if inputKind != agent.InputKindChatPatrol {
 		return injected
 	}
-	lines := waitingApprovalLines(waitingDecisionCards(pending, now))
+	lines := waitingApprovalLines(waitingDecisionCards(pending, now), "")
 	if len(lines) == 0 {
 		return injected
 	}

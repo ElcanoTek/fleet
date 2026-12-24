@@ -23,28 +23,43 @@ type SleepSummarizeInput struct {
 	IsCritical func(toolName string) bool
 }
 
-// sleepNotes asks the driver for the notes the next run starts from. The
-// history is the one the run's next call would have been sent, so everything
-// up to the last round is still in the provider's prompt cache. It runs after
+// sleepNotes asks the driver for the notes the next run starts from, behind the
+// history the run's last call was sent, which is still in the provider's prompt
+// cache. It runs after
 // the last tool call and never fails the run: a panic or a cancel is no notes.
 func (e *engine) sleepNotes(ctx context.Context, summarize func(context.Context, SleepSummarizeInput) string, messages []fantasy.Message, final *fantasy.AgentResult, finalText string) (notes string) {
 	if summarize == nil || ctx.Err() != nil {
 		return ""
 	}
 	defer safe.RecoverContext(ctx, "agentcore.sleepNotes", func(any) { notes = "" })
-	history := append(slices.Clone(messages), e.roundCarry(final)...)
+	history := e.liveHistory(messages, final)
 	if text := strings.TrimSpace(finalText); text != "" && !endsWithAssistantText(history) {
 		// The finalize hook wrote the answer; the round itself had none.
 		history = append(history, fantasy.Message{
 			Role: fantasy.MessageRoleAssistant, Content: []fantasy.MessagePart{fantasy.TextPart{Text: text}},
 		})
 	}
+	// What a later turn is sent of it: no reasoning.
+	replay := messagesForReplay(history)
 	slug := slugOf(e.currentModel())
 	return strings.TrimSpace(summarize(ctx, SleepSummarizeInput{
-		CompactionSummarizeInput: e.compactionSummarizeInput(history, history),
+		CompactionSummarizeInput: e.compactionSummarizeInput(history, replay),
 		IsCritical:               e.runOrch.isRunCriticalTool,
-		HistoryTokens:            int(e.calibratedRate(slug) * float64(EstimateHistoryTokens(history, slug))),
+		HistoryTokens:            int(e.calibratedRate(slug) * float64(EstimateHistoryTokens(replay, slug))),
 	}))
+}
+
+// liveHistory is the history of the round's last request as it was sent, then
+// that request's answer. roundCarry is not that history: it drops the reasoning
+// blocks fantasy sends back between the steps of a round, so a prompt built
+// from it leaves the cached one at the round's first tool call. The answer was
+// never part of a prompt and goes without its reasoning.
+func (e *engine) liveHistory(messages []fantasy.Message, final *fantasy.AgentResult) []fantasy.Message {
+	if len(e.stepMessages) == 0 || final == nil || len(final.Steps) == 0 {
+		return append(slices.Clone(messages), e.roundCarry(final)...)
+	}
+	answer := messagesForReplay(final.Steps[len(final.Steps)-1].Messages)
+	return append(slices.Clone(e.stepMessages), e.outOfRoster.explain(answer)...)
 }
 
 func endsWithAssistantText(messages []fantasy.Message) bool {

@@ -439,3 +439,54 @@ func TestInteractiveCompactionTriesTheCachedPromptFirst(t *testing.T) {
 		}
 	}
 }
+
+// Between the steps of a run fantasy sends the model's reasoning back, so it is
+// part of the cached prompt: the notes call has to repeat it.
+func TestSleepNotesKeepTheReasoningOfTheRunsSteps(t *testing.T) {
+	fake := fakellm.New()
+	fake.SetDefault(fakellm.Scenario{Steps: []fakellm.Step{fakellm.TextStep("Deal 7 is at 91%.")}})
+	next, calls := fake.Handler(), 0
+	reasoned := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/chat/completions") {
+			calls++
+		}
+		if calls != 1 {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, choice := range []string{
+			`{"index":0,"delta":{"role":"assistant","reasoning":"pacing first","reasoning_details":[{"type":"reasoning.text","text":"pacing first","format":"anthropic-claude-v1","index":0}]}}`,
+			`{"index":0,"delta":{"reasoning_details":[{"type":"reasoning.text","signature":"sig-1","format":"anthropic-claude-v1","index":0}]}}`,
+			`{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"bash","arguments":"{\"command\":\"echo pacing\"}"}}]}}`,
+			`{"index":0,"delta":{},"finish_reason":"tool_calls"}`,
+		} {
+			fmt.Fprintf(w, "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"model\":%q,\"choices\":[%s]}\n\n", wakeModel, choice)
+		}
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	})
+	capture := &requestCapture{next: reasoned}
+	mgr := newFakeLLMManagerWithHandler(t, capture, nil)
+	l := &chatLog{at: time.Now().Add(-48 * time.Hour)}
+	for range 3 {
+		l.human("Context: "+strings.Repeat("deal seven pacing detail. ", 1500), "Noted.")
+	}
+	if _, err := mgr.RunTurn(context.Background(), TurnInput{
+		UserMessage: patrolText(1), InputKind: InputKindChatPatrol, Model: wakeModel, History: l.entries, ConversationID: "reasoned",
+		PatrolSleep: &PatrolSleep{
+			NextWake: func(context.Context) (time.Time, bool, error) { return time.Now().Add(24 * time.Hour), true, nil },
+			Ledger:   func(context.Context, LedgerSpan, func(string) bool) (PatrolLedger, error) { return PatrolLedger{}, nil },
+		},
+	}, &recordingSink{}); err != nil {
+		t.Fatal(err)
+	}
+	reqs := capture.take()
+	if len(reqs) != 3 {
+		t.Fatalf("%d requests, want two steps and the notes", len(reqs))
+	}
+	last, notes := wireMessages(t, reqs[1]), wireMessages(t, reqs[2])
+	if sent := strings.Join(last, "\n"); !strings.Contains(sent, "pacing first") || !strings.Contains(sent, "sig-1") {
+		t.Fatalf("the run's second step was not sent the reasoning: %s", last[len(last)-2])
+	}
+	requireWirePrefix(t, "notes call", last, notes)
+}

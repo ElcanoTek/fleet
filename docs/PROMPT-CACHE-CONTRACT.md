@@ -162,7 +162,9 @@ request-local tail:
   one uncached turn after the deploy.
 - **A live turn's summary call** appends to the run's own prompt and keeps its
   tools, `tool_choice` and provider options, so it reads the run's cache. Guard:
-  `TestCachedSummaryReusesTheRunsPrefixAndRunsNoTool`.
+  `TestCachedSummaryReusesTheRunsPrefixAndRunsNoTool`. A patrol's notes call
+  also keeps the reasoning blocks of the run's steps
+  (`TestSleepNotesKeepTheReasoningOfTheRunsSteps`).
 - **One-shot runs** (scheduled tasks) keep the
   request-local tail from `agentcore.Run`: the whole run is one append-only
   transcript, so the tail stays put for every step.

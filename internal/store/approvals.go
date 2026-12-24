@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -593,6 +594,31 @@ func (s *Store) ListResolvedApprovals(ctx context.Context, userEmail, convID str
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
 		out[i], out[j] = out[j], out[i]
 	}
+	return out, nil
+}
+
+// ListConversationResolvedApprovals returns the settled approvals of everyone in
+// a conversation, the last settled last (capped at
+// MaxResolvedApprovalsPerConversation). It is for what fleet tells the
+// assistant about the chat (a patrol's carry-forward record); a person's own
+// cards come from ListResolvedApprovals.
+func (s *Store) ListConversationResolvedApprovals(ctx context.Context, convID string) ([]Approval, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+approvalCols+`
+		 FROM approvals
+		 WHERE conversation_id = $1 AND status <> 'pending'
+		 ORDER BY COALESCE(resolved_at, created_at) DESC, created_at DESC, id DESC
+		 LIMIT $2`,
+		convID, MaxResolvedApprovalsPerConversation,
+	)
+	if err != nil {
+		return nil, err
+	}
+	out, err := scanApprovals(rows)
+	if err != nil {
+		return nil, err
+	}
+	slices.Reverse(out)
 	return out, nil
 }
 

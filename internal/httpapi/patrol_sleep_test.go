@@ -224,6 +224,77 @@ func TestLedgerListsTheActionsOfTurnsWithoutARecord(t *testing.T) {
 	check("after the journals were purged")
 }
 
+// The record replaces every participant's calls, so it lists every
+// participant's cards, waiting and settled, and says which are not the
+// patrol owner's.
+func TestLedgerListsTeammatesApprovals(t *testing.T) {
+	t.Parallel()
+	const owner, teammate = "trader@elcanotek.com", "teammate@elcanotek.com"
+	st := fleetdb.New(t).Chat(t)
+	srv := newDefaultChatServer(t, &patrolRecordingEngine{}, st)
+	defer srv.StopBackground()
+	ctx := context.Background()
+	seedUser(t, st, owner)
+	seedUser(t, st, teammate)
+	conv, err := st.CreateConversation(ctx, owner, "Pacing", "victoria", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetConversationMultiplayer(ctx, owner, conv.ID, true, []string{teammate}, nil); err != nil {
+		t.Fatal(err)
+	}
+	elsewhere, err := st.CreateConversation(ctx, teammate, "Other", "victoria", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage := func(convID, user, deal string) string {
+		t.Helper()
+		a, err := st.CreateApproval(ctx, convID, user, "mcp_dsp_update_deal", "call-"+deal, `{"deal_id":"`+deal+`"}`, 0, store.ApprovalSeat{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.ID
+	}
+	settle := func(id, user, result string) {
+		t.Helper()
+		if ok, err := st.ClaimApproval(ctx, user, id, "approved", approvalExecutingSentinel); err != nil || !ok {
+			t.Fatalf("claim: %v %v", ok, err)
+		}
+		if err := st.SetApprovalResult(ctx, user, id, result, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ownPending, theirPending := stage(conv.ID, owner, "D1"), stage(conv.ID, teammate, "D2")
+	ownSettled, theirSettled := stage(conv.ID, owner, "D3"), stage(conv.ID, teammate, "D4")
+	settle(ownSettled, owner, "change ch-3")
+	settle(theirSettled, teammate, "change ch-4")
+	otherChat := stage(elsewhere.ID, teammate, "D5")
+
+	ledger, err := srv.patrolSleep(owner, conv.ID, agent.InputKindChatPatrol, &turnJournalWriter{}).
+		Ledger(ctx, agent.LedgerSpan{}, agentcore.IsCriticalTool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, decisions := strings.Join(ledger.Pending, "\n"), strings.Join(ledger.Decisions, "\n")
+	if len(ledger.Pending) != 2 || !strings.Contains(pending, ownPending) || !strings.Contains(pending, theirPending) {
+		t.Errorf("waiting cards:\n%s", pending)
+	}
+	if len(ledger.Decisions) != 2 || !strings.Contains(decisions, ownSettled) || !strings.Contains(decisions, theirSettled) || !strings.Contains(decisions, "ch-4") {
+		t.Errorf("settled cards:\n%s", decisions)
+	}
+	if strings.Contains(pending, otherChat) {
+		t.Error("another chat's card is listed")
+	}
+	for _, line := range ledger.Pending {
+		if theirs := strings.Contains(line, theirPending); strings.Contains(line, "waits on another person") != theirs {
+			t.Errorf("whose card it is, is not told: %s", line)
+		}
+	}
+	if strings.Contains(pending+decisions, teammate) {
+		t.Error("the record carries a participant's email address")
+	}
+}
+
 // A staged call is left to the approval lists even when a later result row
 // settled it.
 func TestHistoryCallsLeaveStagedOnesToTheApprovals(t *testing.T) {

@@ -74,7 +74,8 @@ by the model:
   counted by tool. The newest 40 lines carry over from record to record.
 - **Approval cards settled** (the newest 20) and **still waiting**, from the
   approvals table, with their ids. Approved, ran, failed and still running are
-  kept apart.
+  kept apart. In a multiplayer chat these are every participant's cards, and a
+  waiting one that is not the patrol owner's says so (without naming anyone).
 
 The next cold wake is sent, after the system prompt and tools: the patrol's
 instructions word for word, the record, the newest messages people sent word for
@@ -97,6 +98,12 @@ rejects the request, it does not fit, or the model writes nothing after one
 refused call, a compaction falls back to the earlier isolated summary. The run's
 cost and token ceilings are read before each call, the one after a refused tool
 call included.
+
+The notes call repeats the run's last request as it was sent, with the reasoning
+blocks the model is sent back between steps. A compaction in the middle of a turn
+does not: like the round after it, it drops the reasoning of the steps before it,
+so on a model that is sent its reasoning back it reads the cache only up to the
+first of those steps.
 
 The summary is always written by the model the run is on. Reasoning effort is
 not changed.

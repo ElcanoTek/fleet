@@ -40,7 +40,6 @@ var ledgerNativeActions = map[string]bool{
 // patrolSleep is agent.TurnInput.PatrolSleep for a turn, nil unless it is a
 // patrol run.
 func (s *Server) patrolSleep(user, convID, inputKind string, journal *turnJournalWriter) *agent.PatrolSleep {
-	// No user, no ledger: the store reads an empty email as "everyone's cards".
 	if inputKind != agent.InputKindChatPatrol || strings.TrimSpace(user) == "" {
 		return nil
 	}
@@ -64,18 +63,21 @@ func (s *Server) patrolSleep(user, convID, inputKind string, journal *turnJourna
 				return agent.PatrolLedger{}, err
 			}
 			rows = withHistoryCalls(rows, span.History)
-			settled, err := s.store.ListResolvedApprovals(ctx, user, convID)
+			// Everyone's cards: the record replaces every participant's calls,
+			// and the replay it stands in for showed the assistant all of them
+			// (redactHistoryForSender).
+			settled, err := s.store.ListConversationResolvedApprovals(ctx, convID)
 			if err != nil {
 				return agent.PatrolLedger{}, err
 			}
-			pending, err := s.store.ListPendingApprovals(ctx, user, convID)
+			pending, err := s.store.ListPendingApprovals(ctx, "", convID)
 			if err != nil {
 				return agent.PatrolLedger{}, err
 			}
 			return agent.PatrolLedger{
 				Actions:   journalActionLines(rows, isCritical),
 				Decisions: settledApprovalLines(settled),
-				Pending:   waitingApprovalLines(waitingDecisionCards(pending, time.Now())),
+				Pending:   waitingApprovalLines(waitingDecisionCards(pending, time.Now()), user),
 			}, nil
 		},
 	}
