@@ -209,6 +209,7 @@ func TestOutOfRoster_ToolCallUnwrapsDirectMCPToolWhenNotDeferred(t *testing.T) {
 			{"c1", toolNameToolCall, `{"name":"mcp_srv_slack_send_message_0","arguments":{"text":"hi"}}`},
 			{"c2", toolNameToolCall, `{"name":"mcp_srv_jira_create_issue_1","arguments":{}}`},
 			{"c3", toolNameToolSearch, `{"query":"slack"}`},
+			{"c4", toolNameToolCall, `{"name":"native_0","arguments":{"x":"test"}}`},
 		},
 	)
 	runOOR(t, RunConfig{
@@ -223,6 +224,9 @@ func TestOutOfRoster_ToolCallUnwrapsDirectMCPToolWhenNotDeferred(t *testing.T) {
 	wantDenied := `mcp_srv_jira_create_issue_1 is not available in this run and was not called: the "analyst" persona's tool policy does not allow it.`
 	if got := model.resultSeen(2, "c2"); got != wantDenied {
 		t.Fatalf("c2 result = %q, want %q", got, wantDenied)
+	}
+	if got := model.resultSeen(2, "c4"); got != "ok" {
+		t.Fatalf("wrapped native result = %q", got)
 	}
 	if got := model.resultSeen(2, "c3"); !strings.Contains(got, "registered directly in your tool list") {
 		t.Fatalf("c3 result = %q, want direct-roster explanation", got)

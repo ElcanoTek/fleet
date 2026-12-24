@@ -944,6 +944,32 @@ answer follows the quality of the ask, and a few habits raise it every time.
 | **Flag, don't guess** | Tell it plainly: "if something cannot be opened or is missing, say so and continue with the rest." A report you can trust is one that tells you what it could not do. |
 | **Small asks, one at a time** | Build in steps. Get the data right, then the comparison, then the format. React to each result: "too much detail", "show that as a table", "put the dates up top". The correction conversation is how a report reaches its final shape. |
 
+### When a tool keeps failing
+
+If you see `LOOP_GUARD` in the execution trail, check the last error before
+retrying. After three matching failures on one tool, Fleet prompts the
+assistant to change approach. After **six matching failures**, Fleet blocks
+that tool until another tool succeeds or you send a new message. Changing
+just a file ID or a number can still produce the same error.
+
+Fleet also blocks the fourth identical call in the last 12 calls, even when
+the assistant alternates between two requests. Checks on jobs that report
+they're still working have a separate limit of 20 follow-up checks per job.
+
+### When a tool shows only a preview
+
+An MCP connector result can take up to **12,000 estimated tokens** and
+**64 KiB** in the assistant's context. Your administrator can lower the byte
+limit. Dense columns of numbers can reach the token limit first. For tables
+Fleet recognizes, the preview shows the row count, column names and the first
+and last two rows. Other large text results show the beginning and end.
+
+If the preview includes a workspace path, ask the assistant to use the saved
+file for calculations across all rows. Otherwise, ask for a narrower date
+range or fewer columns. The file reader (`view_file`) uses a **64 KiB** page
+by default, including room for file details and the next reading position.
+The assistant can read further pages as needed.
+
 ### Picking the model
 
 Every conversation runs on a model you can change at any point, including

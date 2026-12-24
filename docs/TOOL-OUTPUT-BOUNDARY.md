@@ -15,6 +15,10 @@ values select the 64 KiB default; zero is no longer a kill switch. A negative
 value passed to the internal live-setting setter means “clear the override,”
 after which the normalized env/default value applies.
 
+MCP results also have a 64 KiB ceiling and a 12,000 estimated token budget.
+See [agent loop recovery](AGENT-LOOP-HARDENING.md) for table previews and the
+estimator.
+
 The final wrapper covers native tools, scheduled loader tools, direct MCP,
 hidden MCP invoked through `tool_call`, and Fantasy media responses. Direct and
 deferred MCP wrap the hidden logical tool itself, so tool

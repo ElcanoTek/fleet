@@ -271,6 +271,7 @@ above fails otherwise.
 - [`A2A.md`](A2A.md) — The A2A protocol server
 - [`ACP.md`](ACP.md) — `fleet acp` — fleet as an Agent Client Protocol agent
 - [`ADMIN-SETTINGS.md`](ADMIN-SETTINGS.md) — Admin-managed workspace feature settings
+- [`AGENT-LOOP-HARDENING.md`](AGENT-LOOP-HARDENING.md) — Tool call recovery, repeat limits and connector result previews
 - [`AGENT-PLUGINS.md`](AGENT-PLUGINS.md) — Agent Plugins (#1166)
 - [`AGENT-RUNTIME.md`](AGENT-RUNTIME.md) — The fleet agent runtime
 - [`API-CLIENTS.md`](API-CLIENTS.md) — Machine clients: reaching the fleet API from another system

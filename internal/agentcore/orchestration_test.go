@@ -498,7 +498,7 @@ func TestRepeatedCallGuard_ResetsOnChange(t *testing.T) {
 	o := newOrchStateForTest()
 
 	code := `{"code":"x = 1"}`
-	for i := 0; i < maxConsecutiveIdenticalCalls; i++ {
+	for i := 0; i < maxConsecutiveIdenticalCalls-1; i++ {
 		if blocked, _ := o.checkRepeatedCall("run_python", code); blocked {
 			t.Fatalf("call %d blocked unexpectedly", i+1)
 		}
@@ -513,7 +513,7 @@ func TestRepeatedCallGuard_ResetsOnChange(t *testing.T) {
 
 	o2 := newOrchStateForTest()
 	sendArgs := `{"to_email":"a@b.com","subject":"s"}`
-	for i := 0; i < maxConsecutiveIdenticalCalls; i++ {
+	for i := 0; i < maxConsecutiveIdenticalCalls-1; i++ {
 		o2.checkRepeatedCall("mcp_sendgrid_send_email", sendArgs)
 	}
 	o2.checkRepeatedCall("confirm_audit", `{"success":true}`)

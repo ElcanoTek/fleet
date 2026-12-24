@@ -715,3 +715,19 @@ func TestTrimTrailingPartialRune(t *testing.T) {
 		}
 	}
 }
+
+func TestViewFileDefaultPageFitsOutputBoundary(t *testing.T) {
+	sb := fsTestSandbox(t)
+	path := filepath.Join(t.TempDir(), "large.txt")
+	body := strings.Repeat("abc ", ViewFileDefaultLimit)
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	page, err := runViewFile(t.Context(), sb, ViewFileParams{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page) > ViewFileDefaultLimit || !strings.Contains(page, "Use offset=65024") || !strings.Contains(page, "sha256=") {
+		t.Fatalf("bad default page, %d bytes", len(page))
+	}
+}

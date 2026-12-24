@@ -35,6 +35,8 @@ import (
 // the wording of the loop-guard noun and which checks gate finishing — is
 // expressed via config fields and the Policy seam (see policy.go), not a fork.
 type orchestrationState struct {
+	failures            map[string]failureStreak
+	calls, wrapperCalls callWindow
 	// logger is the run's context logger (its correlation ids: conv, turn,
 	// task, run, trace), set by Run; nil logs through the default (#2052).
 	logger atomic.Pointer[slog.Logger]
@@ -211,14 +213,8 @@ type orchestrationState struct {
 	// identical repeats or that failure loops until the run's timeout.
 	lastWrapperKey     string
 	lastWrapperRepeats int
-	// Async-poll state per slot (see admitAsyncPoll). *Polling is set by
-	// recordToolResult when the slot's current call returned an in-progress
-	// async status, and consumed by the next checkRepeatedCall; *Polls counts
-	// the identical repeats admitted as polls since the key last changed.
-	lastCallPolling    bool
-	lastCallPolls      int
-	lastWrapperPolling bool
-	lastWrapperPolls   int
+	// Each active job retains its own allowance across interleaved calls.
+	asyncPolls map[string]asyncPollState
 	// repeatGuardNoun parameterizes the single word that differs between the
 	// two front-ends' loop-guard message: chat says "reply to the user", cutlass
 	// says "finish the task". See checkRepeatedCall.
@@ -958,19 +954,28 @@ func (o *orchestrationState) checkRepeatedCall(toolName, rawInput string) (bool,
 	// as the real tool, whose slot below does the blocking; but a wrapper
 	// that fails before dispatch never reaches it, so identical wrapper
 	// repeats must trip on their own.
+	name := bridgedToolName(toolName, rawInput)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.failures[name].count >= 6 {
+		return true, failureBlock(name)
+	}
 	if toolName == toolNameToolCall {
-		o.mu.Lock()
-		defer o.mu.Unlock()
 		key := hashString(rawInput)
+		if polled, blocked, msg := o.admitAsyncPoll(toolName, key); polled {
+			if !blocked {
+				o.lastWrapperKey = key
+				o.lastWrapperRepeats = 1
+			}
+			return blocked, msg
+		}
+		if o.wrapperCalls.repeated(key, o.lastWrapperKey, o.lastWrapperRepeats) {
+			return true, "LOOP_GUARD: four identical calls in the last twelve. Change strategy or inspect the schema."
+		}
 		if key != o.lastWrapperKey {
 			o.lastWrapperKey = key
 			o.lastWrapperRepeats = 1
-			o.lastWrapperPolling = false
-			o.lastWrapperPolls = 0
 			return false, ""
-		}
-		if polled, blocked, msg := o.admitAsyncPoll(toolName, &o.lastWrapperPolling, &o.lastWrapperPolls, &o.lastWrapperRepeats); polled {
-			return blocked, msg
 		}
 		o.lastWrapperRepeats++
 		if o.lastWrapperRepeats <= maxConsecutiveIdenticalCalls {
@@ -981,20 +986,23 @@ func (o *orchestrationState) checkRepeatedCall(toolName, rawInput string) (bool,
 		return true, fmt.Sprintf("LOOP_GUARD (block #%d): this exact tool_call with these exact arguments has now been issued %d times in a row (execution cap: %d). Repeating it cannot produce a different result. Fix the arguments (valid JSON, a tool that exists) or take a different action.",
 			o.loopGuardTrips, o.lastWrapperRepeats, maxConsecutiveIdenticalCalls)
 	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
 
 	key := toolName + ":" + hashString(rawInput)
+	if polled, blocked, msg := o.admitAsyncPoll(toolName, key); polled {
+		if !blocked {
+			o.lastCallKey = key
+			o.lastCallRepeats = 1
+		}
+		return blocked, msg
+	}
+	if o.calls.repeated(key, o.lastCallKey, o.lastCallRepeats) {
+		return true, "LOOP_GUARD: four identical calls in the last twelve. Change strategy or inspect the schema."
+	}
 	if key != o.lastCallKey {
 		o.lastCallKey = key
 		o.lastCallRepeats = 1
-		o.lastCallPolling = false
-		o.lastCallPolls = 0
 		o.loopGuardTrips = 0
 		return false, ""
-	}
-	if polled, blocked, msg := o.admitAsyncPoll(toolName, &o.lastCallPolling, &o.lastCallPolls, &o.lastCallRepeats); polled {
-		return blocked, msg
 	}
 	o.lastCallRepeats++
 	if o.lastCallRepeats <= maxConsecutiveIdenticalCalls {
@@ -1014,6 +1022,11 @@ func (o *orchestrationState) checkRepeatedCall(toolName, rawInput string) (bool,
 // admits as polls of an async job (admitAsyncPoll) before it blocks anyway, so
 // a server that answers "working" forever still trips the guard.
 const maxConsecutiveAsyncPolls = 20
+
+type asyncPollState struct {
+	ready bool
+	count int
+}
 
 // admitAsyncPoll is the async-poll exemption to the repeat-call guard. Some
 // tools are asynchronous: the first call starts a job and returns an
@@ -1036,14 +1049,15 @@ const maxConsecutiveAsyncPolls = 20
 //
 // handled=false means no poll was pending and the caller applies the normal
 // cap. Callers must hold o.mu.
-func (o *orchestrationState) admitAsyncPoll(toolName string, polling *bool, polls, repeats *int) (handled, blocked bool, msg string) {
-	if !*polling {
+func (o *orchestrationState) admitAsyncPoll(toolName, key string) (handled, blocked bool, msg string) {
+	poll := o.asyncPolls[key]
+	if !poll.ready {
 		return false, false, ""
 	}
-	if *polls < maxConsecutiveAsyncPolls {
-		*polls++
-		*polling = false
-		*repeats = 1
+	if poll.count < maxConsecutiveAsyncPolls {
+		poll.count++
+		poll.ready = false
+		o.asyncPolls[key] = poll
 		return true, false, ""
 	}
 	o.loopGuardTrips++
@@ -1051,19 +1065,14 @@ func (o *orchestrationState) admitAsyncPoll(toolName string, polling *bool, poll
 	if noun == "" {
 		noun = repeatGuardNounFinishTask
 	}
-	o.log().Info("Enforcement: loop guard blocked tool — async job still in progress after poll cap", "tool", toolName, "polls", *polls, "cap", maxConsecutiveAsyncPolls, "trip", o.loopGuardTrips)
-	return true, true, fmt.Sprintf("LOOP_GUARD (block #%d): this exact %s call has polled an async job %d times in a row and the job still reports it is in progress (poll cap: %d). The async job is still running after %d polls; stop polling it — %s, saying the job had not finished.",
-		o.loopGuardTrips, toolName, *polls, maxConsecutiveAsyncPolls, *polls, noun)
+	o.log().Info("Enforcement: loop guard blocked tool — async job still in progress after poll cap", "tool", toolName, "polls", poll.count, "cap", maxConsecutiveAsyncPolls, "trip", o.loopGuardTrips)
+	return true, true, fmt.Sprintf("LOOP_GUARD (block #%d): this exact %s call has polled an async job %d times and the job still reports it is in progress (poll cap: %d). The async job is still running after %d polls; stop polling it — %s, saying the job had not finished.",
+		o.loopGuardTrips, toolName, poll.count, maxConsecutiveAsyncPolls, poll.count, noun)
 }
 
-// noteAsyncPollResult records, for the repeat-guard slot whose current key
-// this call holds, whether its result reported an in-progress async status
-// (see admitAsyncPoll). The guard runs BEFORE a call and this runs AFTER, so
-// the key is re-derived from the same inputs and a result is credited only to
-// the slot still holding that key — a result for a different call (parallel
-// tool calls) leaves the slot alone. A deferred call records twice: the real
-// tool's result into its slot, then the tool_call wrapper's (the same content)
-// into the wrapper slot, so both slots admit the next poll.
+// noteAsyncPollResult credits the key that produced the result, even if
+// another job began in the meantime. Wrapper keys are bare hashes, while
+// logical tool keys include the tool name, so each has a separate budget.
 //
 // Critical tools (bundle-wide or this run's manifest-declared ones, the same
 // isRunCriticalTool classification the approval and audit gates use) and
@@ -1072,17 +1081,20 @@ func (o *orchestrationState) admitAsyncPoll(toolName string, polling *bool, poll
 // {"status":"pending"} or {"status":"queued"} describes the record written,
 // not a job to wait on. Callers must hold o.mu.
 func (o *orchestrationState) noteAsyncPollResult(toolName, rawInput, resultText string, succeeded bool) {
-	if toolName == toolNameToolCall {
-		if hashString(rawInput) == o.lastWrapperKey {
-			o.lastWrapperPolling = succeeded && reportsAsyncInProgress(resultText)
-		}
+	key := hashString(rawInput)
+	if toolName != toolNameToolCall {
+		key = toolName + ":" + key
+	}
+	if !succeeded || o.isRunCriticalTool(toolName) || isEmailTool(toolName) || !reportsAsyncInProgress(resultText) {
+		delete(o.asyncPolls, key)
 		return
 	}
-	if toolName+":"+hashString(rawInput) != o.lastCallKey {
-		return
+	if o.asyncPolls == nil {
+		o.asyncPolls = make(map[string]asyncPollState)
 	}
-	o.lastCallPolling = succeeded && !o.isRunCriticalTool(toolName) && !isEmailTool(toolName) &&
-		reportsAsyncInProgress(resultText)
+	poll := o.asyncPolls[key]
+	poll.ready = true
+	o.asyncPolls[key] = poll
 }
 
 // asyncInProgressStates are the status values that mean "the job is not done,

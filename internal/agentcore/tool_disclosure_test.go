@@ -227,7 +227,7 @@ func TestDisclosureDescribeShowsRequiredAndCallEnforcesIt(t *testing.T) {
 
 	// call missing two required arguments: refused, both named, broker untouched.
 	cresp, _ := reg.callTool().Run(context.Background(), fantasy.ToolCall{ID: "tc-1", Input: `{"name":"` + name + `","arguments":{"intent":"get balance"}}`})
-	if !cresp.IsError || !strings.Contains(cresp.Content, "stripe_context, livemode") || !strings.Contains(cresp.Content, "tool_describe") {
+	if !cresp.IsError || !strings.Contains(cresp.Content, "stripe_context, livemode") || !strings.Contains(cresp.Content, "Parameters (JSON Schema)") {
 		t.Fatalf("incomplete call must be refused naming the missing arguments: %+v", cresp)
 	}
 	if broker.lastTool != "" {
@@ -289,12 +289,12 @@ func TestDisclosureRequiredNullableArgumentAcceptsNull(t *testing.T) {
 	// the one non-nullable property null: refused, and only it is named.
 	broker.lastTool = ""
 	resp, _ = reg.callTool().Run(context.Background(), fantasy.ToolCall{ID: "tc-2", Input: `{"name":"` + name + `","arguments":{"email":null,"phone":null,"owner":"x","tier":"gold","source":"web","unstated":1,"anything":1,"undeclared":1}}`})
-	if !resp.IsError || !strings.Contains(resp.Content, "email") || strings.Contains(resp.Content, "phone") || broker.lastTool != "" {
+	if !resp.IsError || !strings.Contains(resp.Content, "did not receive: email.") || broker.lastTool != "" {
 		t.Fatalf("null for a non-nullable required argument must be refused naming only it: %+v (broker %s)", resp, broker.lastTool)
 	}
 	// absent is still missing whatever the schema says about null.
 	resp, _ = reg.callTool().Run(context.Background(), fantasy.ToolCall{ID: "tc-3", Input: `{"name":"` + name + `","arguments":{"email":"a@b.c","owner":null,"tier":null,"source":null,"unstated":null,"anything":null,"undeclared":null}}`})
-	if !resp.IsError || !strings.Contains(resp.Content, "phone") {
+	if !resp.IsError || !strings.Contains(resp.Content, "did not receive: phone.") {
 		t.Fatalf("an absent nullable required argument is still missing: %+v", resp)
 	}
 
@@ -578,5 +578,23 @@ func TestAgentcoreToolTextNamesNoRemovedTool(t *testing.T) {
 	}, newDeferredToolRegistry(nil).bridgeTools()...)
 	for _, problem := range tools.RemovedToolMentions(roster) {
 		t.Error(problem)
+	}
+}
+
+func TestDisclosureSchemaBudgetAndSearch(t *testing.T) {
+	catalog := discMCPTools(5)
+	for i := range catalog {
+		catalog[i].Tool.Description = "lookup records"
+		catalog[i].Tool.InputSchema = map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "integer"}, "optional": map[string]any{"type": "string", "description": strings.Repeat("long ", 2000)}}, "required": []any{"id"}}
+	}
+	reg := newDeferredToolRegistry(mcpToolsFrom(catalog, &fakeBroker{}))
+	r, _ := reg.searchTool().Run(t.Context(), fantasy.ToolCall{Input: `{"query":"lookup"}`})
+	if strings.Count(r.Content, "required: id (integer)") != 3 {
+		t.Fatal(r.Content)
+	}
+	r, _ = reg.callTool().Run(t.Context(), fantasy.ToolCall{Input: `{"name":"mcp_srv_slack_send_message_0","arguments":{}}`})
+	_, schema, _ := strings.Cut(r.Content, "Parameters (JSON Schema):\n")
+	if !r.IsError || !json.Valid([]byte(schema)) || len(schema) > 4096 || !strings.Contains(schema, "integer") || strings.Contains(schema, "optional") {
+		t.Fatal(r.Content)
 	}
 }
