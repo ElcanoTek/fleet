@@ -3,6 +3,7 @@
 #   pip-compile --generate-hashes --allow-unsafe --strip-extras requirements.in
 # Dependabot (pip, /config/default/sandbox) keeps requirements.txt current.
 pip
+docutils>=0.23.2
 pillow>=13.0.0
 pypdf
 python-docx
