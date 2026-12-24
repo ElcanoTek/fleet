@@ -231,7 +231,7 @@ func validateMaxConcurrentCalls(s *ServerDef) error {
 		return nil
 	}
 	if s.MaxConcurrentCalls < 1 || s.MaxConcurrentCalls > mcp.MaxConcurrentCallsLimit {
-		return fmt.Errorf("mcp_servers[%q]: max_concurrent_calls must be between 1 and %d (or omitted for one call at a time), got %d", s.Name, mcp.MaxConcurrentCallsLimit, s.MaxConcurrentCalls)
+		return fmt.Errorf("mcp_servers[%q]: max_concurrent_calls must be between 1 and %d (1 = one call at a time, omitted = %d), got %d", s.Name, mcp.MaxConcurrentCallsLimit, mcp.DefaultMaxConcurrentCalls, s.MaxConcurrentCalls)
 	}
 	if s.Type != "stdio" {
 		return fmt.Errorf("mcp_servers[%q]: max_concurrent_calls applies to stdio servers only; calls to a %s server already overlap", s.Name, s.Type)

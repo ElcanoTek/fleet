@@ -82,6 +82,7 @@ var bareSlogAllowed = map[string]string{
 	"internal/agentcore.installUnattendedDisabledSet":   reasonConfig,
 	"internal/agentcore.modelsCache.ensureFresh":        reasonProcess,
 	"internal/agentcore.toolInputSchemaProblem":         "compiles the JSON Schema metaschema once per process (sync.Once); the failure disables the check process-wide",
+	"internal/clientconfig.Bundle.resolveEmailLogo":     reasonConfig,
 	"internal/clientconfig.Bundle.validate":             reasonConfig,
 	"internal/clientconfig.Load":                        reasonConfig,
 	"internal/clientconfig.mergeRemoteCatalog":          reasonConfig,

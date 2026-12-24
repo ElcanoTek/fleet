@@ -245,7 +245,8 @@ type MCPServerSpec struct {
 	// workspace never overrides.
 	DirPinned bool
 	// MaxConcurrentCalls is how many calls a stdio server answers at once
-	// (manifest max_concurrent_calls); 0 and 1 mean one at a time.
+	// (manifest max_concurrent_calls); 0 means
+	// mcp.DefaultMaxConcurrentCalls and 1 means one at a time.
 	MaxConcurrentCalls int
 	// AccountVars are the base credential env-var names whose `<VAR>_<ACCOUNT>`
 	// suffixes name this server's provisioned credential seats (creds.AccountsFor).

@@ -112,8 +112,8 @@ type Server struct {
 	def ServerDef
 
 	// concurrent says calls may overlap on this server: an HTTP server, where
-	// each call is a request of its own, or a stdio server that opted in with
-	// ServerDef.MaxConcurrentCalls. slots then bounds the stdio calls in
+	// each call is a request of its own, or a stdio server that did not opt
+	// out with ServerDef.MaxConcurrentCalls 1. slots then bounds the stdio calls in
 	// flight; nil = no bound of its own. Both are set once, by buildServer.
 	concurrent bool
 	slots      chan struct{}
@@ -1169,7 +1169,7 @@ func newStdioServerTransport(def ServerDef) (Transport, error) {
 	if err != nil {
 		return nil, err
 	}
-	if def.MaxConcurrentCalls > 1 {
+	if EffectiveMaxConcurrentCalls(def.MaxConcurrentCalls) > 1 {
 		return newMuxStdioTransport(proc), nil
 	}
 	return proc, nil

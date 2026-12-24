@@ -532,14 +532,109 @@ func TestMuxStdio_StderrIsNotAttributedToACall(t *testing.T) {
 	})
 }
 
-// TestStdioServer_DefaultStaysSerial pins that a server which did not opt in
-// keeps the one-call-at-a-time transport and lock.
-func TestStdioServer_DefaultStaysSerial(t *testing.T) {
+func TestEffectiveMaxConcurrentCalls(t *testing.T) {
 	t.Parallel()
-	for _, limit := range []int{0, 1} {
-		s := startMux(t, limit)
-		if _, serial := s.transport.(*StdioTransport); !serial || s.concurrent || s.slots != nil {
-			t.Errorf("max_concurrent_calls %d did not stay serial", limit)
+	for n, want := range map[int]int{
+		-1: DefaultMaxConcurrentCalls, 0: DefaultMaxConcurrentCalls, 1: 1, 2: 2,
+		MaxConcurrentCallsLimit: MaxConcurrentCallsLimit, MaxConcurrentCallsLimit + 1: MaxConcurrentCallsLimit,
+	} {
+		if got := EffectiveMaxConcurrentCalls(n); got != want {
+			t.Errorf("EffectiveMaxConcurrentCalls(%d) = %d, want %d", n, got, want)
+		}
+	}
+}
+
+// TestStdioServer_DefaultIsConcurrent pins that a server whose entry omits
+// max_concurrent_calls works on four calls at once, and no more.
+func TestStdioServer_DefaultIsConcurrent(t *testing.T) {
+	t.Parallel()
+	s := startMux(t, 0)
+	mux, ok := s.transport.(*muxStdioTransport)
+	if !ok || !s.concurrent || cap(s.slots) != 4 {
+		t.Fatalf("transport %T, concurrent %v, %d slots; want the multiplexed transport with 4", s.transport, s.concurrent, cap(s.slots))
+	}
+	texts := []string{"a", "b", "c", "d"}
+	calls := make([]<-chan muxAnswer, 0, len(texts))
+	for _, text := range texts {
+		calls = append(calls, muxGo(t.Context(), s, "hold", text))
+	}
+	waitFor(t, "four calls to be worked on at once", func() bool { return muxDirect(t, mux, "held", "") == "4" })
+
+	shortCtx, stop := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer stop()
+	if _, err := muxText(shortCtx, s, "held", ""); !errors.Is(err, context.DeadlineExceeded) || !RequestNotSent(err) {
+		t.Fatalf("a fifth call = %v, want it to give up unsent", err)
+	}
+	for i, text := range texts {
+		muxDirect(t, mux, "free", text)
+		if got := <-calls[i]; got.err != nil || got.text != text {
+			t.Errorf("call %s answered %+v", text, got)
+		}
+	}
+}
+
+// TestStdioServer_OneStaysSerial pins the opt-out: max_concurrent_calls 1
+// keeps the one-call-at-a-time transport and lock, so a second call is not
+// sent while the first is being worked on.
+func TestStdioServer_OneStaysSerial(t *testing.T) {
+	t.Parallel()
+	s := startMux(t, 1)
+	if _, serial := s.transport.(*StdioTransport); !serial || s.concurrent || s.slots != nil {
+		t.Fatalf("transport %T, concurrent %v, slots %v; want the serial transport", s.transport, s.concurrent, s.slots)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	first := muxGo(ctx, s, "hold", "first")
+	waitFor(t, "the first call to take the server", func() bool {
+		if s.mu.TryLock() {
+			s.mu.Unlock()
+			return false
+		}
+		return true
+	})
+	shortCtx, stop := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer stop()
+	if _, err := muxText(shortCtx, s, "held", ""); !errors.Is(err, context.DeadlineExceeded) || !RequestNotSent(err) {
+		t.Errorf("a second call = %v, want it to give up unsent", err)
+	}
+	cancel()
+	if got := <-first; !errors.Is(got.err, context.Canceled) {
+		t.Errorf("first call = %+v, want cancelled", got)
+	}
+}
+
+// TestReload_MaxConcurrentCalls pins what a reload makes of the key: omitted
+// and the default spelled out are the same server, which keeps running, while
+// a change to or from 1 restarts it with the other transport.
+func TestReload_MaxConcurrentCalls(t *testing.T) {
+	t.Parallel()
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not available")
+	}
+	c := NewClient()
+	t.Cleanup(func() { _ = c.Close() })
+	def := ServerDef{Name: "mux", Command: python, Args: []string{"testdata/mux_server.py"}}
+	if err := c.AddStdioServerDef(t.Context(), def); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		limit     int
+		restarted bool
+		slots     int
+	}{{4, false, 4}, {0, false, 4}, {1, true, 0}, {1, false, 0}, {0, true, 4}} {
+		def.MaxConcurrentCalls = step.limit
+		before := c.servers["mux"]
+		sum, err := c.Reload(t.Context(), []ServerDef{def})
+		if err != nil {
+			t.Fatal(err)
+		}
+		after := c.servers["mux"]
+		if got := len(sum.Restarted) == 1; got != step.restarted || (after != before) != step.restarted {
+			t.Errorf("reload to %d: %+v, want restarted=%v", step.limit, sum, step.restarted)
+		}
+		if cap(after.slots) != step.slots {
+			t.Errorf("reload to %d: %d slots, want %d", step.limit, cap(after.slots), step.slots)
 		}
 	}
 }

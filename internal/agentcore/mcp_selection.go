@@ -116,7 +116,8 @@ type MCPServerBase struct {
 	// drops the token-bearing keys.
 	User MCPUserIdentity
 	// MaxConcurrentCalls is how many calls a stdio server answers at once
-	// (manifest max_concurrent_calls); 0 and 1 mean one at a time.
+	// (manifest max_concurrent_calls); 0 means
+	// mcp.DefaultMaxConcurrentCalls and 1 means one at a time.
 	MaxConcurrentCalls int
 	// TaskID is the scheduled task this base is bound for, substituted for
 	// ${FLEET_TASK_ID} at spawn (SpawnEnv). Only the scheduled per-run paths

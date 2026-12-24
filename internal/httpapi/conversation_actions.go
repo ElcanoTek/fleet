@@ -126,7 +126,7 @@ func (s *Server) formatPendingApprovalCards(pending []store.Approval, id string,
 			approvals = append(approvals, map[string]any{"approval_id": a.ID})
 			continue
 		}
-		card := approvalClientFields(a.ToolName, a.ArgsJSON, id, ownPrivate)
+		card := approvalClientFields(a.ToolName, a.ArgsJSON, id, ownPrivate, s.emailLogoPath())
 		applyCallNoSessionFlag(card, a.ToolName, a.ArgsJSON, isAutonomousConv)
 		if summary, ok := card["summary"].(map[string]any); ok {
 			card["summary"] = withBrowserSessionSite(summary, a.ToolName, a.ArgsJSON, a.UserEmail)
@@ -332,7 +332,7 @@ func (s *Server) formatResolvedApprovalCards(resolved []store.Approval, id strin
 		card := map[string]any{
 			"approval_id":  a.ID,
 			"tool":         a.ToolName,
-			"summary":      summarizeApprovalInput(a.ToolName, a.ArgsJSON, id, ownPrivate),
+			"summary":      summarizeApprovalInput(a.ToolName, a.ArgsJSON, id, ownPrivate, s.emailLogoPath()),
 			"status":       a.Status,
 			"result_text":  a.ResultText,
 			"mcp_server":   a.MCPServer,
@@ -387,10 +387,10 @@ func (s *Server) handleConversationApprovalGetWithMode(w http.ResponseWriter, r 
 		var card map[string]any
 		if conv != nil {
 			s.withCardPreviewFiles(conv, user, func(ownPrivate bool) {
-				card = approvalRequiredEvent(a, a.ArgsJSON, convID, ownPrivate)
+				card = approvalRequiredEvent(a, a.ArgsJSON, convID, ownPrivate, s.emailLogoPath())
 			})
 		} else {
-			card = approvalRequiredEvent(a, a.ArgsJSON, convID, false)
+			card = approvalRequiredEvent(a, a.ArgsJSON, convID, false, s.emailLogoPath())
 		}
 		applyCallNoSessionFlag(card, a.ToolName, a.ArgsJSON, isAutonomousConv)
 		pending = append(pending, card)
