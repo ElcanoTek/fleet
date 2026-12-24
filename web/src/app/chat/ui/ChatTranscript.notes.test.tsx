@@ -132,6 +132,14 @@ describe.each([
     view.unmount();
   });
 
+  it("says when a patrol run saved notes for the next one", async () => {
+    const note = "Notes saved for the next run. If it starts after more than an hour, it reads them instead of the whole chat. To turn this off, edit the patrol.";
+    await transcript([user, reply({ state: "done", carryForward: true })]);
+    const { t } = await import("@/app/lib/i18n");
+    expect(t(note) === note).toBe(language === "en");
+    expect(screen.getByText(t(note))).toBeInTheDocument();
+  });
+
   it("counts the earlier messages a summary made room from", async () => {
     for (const [removedTurns, sentence] of [[1, compacted[0]], [4, compacted[1]]] as const) {
       const view = await transcript([user, reply({ state: "done", contextCompacted: { removedTurns, summaryTokens: 900 } })]);

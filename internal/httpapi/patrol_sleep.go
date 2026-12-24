@@ -1,0 +1,235 @@
+package httpapi
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/ElcanoTek/fleet/internal/agent"
+	"github.com/ElcanoTek/fleet/internal/agentcore"
+	"github.com/ElcanoTek/fleet/internal/store"
+	"github.com/ElcanoTek/fleet/internal/tools"
+)
+
+// What a finishing patrol run is told by fleet for its carry-forward record
+// (docs/PATROL-COST-CONTROLS.md): when the chat's next patrol fires, and what
+// the turn journal and the approvals table say was done, decided and left
+// waiting. The model writes the rest of the record; it never writes these.
+
+const (
+	// maxLedgerDecisions bounds the settled cards listed, newest kept.
+	maxLedgerDecisions = 20
+	// maxLedgerOtherTools bounds the tools named in the count of other calls.
+	maxLedgerOtherTools = 12
+	// maxLedgerResultRunes bounds a result excerpt, which is where an id an
+	// action returned is found.
+	maxLedgerResultRunes = 200
+)
+
+// ledgerNativeActions are fleet's own tools that act outside the sandbox but
+// are not in the bundle's critical list.
+var ledgerNativeActions = map[string]bool{
+	tools.ChatPatrolToolName: true,
+	"schedule_task":          true,
+	"manage_tasks":           true,
+}
+
+// patrolSleep is agent.TurnInput.PatrolSleep for a turn, nil unless it is a
+// patrol run.
+func (s *Server) patrolSleep(user, convID, turnID, inputKind string, journal *turnJournalWriter) *agent.PatrolSleep {
+	// No user, no ledger: the store reads an empty email as "everyone's cards".
+	if inputKind != agent.InputKindChatPatrol || strings.TrimSpace(user) == "" {
+		return nil
+	}
+	return &agent.PatrolSleep{
+		NextWake: func(ctx context.Context) (time.Time, bool, error) {
+			// Everyone's schedules in the chat: the next run is sent this
+			// history whoever set it up.
+			list, err := s.store.ListChatSchedules(ctx, "", convID, false)
+			if err != nil {
+				return time.Time{}, false, err
+			}
+			at, ok := nextPatrolWake(list)
+			return at, ok, nil
+		},
+		Ledger: func(ctx context.Context, isCritical func(string) bool) (agent.PatrolLedger, error) {
+			if journal.Degraded() {
+				return agent.PatrolLedger{}, errJournalIncomplete
+			}
+			rows, err := s.store.LoadTurnJournal(ctx, turnID)
+			if err != nil {
+				return agent.PatrolLedger{}, err
+			}
+			settled, err := s.store.ListResolvedApprovals(ctx, user, convID)
+			if err != nil {
+				return agent.PatrolLedger{}, err
+			}
+			pending, err := s.store.ListPendingApprovals(ctx, user, convID)
+			if err != nil {
+				return agent.PatrolLedger{}, err
+			}
+			return agent.PatrolLedger{
+				Actions:   journalActionLines(rows, isCritical),
+				Decisions: settledApprovalLines(settled),
+				Pending:   waitingApprovalLines(waitingDecisionCards(pending, time.Now())),
+			}, nil
+		},
+	}
+}
+
+// nextPatrolWake is when the first active schedule fires. ok is false when
+// none will, or when that one is sent the full history anyway.
+func nextPatrolWake(list []store.ChatSchedule) (time.Time, bool) {
+	var next *store.ChatSchedule
+	for i, sc := range list {
+		if sc.Status == store.ChatScheduleStatusActive && sc.NextRunAt > 0 && (next == nil || sc.NextRunAt < next.NextRunAt) {
+			next = &list[i]
+		}
+	}
+	if next == nil || next.FullHistory {
+		return time.Time{}, false
+	}
+	return time.Unix(next.NextRunAt, 0), true
+}
+
+// journalActionLines lists the run's acting calls (its critical tools and
+// fleet's own) one per line with their call ids and outcomes, and counts
+// its other calls by tool. A call staged for approval is left to the approval
+// lists, which know what became of it.
+func journalActionLines(rows []store.TurnJournalRow, isCritical func(string) bool) []string {
+	results := map[string]store.TurnJournalRow{}
+	for _, r := range rows {
+		if r.Kind == store.TurnJournalResult {
+			results[r.CallID] = r
+		}
+	}
+	var lines []string
+	other, failed := map[string]int{}, map[string]int{}
+	var ended int64
+	for _, r := range rows {
+		ended = max(ended, r.CreatedAt)
+		if r.Kind != store.TurnJournalIntent {
+			continue
+		}
+		res, answered := results[r.CallID]
+		if answered && strings.HasPrefix(res.Content, "APPROVAL_REQUIRED") {
+			continue
+		}
+		tool := agentcore.BridgedToolName(r.ToolName, r.Content)
+		name := dashboardText(tool, maxWaitingApprovalToolRunes)
+		if !isCritical(tool) && !ledgerNativeActions[tool] {
+			other[name]++
+			if answered && res.IsErr {
+				failed[name]++
+			}
+			continue
+		}
+		outcome := "outcome unknown: it was started and no result was recorded"
+		if answered {
+			outcome = "succeeded"
+			if res.IsErr {
+				outcome = "failed"
+			}
+			if excerpt := ledgerExcerpt(res.Content); excerpt != "" {
+				outcome += fmt.Sprintf("; result %q", excerpt)
+			}
+		}
+		line := fmt.Sprintf("%s: %s", waitingApprovalTime(r.CreatedAt), name)
+		if args := ledgerExcerpt(r.Content); args != "" {
+			line += fmt.Sprintf(" with %q", args)
+		}
+		lines = append(lines, fmt.Sprintf("%s (call_id %s): %s", line, dashboardText(r.CallID, maxDashboardCardIDLen), outcome))
+	}
+	if len(other) > 0 {
+		lines = append(lines, fmt.Sprintf("%s: other tool calls in that run: %s", waitingApprovalTime(ended), toolCounts(other, failed)))
+	}
+	return lines
+}
+
+// toolCounts is "a ×3, b ×1 (1 failed)", most calls first, then by name.
+func toolCounts(calls, failed map[string]int) string {
+	names := make([]string, 0, len(calls))
+	for name := range calls {
+		names = append(names, name)
+	}
+	sort.Slice(names, func(i, j int) bool {
+		if calls[names[i]] != calls[names[j]] {
+			return calls[names[i]] > calls[names[j]]
+		}
+		return names[i] < names[j]
+	})
+	parts := make([]string, 0, maxLedgerOtherTools+1)
+	for i, name := range names {
+		if i == maxLedgerOtherTools {
+			parts = append(parts, fmt.Sprintf("%d more tools", len(names)-i))
+			break
+		}
+		part := fmt.Sprintf("%s ×%d", name, calls[name])
+		if failed[name] > 0 {
+			part += fmt.Sprintf(" (%d failed)", failed[name])
+		}
+		parts = append(parts, part)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// settledApprovalLines lists the newest settled cards, oldest first: what was
+// decided, and what the action then did.
+func settledApprovalLines(settled []store.Approval) []string {
+	cards := make([]store.Approval, 0, len(settled))
+	for _, a := range settled {
+		if a.ToolName == previewEmailToolName || a.ToolName == tools.SuggestAdvancedModelToolName {
+			continue // neither is an action
+		}
+		cards = append(cards, a)
+	}
+	cards = cards[max(0, len(cards)-maxLedgerDecisions):]
+	lines := make([]string, 0, len(cards))
+	for _, a := range cards {
+		line := dashboardText(a.ToolName, maxWaitingApprovalToolRunes)
+		if summary := waitingApprovalSummary(a); summary != "" {
+			line += fmt.Sprintf(": %q", summary)
+		}
+		lines = append(lines, fmt.Sprintf("%s (approval_id %s; %s)", line, dashboardText(a.ID, maxDashboardCardIDLen), settledApprovalOutcome(a)))
+	}
+	return lines
+}
+
+// settledApprovalOutcome keeps the decision and the action's result apart: a
+// card can be approved and its action still fail, or still be running.
+func settledApprovalOutcome(a store.Approval) string {
+	when := ""
+	if a.ResolvedAt > 0 {
+		when = " " + waitingApprovalTime(a.ResolvedAt)
+	}
+	if a.Status != "approved" {
+		return dashboardText(a.Status, maxWaitingApprovalToolRunes) + when + ", not run"
+	}
+	switch {
+	case a.ResultText == approvalExecutingSentinel:
+		return "approved" + when + ", still running when this was written"
+	case !a.IsErr.Valid:
+		return "approved" + when + ", outcome not recorded"
+	case a.IsErr.Bool:
+		return "approved" + when + ", failed" + ledgerResult(a.ResultText)
+	}
+	return "approved" + when + ", ran" + ledgerResult(a.ResultText)
+}
+
+func ledgerResult(text string) string {
+	if excerpt := ledgerExcerpt(text); excerpt != "" {
+		return fmt.Sprintf("; result %q", excerpt)
+	}
+	return ""
+}
+
+// ledgerExcerpt is the start of a call's arguments or result as one safe line,
+// "" when the secret redaction would alter it.
+func ledgerExcerpt(text string) string {
+	if strings.TrimSpace(text) == "" || tools.RedactionWouldAlter([]byte(text)) {
+		return ""
+	}
+	return dashboardText(text, maxLedgerResultRunes)
+}

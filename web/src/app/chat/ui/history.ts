@@ -1220,6 +1220,8 @@ export type Message = {
   contextPressure?: ContextPressureNotice;
   /** Set when older context was proactively summarized to make room (#209). Informational. */
   contextCompacted?: ContextCompactedNotice;
+  /** This patrol run saved notes the next one can start from. */
+  carryForward?: boolean;
   /**
    * true for the empty reply a reload made to hold cards when the
    * conversation had no reply yet (attachTranscriptCards). It is not a reply:
@@ -1626,6 +1628,8 @@ export type ChatSchedule = {
   last_run_at?: number;
   run_count: number;
   max_runs?: number;
+  /** Every run is sent the whole chat; left out when it is not. */
+  full_history?: boolean;
   created_at?: number;
   updated_at?: number;
   /**
@@ -1842,6 +1846,7 @@ export function historyToMessages(entries: HistoryEntry[]): Message[] {
         failure?: ModelRequiredEventPayload;
         model?: string;
         compactions?: unknown;
+        carry_forward?: unknown;
       };
       current.summary = {
         costUsd: c.cost_usd ?? 0,
@@ -1873,6 +1878,7 @@ export function historyToMessages(entries: HistoryEntry[]): Message[] {
       // (and the skills it kept) survive a reload.
       const compacted = contextCompactedFromRecords(c.compactions);
       if (compacted) current.contextCompacted = compacted;
+      if (c.carry_forward) current.carryForward = true;
       // A turn whose provider failed after a tool ran keeps those tool records
       // and closes with the turn.model_required card it showed live. Without
       // this the reload read as a finished turn with no reply.

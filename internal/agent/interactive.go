@@ -46,6 +46,10 @@ type TurnConfig struct {
 	// EnableResendBudget opts an unattended recurring patrol turn into
 	// cost-aware resend-budget compaction (#1534).
 	EnableResendBudget bool
+	// TokenCalibration and SleepSummarizer are agentcore.RunConfig's and
+	// agentcore.Deps' fields of the same names.
+	TokenCalibration *agentcore.TokenCalibration
+	SleepSummarizer  func(context.Context, agentcore.SleepSummarizeInput) string
 	// SpendCheckpoint is agentcore.RunConfig.SpendCheckpoint: a person sent
 	// this turn and can answer the question the checkpoint asks.
 	SpendCheckpoint bool
@@ -201,6 +205,7 @@ func RunInteractiveTurn(ctx context.Context, tc TurnConfig, obs agentcore.Observ
 		MCPCatalog:              tc.MCPCatalog,
 		Finalize:                buildInteractiveFinalize(tc),
 		CompactionSummarizer:    buildInteractiveCompactionSummarizer(tc),
+		SleepSummarizer:         tc.SleepSummarizer,
 		HealthRegistry:          tc.HealthRegistry,
 		TurnJournal:             tc.TurnJournal,
 		SteerSource:             tc.SteerSource,
@@ -232,6 +237,7 @@ func RunInteractiveTurn(ctx context.Context, tc TurnConfig, obs agentcore.Observ
 		ThinkingConfig:     tc.ThinkingConfig,
 		RuntimeDateInInput: tc.RuntimeDateInMessages,
 		EnableResendBudget: tc.EnableResendBudget,
+		TokenCalibration:   tc.TokenCalibration,
 		SpendCheckpoint:    tc.SpendCheckpoint,
 	}
 	return agentcore.Run(ctx, agentcore.ModeInteractive, cfg, deps)
@@ -436,7 +442,18 @@ const interactiveForceFinalSummaryNudge = forceFinalSummaryNudge
 // brief, tagged so the cache layer treats it as a stable boundary.
 func buildInteractiveCompactionSummarizer(tc TurnConfig) func(context.Context, agentcore.CompactionSummarizeInput) fantasy.Message {
 	return func(ctx context.Context, in agentcore.CompactionSummarizeInput) fantasy.Message {
-		summary := summarizeDroppedMiddleWith(ctx, summarizerModel(in, tc.Model), in, chatCompactionCurrentRequestAddendum(in.CurrentRequest))
+		model := summarizerModel(in, tc.Model)
+		addendum := chatCompactionCurrentRequestAddendum(in.CurrentRequest)
+		// Behind the run's own cached prompt first; the isolated call below
+		// pays the full input price for the same messages.
+		request := cachedCompactionRequest + addendum
+		if containsPriorCompactionSummary(in.Droppable) {
+			request += compactionSummarizeUpdateAddendum
+		}
+		summary := summarizeBehindCachedPrompt(ctx, model, in, request)
+		if summary == "" {
+			summary = summarizeDroppedMiddleWith(ctx, model, in, addendum)
+		}
 		// Tag with the compaction prefix so PromptCachingStep's optional
 		// compaction-summary breakpoint can find it.
 		return fantasy.NewUserMessage(compactionSummaryPrefix + "] " + summary)
@@ -598,7 +615,15 @@ func containsPriorCompactionSummary(messages []fantasy.Message) bool {
 // keep using workspace files whose creating messages are gone.
 const compactionSummarizeSystemPrompt = `You are condensing a chat between a user and an AI agent so the conversation can continue with a smaller context.
 
-Produce a structured plain-text summary with these sections (omit a section only when it has no content):
+` + compactionSummarySections + `
+
+` + compactionMiddleOnlyRule + `
+
+` + compactionSummaryRules
+
+// compactionSummarySections is the summary's fixed outline, shared by the
+// isolated summarizer and the one that asks behind the run's cached prompt.
+const compactionSummarySections = `Produce a structured plain-text summary with these sections (omit a section only when it has no content):
 
 ## Goal
 What the user is trying to accomplish, in their own terms.
@@ -618,11 +643,13 @@ Decisions made and why, including alternatives that were rejected.
 Concrete follow-ups, in order.
 
 ## Critical Context
-Exact file paths, function names, identifiers, URLs, error messages, and numbers needed to continue. The agent's sandbox workspace (files it wrote) and any persistent Python session keep their state through this summarization — the messages that created them will no longer be visible, so record the paths and variable names worth remembering.
+Exact file paths, function names, identifiers, URLs, error messages, and numbers needed to continue. The agent's sandbox workspace (files it wrote) and any persistent Python session keep their state through this summarization — the messages that created them will no longer be visible, so record the paths and variable names worth remembering.`
 
-You are shown only the middle of the conversation. Its opening message — the user's original request — stays in front of the agent verbatim, ahead of your summary, and you are not shown it. Summarize what these messages show and nothing about that request: never write that an input, recipient, approval, permission or instruction is missing, unknown, unconfirmed or unauthorized just because it does not appear here. The agent treats your summary as fact, so a guess about the request becomes a false constraint.
+// compactionMiddleOnlyRule is for a summarizer that is shown the dropped
+// messages alone.
+const compactionMiddleOnlyRule = `You are shown only the middle of the conversation. Its opening message — the user's original request — stays in front of the agent verbatim, ahead of your summary, and you are not shown it. Summarize what these messages show and nothing about that request: never write that an input, recipient, approval, permission or instruction is missing, unknown, unconfirmed or unauthorized just because it does not appear here. The agent treats your summary as fact, so a guess about the request becomes a false constraint.`
 
-Skill files (skills/<name>/SKILL.md or user-skills/<name>/SKILL.md) are instructions the agent is following. When these messages read one, name the skill and say where the work stands against it, but do not copy, paraphrase or condense its rules: the platform attaches each skill file's full text after your summary. A line "(Skill files attached again after the new summary: …)" marks skill text that is attached again the same way; leave it out of your summary.
+const compactionSummaryRules = `Skill files (skills/<name>/SKILL.md or user-skills/<name>/SKILL.md) are instructions the agent is following. When these messages read one, name the skill and say where the work stands against it, but do not copy, paraphrase or condense its rules: the platform attaches each skill file's full text after your summary. A line "(Skill files attached again after the new summary: …)" marks skill text that is attached again the same way; leave it out of your summary.
 
 Be specific and do not speculate. Preserve exact file paths, function names, and error messages verbatim. Aim for 300–800 words. Do NOT continue the conversation — return only the summary text, no preamble.`
 

@@ -117,6 +117,7 @@ func (s *scheduleFakeStore) CreateChatSchedule(_ context.Context, in store.ChatS
 		NextRunAt:       nextRun,
 		CreatedAt:       now,
 		UpdatedAt:       now,
+		FullHistory:     in.FullHistory != nil && *in.FullHistory,
 	}
 	s.schedules[sc.ID] = sc
 	return &sc, nil
@@ -157,6 +158,9 @@ func (s *scheduleFakeStore) UpdateChatSchedule(_ context.Context, userEmail, con
 	if patch.Status != nil {
 		sc.Status = *patch.Status
 	}
+	if patch.FullHistory != nil {
+		sc.FullHistory = *patch.FullHistory
+	}
 	sc.UpdatedAt = time.Now().Unix()
 	s.schedules[scheduleID] = sc
 	return &sc, nil
@@ -181,6 +185,7 @@ func (s *scheduleFakeStore) RefreshClaimedPatrolInput(_ context.Context, row *st
 	}
 	run, _ := strconv.Atoi(parts[1])
 	row.Message = store.ChatPatrolInputText(sc, run)
+	row.PatrolFullHistory = sc.FullHistory
 	for i := range s.queue {
 		if s.queue[i].ID == row.ID {
 			s.queue[i].Message = row.Message
@@ -260,6 +265,7 @@ type patrolRecordingEngine struct {
 	lastInputKind   string
 	lastUserMessage string
 	lastAdminEmail  string
+	lastInput       TurnInput
 	invokeTool      bool
 }
 
@@ -268,6 +274,7 @@ func (e *patrolRecordingEngine) RunTurn(ctx context.Context, in TurnInput, sink 
 	e.lastInputKind = in.InputKind
 	e.lastUserMessage = in.UserMessage
 	e.lastAdminEmail = in.AdminEmail
+	e.lastInput = in
 	shouldCallTool := e.invokeTool
 	e.mu.Unlock()
 

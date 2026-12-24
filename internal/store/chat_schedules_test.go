@@ -1343,3 +1343,51 @@ func chatNoticesOf(t *testing.T, s *Store, convID string) []string {
 	}
 	return out
 }
+
+// TestChatScheduleFullHistory: off for a new patrol, set and cleared by an
+// edit, kept by an edit that does not name it and by an in-place re-create,
+// and read by the launch of a run that was already waiting.
+func TestChatScheduleFullHistory(t *testing.T) {
+	t.Parallel()
+	s, dsn := newTestStoreDSN(t)
+	const user = "full-history@elcanotek.com"
+	seedAccount(t, s, user)
+	ctx := context.Background()
+	conv, err := s.CreateConversation(ctx, user, "Pacing", "victoria", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := ChatScheduleInput{ConversationID: conv.ID, UserEmail: user, Title: "Pacing", Prompt: "Check pacing.", CronExpr: "0 9 * * *"}
+	sc, err := s.CreateChatSchedule(ctx, in)
+	if err != nil || sc.FullHistory {
+		t.Fatalf("new patrol = %+v, %v; want full_history off", sc, err)
+	}
+	fired := fireDueChatSchedules(t, s, dsn, time.Unix(sc.NextRunAt+1, 0))
+	if len(fired) != 1 {
+		t.Fatalf("fire = %+v", fired)
+	}
+	on, off := true, false
+	if sc, err = s.UpdateChatSchedule(ctx, user, conv.ID, sc.ID, ChatSchedulePatch{FullHistory: &on}); err != nil || !sc.FullHistory {
+		t.Fatalf("turned on = %+v, %v", sc, err)
+	}
+	if row := claimPatrolRun(t, s, conv.ID, "claim-1"); !row.PatrolFullHistory || !strings.Contains(row.Message, "full access to prior messages") {
+		t.Fatalf("launched run = %+v; want the setting as it is at launch", row)
+	}
+	title := "Pacing check"
+	if sc, err = s.UpdateChatSchedule(ctx, user, conv.ID, sc.ID, ChatSchedulePatch{Title: &title}); err != nil || !sc.FullHistory {
+		t.Fatalf("after another edit = %+v, %v", sc, err)
+	}
+	if sc, err = s.CreateChatSchedule(ctx, in); err != nil || !sc.FullHistory {
+		t.Fatalf("re-created in place = %+v, %v; want the person's choice kept", sc, err)
+	}
+	if sc, err = s.UpdateChatSchedule(ctx, user, conv.ID, sc.ID, ChatSchedulePatch{FullHistory: &off}); err != nil || sc.FullHistory {
+		t.Fatalf("turned off = %+v, %v", sc, err)
+	}
+	in.AllowMultiple, in.FullHistory = true, &on
+	if sc, err = s.CreateChatSchedule(ctx, in); err != nil || !sc.FullHistory {
+		t.Fatalf("created with it = %+v, %v", sc, err)
+	}
+	if list, err := s.ListChatSchedules(ctx, user, conv.ID, false); err != nil || len(list) != 2 {
+		t.Fatalf("list = %+v, %v", list, err)
+	}
+}

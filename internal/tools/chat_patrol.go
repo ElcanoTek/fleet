@@ -34,6 +34,7 @@ type ChatPatrolParams struct {
 	DurationSeconds int    `json:"duration_seconds,omitempty" description:"Seconds to wait before firing a one-shot timer in this chat (minimum 10, e.g. 1800 for 30 minutes, 7200 for 2 hours). Mutually exclusive with cron."`
 	MaxRuns         *int   `json:"max_runs,omitempty" description:"Optional cap on how many times a recurring cron patrol should fire before completing (0 = unlimited)."`
 	AllowMultiple   bool   `json:"allow_multiple,omitempty" description:"When true on 'create', adds an additional recurring patrol alongside any existing recurring patrol in this conversation instead of updating the existing one in place."`
+	FullHistory     *bool  `json:"full_history,omitempty" description:"For 'create' and 'update'. By default a run that starts more than an hour after the chat's last turn is sent a short carry-forward record (or the history with old tool results shortened) instead of the whole conversation, which costs much less. true sends every run the whole conversation; false returns to the default. Set it only when the user asks."`
 }
 
 // ChatPatrolScheduleView is the JSON-serializable view of a conversation schedule
@@ -53,6 +54,7 @@ type ChatPatrolScheduleView struct {
 	LastRunAt       *int64 `json:"last_run_at,omitempty"`
 	RunCount        int    `json:"run_count"`
 	MaxRuns         int    `json:"max_runs,omitempty"`
+	FullHistory     bool   `json:"full_history,omitempty"`
 }
 
 // ChatPatrolResult is the structured result returned by a ChatPatrolHandler.
@@ -88,7 +90,7 @@ func chatPatrolHandlerFromContext(ctx context.Context) ChatPatrolHandler {
 	return h
 }
 
-const chatPatrolDescription = `Manages recurring patrols and one-shot timers in THIS conversation. When one fires you wake up here, with the chat history, workspace files and connectors. For a standalone job outside this chat, use schedule_task.
+const chatPatrolDescription = `Manages recurring patrols and one-shot timers in THIS conversation. When one fires you wake up here, with this chat's context, workspace files and connectors. For a standalone job outside this chat, use schedule_task.
 
 Use it when the user wants something watched on a cadence in this chat ("check these every 2 hours": cron="0 */2 * * *"), a check back after a delay ("in 30 minutes": duration_seconds=1800), or to see, change, pause or stop what is scheduled here.
 

@@ -94,14 +94,14 @@ func TestCompactionSummarizeInput_CapabilitiesBindToRunState(t *testing.T) {
 	e := newMockEngine(t, &mockModel{})
 
 	// Unbound: no metering, no ceiling information — pre-#1118 behavior.
-	if in := e.compactionSummarizeInput(nil); in.RecordUsage != nil || in.OverCeiling != nil {
+	if in := e.compactionSummarizeInput(nil, nil); in.RecordUsage != nil || in.OverCeiling != nil {
 		t.Fatal("unbound engine must hand out a zero-capability CompactionSummarizeInput")
 	}
 
 	orch := newOrchestrationState(e.logSession)
 	orch.setCeilings(0.05, 0)
 	e.bindRunUsage(orch)
-	in := e.compactionSummarizeInput(nil)
+	in := e.compactionSummarizeInput(nil, nil)
 	if in.RecordUsage == nil || in.OverCeiling == nil {
 		t.Fatal("bound engine must wire both capabilities")
 	}

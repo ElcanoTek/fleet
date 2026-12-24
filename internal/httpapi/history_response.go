@@ -163,7 +163,8 @@ func isShownCardResult(text string, isErr bool) bool {
 //   - Images another sender attached: the references resolve against the
 //     uploader's own uploads tree.
 //   - The cost and token figures of another sender's turn_summary. Its
-//     compaction records are kept — they are part of the replay.
+//     compaction and carry-forward records are kept — they are part of the
+//     replay.
 //   - sender_email on a tool result, which is bookkeeping, not content.
 func redactHistoryForSender(entries []agent.HistoryEntry, callerEmail, convOwnerEmail string) []agent.HistoryEntry {
 	if callerEmail == "" || len(entries) == 0 {
@@ -244,6 +245,10 @@ func replayTurnSummaryOfOtherSender(raw json.RawMessage) json.RawMessage {
 		Cancelled:   ts.Cancelled,
 		Model:       ts.Model,
 		Compactions: ts.Compactions,
+		// Part of the replay like the compactions: a later patrol message can
+		// start from the record, for every participant alike.
+		CarryForward: ts.CarryForward,
+		TokenRate:    ts.TokenRate,
 	}
 	if ts.Failure != nil {
 		redacted.Failure = &agent.TurnFailure{Reason: ts.Failure.Reason, Message: "Turn failed."}

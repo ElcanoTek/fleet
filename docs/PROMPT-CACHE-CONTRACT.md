@@ -146,6 +146,20 @@ request-local tail:
   request-local copy. A user row written before this has no day and replays
   with no note, exactly as it was sent: an existing chat takes one cache miss
   on its first turn after the upgrade and is append-only from then on.
+- **A chat patrol's cold wake** is the one place an older message changes other
+  than a compaction, and only when the cache has already expired (over an hour
+  since the last turn ended). What it did is stored on the patrol's own message
+  (`TextContent.Wake`) before the first provider call, and replay applies it at
+  the same place, so everything from that wake on is append-only again
+  ([`PATROL-COST-CONTROLS.md`](PATROL-COST-CONTROLS.md)). Guards:
+  `TestColdPatrolWakeShortensOldResultsAndReplaysTheSame`,
+  `TestColdPatrolWakeStartsFromTheCarryForwardRecord` and
+  `TestPatrolRunsCompactOnSleepEndToEnd` (`internal/agent`). A change to the
+  bytes of a stub or of the quoted-messages block costs each live patrol chat
+  one uncached turn after the deploy.
+- **A live turn's summary call** appends to the run's own prompt and keeps its
+  tools, `tool_choice` and provider options, so it reads the run's cache. Guard:
+  `TestCachedSummaryReusesTheRunsPrefixAndRunsNoTool`.
 - **One-shot runs** (scheduled tasks) keep the
   request-local tail from `agentcore.Run`: the whole run is one append-only
   transcript, so the tail stays put for every step.

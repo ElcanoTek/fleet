@@ -355,6 +355,9 @@ func chatPatrolSummaryLine(p map[string]any) string {
 		if when != "" {
 			parts = append(parts, when)
 		}
+		if p["full_history"] == true {
+			parts = append(parts, "rereads the whole chat on every run")
+		}
 		if task := strField(p, "prompt"); task != "" {
 			parts = append(parts, truncate.Runes(task, 80, "…"))
 		}
@@ -384,6 +387,13 @@ func chatPatrolSummaryLine(p map[string]any) string {
 				changes = append(changes, "stops after "+plural.Count(int(n), "run", "runs"))
 			} else {
 				changes = append(changes, "no run limit")
+			}
+		}
+		if full, ok := p["full_history"].(bool); ok {
+			if full {
+				changes = append(changes, "rereads the whole chat on every run")
+			} else {
+				changes = append(changes, "chat history shortened after an idle hour")
 			}
 		}
 		if strField(p, "prompt") != "" {

@@ -240,6 +240,9 @@ func summarizeChatPatrolInput(toolName, rawInput string) map[string]any {
 			if p.AllowMultiple {
 				patrol["allow_multiple"] = true
 			}
+			if p.FullHistory != nil {
+				patrol["full_history"] = *p.FullHistory
+			}
 		case cron == "" && p.DurationSeconds > 0:
 			patrol["kind"] = "timer"
 			patrol["duration_seconds"] = p.DurationSeconds
@@ -259,6 +262,9 @@ func summarizeChatPatrolInput(toolName, rawInput string) map[string]any {
 		}
 		if patch.Prompt != nil {
 			prompt(*patch.Prompt)
+		}
+		if patch.FullHistory != nil {
+			patrol["full_history"] = *patch.FullHistory
 		}
 		if patch.Timezone != nil {
 			patrol["timezone"] = *patch.Timezone

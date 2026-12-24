@@ -368,8 +368,9 @@ type elisionOutcome struct {
 // measured it falls back to used, less the savings, plus that unseen part,
 // and never below the estimator's own count of the elided request.
 //
-// ok is false, and nothing changes, for an interactive engine (a chat's
-// history is the user's to keep, and its windows are large), when the
+// ok is false, and nothing changes, for an interactive engine (nothing would
+// record this cut, so the next turn would replay the results whole and miss
+// the cache; a chat patrol is elided at its wake instead, wake_elision.go), when the
 // operator turned it off (FLEET_CONTEXT_ELIDE_BEFORE_SUMMARY=0), or when it
 // would save less than elisionMinSavingFraction of the budget. An elision is
 // a clean reduction like proactiveCompactKeeping's: it resets the

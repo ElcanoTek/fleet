@@ -329,6 +329,9 @@ type chatStore interface {
 	// "ran without asking" records, whose undo hint would otherwise exist
 	// only on the SSE stream nobody was watching (#1153's record contract).
 	ListResolvedApprovals(ctx context.Context, userEmail, convID string) ([]store.Approval, error)
+	// LoadTurnJournal reads what a turn dispatched and got back, for a patrol
+	// run's carry-forward record (patrol_sleep.go).
+	LoadTurnJournal(ctx context.Context, turnID string) ([]store.TurnJournalRow, error)
 	ListExecutingApprovals(ctx context.Context, userEmail, convID, sentinel string) ([]store.Approval, error)
 	// ListExpiredApprovals + ClaimExpiredApproval back the server-side
 	// expiry sweep (#225): pending approvals past their expires_at

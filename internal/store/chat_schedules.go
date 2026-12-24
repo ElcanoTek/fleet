@@ -213,8 +213,11 @@ type ChatSchedule struct {
 	LastRunAt       *int64 `json:"last_run_at,omitempty"`
 	RunCount        int    `json:"run_count"`
 	MaxRuns         int    `json:"max_runs,omitempty"`
-	CreatedAt       int64  `json:"created_at"`
-	UpdatedAt       int64  `json:"updated_at"`
+	// FullHistory opts the patrol out of cheaper wakes: every run is sent the
+	// whole conversation (docs/PATROL-COST-CONTROLS.md).
+	FullHistory bool  `json:"full_history,omitempty"`
+	CreatedAt   int64 `json:"created_at"`
+	UpdatedAt   int64 `json:"updated_at"`
 }
 
 // ChatScheduleInput is the creation payload for CreateChatSchedule.
@@ -231,6 +234,9 @@ type ChatScheduleInput struct {
 	// recurring patrol in the same conversation instead of creating a second
 	// overlapping recurring patrol.
 	AllowMultiple bool
+	// FullHistory sets ChatSchedule.FullHistory. nil leaves it off on a new
+	// schedule and as it is on a patrol updated in place.
+	FullHistory *bool
 }
 
 // ChatSchedulePatch describes a partial update to an existing ChatSchedule.
@@ -242,12 +248,13 @@ type ChatSchedulePatch struct {
 	DurationSeconds *int
 	MaxRuns         *int
 	Status          *string
+	FullHistory     *bool
 }
 
 const chatScheduleSelectCols = `
 	id, conversation_id, user_email, title, prompt, cron_expr, timezone,
 	duration_seconds, status, next_run_at, last_run_at, run_count, max_runs,
-	created_at, updated_at
+	created_at, updated_at, full_history
 `
 
 func scanChatSchedule(row interface{ Scan(dest ...any) error }) (ChatSchedule, error) {
@@ -259,7 +266,7 @@ func scanChatSchedule(row interface{ Scan(dest ...any) error }) (ChatSchedule, e
 		&s.ID, &s.ConversationID, &s.UserEmail, &s.Title, &s.Prompt,
 		&s.CronExpr, &s.Timezone, &s.DurationSeconds, &s.Status,
 		&s.NextRunAt, &lastRunAt, &s.RunCount, &s.MaxRuns,
-		&s.CreatedAt, &s.UpdatedAt,
+		&s.CreatedAt, &s.UpdatedAt, &s.FullHistory,
 	)
 	if err != nil {
 		return ChatSchedule{}, err
@@ -575,10 +582,11 @@ func (s *Store) CreateChatSchedule(ctx context.Context, in ChatScheduleInput) (*
 				`UPDATE `+chatSchedulesTable+`
 				    SET title = $1, prompt = $2, cron_expr = $3, timezone = $4,
 				        duration_seconds = 0, status = 'active', next_run_at = $5,
-				        max_runs = $6, updated_at = $7, def_version = def_version + 1
+				        max_runs = $6, updated_at = $7, def_version = def_version + 1,
+				        full_history = COALESCE($9, full_history)
 				  WHERE id = $8
 				  RETURNING `+chatScheduleSelectCols,
-				title, prompt, cronSpec, normTZ, nextRunAt, maxRuns, nowUnix, existingID,
+				title, prompt, cronSpec, normTZ, nextRunAt, maxRuns, nowUnix, existingID, in.FullHistory,
 			))
 			if err != nil {
 				return nil, err
@@ -610,11 +618,11 @@ func (s *Store) CreateChatSchedule(ctx context.Context, in ChatScheduleInput) (*
 		`INSERT INTO `+chatSchedulesTable+` (
 			id, conversation_id, user_email, title, prompt, cron_expr, timezone,
 			duration_seconds, status, next_run_at, run_count, max_runs,
-			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active', $9, 0, $10, $11, $11)
+			created_at, updated_at, full_history
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active', $9, 0, $10, $11, $11, COALESCE($12, FALSE))
 		RETURNING `+chatScheduleSelectCols,
 		id, in.ConversationID, in.UserEmail, title, prompt, cronSpec, normTZ,
-		in.DurationSeconds, nextRunAt, maxRuns, nowUnix,
+		in.DurationSeconds, nextRunAt, maxRuns, nowUnix, in.FullHistory,
 	))
 	if err != nil {
 		return nil, err
@@ -1000,12 +1008,13 @@ func updateLockedChatScheduleTx(ctx context.Context, tx *sql.Tx, cur ChatSchedul
 		    SET title = $1, prompt = $2, cron_expr = $3, timezone = $4,
 		        duration_seconds = $5, status = $6, next_run_at = $7,
 		        max_runs = $8, updated_at = $9,
-		        def_version = def_version + CASE WHEN $11 THEN 1 ELSE 0 END
+		        def_version = def_version + CASE WHEN $11 THEN 1 ELSE 0 END,
+		        full_history = $12
 		  WHERE id = $10
 		  RETURNING `+chatScheduleSelectCols,
 		cur.Title, cur.Prompt, cur.CronExpr, cur.Timezone,
 		cur.DurationSeconds, cur.Status, cur.NextRunAt,
-		cur.MaxRuns, nowUnix, cur.ID, patch.editsDefinition(),
+		cur.MaxRuns, nowUnix, cur.ID, patch.editsDefinition(), cur.FullHistory,
 	))
 	if err != nil {
 		return ChatSchedule{}, err
@@ -1073,6 +1082,7 @@ func (s *Store) RefreshClaimedPatrolInput(ctx context.Context, row *InputQueueRo
 	if err != nil {
 		return err
 	}
+	row.PatrolFullHistory = sched.FullHistory
 	text := ChatPatrolInputText(sched, run)
 	if text == row.Message {
 		return nil
@@ -1114,13 +1124,14 @@ func parseChatScheduleInputKey(key string) (scheduleID string, run int, ok bool)
 // under the old definition.
 func (p ChatSchedulePatch) editsDefinition() bool {
 	return p.Title != nil || p.Prompt != nil || p.CronExpr != nil || p.Timezone != nil ||
-		p.DurationSeconds != nil || p.MaxRuns != nil
+		p.DurationSeconds != nil || p.MaxRuns != nil || p.FullHistory != nil
 }
 
 func isNoOpTerminalSchedulePatch(curStatus string, patch ChatSchedulePatch) bool {
 	return patch.Status != nil && strings.TrimSpace(*patch.Status) == curStatus &&
 		patch.Title == nil && patch.Prompt == nil && patch.CronExpr == nil &&
-		patch.Timezone == nil && patch.DurationSeconds == nil && patch.MaxRuns == nil
+		patch.Timezone == nil && patch.DurationSeconds == nil && patch.MaxRuns == nil &&
+		patch.FullHistory == nil
 }
 
 func applyChatSchedulePatch(cur *ChatSchedule, patch ChatSchedulePatch, now time.Time) error {
@@ -1166,6 +1177,9 @@ func applyChatSchedulePatch(cur *ChatSchedule, patch ChatSchedulePatch, now time
 	}
 	if patch.MaxRuns != nil && cur.CronExpr != "" && *patch.MaxRuns >= 0 {
 		cur.MaxRuns = *patch.MaxRuns
+	}
+	if patch.FullHistory != nil {
+		cur.FullHistory = *patch.FullHistory
 	}
 	if patch.Status != nil {
 		st := strings.TrimSpace(*patch.Status)
@@ -1431,6 +1445,10 @@ func (s *Store) DeliverChatScheduleFire(ctx context.Context, fire models.ChatSch
 // (schedule id=…)"): it used to lower-case the header's label and add
 // "schedule", which read "scheduled patrol schedule" (QA #2102). Its opening
 // words stay as they are: ExtractChatPatrolPrompt finds the footer by them.
+//
+// It also says what the run may not be shown (docs/PATROL-COST-CONTROLS.md):
+// told it had "full access to prior messages", a run started from a
+// carry-forward record would read a missing message as one never sent.
 func ChatPatrolInputText(sched ChatSchedule, runNumber int) string {
 	kindLabel, kind := "Scheduled patrol", "patrol"
 	if sched.DurationSeconds > 0 && sched.CronExpr == "" {
@@ -1441,12 +1459,20 @@ func ChatPatrolInputText(sched ChatSchedule, runNumber int) string {
 	if title != "" {
 		header = fmt.Sprintf("[%s: %s (run #%d)]", kindLabel, title, runNumber)
 	}
+	history := "You are continuing in the same chat conversation, with its workspace files and enabled connectors. " +
+		"If the chat was idle for more than an hour, its earlier messages may be replaced above by a carry-forward record the last run left, or its older tool results shortened; " +
+		"people in the chat still see the whole conversation. When something you need is not shown, read it again from its source or a workspace file, or say that you cannot see it. " +
+		"To have every run sent the whole conversation instead, a person can ask for it here (chat_patrol update with full_history=true)."
+	if sched.FullHistory {
+		history = "You are continuing in the same chat conversation with full access to prior messages, workspace files, enabled connectors, and conversation context."
+	}
 	return fmt.Sprintf(
-		"%s\n%s\n\n(Triggered automatically by this conversation's %s (schedule id=%s). You are continuing in the same chat conversation with full access to prior messages, workspace files, enabled connectors, and conversation context. Carry out the %s instructions thoroughly, take any needed actions or updates, and write a clear summary of what you checked and changed.)",
+		"%s\n%s\n\n(Triggered automatically by this conversation's %s (schedule id=%s). %s Carry out the %s instructions thoroughly, take any needed actions or updates, and write a clear summary of what you checked and changed.)",
 		header,
 		strings.TrimSpace(sched.Prompt),
 		kind,
 		sched.ID,
+		history,
 		kind,
 	)
 }
