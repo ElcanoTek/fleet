@@ -7667,5 +7667,20 @@
   "you are not in a team, so there are no team chats to use this memory in": "no estás en ningún equipo, así que no hay chats del equipo en los que usar este recuerdo",
   "This model can't use tools, and every chat here needs them. Pick a different model.": "Este modelo no puede usar herramientas y todos los chats aquí las necesitan. Elige otro modelo.",
   "This is a batch-only variant of the model and can't answer in chat. Pick a different model.": "Esta es una variante del modelo solo para procesamiento por lotes y no puede responder en el chat. Elige otro modelo.",
-  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "El modelo seleccionado no puede usar herramientas y todos los chats aquí las necesitan. Elige otro modelo para continuar."
+  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "El modelo seleccionado no puede usar herramientas y todos los chats aquí las necesitan. Elige otro modelo para continuar.",
+  "DRAFT · Preview available (not sent)": "BORRADOR · Vista previa disponible (sin enviar)",
+  "Replaced by a newer draft": "Sustituido por un borrador más reciente",
+  "Read-only": "Solo lectura",
+  "Write-capable": "Puede hacer cambios",
+  "Read and write": "Lectura y escritura",
+  "Access not declared": "Acceso no declarado",
+  "Its tools only read data.": "Sus herramientas solo leen datos.",
+  "Its tools can make changes.": "Sus herramientas pueden hacer cambios.",
+  "Some of its tools only read data, and some can make changes.": "Algunas de sus herramientas solo leen datos y otras pueden hacer cambios.",
+  "Not every tool is marked read-only, so assume it can make changes.": "No todas las herramientas están marcadas como de solo lectura, así que da por hecho que puede hacer cambios.",
+  "Applies to:": "Se aplica a:",
+  "This conversation only": "Solo esta conversación",
+  "Already on here, nothing to approve:": "Ya activos aquí, sin nada que aprobar:",
+  "Couldn't update the counters: {0}": "No se pudieron actualizar los contadores: {0}",
+  "What each connector can do": "Qué puede hacer cada conector"
 }

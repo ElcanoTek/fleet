@@ -7667,5 +7667,20 @@
   "you are not in a team, so there are no team chats to use this memory in": "je zit niet in een team, dus er zijn geen teamchats om deze herinnering in te gebruiken",
   "This model can't use tools, and every chat here needs them. Pick a different model.": "Dit model kan geen tools gebruiken en elke chat hier heeft ze nodig. Kies een ander model.",
   "This is a batch-only variant of the model and can't answer in chat. Pick a different model.": "Dit is een variant van het model die alleen voor batchverwerking is en niet kan antwoorden in een chat. Kies een ander model.",
-  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "Het geselecteerde model kan geen tools gebruiken en elke chat hier heeft ze nodig. Kies een ander model om door te gaan."
+  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "Het geselecteerde model kan geen tools gebruiken en elke chat hier heeft ze nodig. Kies een ander model om door te gaan.",
+  "DRAFT · Preview available (not sent)": "CONCEPT · Voorbeeld beschikbaar (niet verzonden)",
+  "Replaced by a newer draft": "Vervangen door een nieuwer concept",
+  "Read-only": "Alleen-lezen",
+  "Write-capable": "Kan wijzigingen aanbrengen",
+  "Read and write": "Lezen en schrijven",
+  "Access not declared": "Toegang niet opgegeven",
+  "Its tools only read data.": "De tools lezen alleen gegevens.",
+  "Its tools can make changes.": "De tools kunnen wijzigingen aanbrengen.",
+  "Some of its tools only read data, and some can make changes.": "Sommige tools lezen alleen gegevens en andere kunnen wijzigingen aanbrengen.",
+  "Not every tool is marked read-only, so assume it can make changes.": "Niet elke tool is als alleen-lezen gemarkeerd, dus ga ervan uit dat er wijzigingen mogelijk zijn.",
+  "Applies to:": "Van toepassing op:",
+  "This conversation only": "Alleen dit gesprek",
+  "Already on here, nothing to approve:": "Hier al ingeschakeld, niets goed te keuren:",
+  "Couldn't update the counters: {0}": "De tellers konden niet worden bijgewerkt: {0}",
+  "What each connector can do": "Wat elke connector kan doen"
 }

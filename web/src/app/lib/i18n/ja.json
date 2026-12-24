@@ -7667,5 +7667,20 @@
   "you are not in a team, so there are no team chats to use this memory in": "チームに所属していないため、このメモリを使用できるチームのチャットがありません",
   "This model can't use tools, and every chat here needs them. Pick a different model.": "このモデルはツールを使用できませんが、ここではすべてのチャットでツールが必要です。別のモデルを選択してください。",
   "This is a batch-only variant of the model and can't answer in chat. Pick a different model.": "これはモデルのバッチ処理専用バリアントのため、チャットでは応答できません。別のモデルを選択してください。",
-  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "選択したモデルはツールを使用できませんが、ここではすべてのチャットでツールが必要です。続行するには別のモデルを選択してください。"
+  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "選択したモデルはツールを使用できませんが、ここではすべてのチャットでツールが必要です。続行するには別のモデルを選択してください。",
+  "DRAFT · Preview available (not sent)": "下書き · プレビューを表示できます（未送信）",
+  "Replaced by a newer draft": "新しい下書きに置き換えられました",
+  "Read-only": "読み取り専用",
+  "Write-capable": "変更可能",
+  "Read and write": "読み取りと書き込み",
+  "Access not declared": "アクセス権の申告なし",
+  "Its tools only read data.": "ツールはデータの読み取りのみを行います。",
+  "Its tools can make changes.": "ツールは変更を行うことができます。",
+  "Some of its tools only read data, and some can make changes.": "一部のツールはデータの読み取りのみを行い、一部は変更を行うことができます。",
+  "Not every tool is marked read-only, so assume it can make changes.": "すべてのツールが読み取り専用と示されているわけではないため、変更を行う可能性があるものとお考えください。",
+  "Applies to:": "適用範囲:",
+  "This conversation only": "この会話のみ",
+  "Already on here, nothing to approve:": "ここではすでに有効（承認不要）:",
+  "Couldn't update the counters: {0}": "カウンターを更新できませんでした: {0}",
+  "What each connector can do": "各コネクタでできること"
 }

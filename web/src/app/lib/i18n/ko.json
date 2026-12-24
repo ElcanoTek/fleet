@@ -7667,5 +7667,20 @@
   "you are not in a team, so there are no team chats to use this memory in": "속한 팀이 없어 이 메모리를 사용할 팀 채팅이 없습니다",
   "This model can't use tools, and every chat here needs them. Pick a different model.": "이 모델은 도구를 사용할 수 없으며, 여기의 모든 채팅에는 도구가 필요합니다. 다른 모델을 선택하세요.",
   "This is a batch-only variant of the model and can't answer in chat. Pick a different model.": "이 모델은 일괄 처리 전용 변형이라 채팅에서 응답할 수 없습니다. 다른 모델을 선택하세요.",
-  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "선택한 모델은 도구를 사용할 수 없으며, 여기의 모든 채팅에는 도구가 필요합니다. 계속하려면 다른 모델을 선택하세요."
+  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "선택한 모델은 도구를 사용할 수 없으며, 여기의 모든 채팅에는 도구가 필요합니다. 계속하려면 다른 모델을 선택하세요.",
+  "DRAFT · Preview available (not sent)": "초안 · 미리보기 사용 가능(발송되지 않음)",
+  "Replaced by a newer draft": "새 초안으로 대체됨",
+  "Read-only": "읽기 전용",
+  "Write-capable": "변경 가능",
+  "Read and write": "읽기 및 쓰기",
+  "Access not declared": "액세스 수준이 선언되지 않음",
+  "Its tools only read data.": "이 커넥터의 도구는 데이터를 읽기만 합니다.",
+  "Its tools can make changes.": "이 커넥터의 도구는 변경할 수 있습니다.",
+  "Some of its tools only read data, and some can make changes.": "일부 도구는 데이터를 읽기만 하고 일부는 변경할 수 있습니다.",
+  "Not every tool is marked read-only, so assume it can make changes.": "모든 도구가 읽기 전용으로 표시된 것은 아니므로 변경할 수 있다고 간주하세요.",
+  "Applies to:": "적용 대상:",
+  "This conversation only": "이 대화만",
+  "Already on here, nothing to approve:": "여기서 이미 켜져 있어 승인할 필요 없음:",
+  "Couldn't update the counters: {0}": "카운터를 업데이트하지 못했습니다: {0}",
+  "What each connector can do": "각 커넥터가 할 수 있는 작업"
 }

@@ -7667,5 +7667,20 @@
   "you are not in a team, so there are no team chats to use this memory in": "আপনি কোনো টিমে নেই, তাই এই মেমোরি ব্যবহার করার মতো কোনো টিম চ্যাট নেই",
   "This model can't use tools, and every chat here needs them. Pick a different model.": "এই মডেলটি টুল ব্যবহার করতে পারে না, আর এখানকার প্রতিটি চ্যাটে সেগুলো প্রয়োজন। ভিন্ন একটি মডেল বেছে নিন।",
   "This is a batch-only variant of the model and can't answer in chat. Pick a different model.": "এটি মডেলটির শুধু ব্যাচ প্রসেসিংয়ের সংস্করণ এবং চ্যাটে উত্তর দিতে পারে না। ভিন্ন একটি মডেল বেছে নিন।",
-  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "নির্বাচিত মডেলটি টুল ব্যবহার করতে পারে না, আর এখানকার প্রতিটি চ্যাটে সেগুলো প্রয়োজন। চালিয়ে যেতে ভিন্ন একটি মডেল বেছে নিন।"
+  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "নির্বাচিত মডেলটি টুল ব্যবহার করতে পারে না, আর এখানকার প্রতিটি চ্যাটে সেগুলো প্রয়োজন। চালিয়ে যেতে ভিন্ন একটি মডেল বেছে নিন।",
+  "DRAFT · Preview available (not sent)": "খসড়া · প্রিভিউ উপলব্ধ (পাঠানো হয়নি)",
+  "Replaced by a newer draft": "নতুন খসড়া দিয়ে প্রতিস্থাপিত",
+  "Read-only": "শুধু পড়ার জন্য",
+  "Write-capable": "পরিবর্তন করতে পারে",
+  "Read and write": "পড়া ও লেখা",
+  "Access not declared": "অ্যাক্সেস ঘোষণা করা হয়নি",
+  "Its tools only read data.": "এর টুলগুলি শুধু ডেটা পড়ে।",
+  "Its tools can make changes.": "এর টুলগুলি পরিবর্তন করতে পারে।",
+  "Some of its tools only read data, and some can make changes.": "এর কিছু টুল শুধু ডেটা পড়ে, আর কিছু পরিবর্তন করতে পারে।",
+  "Not every tool is marked read-only, so assume it can make changes.": "সব টুল শুধু পড়ার জন্য চিহ্নিত নয়, তাই ধরে নিন এটি পরিবর্তন করতে পারে।",
+  "Applies to:": "যেখানে প্রযোজ্য:",
+  "This conversation only": "শুধু এই কথোপকথন",
+  "Already on here, nothing to approve:": "এখানে আগে থেকেই চালু, অনুমোদনের কিছু নেই:",
+  "Couldn't update the counters: {0}": "কাউন্টারগুলি আপডেট করা যায়নি: {0}",
+  "What each connector can do": "প্রতিটি কানেক্টর কী করতে পারে"
 }

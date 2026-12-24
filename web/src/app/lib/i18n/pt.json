@@ -7667,5 +7667,20 @@
   "you are not in a team, so there are no team chats to use this memory in": "você não está em nenhuma equipe, então não há conversas da equipe em que usar esta memória",
   "This model can't use tools, and every chat here needs them. Pick a different model.": "Este modelo não consegue usar ferramentas, e todos os chats aqui precisam delas. Escolha outro modelo.",
   "This is a batch-only variant of the model and can't answer in chat. Pick a different model.": "Esta é uma variante do modelo apenas para processamento em lote e não pode responder no chat. Escolha outro modelo.",
-  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "O modelo selecionado não consegue usar ferramentas, e todos os chats aqui precisam delas. Escolha outro modelo para continuar."
+  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "O modelo selecionado não consegue usar ferramentas, e todos os chats aqui precisam delas. Escolha outro modelo para continuar.",
+  "DRAFT · Preview available (not sent)": "RASCUNHO · Pré-visualização disponível (não enviado)",
+  "Replaced by a newer draft": "Substituído por um rascunho mais recente",
+  "Read-only": "Somente leitura",
+  "Write-capable": "Pode fazer alterações",
+  "Read and write": "Leitura e escrita",
+  "Access not declared": "Acesso não declarado",
+  "Its tools only read data.": "As ferramentas dele só leem dados.",
+  "Its tools can make changes.": "As ferramentas dele podem fazer alterações.",
+  "Some of its tools only read data, and some can make changes.": "Algumas ferramentas dele só leem dados e outras podem fazer alterações.",
+  "Not every tool is marked read-only, so assume it can make changes.": "Nem todas as ferramentas estão marcadas como somente leitura, então considere que ele pode fazer alterações.",
+  "Applies to:": "Aplica-se a:",
+  "This conversation only": "Somente esta conversa",
+  "Already on here, nothing to approve:": "Já ativos aqui, nada a aprovar:",
+  "Couldn't update the counters: {0}": "Não foi possível atualizar os contadores: {0}",
+  "What each connector can do": "O que cada conector pode fazer"
 }

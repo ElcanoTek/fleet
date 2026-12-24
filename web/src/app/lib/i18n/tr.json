@@ -7667,5 +7667,20 @@
   "you are not in a team, so there are no team chats to use this memory in": "bir ekipte değilsiniz, bu yüzden bu belleğin kullanılabileceği ekip sohbeti yok",
   "This model can't use tools, and every chat here needs them. Pick a different model.": "Bu model araç kullanamıyor ve buradaki her sohbetin araçlara ihtiyacı var. Farklı bir model seçin.",
   "This is a batch-only variant of the model and can't answer in chat. Pick a different model.": "Bu, modelin yalnızca toplu işleme yönelik bir varyantıdır ve sohbette yanıt veremez. Farklı bir model seçin.",
-  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "Seçilen model araç kullanamıyor ve buradaki her sohbetin araçlara ihtiyacı var. Devam etmek için farklı bir model seçin."
+  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "Seçilen model araç kullanamıyor ve buradaki her sohbetin araçlara ihtiyacı var. Devam etmek için farklı bir model seçin.",
+  "DRAFT · Preview available (not sent)": "TASLAK · Önizleme hazır (gönderilmedi)",
+  "Replaced by a newer draft": "Daha yeni bir taslakla değiştirildi",
+  "Read-only": "Salt okunur",
+  "Write-capable": "Değişiklik yapabilir",
+  "Read and write": "Okuma ve yazma",
+  "Access not declared": "Erişim bildirilmemiş",
+  "Its tools only read data.": "Araçları yalnızca veri okur.",
+  "Its tools can make changes.": "Araçları değişiklik yapabilir.",
+  "Some of its tools only read data, and some can make changes.": "Araçlarının bazıları yalnızca veri okur, bazıları değişiklik yapabilir.",
+  "Not every tool is marked read-only, so assume it can make changes.": "Her araç salt okunur olarak işaretlenmemiştir, bu nedenle değişiklik yapabileceğini varsayın.",
+  "Applies to:": "Şunun için geçerli:",
+  "This conversation only": "Yalnızca bu sohbet",
+  "Already on here, nothing to approve:": "Burada zaten açık, onaylanacak bir şey yok:",
+  "Couldn't update the counters: {0}": "Sayaçlar güncellenemedi: {0}",
+  "What each connector can do": "Her bağlayıcının yapabilecekleri"
 }

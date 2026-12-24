@@ -7667,5 +7667,20 @@
   "you are not in a team, so there are no team chats to use this memory in": "ви не в команді, тож немає чатів команди, у яких можна використати цей спогад",
   "This model can't use tools, and every chat here needs them. Pick a different model.": "Ця модель не може використовувати інструменти, а вони потрібні кожному чату тут. Виберіть іншу модель.",
   "This is a batch-only variant of the model and can't answer in chat. Pick a different model.": "Це варіант моделі лише для пакетної обробки, він не може відповідати в чаті. Виберіть іншу модель.",
-  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "Вибрана модель не може використовувати інструменти, а вони потрібні кожному чату тут. Виберіть іншу модель, щоб продовжити."
+  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "Вибрана модель не може використовувати інструменти, а вони потрібні кожному чату тут. Виберіть іншу модель, щоб продовжити.",
+  "DRAFT · Preview available (not sent)": "ЧЕРНЕТКА · Доступний попередній перегляд (не надіслано)",
+  "Replaced by a newer draft": "Замінено новішою чернеткою",
+  "Read-only": "Лише читання",
+  "Write-capable": "Може вносити зміни",
+  "Read and write": "Читання й запис",
+  "Access not declared": "Доступ не вказано",
+  "Its tools only read data.": "Його інструменти лише читають дані.",
+  "Its tools can make changes.": "Його інструменти можуть вносити зміни.",
+  "Some of its tools only read data, and some can make changes.": "Деякі його інструменти лише читають дані, а деякі можуть вносити зміни.",
+  "Not every tool is marked read-only, so assume it can make changes.": "Не всі інструменти позначено як лише для читання, тож вважайте, що він може вносити зміни.",
+  "Applies to:": "Застосовується до:",
+  "This conversation only": "Лише ця розмова",
+  "Already on here, nothing to approve:": "Уже ввімкнено тут, схвалювати не потрібно:",
+  "Couldn't update the counters: {0}": "Не вдалося оновити лічильники: {0}",
+  "What each connector can do": "Що може робити кожен конектор"
 }

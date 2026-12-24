@@ -26,6 +26,18 @@ export type TaskFilters = {
 // uses it for why this is neither "once" nor "every reload".
 const TAG_CATALOGUE_TTL_MS = 5 * 60 * 1000;
 
+// The auto-refresh cadence, and how far failures stretch it: each failed
+// refresh in a row doubles the wait, up to MAX_BACKOFF_SECONDS, and the first
+// good one restores it.
+const FAST_REFRESH_SECONDS = 5;
+const IDLE_REFRESH_SECONDS = 30;
+const MAX_BACKOFF_SECONDS = 60;
+// A load still out after this long no longer holds the automatic refresh
+// back: its connection is likely dead. It is aborted, counted as a failure
+// (so the wait grows, and an endpoint that is only slow gets time to answer)
+// and replaced.
+const STUCK_LOAD_MS = 30_000;
+
 const EMPTY_FILTERS: TaskFilters = {
   status: "",
   query: "",
@@ -62,6 +74,10 @@ export type UseDashboardData = {
   // Promise.allSettled swallowing the rejection, a backend outage used to be
   // indistinguishable from an empty account.
   error: string | null;
+  // Why the last stats read failed (null when it succeeded), kept apart from
+  // `error`: a task list that loads must not hide that the counters above it
+  // are the last ones that did.
+  statsError: string | null;
   filters: TaskFilters;
   // Tags the filter can offer: the deployment catalogue unioned with the tags
   // on the listed tasks. Catalogue order (busiest first) is preserved.
@@ -72,9 +88,10 @@ export type UseDashboardData = {
   clearFilters: () => void;
   setPage: (page: number) => void;
   setPageSize: (size: number) => void;
+  // Loads now, replacing any load still out.
   reload: () => Promise<void>;
   // Current auto-refresh cadence in seconds (5 while work is in flight, 30
-  // when idle) so the UI can say what it actually does.
+  // when idle, longer after failures) so the UI can say what it actually does.
   refreshSeconds: number;
   // Increments once per completed reload (mount, interval, focus, manual).
   // Pass it as a dep to anything that fetches its own view of the task list
@@ -94,6 +111,9 @@ export function useDashboardData(active: boolean): UseDashboardData {
   // synchronous phase.
   const [loading, setLoading] = useState(active);
   const [error, setError] = useState<string | null>(null);
+  const [statsError, setStatsError] = useState<string | null>(null);
+  // Loads that failed in a row (either read), for the backoff.
+  const [failures, setFailures] = useState(0);
   const [filters, setFiltersState] = useState<TaskFilters>(EMPTY_FILTERS);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSizeState] = useState(20);
@@ -112,6 +132,20 @@ export function useDashboardData(active: boolean): UseDashboardData {
   // Monotonic id stamped on each reload so a superseded (slower, older) reload
   // cannot overwrite newer state — see reload().
   const runIdRef = useRef(0);
+  // The current load, while it is out, and whether an automatic refresh came
+  // due meanwhile — see refresh().
+  const inFlightRef = useRef<{ controller: AbortController; startedAt: number } | null>(null);
+  const refreshQueuedRef = useRef(false);
+  // Cancels the load that is out, if any: its requests are aborted, and its
+  // run id retired so the abort is not reported as an error.
+  const cancelLoad = useCallback(() => {
+    refreshQueuedRef.current = false;
+    const out = inFlightRef.current;
+    if (!out) return;
+    inFlightRef.current = null;
+    runIdRef.current++;
+    out.controller.abort();
+  }, []);
   // Monotonic generation counter for tag catalogue requests. Incremented on
   // each fetch start and on deactivation/unmount so in-flight requests cannot
   // overwrite newer state across activations or reload-triggered retries.
@@ -136,32 +170,66 @@ export function useDashboardData(active: boolean): UseDashboardData {
   // reload depends on the current filters/page/size, so it changes when they
   // do. The effects below re-run on that identity change, which is exactly the
   // "refetch when filters move" behavior — no refs needed.
-  const reload = useCallback(async () => {
+  const reload = useCallback(async function load(): Promise<void> {
     // Monotonic run-id supersession: a slower earlier reload (e.g. the prior
     // search term) must not overwrite the newer one's results. Each call claims
     // the next id; after the awaits, a call whose id is no longer current bails
     // out and writes nothing — including not flipping loading off for the run
     // that superseded it.
+    // This load is newer than the one out and than whatever a queued refresh
+    // was waiting for, so both go.
+    cancelLoad();
     const runId = ++runIdRef.current;
+    const controller = new AbortController();
+    inFlightRef.current = { controller, startedAt: Date.now() };
     setLoading(true);
     const qs = buildTaskQuery(filters, page, pageSize);
     const results = await Promise.allSettled([
-      orchestratorApi.stats(),
-      orchestratorApi.tasks(qs),
+      orchestratorApi.stats(controller.signal),
+      orchestratorApi.tasks(qs, controller.signal),
     ]);
     if (runId !== runIdRef.current) return;
-    if (results[0].status === "fulfilled") setStats(results[0].value);
+    inFlightRef.current = null;
+    const message = (reason: unknown) =>
+      localizeError(reason instanceof Error ? reason.message : String(reason));
+    if (results[0].status === "fulfilled") {
+      setStats(results[0].value);
+      setStatsError(null);
+    } else {
+      setStatsError(message(results[0].reason));
+    }
     if (results[1].status === "fulfilled") {
       setTasks(results[1].value.data ?? []);
       setTotal(results[1].value.total ?? 0);
       setError(null);
     } else {
-      const reason = results[1].reason;
-      setError(localizeError(reason instanceof Error ? reason.message : String(reason)));
+      setError(message(results[1].reason));
     }
     setLoading(false);
     setRefreshNonce((n) => n + 1);
-  }, [filters, page, pageSize]);
+    const failed = results.some((r) => r.status === "rejected");
+    setFailures((n) => (failed ? n + 1 : 0));
+    // The one refresh that came due while this was out. Not after a failure:
+    // the backed-off interval tries again.
+    const again = refreshQueuedRef.current && !failed;
+    refreshQueuedRef.current = false;
+    if (again) void load();
+  }, [filters, page, pageSize, cancelLoad]);
+
+  // refresh is the AUTOMATIC load (the interval, the tab or window coming
+  // back). Only one is out at a time: it never supersedes the load in flight,
+  // as reload() does. When every answer took longer than the 5s cadence, each
+  // tick used to discard the one before it and the board never updated. A
+  // refresh that comes due meanwhile is queued, at most one.
+  const refresh = useCallback(() => {
+    const out = inFlightRef.current;
+    if (out && Date.now() - out.startedAt < STUCK_LOAD_MS) {
+      refreshQueuedRef.current = true;
+      return;
+    }
+    if (out) setFailures((n) => n + 1);
+    void reload();
+  }, [reload]);
 
   // Fetch on mount/filters/page change and whenever reload's identity changes.
   // The kickoff is deferred to a microtask so reload's synchronous
@@ -176,8 +244,10 @@ export function useDashboardData(active: boolean): UseDashboardData {
     });
     return () => {
       cancelled = true;
+      // Signed out, unmounted, or about to load anew: nobody waits for it.
+      cancelLoad();
     };
-  }, [active, reload]);
+  }, [active, reload, cancelLoad]);
 
   // Adaptive auto-refresh: 5s while anything is in flight (pending/running
   // tasks or active agents) so short-lived statuses are actually visible,
@@ -187,24 +257,25 @@ export function useDashboardData(active: boolean): UseDashboardData {
     ((stats.pending_tasks ?? 0) > 0 ||
       (stats.running_tasks ?? 0) > 0 ||
       (stats.active_agents ?? 0) > 0);
-  const refreshSeconds = fastPoll ? 5 : 30;
+  const baseSeconds = fastPoll ? FAST_REFRESH_SECONDS : IDLE_REFRESH_SECONDS;
+  const refreshSeconds = Math.min(baseSeconds * 2 ** Math.min(failures, 5), MAX_BACKOFF_SECONDS);
   // The poll rests while the tab is hidden and refetches once when it comes
   // back into view (#2004), so a backgrounded dashboard neither polls for
   // nobody nor comes back up to 30s stale.
-  useVisibleInterval(() => void reload(), refreshSeconds * 1000, active);
+  useVisibleInterval(refresh, refreshSeconds * 1000, active);
 
   // Refetch when the window regains focus too (a visible tab in a window
   // that was behind another app).
   useEffect(() => {
     if (!active) return;
     const onFocus = () => {
-      if (document.visibilityState === "visible") void reload();
+      if (document.visibilityState === "visible") refresh();
     };
     window.addEventListener("focus", onFocus);
     return () => {
       window.removeEventListener("focus", onFocus);
     };
-  }, [active, reload]);
+  }, [active, refresh]);
 
   // Refreshed off the ordinary reload cadence, but at most once per
   // TAG_CATALOGUE_TTL_MS. Once per activation was too rarely: `active` stays
@@ -278,6 +349,7 @@ export function useDashboardData(active: boolean): UseDashboardData {
     total,
     loading,
     error,
+    statsError,
     filters,
     tagOptions,
     page,

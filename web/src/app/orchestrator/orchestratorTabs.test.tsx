@@ -50,6 +50,7 @@ vi.mock("@/app/shared/hooks/useDashboardData", async () => {
         setPageSize: () => {},
         loading: false,
         error: null,
+        statsError: null,
         reload: async () => {},
         refreshSeconds: 30,
         refreshNonce: 0,

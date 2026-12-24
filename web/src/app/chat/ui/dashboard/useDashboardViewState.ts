@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { deriveGenUiState } from "../genui/transcript";
-import type { Message } from "../history";
+import { awaitsDecision, type Message } from "../history";
 import { PENDING_CONV_KEY } from "../workspaceHref";
 import { boardStatus, cardRef, deriveBoard } from "./board";
 import { panelDomId, type DashboardTranscriptValue } from "./context";
@@ -229,7 +229,7 @@ export function useDashboardViewState({
   const showDashboardApprovals = useCallback(() => {
     setDashboardPane("chat");
     for (const m of messages) {
-      const a = (m.approvals ?? []).find((x) => x.status === "pending");
+      const a = (m.approvals ?? []).find(awaitsDecision);
       if (a) {
         setDashboardJump((prev) => ({
           messageId: m.id,

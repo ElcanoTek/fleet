@@ -7667,5 +7667,20 @@
   "you are not in a team, so there are no team chats to use this memory in": "вы не состоите в команде, поэтому нет чатов команды, в которых можно использовать это воспоминание",
   "This model can't use tools, and every chat here needs them. Pick a different model.": "Эта модель не может использовать инструменты, а они нужны каждому чату здесь. Выберите другую модель.",
   "This is a batch-only variant of the model and can't answer in chat. Pick a different model.": "Это вариант модели только для пакетной обработки, он не может отвечать в чате. Выберите другую модель.",
-  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "Выбранная модель не может использовать инструменты, а они нужны каждому чату здесь. Выберите другую модель, чтобы продолжить."
+  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "Выбранная модель не может использовать инструменты, а они нужны каждому чату здесь. Выберите другую модель, чтобы продолжить.",
+  "DRAFT · Preview available (not sent)": "ЧЕРНОВИК · Доступен предпросмотр (не отправлено)",
+  "Replaced by a newer draft": "Заменён более новым черновиком",
+  "Read-only": "Только чтение",
+  "Write-capable": "Может вносить изменения",
+  "Read and write": "Чтение и запись",
+  "Access not declared": "Доступ не указан",
+  "Its tools only read data.": "Его инструменты только читают данные.",
+  "Its tools can make changes.": "Его инструменты могут вносить изменения.",
+  "Some of its tools only read data, and some can make changes.": "Некоторые его инструменты только читают данные, а некоторые могут вносить изменения.",
+  "Not every tool is marked read-only, so assume it can make changes.": "Не все инструменты помечены как доступные только для чтения, поэтому считайте, что он может вносить изменения.",
+  "Applies to:": "Применяется к:",
+  "This conversation only": "Только этот разговор",
+  "Already on here, nothing to approve:": "Уже включено здесь, одобрять не нужно:",
+  "Couldn't update the counters: {0}": "Не удалось обновить счётчики: {0}",
+  "What each connector can do": "Что может делать каждый коннектор"
 }

@@ -550,6 +550,7 @@ function OrchestratorInner({
               </div>
               <StatsGrid
                 stats={dashboard.stats}
+                error={dashboard.statsError}
                 activeFilter={statFilter}
                 onFilter={applyStatFilter}
               />

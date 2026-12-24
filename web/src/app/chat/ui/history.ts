@@ -371,6 +371,19 @@ export function parseApprovalResultCardData(value: unknown): ApprovalResultCardD
   return card;
 }
 
+/** A card that only shows a draft: nothing runs or is sent whatever its
+ * button does, so it is never an approval that waits for someone. */
+export function isPreviewCard(approval: Pick<Approval, "tool">): boolean {
+  return approval.tool === "preview_email";
+}
+
+/** Whether the card waits for a person's decision: what every count, badge
+ * and "review" jump means by a pending approval (the server's counts leave
+ * previews out too, store.notDisplayOnlyCardSQL). */
+export function awaitsDecision(approval: Pick<Approval, "tool" | "status">): boolean {
+  return approval.status === "pending" && !isPreviewCard(approval);
+}
+
 export type Approval = {
   id: string;
   tool: string;
@@ -409,6 +422,16 @@ export type Approval = {
     reason?: string;
     /** Server-authoritative slug the conversation will be pinned to on accept. */
     recommend_model?: string;
+
+    // enable_mcp_connectors (docs/ENABLE-MCP-CONNECTORS.md)
+    /** Each connector to turn on, as the card names it. */
+    labels?: string[];
+    /** The access level of the connector at the same place in `labels`. */
+    access?: string[];
+    /** Where they are turned on: "conversation". */
+    scope?: string;
+    /** Requested connectors that were on already. */
+    already_enabled_labels?: string[];
 
     // schedule_task (#239)
     /** Human-readable task label. */

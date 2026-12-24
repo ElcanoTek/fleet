@@ -27,6 +27,7 @@ import {
   approvalProgressText,
   type ApprovalOutcomePayload,
   approvalStatusFromOutcome,
+  isPreviewCard,
   parseApprovalNarrowed,
   parsePrivateChoice,
   resultCardFromOutcome,
@@ -55,7 +56,7 @@ import {
 import { ApprovalResultCardView } from "./ApprovalResultCard";
 import { approvalRecordView, recordTitles } from "./approvalRecord";
 import { conversationApiPath, conversationApprovalApiUrl } from "@/app/lib/conversationApiUrl";
-import { StatusChip } from "@/app/shared/ui/StatusChip";
+import { StatusChip, type StatusTone } from "@/app/shared/ui/StatusChip";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { formatTimeLeft } from "@/app/shared/lib/timeLeft";
 import { cadenceZone, cronInZone } from "@/app/shared/lib/cadenceZone";
@@ -220,6 +221,17 @@ export function approvalCardKind(tool: string): ApprovalCardKind {
 // expired-click resolution) so the card can offer Ask again.
 function isTimedOutApproval(approval: Approval): boolean {
   return approval.status === "rejected" && (approval.resultText ?? "").startsWith("Approval timed out");
+}
+
+// isSupersededApproval recognizes a card a newer call to the same tool
+// replaced: by the server's stored result (store.SupersedePendingApprovals)
+// or, on a tab that watched it happen, the text useTurnStream gave it.
+function isSupersededApproval(approval: Approval): boolean {
+  const text = approval.resultText ?? "";
+  return (
+    approval.status === "rejected" &&
+    (text.startsWith("Superseded by a newer call") || text === tr("Superseded by a newer call."))
+  );
 }
 
 // actionLabel splits an mcp_<server>_<tool> name into a humanized action
@@ -893,7 +905,8 @@ export function ApprovalCard({
   // send." Auto-expand ON FIRST RENDER (the whole point of the card)
   // but still let the user collapse. expanded defaults to true
   // via the initializer below.
-  const isPreviewOnly = approval.tool === "preview_email";
+  const isPreviewOnly = isPreviewCard(approval);
+  const replacedPreview = isPreviewOnly && isSupersededApproval(approval);
   const effectiveExpanded = expanded;
 
   // A send that ran without asking (an Autonomous receipt for an email to its
@@ -953,7 +966,9 @@ export function ApprovalCard({
     ? executing
       ? tr("Dismissing…")
       : approval.status === "pending"
-      ? tr("DRAFT · Email preview (not sent)")
+      ? tr("DRAFT · Preview available (not sent)")
+      : replacedPreview
+      ? tr("Replaced by a newer draft")
       : approval.status === "approved" || approval.status === "rejected"
         ? tr("Draft dismissed")
         : approval.status === "execution_unknown"
@@ -1158,7 +1173,9 @@ export function ApprovalCard({
               {tr("Private: not saved to the Outbox")}
             </div>
           ) : null}
-          {approval.resultText ? (
+          {/* The title says a preview was replaced; "superseded" would only
+              say it again in the server's words. */}
+          {approval.resultText && !replacedPreview ? (
             isPreviewOnly || approval.status === "execution_unknown" ? (
               <ApprovalResult text={approval.resultText} />
             ) : (
@@ -2261,6 +2278,24 @@ function ManageTasksCard({
   );
 }
 
+// connectorAccessChip says what a connector's tools can do (httpapi
+// connectorAccess), or null for a level this version does not know and a card
+// staged before the server sent one.
+function connectorAccessChip(level: string | undefined): { tone: StatusTone; label: string; title: string } | null {
+  switch (level) {
+    case "read_only":
+      return { tone: "neutral", label: tr("Read-only"), title: tr("Its tools only read data.") };
+    case "write":
+      return { tone: "warning", label: tr("Write-capable"), title: tr("Its tools can make changes.") };
+    case "mixed":
+      return { tone: "warning", label: tr("Read and write"), title: tr("Some of its tools only read data, and some can make changes.") };
+    case "undeclared":
+      return { tone: "neutral", label: tr("Access not declared"), title: tr("Not every tool is marked read-only, so assume it can make changes.") };
+    default:
+      return null;
+  }
+}
+
 function EnableMCPConnectorsCard({
   approval,
   submitting,
@@ -2283,6 +2318,11 @@ function EnableMCPConnectorsCard({
       ? (s.connectors as unknown[]).filter((x): x is string => typeof x === "string")
       : [];
   const reason = typeof s.reason === "string" ? s.reason.trim() : "";
+  const strings = (v: unknown) => (Array.isArray(v) ? v.map((x) => (typeof x === "string" ? x : "")) : []);
+  const access = strings(s.access);
+  const alreadyOn = strings(s.already_enabled_labels).filter(Boolean);
+  const rows = labels.map((label, i) => ({ label, chip: connectorAccessChip(access[i]) }));
+  const showAccess = rows.some((row) => row.chip !== null);
   // The card's words agree with how many connectors it names (QA #2102:
   // "MCP connector(s) enabled ✓").
   const connectorCount = labels.length;
@@ -2335,7 +2375,7 @@ function EnableMCPConnectorsCard({
       </div>
 
       <div className="grid gap-1 break-words text-[0.78rem] text-[var(--color-text-secondary)]">
-        {labels.length > 0 ? (
+        {labels.length > 0 && !showAccess ? (
           <div>
             <span className="text-[var(--color-card-text-muted)]">
               {tCount(labels.length, "Connector: ", "Connectors ({0}): ")}
@@ -2343,6 +2383,32 @@ function EnableMCPConnectorsCard({
             <span className="font-medium text-[var(--color-text-primary)]">
               {formatList(labels)}
             </span>
+          </div>
+        ) : null}
+        {showAccess ? (
+          <ul data-testid="connector-access" aria-label={tr("What each connector can do")} className="grid gap-1">
+            {rows.map(({ label, chip }) => (
+              <li key={label} className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                <span className="min-w-0 font-medium text-[var(--color-text-primary)]">{label}</span>
+                {chip ? (
+                  <StatusChip tone={chip.tone} title={chip.title}>
+                    {chip.label}
+                  </StatusChip>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {s.scope === "conversation" ? (
+          <div data-testid="connector-scope">
+            <span className="text-[var(--color-card-text-muted)]">{tr("Applies to:")}{" "}</span>
+            {tr("This conversation only")}
+          </div>
+        ) : null}
+        {alreadyOn.length > 0 ? (
+          <div data-testid="connector-already-on">
+            <span className="text-[var(--color-card-text-muted)]">{tr("Already on here, nothing to approve:")}{" "}</span>
+            {formatList(alreadyOn)}
           </div>
         ) : null}
         {reason ? (

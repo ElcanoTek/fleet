@@ -7667,5 +7667,20 @@
   "you are not in a team, so there are no team chats to use this memory in": "لست عضوًا في فريق، لذا لا توجد محادثات فريق لاستخدام هذه الذكرى فيها",
   "This model can't use tools, and every chat here needs them. Pick a different model.": "لا يمكن لهذا النموذج استخدام الأدوات، وكل محادثة هنا تحتاج إليها. اختر نموذجًا مختلفًا.",
   "This is a batch-only variant of the model and can't answer in chat. Pick a different model.": "هذا إصدار من النموذج مخصص للمعالجة على دفعات فقط ولا يمكنه الرد في المحادثة. اختر نموذجًا مختلفًا.",
-  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "لا يمكن للنموذج المحدد استخدام الأدوات، وكل محادثة هنا تحتاج إليها. اختر نموذجًا مختلفًا للمتابعة."
+  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "لا يمكن للنموذج المحدد استخدام الأدوات، وكل محادثة هنا تحتاج إليها. اختر نموذجًا مختلفًا للمتابعة.",
+  "DRAFT · Preview available (not sent)": "مسودة · المعاينة متاحة (لم تُرسل)",
+  "Replaced by a newer draft": "استُبدلت بمسودة أحدث",
+  "Read-only": "للقراءة فقط",
+  "Write-capable": "يمكنه إجراء تغييرات",
+  "Read and write": "قراءة وكتابة",
+  "Access not declared": "الوصول غير مُعلن",
+  "Its tools only read data.": "أدواته تقرأ البيانات فقط.",
+  "Its tools can make changes.": "يمكن لأدواته إجراء تغييرات.",
+  "Some of its tools only read data, and some can make changes.": "بعض أدواته تقرأ البيانات فقط، وبعضها يمكنه إجراء تغييرات.",
+  "Not every tool is marked read-only, so assume it can make changes.": "ليست كل الأدوات محددة للقراءة فقط، لذا افترض أنه يمكنه إجراء تغييرات.",
+  "Applies to:": "ينطبق على:",
+  "This conversation only": "هذه المحادثة فقط",
+  "Already on here, nothing to approve:": "مفعّل هنا بالفعل، ولا حاجة إلى الموافقة:",
+  "Couldn't update the counters: {0}": "تعذّر تحديث العدادات: {0}",
+  "What each connector can do": "ما يمكن لكل موصل فعله"
 }

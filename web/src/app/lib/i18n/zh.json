@@ -7667,5 +7667,20 @@
   "you are not in a team, so there are no team chats to use this memory in": "你尚未加入任何团队，因此没有可以使用这条记忆的团队对话",
   "This model can't use tools, and every chat here needs them. Pick a different model.": "此模型无法使用工具，而这里的每个对话都需要工具。请选择其他模型。",
   "This is a batch-only variant of the model and can't answer in chat. Pick a different model.": "这是该模型仅用于批处理的变体，无法在对话中回复。请选择其他模型。",
-  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "所选模型无法使用工具，而这里的每个对话都需要工具。请选择其他模型以继续。"
+  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "所选模型无法使用工具，而这里的每个对话都需要工具。请选择其他模型以继续。",
+  "DRAFT · Preview available (not sent)": "草稿 · 预览可用（未发送）",
+  "Replaced by a newer draft": "已被更新的草稿取代",
+  "Read-only": "只读",
+  "Write-capable": "可进行更改",
+  "Read and write": "读取和写入",
+  "Access not declared": "未声明访问权限",
+  "Its tools only read data.": "其工具仅读取数据。",
+  "Its tools can make changes.": "其工具可以进行更改。",
+  "Some of its tools only read data, and some can make changes.": "其部分工具仅读取数据，部分工具可以进行更改。",
+  "Not every tool is marked read-only, so assume it can make changes.": "并非所有工具都标记为只读，因此请视为它可以进行更改。",
+  "Applies to:": "适用范围：",
+  "This conversation only": "仅此对话",
+  "Already on here, nothing to approve:": "已在此处启用，无需批准：",
+  "Couldn't update the counters: {0}": "无法更新计数器：{0}",
+  "What each connector can do": "每个连接器可以做什么"
 }

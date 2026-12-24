@@ -238,7 +238,11 @@ func runOneShot(client *Client, convID, message string, in io.Reader, out, errOu
 			if id != "" {
 				staged = append(staged, pendingApproval{id: id, tool: ev.Str("tool")})
 			}
-			fmt.Fprintln(errOut, "⚠ approval required: "+orDefault(ev.Str("tool"), "tool")+
+			lead := "⚠ approval required: "
+			if previewCard(ev.Str("tool")) {
+				lead = "preview available (nothing sent): "
+			}
+			fmt.Fprintln(errOut, lead+orDefault(ev.Str("tool"), "tool")+
 				" — "+orDefault(approvalSummaryLine(ev.Str("tool"), ev.Data["summary"]), "(no summary)")+
 				" (approval "+id+")")
 			card := pendingApproval{id: id, tool: ev.Str("tool")}
@@ -256,6 +260,10 @@ func runOneShot(client *Client, convID, message string, in io.Reader, out, errOu
 		fmt.Fprintln(errOut, "conversation: "+newConvID)
 	}
 	for _, a := range staged {
+		if previewCard(a.tool) {
+			fmt.Fprintln(errOut, "  dismiss it: fleet chat --conversation "+newConvID+" --deny "+a.id)
+			continue
+		}
 		fmt.Fprintln(errOut, "  settle it: fleet chat --conversation "+newConvID+" --approve "+a.id+"   (or --deny)")
 	}
 	if err != nil {

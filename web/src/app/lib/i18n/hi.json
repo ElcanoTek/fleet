@@ -7667,5 +7667,20 @@
   "you are not in a team, so there are no team chats to use this memory in": "आप किसी टीम में नहीं हैं, इसलिए ऐसी कोई टीम चैट नहीं है जिसमें इस मेमोरी का उपयोग हो सके",
   "This model can't use tools, and every chat here needs them. Pick a different model.": "यह मॉडल टूल का उपयोग नहीं कर सकता, और यहाँ हर चैट को उनकी ज़रूरत होती है। कोई दूसरा मॉडल चुनें।",
   "This is a batch-only variant of the model and can't answer in chat. Pick a different model.": "यह मॉडल का केवल बैच प्रोसेसिंग वाला संस्करण है और चैट में जवाब नहीं दे सकता। कोई दूसरा मॉडल चुनें।",
-  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "चुना गया मॉडल टूल का उपयोग नहीं कर सकता, और यहाँ हर चैट को उनकी ज़रूरत होती है। जारी रखने के लिए कोई दूसरा मॉडल चुनें।"
+  "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.": "चुना गया मॉडल टूल का उपयोग नहीं कर सकता, और यहाँ हर चैट को उनकी ज़रूरत होती है। जारी रखने के लिए कोई दूसरा मॉडल चुनें।",
+  "DRAFT · Preview available (not sent)": "ड्राफ़्ट · पूर्वावलोकन उपलब्ध (भेजा नहीं गया)",
+  "Replaced by a newer draft": "नए ड्राफ़्ट से बदला गया",
+  "Read-only": "केवल पढ़ने के लिए",
+  "Write-capable": "बदलाव कर सकता है",
+  "Read and write": "पढ़ना और लिखना",
+  "Access not declared": "एक्सेस घोषित नहीं है",
+  "Its tools only read data.": "इसके टूल केवल डेटा पढ़ते हैं।",
+  "Its tools can make changes.": "इसके टूल बदलाव कर सकते हैं।",
+  "Some of its tools only read data, and some can make changes.": "इसके कुछ टूल केवल डेटा पढ़ते हैं और कुछ बदलाव कर सकते हैं।",
+  "Not every tool is marked read-only, so assume it can make changes.": "हर टूल केवल पढ़ने वाला चिह्नित नहीं है, इसलिए मानें कि यह बदलाव कर सकता है।",
+  "Applies to:": "इस पर लागू:",
+  "This conversation only": "केवल यह बातचीत",
+  "Already on here, nothing to approve:": "यहाँ पहले से चालू, स्वीकृति की ज़रूरत नहीं:",
+  "Couldn't update the counters: {0}": "काउंटर अपडेट नहीं हो सके: {0}",
+  "What each connector can do": "हर कनेक्टर क्या कर सकता है"
 }
