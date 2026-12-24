@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"sync"
 	"time"
 
@@ -241,7 +240,10 @@ func (p *mcpLeasePool) closeLocked(l *mcpLease) {
 	safe.Go("mcp.lease.close", func() {
 		defer p.closing.Done()
 		if err := l.server.Close(); err != nil {
-			slog.Debug("mcp lease: server exited with an error", "server", l.key.server, "err", err)
+			// An idle timer or another chat's turn may have ended it, so the
+			// line names the lease's own conversation, not the caller's.
+			ctx := logging.WithConversation(context.Background(), l.key.conversation)
+			logging.From(ctx).Debug("mcp lease: server exited with an error", "server", l.key.server, "err", err)
 		}
 	})
 }
