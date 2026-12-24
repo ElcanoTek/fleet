@@ -24,7 +24,7 @@ func TestToolCallLog(t *testing.T) {
 	}
 
 	now := time.Now().Unix()
-	dur := int64(1500)
+	dur, startMS, wait := int64(1500), now*1000+250, int64(40)
 	entries := []ToolCallEntry{
 		{
 			ConversationID: conv.ID,
@@ -36,6 +36,9 @@ func TestToolCallLog(t *testing.T) {
 			IsError:        false,
 			StartedAt:      now,
 			DurationMS:     &dur,
+			StartedAtMS:    &startMS,
+			QueueWaitMS:    &wait,
+			InnerToolName:  "mcp_x_read",
 		},
 		{
 			ConversationID: conv.ID,
@@ -77,6 +80,12 @@ func TestToolCallLog(t *testing.T) {
 	}
 	if got[1].DurationMS == nil || *got[1].DurationMS != dur {
 		t.Errorf("bash duration mismatch: %v", got[1].DurationMS)
+	}
+	if b := got[1]; b.StartedAtMS == nil || *b.StartedAtMS != startMS || b.QueueWaitMS == nil || *b.QueueWaitMS != wait || b.InnerToolName != "mcp_x_read" {
+		t.Errorf("bash timing mismatch: %+v", b)
+	}
+	if p := got[0]; p.StartedAtMS != nil || p.QueueWaitMS != nil || p.InnerToolName != "" {
+		t.Errorf("run_python timing should be unset: %+v", p)
 	}
 	if got[1].ID == 0 {
 		t.Errorf("expected a generated id")

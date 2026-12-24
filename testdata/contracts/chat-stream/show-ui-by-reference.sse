@@ -11,7 +11,7 @@ data: {"id":"call_contract_card","input":"{\"command\":\"printf '%s' '{\\\"show_
 
 id: 3
 event: tool.result
-data: {"duration_ms":0,"id":"call_contract_card","is_err":false,"name":"bash","text":"{\"exit_code\":0,\"stdout\":\"{\\\"show_ui\\\":{\\\"title\\\":\\\"Contract card\\\",\\\"components\\\":[{\\\"type\\\":\\\"text_input\\\",\\\"id\\\":\\\"name\\\",\\\"label\\\":\\\"Name\\\"}],\\\"actions\\\":[{\\\"id\\\":\\\"send\\\",\\\"label\\\":\\\"Send\\\"}]}}\",\"stderr\":\"\",\"command\":\"printf '%s' '{\\\"show_ui\\\":{\\\"title\\\":\\\"Contract card\\\",\\\"components\\\":[{\\\"type\\\":\\\"text_input\\\",\\\"id\\\":\\\"name\\\",\\\"label\\\":\\\"Name\\\"}],\\\"actions\\\":[{\\\"id\\\":\\\"send\\\",\\\"label\\\":\\\"Send\\\"}]}}'\",\"working_directory\":\"WORKSPACE\",\"execution_time_ms\":0}"}
+data: {"duration_ms":0,"id":"call_contract_card","is_err":false,"name":"bash","queue_wait_ms":0,"started_at_ms":0,"text":"{\"exit_code\":0,\"stdout\":\"{\\\"show_ui\\\":{\\\"title\\\":\\\"Contract card\\\",\\\"components\\\":[{\\\"type\\\":\\\"text_input\\\",\\\"id\\\":\\\"name\\\",\\\"label\\\":\\\"Name\\\"}],\\\"actions\\\":[{\\\"id\\\":\\\"send\\\",\\\"label\\\":\\\"Send\\\"}]}}\",\"stderr\":\"\",\"command\":\"printf '%s' '{\\\"show_ui\\\":{\\\"title\\\":\\\"Contract card\\\",\\\"components\\\":[{\\\"type\\\":\\\"text_input\\\",\\\"id\\\":\\\"name\\\",\\\"label\\\":\\\"Name\\\"}],\\\"actions\\\":[{\\\"id\\\":\\\"send\\\",\\\"label\\\":\\\"Send\\\"}]}}'\",\"working_directory\":\"WORKSPACE\",\"execution_time_ms\":0}"}
 
 id: 4
 event: tool.call
@@ -19,7 +19,7 @@ data: {"id":"call_contract_ui","input":"{\"from_result\":{\"call_id\":\"call_con
 
 id: 5
 event: tool.result
-data: {"card":"{\"actions\":[{\"id\":\"send\",\"label\":\"Send\"}],\"components\":[{\"type\":\"text_input\",\"id\":\"name\",\"label\":\"Name\"}],\"title\":\"Contract card\"}","duration_ms":0,"id":"call_contract_ui","is_err":false,"name":"show_ui","text":"UI_DISPLAYED card_id=call_contract_ui: the user can now see the card \"Contract card\". Do not restate its contents. End your turn now with at most one short sentence. When the user submits, their next message will start with \"[UI submission] card=call_contract_ui action=\u003caction_id\u003e\" followed by the values as JSON; act on those values with your normal tools."}
+data: {"card":"{\"actions\":[{\"id\":\"send\",\"label\":\"Send\"}],\"components\":[{\"type\":\"text_input\",\"id\":\"name\",\"label\":\"Name\"}],\"title\":\"Contract card\"}","duration_ms":0,"id":"call_contract_ui","is_err":false,"name":"show_ui","queue_wait_ms":0,"started_at_ms":0,"text":"UI_DISPLAYED card_id=call_contract_ui: the user can now see the card \"Contract card\". Do not restate its contents. End your turn now with at most one short sentence. When the user submits, their next message will start with \"[UI submission] card=call_contract_ui action=\u003caction_id\u003e\" followed by the values as JSON; act on those values with your normal tools."}
 
 id: 6
 event: text.delta

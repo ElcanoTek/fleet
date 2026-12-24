@@ -368,6 +368,8 @@ type ManagerOptions struct {
 	MCPBroker    agentcore.MCPBroker
 	MCPCatalog   []mcp.ServerTool
 	OpenMCPScope MCPScopeOpener
+	// ReleaseMCPLeases, when set, is told of every deleted conversation.
+	ReleaseMCPLeases MCPLeaseReleaser
 	// ReloadMCP asks an injected credential owner to reload its own catalog and
 	// return public metadata. Nil is accepted for transitional embedders, but a
 	// broker-mode reload then fails explicitly instead of silently succeeding.
@@ -427,7 +429,14 @@ type MCPScopePolicy struct {
 // Credential resolution remains behind the opener's process boundary. user is
 // the signed-in user the scope is opened for (zero = none); the credential
 // owner substitutes it for ${FLEET_USER_EMAIL} and nothing else (ADR-0087).
-type MCPScopeOpener func(ctx context.Context, selection agentcore.MCPSelection, policy MCPScopePolicy, workspace string, user agentcore.MCPUserIdentity) (*MCPScope, error)
+// conversationID names the conversation whose turn the scope serves, so the
+// credential owner may keep its connector processes warm for that
+// conversation's next turn (ADR-0131); "" starts and ends them with the scope.
+type MCPScopeOpener func(ctx context.Context, selection agentcore.MCPSelection, policy MCPScopePolicy, conversationID, workspace string, user agentcore.MCPUserIdentity) (*MCPScope, error)
+
+// MCPLeaseReleaser tells the credential owner a conversation is gone, so the
+// processes it kept warm for it end now.
+type MCPLeaseReleaser func(ctx context.Context, conversationID string) error
 
 // MCPReloadResult is the public post-reload state returned by an injected
 // credential owner. It contains configuration identifiers and tool schemas,
@@ -492,8 +501,10 @@ func BuildMCPClient(specs map[string]MCPServerSpec, httpTools []config.HTTPToolC
 			// to the connector as literal placeholders — a process-lifetime
 			// subprocess serves every user and every run (ADR-0087).
 			env := agentcore.SpawnEnv(spec.Env, shared, "", agentcore.MCPUserIdentity{})
-			addErr = client.AddStdioServer(ctx, name, spec.Command, spec.Args, env,
-				agentcore.StdioCwd(spec.Dir, spec.DirPinned, shared))
+			addErr = client.AddStdioServerDef(ctx, mcp.ServerDef{
+				Name: name, Command: spec.Command, Args: spec.Args, Env: env,
+				Dir: agentcore.StdioCwd(spec.Dir, spec.DirPinned, shared), MaxConcurrentCalls: spec.MaxConcurrentCalls,
+			})
 		default:
 			addErr = fmt.Errorf("spec has neither Command nor URL")
 		}
@@ -669,6 +680,7 @@ func New(opts ManagerOptions) (*Manager, error) {
 		mcpBroker:            broker,
 		mcpCatalog:           catalog,
 		openMCPScope:         opts.OpenMCPScope,
+		releaseMCPLeases:     opts.ReleaseMCPLeases,
 		reloadMCP:            opts.ReloadMCP,
 		mcpAccounts:          accounts,
 		allowlist:            allow,
@@ -1517,7 +1529,7 @@ func (m *Manager) OpenApprovalMCPScope(ctx context.Context, selection agentcore.
 	// a tool the operator has since removed from a server's allowlist must not
 	// execute just because it was staged while it was still permitted.
 	allow, _ := m.mcpGates()
-	scope, err := m.openMCPScope(ctx, selection, MCPScopePolicy{ToolAllowlist: agentcore.MCPAllowlist(allow)}, workspace, user)
+	scope, err := m.openMCPScope(ctx, selection, MCPScopePolicy{ToolAllowlist: agentcore.MCPAllowlist(allow)}, "", workspace, user)
 	if err != nil {
 		return nil, err
 	}
@@ -1701,11 +1713,25 @@ func takeTurnSandboxFrom(ctx context.Context, taker turnSandboxTaker, p turnSand
 	return sb, cleanup, nil
 }
 
-// ReleaseChatSession tears down the persistent per-conversation sandbox (#213)
-// for convID, if any. Called when a conversation is deleted so its kernel +
-// container are reclaimed promptly rather than waiting for the idle reaper. A
-// no-op when persistent mode is off or the conversation has no live sandbox.
+// ReleaseChatSession tears down what the engine keeps alive between convID's
+// turns: its persistent sandbox (#213) and its warm connector processes
+// (ADR-0131). Called when a conversation is deleted, so both are reclaimed
+// promptly rather than waiting for their idle reapers. A no-op for whatever
+// the conversation does not have. The connector processes live in the
+// credential owner, so they are released in the background: a deletion never
+// waits on it, and the idle timeout covers a release that fails.
 func (m *Manager) ReleaseChatSession(convID string) {
+	if release := m.releaseMCPLeases; release != nil && convID != "" {
+		safe.Go("mcp.lease.release", func() {
+			ctx, cancel := context.WithTimeout(context.Background(), mcpScopeCloseTimeout)
+			defer cancel()
+			if err := release(ctx, convID); err != nil {
+				// The id comes from the request path: no line breaks reach the log.
+				id := strings.ReplaceAll(strings.ReplaceAll(convID, "\n", ""), "\r", "")
+				logging.From(ctx).Warn("release conversation connector processes failed", "conv_id", id, "err", err)
+			}
+		})
+	}
 	if m.sandboxPool == nil {
 		return
 	}
@@ -1744,14 +1770,14 @@ func (m *Manager) configureTurnWorkspace(ctx context.Context, sb *sandbox.Sandbo
 	return artifactCtx, fileOpRoot, releaseArtifacts, nil
 }
 
-func (m *Manager) openTurnMCPScope(ctx context.Context, selection agentcore.MCPSelection, policy MCPScopePolicy, workspace string, user agentcore.MCPUserIdentity) (agentcore.MCPBroker, []mcp.ServerTool, func(), error) {
+func (m *Manager) openTurnMCPScope(ctx context.Context, selection agentcore.MCPSelection, policy MCPScopePolicy, conversationID, workspace string, user agentcore.MCPUserIdentity) (agentcore.MCPBroker, []mcp.ServerTool, func(), error) {
 	if m.openMCPScope == nil {
 		// Transitional local-client mode: the shared, process-lifetime client
 		// serves every user, so its ${FLEET_USER_EMAIL} keys were dropped at spawn
 		// and the turn's user has nowhere to go.
 		return m.mcpBroker, m.mcpCatalogSnapshot(), func() {}, nil
 	}
-	scope, err := m.openMCPScope(ctx, selection, policy, workspace, user)
+	scope, err := m.openMCPScope(ctx, selection, policy, conversationID, workspace, user)
 	if err != nil {
 		return nil, nil, func() {}, fmt.Errorf("open MCP turn scope: %w", err)
 	}
@@ -2183,7 +2209,7 @@ func (m *Manager) RunTurn(ctx context.Context, in TurnInput, sink EventSink) (*T
 	turnAllowlist, turnOptional := m.mcpGates()
 	turnSelection := m.scopeSelection(in.OptionalMCPServersEnabled, in.MCPAccountDefaults, in.MCPExtraAccounts)
 	turnBroker, turnCatalog, releaseMCPScope, err := m.openTurnMCPScope(ctx, turnSelection,
-		MCPScopePolicy{ToolAllowlist: agentcore.MCPAllowlist(turnAllowlist)}, workspace, in.MCPUser)
+		MCPScopePolicy{ToolAllowlist: agentcore.MCPAllowlist(turnAllowlist)}, in.ConversationID, workspace, in.MCPUser)
 	if err != nil {
 		return nil, err
 	}

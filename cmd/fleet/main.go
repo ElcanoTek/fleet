@@ -643,7 +643,10 @@ func run() error {
 		MCPCatalog:   mcpRuntime.catalog,
 		MCPAccounts:  mcpRuntime.accounts,
 		OpenMCPScope: mcpRuntime.openInteractiveScope,
-		ReloadMCP:    mcpRuntime.reload,
+
+		ReleaseMCPLeases: mcpRuntime.client.ReleaseConversation,
+
+		ReloadMCP: mcpRuntime.reload,
 	}, bundleProviders, chatStore, cfg.OpenRouterAPIKey)
 	if err != nil {
 		return fmt.Errorf("build interactive engine: %w", err)

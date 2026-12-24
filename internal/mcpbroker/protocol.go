@@ -69,6 +69,10 @@ const (
 	// environment-backed connector configuration. No resolved server definition
 	// crosses the wire; the response contains only public names and tool metadata.
 	methodReload method = "reload"
+	// methodReleaseConversation says a conversation was deleted
+	// (request.Conversation), so the processes leased to it end now instead of
+	// at their idle timeout (ADR-0131).
+	methodReleaseConversation method = "conversation_release"
 )
 
 // ToolDescriptor is one entry of the broker's tool catalog — the public shape of
@@ -94,6 +98,12 @@ type ScopeSpec struct {
 	Selection []ScopeChoice `json:"selection,omitempty"`
 	TaskID    string        `json:"taskId,omitempty"`
 	Workspace string        `json:"workspace,omitempty"`
+	// ConversationID names the conversation whose turn this scope serves. The
+	// child may then lease the scope warm stdio processes that an earlier turn
+	// of the SAME conversation (and user, workspace, credentials and bundle)
+	// used (ADR-0131). It selects a process, never a permission: the scope is
+	// authorized from scratch either way. Refused on a task or remote scope.
+	ConversationID string `json:"conversationId,omitempty"`
 	// Remote selects a per-user hosted-MCP overlay instead of bundle servers.
 	// It carries identity and public server names only; connection records,
 	// endpoint URLs, and credential values remain broker-side.
@@ -265,7 +275,7 @@ type request struct {
 	// (mcp.WithCallTimeout), 0 = none. A context value does not cross this
 	// pipe, so the parent sends the budget here and the child re-attaches it
 	// to the call's context; mcp.Server.callTool then starts it once the call
-	// holds the server mutex. Without it a scaled deal_ids batch budget would
+	// holds its place on the server. Without it a scaled deal_ids batch budget would
 	// be dropped at the boundary and every call would run on the parent's
 	// outer backstop deadline instead.
 	CallTimeoutMs int64 `json:"callTimeoutMs,omitempty"`
@@ -291,6 +301,8 @@ type request struct {
 	// BaseVars names the env-var bases of a server's credential seat, for
 	// methodListAccounts (the broker scans ITS env for <BASE>_<ACCOUNT> variants).
 	BaseVars []string `json:"baseVars,omitempty"`
+	// Conversation is the methodReleaseConversation target.
+	Conversation string `json:"conversation,omitempty"`
 	// Trace is the caller's W3C trace context (traceparent/tracestate) and Log
 	// its correlation ids (conv_id, turn_id, task_id, run_id, user_id,
 	// request_id), so the child's span and log lines for this request join the
@@ -333,6 +345,9 @@ type response struct {
 	// values, never a vendor's words. The client rebuilds the typed error, so
 	// the parent can tell the user to sign in again without reading text.
 	AuthFailure mcp.CallAuthFailure `json:"authFailure,omitempty"`
+	// QueueWaitMs is how long a methodCall waited for its turn on its MCP
+	// server before it was sent (mcp.WithQueueWait), for the caller's timing.
+	QueueWaitMs int64 `json:"queueWaitMs,omitempty"`
 	// Tools answers methodListTools; Accounts answers methodListAccounts. Both are
 	// public catalog data (no credentials).
 	Tools    []ToolDescriptor `json:"tools,omitempty"`

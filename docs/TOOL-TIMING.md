@@ -9,6 +9,11 @@ derived from carries no timing. So when a customer reported that the platform
 the model and running tools. Every row on the affected deployment had a NULL
 duration.
 
+Duration alone still hid overlap: `started_at` was the **turn's** start on every
+row, so two calls that ran side by side looked the same as two that ran one
+after the other, and an MCP tool reached through the `tool_call` bridge was
+recorded only as `tool_call`.
+
 ## What shipped
 
 - **Measurement.** The outermost tool dispatch wrapper
@@ -23,11 +28,20 @@ duration.
   reached dispatch: invalid input, an unknown tool, or a provider-executed tool.
   The recorded chat-stream contract (`testdata/contracts/chat-stream/`)
   normalizes the value to `0`. The web, terminal and ACP consumers ignore the
-  field today.
+  field today. A dispatched call's frame also carries:
+  - `started_at_ms`: when the tool really started, in unix milliseconds;
+  - `queue_wait_ms`: how long the call queued before that, `0` when it did not;
+  - `inner_tool_name`: only on a `tool_call` that dispatched a tool, the name of
+    that tool.
 - **Ledger.** The HTTP turn buffer keeps each `tool.result`'s duration by call
   id, separately from its event window (which can evict early frames on a long
   turn). `deriveToolCallEntries` writes it to `tool_call_log.duration_ms`, and
   `GET /conversations/{id}/audit` already returns the column when it is set.
+  Migration `0228` adds three nullable columns for the fields above
+  (`started_at_ms`, `queue_wait_ms`, `inner_tool_name`), and the audit endpoint
+  returns each when it is set. `started_at` is now the call's own start, in
+  whole seconds as before; `started_at_ms` is the same instant precisely enough
+  to see overlap.
 
 ## What it measures, and what it does not
 
@@ -36,8 +50,17 @@ duration.
   fantasy dispatches a step's tools only after that step's stream has ended.
 - Sequential calls in one step are timed individually. Each starts when its own
   dispatch begins, not when the step's first tool started.
-- `started_at` on a ledger row is still the **turn's** start, not the call's.
-  Rows carry a per-call duration, not a per-call start.
+- `queue_wait_ms` is time spent waiting for a turn, before any work: behind
+  earlier calls of the same step ([TOOL-ORDERING.md](TOOL-ORDERING.md)), and for
+  the MCP server's lock or a free slot
+  ([MCP-CONCURRENCY.md](MCP-CONCURRENCY.md)), including in the broker child.
+  It is **not** part of `duration_ms`, and `started_at` comes after it. The
+  ordering wait counts from when the step's calls were read, so a call
+  behind five others in fantasy's worker queue shows that wait too.
+- Two calls overlapped when `[started_at_ms, started_at_ms + duration_ms]`
+  intersect.
+- A call that never reached a tool has no start of its own. Its row keeps the
+  **turn's** start in `started_at` and leaves the three new columns NULL.
 
 ## Deferred
 
@@ -46,4 +69,5 @@ duration.
 - The chat UI's execution-trail chips do not show the duration yet. Showing it
   there (and persisting it in the transcript, so a reloaded chat shows it too) is
   a separate, user-visible change that would also update the `/help` guides.
-- Rows written before this change keep a NULL duration. No backfill is possible.
+- Rows written before a column existed keep NULL in it, and rows from before
+  `0228` keep the turn's start in `started_at`. No backfill is possible.

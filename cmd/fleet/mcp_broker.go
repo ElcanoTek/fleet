@@ -142,7 +142,12 @@ func runMCPBroker() error {
 	client := agent.BuildMCPClient(specs, cfg.HTTPTools, cfg.A2APeers)
 	slog.Info("mcp-broker: serving MCP tools over stdio", "tools", len(client.GetAllTools()))
 
+	leases, err := mcpLeasePoolFromEnv()
+	if err != nil {
+		return err
+	}
 	backend := &brokerBackend{
+		leases:      leases,
 		MCPBroker:   agentcore.NewLocalMCPBroker(client),
 		client:      client,
 		bases:       agent.BuildMCPBases(cfg),
@@ -302,6 +307,11 @@ type brokerBackend struct {
 	// guarded by reloadMu together with bases/httpTools.
 	bundleAllow map[string][]string
 	enabled     map[string]bool
+	// generation counts the bundle reloads, guarded by reloadMu with the
+	// bases it describes. leases keeps a conversation's stdio processes warm
+	// between its turns (ADR-0131); nil = every scope starts its own.
+	generation uint64
+	leases     *mcpLeasePool
 
 	reloadMu    sync.Mutex
 	mu          sync.RWMutex
@@ -324,6 +334,17 @@ type brokerScope struct {
 	// against it before they reach the credentialed client, and the scope's
 	// advertised catalog was already filtered through it at open.
 	authz *scopeAuthorizer
+	// leases is the warm processes client serves but does not own; nil when
+	// the scope started its own.
+	leases *scopeLeases
+}
+
+// close ends the scope's client and gives its leased processes back. Caller
+// holds mu, so no call is in flight.
+func (s *brokerScope) close() error {
+	err := s.client.Close()
+	s.leases.release()
+	return err
 }
 
 // bundleToolAllowlist projects the child's own resolved specs onto the Gate-2
@@ -356,6 +377,7 @@ var (
 	_ mcpbroker.Backend       = (*brokerBackend)(nil)
 	_ mcpbroker.ScopedBackend = (*brokerBackend)(nil)
 	_ mcpbroker.ReloadBackend = (*brokerBackend)(nil)
+	_ mcpbroker.LeaseBackend  = (*brokerBackend)(nil)
 )
 
 func (b *brokerBackend) ListTools(context.Context) ([]mcpbroker.ToolDescriptor, error) {
@@ -383,6 +405,7 @@ func (b *brokerBackend) OpenScope(ctx context.Context, spec mcpbroker.ScopeSpec)
 	a2aPeers := append([]config.A2APeerConfig(nil), b.a2aPeers...)
 	bundleAllow := cloneToolAllowlist(b.bundleAllow)
 	enabled := maps.Clone(b.enabled)
+	generation := b.generation
 	b.reloadMu.Unlock()
 	// Authorize the selection against the child's OWN enabled set before
 	// anything is spawned. The parent's claim about which servers exist is not
@@ -409,9 +432,21 @@ func (b *brokerBackend) OpenScope(ctx context.Context, spec mcpbroker.ScopeSpec)
 	}
 
 	client := mcp.NewClient()
-	_, failed, err := agentcore.BindMCPSelectionReport(ctx, client, selection, bases, spec.Workspace)
+	// A conversation's turn may take over the processes its last turn left
+	// warm. Only the processes: everything that authorizes this scope is built
+	// below, from this turn's policy and the current bundle.
+	var leases *scopeLeases
+	var start agentcore.MCPStdioStarter
+	if b.leases != nil && spec.ConversationID != "" && spec.TaskID == "" {
+		leases = &scopeLeases{pool: b.leases, key: mcpLeaseKey{
+			conversation: spec.ConversationID, user: user.Email, workspace: spec.Workspace, generation: generation,
+		}}
+		start = leases.start
+	}
+	_, failed, err := agentcore.BindMCPSelectionUsing(ctx, client, selection, bases, spec.Workspace, start)
 	if err != nil {
 		_ = client.Close()
+		leases.release()
 		return "", nil, nil, err
 	}
 	// Failed registrations cross as public names plus a credential-free
@@ -452,7 +487,8 @@ func (b *brokerBackend) OpenScope(ctx context.Context, spec mcpbroker.ScopeSpec)
 			agentcore.NewLocalMCPBroker(client),
 			scopeCredentialAllowlist(spec.Policy),
 		),
-		authz: authz,
+		authz:  authz,
+		leases: leases,
 	}
 	id := uuid.NewString()
 	b.mu.Lock()
@@ -584,6 +620,8 @@ func (b *brokerBackend) Reload(ctx context.Context) (*mcpbroker.ReloadResult, er
 	// describing servers that no longer exist (issue #167 residual 1).
 	b.bundleAllow = bundleToolAllowlist(specs)
 	b.enabled = enabledServerSet(specs)
+	b.generation++
+	b.leases.setGeneration(b.generation)
 	accounts := make(map[string][]string, len(specs))
 	servers := make([]mcpbroker.ServerDescriptor, 0, len(specs))
 	for name, spec := range specs {
@@ -690,7 +728,13 @@ func (b *brokerBackend) CloseScope(_ context.Context, scopeID string) error {
 	}
 	scope.mu.Lock()
 	defer scope.mu.Unlock()
-	return scope.client.Close()
+	return scope.close()
+}
+
+// ReleaseConversation ends the processes leased to a deleted conversation.
+func (b *brokerBackend) ReleaseConversation(_ context.Context, id string) error {
+	b.leases.releaseConversation(id)
+	return nil
 }
 
 // Close releases the shared client and every scope left behind by a peer hangup.
@@ -703,9 +747,10 @@ func (b *brokerBackend) Close() error {
 	errs := make([]error, 0, len(scopes)+1)
 	for _, scope := range scopes {
 		scope.mu.Lock()
-		errs = append(errs, scope.client.Close())
+		errs = append(errs, scope.close())
 		scope.mu.Unlock()
 	}
+	b.leases.close()
 	errs = append(errs, b.client.Close())
 	if b.remoteStore != nil {
 		errs = append(errs, b.remoteStore.Close())

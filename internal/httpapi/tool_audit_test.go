@@ -40,8 +40,8 @@ func TestDeriveToolCallEntries(t *testing.T) {
 
 	// c1 was timed; c3 has no timing (an un-dispatched call); c4 has a stray
 	// duration but no result, which must not be attached to an unpaired row.
-	durations := map[string]int64{"c1": 1234, "c2": 0, "c4": 99}
-	got := deriveToolCallEntries(history, "conv-1", "turn-1", "u@x.com", 1000, durations, nil)
+	timings := map[string]toolTiming{"c1": {durationMS: 1234}, "c2": {}, "c4": {durationMS: 99}}
+	got := deriveToolCallEntries(history, "conv-1", "turn-1", "u@x.com", 1000, timings, nil)
 	if len(got) != 4 {
 		t.Fatalf("expected 4 entries, got %d", len(got))
 	}
@@ -140,20 +140,22 @@ func TestToolAuditIsErrorFollowsOutcome(t *testing.T) {
 	}
 }
 
-// TestTurnBufferToolDurations checks the buffer keeps every tool.result's
-// duration_ms by call id, even after the sliding window evicts the frame.
-func TestTurnBufferToolDurations(t *testing.T) {
+// TestTurnBufferToolTimings checks the buffer keeps every tool.result's
+// timing by call id, even after the sliding window evicts the frame.
+func TestTurnBufferToolTimings(t *testing.T) {
 	t.Parallel()
 
 	b := newTurnBuffer("conv", "turn")
 	b.maxBytes = 1 // evict everything but the newest frame
 	b.Emit("tool.call", map[string]any{"id": "a", "name": "bash"})
-	b.Emit("tool.result", map[string]any{"id": "a", "name": "bash", "duration_ms": int64(42)})
+	b.Emit("tool.result", map[string]any{"id": "a", "name": "bash", "duration_ms": int64(42),
+		"started_at_ms": int64(5000), "queue_wait_ms": int64(9), "inner_tool_name": "mcp_x_read"})
 	b.Emit("tool.result", map[string]any{"id": "b", "name": "bash"}) // untimed
 	b.Emit("text.delta", map[string]any{"id": "c", "duration_ms": int64(7)})
-	got := b.toolDurationsSnapshot()
-	if len(got) != 1 || got["a"] != 42 {
-		t.Fatalf("toolDurationsSnapshot = %v, want map[a:42]", got)
+	got := b.toolTimingsSnapshot()
+	want := toolTiming{startedAtMS: 5000, durationMS: 42, queueWaitMS: 9, innerTool: "mcp_x_read"}
+	if len(got) != 1 || got["a"] != want {
+		t.Fatalf("toolTimingsSnapshot = %+v, want only a: %+v", got, want)
 	}
 }
 
@@ -236,5 +238,39 @@ func TestConversationAuditEndpoint(t *testing.T) {
 	_ = json.Unmarshal(w.Body.Bytes(), &resp)
 	if len(resp.ToolCalls) != 1 || resp.ToolCalls[0]["tool_name"] != "bash" {
 		t.Fatalf("tool filter failed: %s", w.Body.String())
+	}
+}
+
+// TestDeriveToolCallEntries_ParallelOverlap checks two parallel calls get rows
+// whose [start, start+duration] intervals overlap, each with its own queue
+// wait and inner tool, and a call that never ran keeps the turn's start.
+func TestDeriveToolCallEntries_ParallelOverlap(t *testing.T) {
+	t.Parallel()
+
+	var history []agent.HistoryEntry
+	add := func(role, typ string, content any) {
+		raw, _ := json.Marshal(content)
+		history = append(history, agent.HistoryEntry{Role: role, Type: typ, Content: raw})
+	}
+	for _, id := range []string{"a", "b", "invalid"} {
+		add("assistant", "tool_call", agent.ToolCallContent{ID: id, Name: "tool_call", Input: "{}"})
+		add("tool", "tool_result", agent.ToolResultContent{ID: id, Name: "tool_call", Text: "ok"})
+	}
+	got := deriveToolCallEntries(history, "c", "t", "u@x.com", 1000, map[string]toolTiming{
+		"a": {startedAtMS: 1_005_100, durationMS: 900, innerTool: "mcp_x_read"},
+		"b": {startedAtMS: 1_005_300, durationMS: 900, queueWaitMS: 200, innerTool: "mcp_x_list"},
+	}, nil)
+	a, b, invalid := got[0], got[1], got[2]
+	if a.StartedAt != 1005 || b.StartedAt != 1005 || *a.QueueWaitMS != 0 || *b.QueueWaitMS != 200 {
+		t.Errorf("start or queue wait wrong: %+v %+v", a, b)
+	}
+	if *b.StartedAtMS >= *a.StartedAtMS+*a.DurationMS {
+		t.Errorf("rows do not overlap: a=%d+%d b=%d", *a.StartedAtMS, *a.DurationMS, *b.StartedAtMS)
+	}
+	if a.InnerToolName != "mcp_x_read" || b.InnerToolName != "mcp_x_list" {
+		t.Errorf("inner tools = %q, %q", a.InnerToolName, b.InnerToolName)
+	}
+	if invalid.StartedAt != 1000 || invalid.StartedAtMS != nil || invalid.QueueWaitMS != nil || invalid.DurationMS != nil {
+		t.Errorf("a call that never ran must keep the turn start and no timing: %+v", invalid)
 	}
 }

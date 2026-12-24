@@ -335,6 +335,9 @@ type toolRoster struct {
 	// servers is every registration name in the catalog, before the gates:
 	// the server names an out-of-roster mcp_* call is matched against.
 	servers map[string]bool
+	// parallel names the registered tools fantasy may run in parallel, after
+	// every gate (toolOrder's safety check reads it).
+	parallel map[string]bool
 }
 
 // The gates a tool can be removed by, as toolRoster.removed records them.

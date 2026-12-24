@@ -118,6 +118,7 @@ func (c *Client) callMCP(ctx context.Context, scope, server, tool string, args m
 	if err != nil {
 		return "", false, err
 	}
+	mcp.NoteQueueWait(ctx, time.Duration(resp.QueueWaitMs)*time.Millisecond)
 	if resp.Err != "" {
 		// The child's transport refused a call already stopped: keep the
 		// sentinel, so the caller knows nothing was sent.
@@ -386,6 +387,19 @@ func (s *Scope) reopenAfterCloseFailure() {
 // transport/context error otherwise.
 func (c *Client) Ping(ctx context.Context) error {
 	resp, err := c.roundtrip(ctx, request{ID: c.nextID.Add(1), Method: methodPing})
+	if err != nil {
+		return err
+	}
+	if resp.Err != "" {
+		return errors.New(resp.Err)
+	}
+	return nil
+}
+
+// ReleaseConversation tells the broker a conversation was deleted, so the
+// processes it kept warm for it end.
+func (c *Client) ReleaseConversation(ctx context.Context, id string) error {
+	resp, err := c.roundtrip(ctx, request{ID: c.nextID.Add(1), Method: methodReleaseConversation, Conversation: id})
 	if err != nil {
 		return err
 	}

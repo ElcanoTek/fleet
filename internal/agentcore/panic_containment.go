@@ -202,7 +202,14 @@ func (t *panicContainedTool) SetProviderOptions(opts fantasy.ProviderOptions) {
 }
 
 func (t *panicContainedTool) Run(ctx context.Context, call fantasy.ToolCall) (resp fantasy.ToolResponse, err error) {
+	// Wait for this call's turn in its step before anything of it starts:
+	// its clock, its span, its gates. The release is deferred first, so a
+	// panic frees the calls behind it as well.
+	ctx, waited, release := awaitToolTurn(ctx, call)
+	defer release()
 	noteToolStart(ctx, call.ID)
+	noteToolOrderWait(ctx, call.ID, waited)
+	ctx = withToolQueueWait(ctx, call.ID)
 	// One tool.call span per dispatch (#2052), opened at the outermost
 	// boundary so it covers policy gates, output screening and the sandbox or
 	// broker work underneath. Its deferred end is registered FIRST so it runs

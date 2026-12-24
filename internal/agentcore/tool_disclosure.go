@@ -268,7 +268,37 @@ func (t *deferredToolCall) Info() fantasy.ToolInfo {
 			},
 		},
 		Required: []string{"name", "arguments"},
+		// Every tool_call may be dispatched on a worker; whether it may
+		// OVERLAP another call is decided by the tool it runs (toolOrder,
+		// outOfRoster.parallelSafe), which keeps writes serial and in order.
+		Parallel: true,
 	}
+}
+
+// bridgeCallParams is a tool_call input.
+type bridgeCallParams struct {
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments"`
+}
+
+// resolve finds the tool a tool_call for name runs, and the name it is
+// registered under. A nil tool means there is none; note is then the refusal
+// to give the model, if a specific one applies.
+func (r *deferredToolRegistry) resolve(name, arguments string) (target string, tool fantasy.AgentTool, note string) {
+	if tool, ok := r.byName[name]; ok {
+		return name, tool, ""
+	}
+	if tool, ok := r.native[name]; ok {
+		return name, tool, ""
+	}
+	if note := r.removedNote(name); note != "" {
+		return name, nil, note
+	}
+	target, note = r.resolveSuffix(name, arguments)
+	if note != "" || target == "" {
+		return name, nil, note
+	}
+	return target, r.byName[target], ""
 }
 
 func (t *deferredToolCall) ProviderOptions() fantasy.ProviderOptions {
@@ -280,10 +310,7 @@ func (t *deferredToolCall) SetProviderOptions(opts fantasy.ProviderOptions) {
 }
 
 func (t *deferredToolCall) Run(ctx context.Context, tc fantasy.ToolCall) (fantasy.ToolResponse, error) {
-	var p struct {
-		Name      string          `json:"name"`
-		Arguments json.RawMessage `json:"arguments"`
-	}
+	var p bridgeCallParams
 	if err := json.Unmarshal([]byte(tc.Input), &p); err != nil {
 		return fantasy.NewTextErrorResponse(fmt.Sprintf("invalid parameters: %s", err)), nil
 	}
@@ -292,25 +319,11 @@ func (t *deferredToolCall) Run(ctx context.Context, tc fantasy.ToolCall) (fantas
 	if name == toolNameToolCall {
 		return fantasy.NewTextErrorResponse("Call tool_call only once, with the target tool name."), nil
 	}
-	tool, ok := t.registry.byName[name]
-	if !ok {
-		tool, ok = t.registry.native[name]
-	}
-
-	if note := t.registry.removedNote(name); !ok && note != "" {
+	name, tool, note := t.registry.resolve(name, string(p.Arguments))
+	if note != "" {
 		return fantasy.NewTextErrorResponse(note), nil
 	}
-	if !ok {
-		target, note := t.registry.resolveSuffix(name, string(p.Arguments))
-		if note != "" {
-			return fantasy.NewTextErrorResponse(note), nil
-		}
-		if target != "" {
-			name = target
-			tool, ok = t.registry.byName[name]
-		}
-	}
-	if !ok {
+	if tool == nil {
 		return fantasy.NewTextErrorResponse(fmt.Sprintf("tool_call: no tool named %q — use tool_search to find the right name.", name)), nil
 	}
 
@@ -339,6 +352,7 @@ func (t *deferredToolCall) Run(ctx context.Context, tc fantasy.ToolCall) (fantas
 	if dispatched, _ := ctx.Value(bridgeDispatchKey{}).(*bool); dispatched != nil {
 		*dispatched = true
 	}
+	noteInnerTool(ctx, tc.ID, name)
 	return tool.Run(ctx, fantasy.ToolCall{ID: tc.ID, Name: name, Input: string(args)})
 }
 

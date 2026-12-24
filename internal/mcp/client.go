@@ -79,11 +79,20 @@ type Client struct {
 	// interleave their map swaps. It is NOT held during a tool call — only across
 	// a reload's diff+swap+drain.
 	reloadMu sync.Mutex
+
+	// attached names the servers this Client serves but does not own
+	// (AttachServer). Guarded by mu.
+	attached map[string]bool
 }
 
 // Server represents a connection to an MCP server
 type Server struct {
-	mu        ctxMutex // protects transport during restart; callers may give up waiting
+	// mu protects transport and retired; callers may give up waiting. A
+	// server that takes one call at a time holds it exclusively for the
+	// whole call. One that takes calls concurrently (concurrent) holds it
+	// shared, while a restart, a reload and a close stay exclusive: they
+	// wait for the calls in flight and hold back new ones.
+	mu        ctxMutex
 	name      string
 	transport Transport
 	// toolsMu guards tools separately from mu: initialize reassigns the slice
@@ -101,6 +110,13 @@ type Server struct {
 	// respawned with the same command, args, env and dir. Empty for the
 	// synthetic inline-http-tools server.
 	def ServerDef
+
+	// concurrent says calls may overlap on this server: an HTTP server, where
+	// each call is a request of its own, or a stdio server that opted in with
+	// ServerDef.MaxConcurrentCalls. slots then bounds the stdio calls in
+	// flight; nil = no bound of its own. Both are set once, by buildServer.
+	concurrent bool
+	slots      chan struct{}
 
 	// retired is set under mu when a reload (#218) removes or replaces this
 	// server, or when Client.Close shuts it down (#1108) — in both cases after
@@ -446,13 +462,19 @@ func NewClient() *Client {
 // subprocess launches in (the client-config bundle root, so relative `mcp/*.py`
 // args resolve there); "" inherits the caller's cwd.
 func (c *Client) AddStdioServer(ctx context.Context, name, command string, args []string, env map[string]string, dir string) error {
-	server, err := buildServer(ctx, ServerDef{Name: name, Command: command, Args: args, Env: env, Dir: dir}, nil)
+	return c.AddStdioServerDef(ctx, ServerDef{Name: name, Command: command, Args: args, Env: env, Dir: dir})
+}
+
+// AddStdioServerDef is AddStdioServer for a full descriptor, which can also
+// say how many calls the server takes at once (ServerDef.MaxConcurrentCalls).
+func (c *Client) AddStdioServerDef(ctx context.Context, def ServerDef) error {
+	server, err := StartStdioServer(ctx, def)
 	if err != nil {
-		return wrapBuildError(err, "failed to create stdio transport", "failed to initialize server")
+		return err
 	}
 
 	c.mu.Lock()
-	c.servers[name] = server
+	c.servers[def.Name] = server
 	c.mu.Unlock()
 
 	return nil
@@ -565,6 +587,13 @@ func (c *Client) CallToolOn(ctx context.Context, serverName, toolName string, ar
 // call left behind (a restarted one included), and retired refuses every
 // later call instead of respawning.
 func (c *Client) Close() error {
+	// A server this Client does not own keeps running; only the calls made
+	// through this Client have to end first.
+	for _, s := range c.detachServers() {
+		s.mu.Lock()
+		s.mu.Unlock() //nolint:staticcheck // SA2001: the empty section IS the drain
+	}
+
 	c.mu.RLock()
 	servers := make([]*Server, 0, len(c.servers))
 	for _, server := range c.servers {
@@ -674,7 +703,7 @@ func (s *Server) toolsSnapshot() []Tool {
 type callTimeoutKey struct{}
 
 // WithCallTimeout attaches a per-call budget that Server.callTool applies only
-// once it holds the server mutex. The mutex is held for a whole call, so a
+// once it holds the server lock. A serial server's lock is held for a whole call, so a
 // deadline set by the caller BEFORE the call also spends whatever time the call
 // waits behind another call on the same server; this budget is what the
 // transport call itself gets. A non-positive d attaches nothing.
@@ -695,19 +724,60 @@ func CallTimeout(ctx context.Context) (time.Duration, bool) {
 	return d, ok && d > 0
 }
 
-func (s *Server) callTool(ctx context.Context, name string, arguments map[string]interface{}) (*ToolResult, error) {
-	// Hold the server mutex for the entire call+restart sequence to prevent
-	// concurrent callers from using a half-restarted transport. Wait for it
-	// with ctx: a call queued behind a slow one must be able to give up — and
-	// let go of its arguments, which can be a multi-MiB base64 workspace-file
-	// window charged until this returns (ADR-0088) — when it is cancelled.
+// admit waits until this call may use the server: for a free slot when the
+// server bounds its concurrent calls, then for the lock, shared or exclusive.
+// It gives up when ctx ends, holding nothing. The caller ends its use of the
+// slot (nil when there is no bound) with done, and releases the lock.
+func (s *Server) admit(ctx context.Context) (*callSlot, error) {
+	var slot *callSlot
+	if s.slots != nil {
+		select {
+		case s.slots <- struct{}{}:
+			slot = &callSlot{slots: s.slots}
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	if s.concurrent {
+		if err := rlockWithContext(ctx, &s.mu); err != nil {
+			slot.done()
+			return nil, err
+		}
+		return slot, nil
+	}
 	if err := lockWithContext(ctx, &s.mu); err != nil {
+		slot.done()
+		return nil, err
+	}
+	return slot, nil
+}
+
+func (s *Server) callTool(ctx context.Context, name string, arguments map[string]interface{}) (*ToolResult, error) {
+	// Hold the server lock for the entire call+restart sequence to prevent
+	// concurrent callers from using a half-restarted transport: exclusively
+	// on a server that takes one call at a time, shared on one that takes
+	// several (Server.mu). Wait for it with ctx: a call queued behind a slow
+	// one must be able to give up — and let go of its arguments, which can be
+	// a multi-MiB base64 workspace-file window charged until this returns
+	// (ADR-0088) — when it is cancelled.
+	queued := time.Now()
+	slot, err := s.admit(ctx)
+	if err != nil {
 		return nil, MarkNotSent(fmt.Errorf("MCP server %s: %s was not sent; the call was cancelled while it waited for the server's previous call: %w", s.name, name, err))
 	}
-	defer s.mu.Unlock()
+	// Unless the call is abandoned: its request then keeps the slot.
+	defer slot.done()
+	ctx = withCallSlot(ctx, slot)
+	unlock := s.mu.Unlock
+	if s.concurrent {
+		unlock = s.mu.RUnlock
+	}
+	// unlock changes when a concurrent server is restarted (restartDead).
+	defer func() { unlock() }()
+	NoteQueueWait(ctx, time.Since(queued))
 
 	// The caller's deadline may have run out while this call waited for the
-	// mutex. Refuse before writing anything: a request sent on a dead context
+	// lock. Refuse before writing anything: a request sent on a dead context
 	// can reach a stdio server in a write/cancel race (and marks the transport
 	// broken), so a deal write could land with the caller already gone.
 	if err := ctx.Err(); err != nil {
@@ -724,11 +794,11 @@ func (s *Server) callTool(ctx context.Context, name string, arguments map[string
 	// the *Server and reaching here. Refuse rather than call a closed transport —
 	// for a stdio server that would otherwise trip the dead-transport restart
 	// path and spawn an orphaned, unreachable subprocess. Both retirers set
-	// `retired` under this same mutex, so a call already in flight when
-	// retirement lands completes first (and the retirer closes whatever
-	// transport it leaves behind).
+	// `retired` under this same lock, held exclusively, so a call already in
+	// flight when retirement lands completes first (and the retirer closes
+	// whatever transport it leaves behind).
 	if s.retired {
-		return nil, MarkNotSent(fmt.Errorf("MCP server %s was retired (removed by a reload or client shutdown)", s.name))
+		return nil, MarkNotSent(fmt.Errorf("MCP server %s %w", s.name, errServerRetired))
 	}
 
 	// A nil arguments map marshals to "arguments": null, which strict MCP
@@ -767,7 +837,8 @@ func (s *Server) callTool(ctx context.Context, name string, arguments map[string
 		}
 		params["_meta"] = meta
 	}
-	result, err := s.transport.Call(ctx, "tools/call", params)
+	transport := s.transport
+	result, err := transport.Call(ctx, "tools/call", params)
 	if err != nil {
 		// Every failure below is marked with whether THIS request reached
 		// the server (RequestNotSent), decided from the error of the call
@@ -778,7 +849,9 @@ func (s *Server) callTool(ctx context.Context, name string, arguments map[string
 		// try to restart the server process and retry the call once.
 		if s.def.Command != "" && isTransportDeadError(err) {
 			logging.From(ctx).Warn("MCP server appears dead; attempting restart", "name", s.name, "err", err)
-			if restartErr := s.restartLocked(ctx); restartErr != nil {
+			held, restartErr := s.restartDead(ctx, transport)
+			unlock = held
+			if restartErr != nil {
 				return nil, restartFailedError(err, restartErr)
 			}
 			// Only replay the call when the request provably never reached
@@ -811,8 +884,37 @@ func (s *Server) callTool(ctx context.Context, name string, arguments map[string
 	return &toolResult, nil
 }
 
+// restartDead replaces the transport a call found dead, and returns how the
+// caller now releases the server lock it held.
+//
+// A server that takes one call at a time is restarted under the exclusive
+// lock the call already holds. On one that takes several, the call gives up
+// its shared lock and waits for the exclusive one, so the siblings on the
+// same dead process finish failing first; whichever of them gets here first
+// restarts it, and the rest find a live transport. The lock is then
+// downgraded, so the replayed calls overlap again.
+func (s *Server) restartDead(ctx context.Context, dead Transport) (unlock func(), err error) {
+	if !s.concurrent {
+		return s.mu.Unlock, s.restartLocked(ctx)
+	}
+	s.mu.RUnlock()
+	if err := lockWithContext(ctx, &s.mu); err != nil {
+		return func() {}, err
+	}
+	if s.retired {
+		return s.mu.Unlock, errServerRetired
+	}
+	if s.transport == dead {
+		if err := s.restartLocked(ctx); err != nil {
+			return s.mu.Unlock, err
+		}
+	}
+	s.mu.downgrade()
+	return s.mu.RUnlock, nil
+}
+
 // restartLocked closes the current transport and creates a new one.
-// Caller must hold s.mu.
+// Caller must hold s.mu exclusively.
 func (s *Server) restartLocked(ctx context.Context) error {
 	if s.def.Command == "" {
 		return fmt.Errorf("restart not supported for non-stdio servers")
@@ -821,7 +923,7 @@ func (s *Server) restartLocked(ctx context.Context) error {
 	// Close the old transport (ignore errors — it's already broken).
 	_ = s.transport.Close()
 
-	transport, err := newStdioTransport(s.def.Name, s.def.Command, s.def.Args, s.def.Env, s.def.Dir)
+	transport, err := newStdioServerTransport(s.def)
 	if err != nil {
 		return fmt.Errorf("failed to create new transport: %w", err)
 	}
@@ -1060,6 +1162,19 @@ func newStdioTransport(name, command string, args []string, env map[string]strin
 	}, nil
 }
 
+// newStdioServerTransport starts def's subprocess with the transport its
+// MaxConcurrentCalls asks for.
+func newStdioServerTransport(def ServerDef) (Transport, error) {
+	proc, err := newStdioTransport(def.Name, def.Command, def.Args, def.Env, def.Dir)
+	if err != nil {
+		return nil, err
+	}
+	if def.MaxConcurrentCalls > 1 {
+		return newMuxStdioTransport(proc), nil
+	}
+	return proc, nil
+}
+
 // stdioStderrWaitDelay is cmd.WaitDelay for a stdio server: how long Wait
 // waits, after the process exits, for its stderr pipe to drain.
 const stdioStderrWaitDelay = 2 * time.Second
@@ -1184,7 +1299,7 @@ func (t *StdioTransport) Call(ctx context.Context, method string, params interfa
 				return nil, ctx.Err()
 			case <-stop:
 				stop = nil
-				if err := t.writeLocked(ctx, append(cancelledNotification(id), '\n')); err != nil {
+				if err := t.writeLocked(ctx, append(cancelledNotification(id, StopReasonByUser), '\n')); err != nil {
 					logging.From(ctx).Warn("MCP stdio: could not send the stop for request", "mcp_request_id", id, "err", err)
 				}
 			case res = <-resultChan:

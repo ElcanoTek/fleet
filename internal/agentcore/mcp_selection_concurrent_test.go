@@ -2,13 +2,18 @@ package agentcore
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/ElcanoTek/fleet/internal/mcp"
 )
@@ -140,27 +145,100 @@ func TestBindMCPSelectionReport_CancelledCallerSpawnsNothing(t *testing.T) {
 	}
 }
 
-// TestBindMCPSelectionReport_RetryRunsBindSequentially pins that a run
-// carrying a connect-retry allowance still binds one server at a time, so
-// the allowance is charged per wait exactly as before.
-func TestBindMCPSelectionReport_RetryRunsBindSequentially(t *testing.T) {
+// TestBindMCPSelectionReport_RetryRunsConnectConcurrently pins that a run
+// carrying a connect-retry allowance (a scheduled run) makes its first
+// attempts at the same time too, and still reports in selection order.
+func TestBindMCPSelectionReport_RetryRunsConnectConcurrently(t *testing.T) {
 	dir := t.TempDir()
-	bases, selection := barrierBases(t, dir, 3, 1)
+	bases, selection := barrierBases(t, dir, 4, 4)
 	client := mcp.NewClient()
 	defer func() { _ = client.Close() }()
 
 	registered, _, err := BindMCPSelectionReport(mcp.WithConnectRetry(context.Background()), client, selection, bases, "")
-	if err != nil || len(registered) != 3 {
+	if err != nil || strings.Join(registered, ",") != "s0,s1,s2,s3" {
 		t.Fatalf("bind: registered=%v err=%v", registered, err)
 	}
 	seen := barrierSeen(t, dir)
-	if len(seen) != 3 {
-		t.Fatalf("got %d barrier records, want 3", len(seen))
+	if len(seen) != 4 {
+		t.Fatalf("got %d barrier records, want 4", len(seen))
 	}
 	for _, rec := range seen {
-		if rec.active != 1 {
-			t.Fatalf("%d servers were initializing at once, want 1 (sequential)", rec.active)
+		if !rec.reached {
+			t.Fatal("a server waited out the barrier: the first attempts were not concurrent")
 		}
+	}
+}
+
+// TestBindMCPSelectionReport_RetriesAreSerial pins the second phase: servers
+// whose first attempts failed together are retried one at a time, in selection
+// order, and a Required one that recovers does not fail the bind.
+func TestBindMCPSelectionReport_RetriesAreSerial(t *testing.T) {
+	saved := mcp.ConnectRetryDelays
+	mcp.ConnectRetryDelays = []time.Duration{0, 0}
+	t.Cleanup(func() { mcp.ConnectRetryDelays = saved })
+
+	const n = 3
+	var (
+		mu       sync.Mutex
+		firsts   sync.WaitGroup
+		attempts = map[string]int{}
+		inside   int
+		retries  []string
+	)
+	firsts.Add(n)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     any    `json:"id"`
+			Method string `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		switch req.Method {
+		case "initialize":
+			mu.Lock()
+			attempts[r.URL.Path]++
+			first := attempts[r.URL.Path] == 1
+			if !first {
+				retries = append(retries, strings.TrimPrefix(r.URL.Path, "/"))
+				if inside++; inside > 1 {
+					t.Error("two retries ran at once")
+				}
+			}
+			mu.Unlock()
+			if first {
+				firsts.Done()
+				firsts.Wait() // every first attempt is in flight before one fails
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+			mu.Lock()
+			inside--
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{
+				"protocolVersion": "2025-03-26", "capabilities": map[string]any{}, "serverInfo": map[string]any{"name": "h", "version": "1"}}})
+		case "tools/list":
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"tools": []any{}}})
+		default:
+			w.WriteHeader(http.StatusAccepted)
+		}
+	}))
+	defer ts.Close()
+
+	bases := map[string]MCPServerBase{}
+	selection := make(MCPSelection, 0, n)
+	for i := range n {
+		name := "h" + strconv.Itoa(i)
+		bases[name] = MCPServerBase{HTTPURL: ts.URL + "/" + name, Required: i == 0}
+		selection = append(selection, MCPChoice{Server: name})
+	}
+	client := mcp.NewClient()
+	defer func() { _ = client.Close() }()
+	registered, failed, err := BindMCPSelectionReport(mcp.WithConnectRetry(context.Background()), client, selection, bases, "")
+	if err != nil || len(failed) != 0 || strings.Join(registered, ",") != "h0,h1,h2" {
+		t.Fatalf("bind: registered=%v failed=%v err=%v", registered, failed, err)
+	}
+	if got := strings.Join(retries, ","); got != "h0,h1,h2" {
+		t.Errorf("retries = %s, want h0,h1,h2", got)
 	}
 }
 

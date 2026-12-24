@@ -2108,6 +2108,12 @@ func (r *roundState) stream(ctx context.Context, ag fantasy.Agent, activeModel f
 	streamCtx, cancelStream := context.WithCancel(ctx)
 	defer cancelStream()
 	streamCtx = withToolTiming(streamCtx, sink)
+	// The step's calls start in the order the model made them, and only
+	// parallel-safe ones overlap (tool_order.go).
+	order := &toolOrder{safe: func(name, input string) bool {
+		return r.engine.outOfRoster.parallelSafe(r.orch, name, input)
+	}}
+	streamCtx = withToolOrder(streamCtx, order)
 	// The deadline scales with the prompt (#1537): the previous step's input
 	// token count is the best available estimate of this call's prompt size; on
 	// step 0 of a turn (no prior step in r.orch yet, including multi-turn chat
@@ -2220,6 +2226,7 @@ func (r *roundState) stream(ctx context.Context, ag fantasy.Agent, activeModel f
 		},
 		OnToolCall: func(tc fantasy.ToolCallContent) error {
 			markFirst()
+			order.issue(tc)
 			if sink != nil {
 				sink.onToolCall(tc.ToolCallID, tc.ToolName, tc.Input)
 			}
@@ -2227,6 +2234,7 @@ func (r *roundState) stream(ctx context.Context, ag fantasy.Agent, activeModel f
 		},
 		OnToolResult: func(tr fantasy.ToolResultContent) error {
 			markFirst()
+			order.noteResult(tr.ToolCallID, tr.ToolName)
 			if sink != nil {
 				text, isErr := safeToolResultText(tr, sink.attribution)
 				sink.onToolResult(tr.ToolCallID, tr.ToolName, text, isErr)
@@ -2244,6 +2252,7 @@ func (r *roundState) stream(ctx context.Context, ag fantasy.Agent, activeModel f
 			return nil
 		},
 		OnStepFinish: func(step fantasy.StepResult) error {
+			order.reset()
 			sink.onStepFinish()
 			meterPending()
 			r.engine.noteFinishStep()

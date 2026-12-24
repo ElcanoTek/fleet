@@ -138,6 +138,12 @@ branding:
 #     #                  still running after ~50 s answer "executing" while it
 #     #                  finishes. Named-account variants inherit it. Needs a
 #     #                  Fleet that knows the key. See docs/APPROVED-CALL-BUDGET.md.
+#     max_concurrent_calls: 4
+#     #                ^ OPTIONAL, stdio only. How many calls this server
+#     #                  answers at once (1-16). Absent = 1, one at a time.
+#     #                  Declare more only for a server that reads its next
+#     #                  request while it works on the last. Needs a Fleet
+#     #                  that knows the key. See docs/MCP-CONCURRENCY.md.
 mcp_servers: []
 
 # Hosted third-party MCP server directory (#538). Fleet ships a large curated

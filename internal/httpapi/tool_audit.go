@@ -36,16 +36,17 @@ var auditRedactor = sync.OnceValue(func() *redact.Redactor { return redact.NewRe
 // produces a row, flagged IsError with an empty result and no duration — so the
 // ledger never silently drops a call that started.
 //
-// startedAt is the turn's start time, stamped on every row. durations maps a
-// tool-call id to the duration_ms its tool.result frame carried (dispatch to
-// result, measured in agentcore); a call with no entry keeps DurationMS nil.
+// timings maps a tool-call id to the timing its tool.result frame carried
+// (measured in agentcore, docs/TOOL-TIMING.md). A call with no entry never
+// reached a tool, or has no result: it keeps nil timing, and turnStartedAt,
+// the turn's start time, as its StartedAt.
 //
 // IsError is the classified outcome, not the raw result flag: a gate flags the
 // call it answers even when it did its job and put a card in front of the user
 // (agentcore.ClassifyToolOutcome). cardStaged reports whether an approval id
 // names a card this turn persisted and announced; without that proof the call
 // stays an error.
-func deriveToolCallEntries(history []agent.HistoryEntry, convID, turnID, userEmail string, startedAt int64, durations map[string]int64, cardStaged func(id string) bool) []store.ToolCallEntry {
+func deriveToolCallEntries(history []agent.HistoryEntry, convID, turnID, userEmail string, turnStartedAt int64, timings map[string]toolTiming, cardStaged func(id string) bool) []store.ToolCallEntry {
 	// First pass: collect tool_result text/outcome keyed by tool-call id.
 	results := make(map[string]agent.ToolResultContent)
 	for _, h := range history {
@@ -75,7 +76,7 @@ func deriveToolCallEntries(history []agent.HistoryEntry, convID, turnID, userEma
 			ToolName:       c.Name,
 			// Args flow verbatim from the model — scrub before storing.
 			ArgsSummary: capBytes(auditRedactor().Redact(c.Input), auditSummaryMaxBytes),
-			StartedAt:   startedAt,
+			StartedAt:   turnStartedAt,
 		}
 		if r, ok := results[c.ID]; ok {
 			// Result text is already redacted upstream; re-run defensively
@@ -85,8 +86,14 @@ func deriveToolCallEntries(history []agent.HistoryEntry, convID, turnID, userEma
 			entry.IsError = agentcore.ClassifyToolOutcome(agentcore.ToolResultFacts{
 				Tool: c.Name, Text: r.Text, IsErr: r.IsErr, NotRun: r.NotRun, CardStaged: cardStaged,
 			}).IsError()
-			if ms, ok := durations[c.ID]; ok {
-				entry.DurationMS = &ms
+			if t, ok := timings[c.ID]; ok {
+				entry.DurationMS = &t.durationMS
+				if t.startedAtMS > 0 {
+					entry.StartedAt = t.startedAtMS / 1000
+					entry.StartedAtMS = &t.startedAtMS
+					entry.QueueWaitMS = &t.queueWaitMS
+				}
+				entry.InnerToolName = t.innerTool
 			}
 		} else {
 			// Call started but never produced a result — interrupted/cancelled.

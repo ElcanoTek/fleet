@@ -81,11 +81,11 @@ func StopSignal(ctx context.Context) <-chan struct{} {
 
 // cancelledNotification is the JSON-RPC notifications/cancelled message for
 // request id, ready to write.
-func cancelledNotification(id int) []byte {
+func cancelledNotification(id int, reason string) []byte {
 	b, _ := json.Marshal(map[string]any{
 		jsonRPCFieldJSONRPC: jsonRPCVersion,
 		"method":            "notifications/cancelled",
-		"params":            map[string]any{"requestId": id, "reason": StopReasonByUser},
+		"params":            map[string]any{"requestId": id, "reason": reason},
 	})
 	return b
 }

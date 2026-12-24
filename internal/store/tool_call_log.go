@@ -27,8 +27,17 @@ type ToolCallEntry struct {
 	ArgsSummary    string
 	ResultSummary  string
 	IsError        bool
-	StartedAt      int64  // unix seconds
-	DurationMS     *int64 // nil when not derivable
+	// StartedAt is when the call started, in unix seconds; the turn's start
+	// for a call that never reached a tool.
+	StartedAt  int64
+	DurationMS *int64 // nil when not derivable
+	// StartedAtMS is the call's start in unix milliseconds and QueueWaitMS
+	// how long it queued before that (docs/TOOL-TIMING.md). nil when the call
+	// never reached a tool, and on rows from before migration 0228.
+	StartedAtMS *int64
+	QueueWaitMS *int64
+	// InnerToolName is the tool a tool_call ran; "" for every other row.
+	InnerToolName string
 }
 
 // RecordToolCalls appends a batch of tool-call audit rows. Built as a single
@@ -43,27 +52,27 @@ func (s *Store) RecordToolCalls(ctx context.Context, entries []ToolCallEntry) er
 	if len(entries) == 0 {
 		return nil
 	}
-	const cols = 8
+	const cols = 12
 	var b strings.Builder
 	b.WriteString(`INSERT INTO tool_call_log
-		(conversation_id, turn_id, user_email, tool_name, args_summary, result_summary, is_error, started_at, duration_ms) VALUES `)
-	// duration_ms is appended as an extra positional param per row (9th column),
-	// handled separately because it is nullable.
-	args := make([]any, 0, len(entries)*(cols+1))
+		(conversation_id, turn_id, user_email, tool_name, args_summary, result_summary, is_error, started_at, duration_ms, started_at_ms, queue_wait_ms, inner_tool_name) VALUES `)
+	args := make([]any, 0, len(entries)*cols)
 	for i, e := range entries {
 		if i > 0 {
 			b.WriteString(", ")
 		}
-		base := i*(cols+1) + 1
-		fmt.Fprintf(&b, "($%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d)",
-			base, base+1, base+2, base+3, base+4, base+5, base+6, base+7, base+8)
-		var dur any
-		if e.DurationMS != nil {
-			dur = *e.DurationMS
+		for c := range cols {
+			sep := ", "
+			if c == 0 {
+				sep = "("
+			}
+			fmt.Fprintf(&b, "%s$%d", sep, i*cols+c+1)
 		}
+		b.WriteString(")")
 		args = append(args,
 			e.ConversationID, e.TurnID, e.UserEmail, e.ToolName,
-			e.ArgsSummary, e.ResultSummary, e.IsError, e.StartedAt, dur)
+			e.ArgsSummary, e.ResultSummary, e.IsError, e.StartedAt, e.DurationMS,
+			e.StartedAtMS, e.QueueWaitMS, sql.NullString{String: e.InnerToolName, Valid: e.InnerToolName != ""})
 	}
 	_, err := s.db.ExecContext(ctx, b.String(), args...)
 	return err
@@ -83,7 +92,8 @@ func (s *Store) ListToolCalls(ctx context.Context, conversationID, toolFilter st
 	}
 	var b strings.Builder
 	b.WriteString(`SELECT id, conversation_id, turn_id, user_email, tool_name,
-		args_summary, result_summary, is_error, started_at, duration_ms
+		args_summary, result_summary, is_error, started_at, duration_ms,
+		started_at_ms, queue_wait_ms, COALESCE(inner_tool_name, '')
 		FROM tool_call_log WHERE conversation_id = $1`)
 	args := []any{conversationID}
 	if toolFilter != "" {
@@ -110,14 +120,10 @@ func (s *Store) ListToolCalls(ctx context.Context, conversationID, toolFilter st
 	var out []ToolCallEntry
 	for rows.Next() {
 		var e ToolCallEntry
-		var dur sql.NullInt64
 		if err := rows.Scan(&e.ID, &e.ConversationID, &e.TurnID, &e.UserEmail, &e.ToolName,
-			&e.ArgsSummary, &e.ResultSummary, &e.IsError, &e.StartedAt, &dur); err != nil {
+			&e.ArgsSummary, &e.ResultSummary, &e.IsError, &e.StartedAt, &e.DurationMS,
+			&e.StartedAtMS, &e.QueueWaitMS, &e.InnerToolName); err != nil {
 			return nil, err
-		}
-		if dur.Valid {
-			v := dur.Int64
-			e.DurationMS = &v
 		}
 		out = append(out, e)
 	}
