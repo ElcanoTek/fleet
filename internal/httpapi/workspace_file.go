@@ -734,8 +734,10 @@ func (s *Server) activateTurnPrivateWorkspace(conv *store.Conversation, user str
 // activateApprovalPrivateWorkspace is activateTurnPrivateWorkspace for an
 // approved action: the wait for a turn that holds the workspace ends when ctx
 // does (a Stop, or the approver losing access to the chat), and nothing is
-// swapped once it has.
-func (s *Server) activateApprovalPrivateWorkspace(ctx context.Context, conv *store.Conversation, user string) error {
+// swapped once it has. allowed, when set, runs once the workspace lock is
+// held and before anything is swapped or published; its error refuses the
+// activation with nothing swapped.
+func (s *Server) activateApprovalPrivateWorkspace(ctx context.Context, conv *store.Conversation, user string, allowed func() error) error {
 	if !validPrivateWorkspaceConv(conv) {
 		return errors.New("invalid conversation id")
 	}
@@ -746,6 +748,12 @@ func (s *Server) activateApprovalPrivateWorkspace(ctx context.Context, conv *sto
 		if err := ctx.Err(); err != nil {
 			unlock()
 			return err
+		}
+		if allowed != nil {
+			if err := allowed(); err != nil {
+				unlock()
+				return err
+			}
 		}
 		return s.activateLockedPrivateWorkspace(conv, user, unlock)
 	case <-ctx.Done():

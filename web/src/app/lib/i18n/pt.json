@@ -6583,6 +6583,7 @@
   "the account changed while it was being deleted; nothing was deleted": "a conta mudou enquanto era excluída; nada foi excluído",
   "the account's files could not be moved aside before the deletion, so nothing was deleted; the server log has the reason": "não foi possível separar os arquivos da conta antes de excluí-la, por isso nada foi excluído; o registro do servidor indica o motivo",
   "the account's user API keys could not be updated before the deletion; nothing was deleted": "não foi possível atualizar as chaves de API de usuário da conta antes de excluí-la; nada foi excluído",
+  "the approver no longer has access to this conversation": "quem aprovou já não tem acesso a esta conversa",
   "the address {0}": "o endereço {0}",
   "the advanced settings": "as configurações avançadas",
   "the approval was narrowed, but its record {0}; nothing was run": "A aprovação foi limitada, mas o respectivo registro {0}; não foi executado nada",

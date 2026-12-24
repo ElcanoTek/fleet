@@ -6583,6 +6583,7 @@
   "the account changed while it was being deleted; nothing was deleted": "تغيّر الحساب أثناء حذفه؛ لم يُحذف شيء",
   "the account's files could not be moved aside before the deletion, so nothing was deleted; the server log has the reason": "تعذّر نقل ملفات الحساب جانبًا قبل الحذف، لذا لم يُحذف شيء؛ يوضح سجل الخادم السبب",
   "the account's user API keys could not be updated before the deletion; nothing was deleted": "تعذّر تحديث مفاتيح API للمستخدم الخاصة بالحساب قبل الحذف؛ لم يُحذف شيء",
+  "the approver no longer has access to this conversation": "لم يعد لدى من وافق إمكانية الوصول إلى هذه المحادثة",
   "the address {0}": "العنوان {0}",
   "the advanced settings": "الإعدادات المتقدمة",
   "the approval was narrowed, but its record {0}; nothing was run": "تم تضييق نطاق الموافقة، لكن سجلها {0}؛ لم يُشغّل شيء",

@@ -6720,6 +6720,7 @@
   "the account changed while it was being deleted; nothing was deleted": "মোছার সময় অ্যাকাউন্টটি পরিবর্তিত হয়েছে; কিছুই মোছা হয়নি",
   "the account's files could not be moved aside before the deletion, so nothing was deleted; the server log has the reason": "মোছার আগে অ্যাকাউন্টের ফাইলগুলো সরিয়ে রাখা যায়নি, তাই কিছুই মোছা হয়নি; সার্ভার লগে এর কারণ রয়েছে",
   "the account's user API keys could not be updated before the deletion; nothing was deleted": "মোছার আগে অ্যাকাউন্টের ব্যবহারকারী API কীগুলো আপডেট করা যায়নি; কিছুই মোছা হয়নি",
+  "the approver no longer has access to this conversation": "অনুমোদনকারীর আর এই কথোপকথনে অ্যাক্সেস নেই",
   "the address {0}": "ঠিকানা {0}",
   "the advanced settings": "উন্নত সেটিংস",
   "the approval was narrowed, but its record {0}; nothing was run": "অনুমোদনটি সীমিত করা হয়েছিল, কিন্তু এর রেকর্ড {0}; কিছুই চালানো হয়নি",

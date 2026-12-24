@@ -6583,6 +6583,7 @@
   "the account changed while it was being deleted; nothing was deleted": "删除过程中该账号发生了变化，未删除任何内容",
   "the account's files could not be moved aside before the deletion, so nothing was deleted; the server log has the reason": "删除前无法移出该账号的文件，未删除任何内容；具体原因请查看服务器日志",
   "the account's user API keys could not be updated before the deletion; nothing was deleted": "删除前无法更新该账号的用户 API 密钥，未删除任何内容",
+  "the approver no longer has access to this conversation": "批准者已无权访问此对话",
   "the address {0}": "地址 {0}",
   "the advanced settings": "高级设置",
   "the approval was narrowed, but its record {0}; nothing was run": "审批范围已缩小，但其记录{0}，未执行任何操作",

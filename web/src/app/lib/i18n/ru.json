@@ -6583,6 +6583,7 @@
   "the account changed while it was being deleted; nothing was deleted": "учётная запись изменилась во время удаления; ничего не удалено",
   "the account's files could not be moved aside before the deletion, so nothing was deleted; the server log has the reason": "не удалось переместить файлы учётной записи перед удалением, поэтому ничего не удалено; причина указана в журнале сервера",
   "the account's user API keys could not be updated before the deletion; nothing was deleted": "не удалось обновить пользовательские API-ключи учётной записи перед удалением; ничего не удалено",
+  "the approver no longer has access to this conversation": "утвердивший больше не имеет доступа к этому разговору",
   "the address {0}": "адрес {0}",
   "the advanced settings": "расширенные настройки",
   "the approval was narrowed, but its record {0}; nothing was run": "область одобрения была сужена, но его запись {0}; ничего не было запущено",

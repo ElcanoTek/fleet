@@ -6583,6 +6583,7 @@
   "the account changed while it was being deleted; nothing was deleted": "het account is gewijzigd tijdens het verwijderen; er is niets verwijderd",
   "the account's files could not be moved aside before the deletion, so nothing was deleted; the server log has the reason": "de bestanden van het account konden vóór het verwijderen niet opzij worden gezet, dus er is niets verwijderd; de reden staat in het serverlogboek",
   "the account's user API keys could not be updated before the deletion; nothing was deleted": "de gebruikers-API-sleutels van het account konden vóór het verwijderen niet worden bijgewerkt; er is niets verwijderd",
+  "the approver no longer has access to this conversation": "de goedkeurder heeft geen toegang meer tot dit gesprek",
   "the address {0}": "het adres {0}",
   "the advanced settings": "de geavanceerde instellingen",
   "the approval was narrowed, but its record {0}; nothing was run": "de goedkeuring is ingeperkt, maar het bijbehorende record {0}; er is niets uitgevoerd",

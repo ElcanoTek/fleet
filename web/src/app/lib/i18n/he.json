@@ -6583,6 +6583,7 @@
   "the account changed while it was being deleted; nothing was deleted": "החשבון השתנה במהלך המחיקה; דבר לא נמחק",
   "the account's files could not be moved aside before the deletion, so nothing was deleted; the server log has the reason": "לא ניתן היה להזיז הצידה את קובצי החשבון לפני המחיקה, ולכן דבר לא נמחק; הסיבה מופיעה ביומן השרת",
   "the account's user API keys could not be updated before the deletion; nothing was deleted": "לא ניתן היה לעדכן את מפתחות ה-API של המשתמש לפני המחיקה; דבר לא נמחק",
+  "the approver no longer has access to this conversation": "למאשר כבר אין גישה לשיחה הזו",
   "the address {0}": "הכתובת {0}",
   "the advanced settings": "ההגדרות המתקדמות",
   "the approval was narrowed, but its record {0}; nothing was run": "האישור צומצם, אך הרשומה שלו {0}; דבר לא הורץ",
