@@ -185,7 +185,7 @@ func runInteractive(client *Client, cfg Config, convID string) int {
 // runOneShot buffers one turn's authoritative reply and writes plain text to out
 // when the turn ends, so text.replace can retract superseded drafts. The
 // message is --message or, if empty, all of stdin. Tool-call/▸ progress, staged
-// approval notices, and the conversation id go to errOut so a pipe capturing
+// approval notices, automatic memory saves, and the conversation id go to errOut so a pipe capturing
 // stdout gets only the agent's prose. This is the scriptable/CI path — it
 // exercises auth + SSE parsing without a terminal.
 func runOneShot(client *Client, convID, message string, in io.Reader, out, errOut io.Writer) int {
@@ -227,6 +227,10 @@ func runOneShot(client *Client, convID, message string, in io.Reader, out, errOu
 			if ev.Str("name") == showUITool && strings.HasPrefix(ev.Str("text"), "UI_DISPLAYED") {
 				fmt.Fprintln(errOut, "  ◧ interactive card shown — open this chat on the web to use it")
 			}
+		case "memory.auto_saved":
+			if saved, ok := parseSavedMemory(ev); ok {
+				fmt.Fprintln(errOut, saved.oneShotNotice())
+			}
 		case "tool.approval_required":
 			// Critical tool staged for human review. One-shot has no card to
 			// click, so say exactly how to settle it from the shell.
@@ -234,7 +238,11 @@ func runOneShot(client *Client, convID, message string, in io.Reader, out, errOu
 			if id != "" {
 				staged = append(staged, pendingApproval{id: id, tool: ev.Str("tool")})
 			}
-			fmt.Fprintln(errOut, "⚠ approval required: "+orDefault(ev.Str("tool"), "tool")+
+			lead := "⚠ approval required: "
+			if previewCard(ev.Str("tool")) {
+				lead = "preview available (nothing sent): "
+			}
+			fmt.Fprintln(errOut, lead+orDefault(ev.Str("tool"), "tool")+
 				" — "+orDefault(approvalSummaryLine(ev.Str("tool"), ev.Data["summary"]), "(no summary)")+
 				" (approval "+id+")")
 			card := pendingApproval{id: id, tool: ev.Str("tool")}
@@ -252,6 +260,10 @@ func runOneShot(client *Client, convID, message string, in io.Reader, out, errOu
 		fmt.Fprintln(errOut, "conversation: "+newConvID)
 	}
 	for _, a := range staged {
+		if previewCard(a.tool) {
+			fmt.Fprintln(errOut, "  dismiss it: fleet chat --conversation "+newConvID+" --deny "+a.id)
+			continue
+		}
 		fmt.Fprintln(errOut, "  settle it: fleet chat --conversation "+newConvID+" --approve "+a.id+"   (or --deny)")
 	}
 	if err != nil {

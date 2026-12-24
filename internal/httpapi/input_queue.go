@@ -368,7 +368,7 @@ func (s *Server) handleBusySubmit(w http.ResponseWriter, r *http.Request, user s
 		ID: uuid.NewString(), ConversationID: conv.ID, UserEmail: user,
 		ClientInputID: clientID, SubmissionID: submissionID,
 		Message: req.Message, Attachments: attachments, Mode: mode,
-		ViewContext: encodeQueuedViewContext(req),
+		ViewContext: encodeQueuedViewContext(req, fromWebUI(r)),
 	})
 	if errors.Is(err, store.ErrConversationNotFound) {
 		// Deleted, or moved to the recycle bin, since the chat was read.
@@ -916,7 +916,9 @@ func (s *Server) launchQueuedTurn(convID string, row *store.InputQueueRow) bool 
 	}
 	// A submission queued from dashboard view drains with the same note a
 	// direct send gets (docs/DASHBOARD-VIEW.md).
-	req.View, req.Board = decodeQueuedViewContext(row.ViewContext)
+	vc := decodeQueuedViewContext(row.ViewContext)
+	req.View, req.Board, req.showsAutoSaveNotice = vc.View, vc.Board, vc.Web
+	req.autoSubmitted = strings.HasPrefix(row.ClientInputID, store.UIAutoSubmitClientInputPrefix)
 	switch row.Mode {
 	case store.InputModeResume:
 		// The turn fleet starts after a settled approval card

@@ -48,6 +48,13 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("/projects/", auth(member(mutate(http.HandlerFunc(s.projectByID)))))
 	mux.Handle("/memories", auth(member(mutate(http.HandlerFunc(s.memories)))))
 	mux.Handle("/memories/", auth(member(mutate(http.HandlerFunc(s.memoryByID)))))
+	mux.Handle("/memories/prefs", auth(member(mutate(http.HandlerFunc(s.handleMemoryPrefs)))))
+	mux.Handle("/memories/team-chats", auth(member(mutate(http.HandlerFunc(s.handleMemoriesTeamChats)))))
+	mux.Handle("/memories/proposals/dismiss", auth(member(mutate(http.HandlerFunc(s.handleDismissMemoryProposals)))))
+	// The preview is a model call, so it shares /chat's per-user rate limit
+	// (and the handler allows one in flight per user).
+	mux.Handle("/memories/consolidate/preview", auth(member(mutate(s.rateLimitMiddleware(http.HandlerFunc(s.handleMemoryConsolidatePreview))))))
+	mux.Handle("/memories/consolidate/apply", auth(member(mutate(http.HandlerFunc(s.handleMemoryConsolidateApply)))))
 	// Cross-chat shared file library (docs/SHARED-FILES.md): list/download are
 	// member-level (every chat can already read the files), upload/rename/
 	// delete are admin-only — gated in-handler because the collection route

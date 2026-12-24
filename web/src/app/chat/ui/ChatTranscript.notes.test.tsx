@@ -68,6 +68,7 @@ function props(messages: Message[], over: Partial<ChatTranscriptProps> = {}): Ch
     selectedModel: "vendor/model",
     patchConvMessages: noop,
     resendUserMessage: noop,
+    resendBlocked: false,
     retryLastUserMessage: noop,
     regenerateLastAssistant: noop,
     savePromptFromMessage: noop,

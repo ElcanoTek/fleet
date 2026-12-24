@@ -41,20 +41,12 @@ var downloadURLDialContext = newSSRFGuardedDialer().DialContext
 // land a fast.io signed URL, an email attachment or report link an email
 // connector hands out, a public asset, or any other URL that just needs to be
 // on disk. Client connector names stay out of it: they live in bundles.
-const downloadURLDescription = "Download bytes from any HTTP(S) URL straight into your per-conversation workspace. " +
-	"Use this after `mcp_fast_io_download action=file-url` to pull the returned opaque `fleet-download://...` handle's bytes onto disk; Fleet keeps the real signed URL server-side so its bearer token never enters your context. " +
-	"Use it for email reports too: when an email connector hands you a short-lived download URL for an attachment or a report link, fetch it right away. " +
-	"It also accepts ordinary HTTP(S) URLs for other one-call URL→scratch fetches (public CSVs, signed S3 links, generated reports, etc.).\n\n" +
-	"BEHAVIOR: follows redirects (chain reported as `redirect_chain`), sends a realistic browser User-Agent so CDNs and signed-URL gateways don't reject the request, derives a filename from `Content-Disposition` then the URL path, suffixes a deterministic 8-char hash to avoid collisions in the workspace, and caps responses at 512 MB (a file over the cap is not saved at all). " +
-	"When the link answers with an HTML interstitial (an email click-tracker's \"your download will start\" page, a meta refresh, or a page whose only link is the file) it follows it to the file, up to 3 times, and lists the hops in `html_chase`. " +
-	"The result carries the saved file's `sha256`, and a `warning` when a link that names a data file (.csv, .xlsx, .zip, ...) returned an HTML page instead: usually a login page or an expired link.\n\n" +
-	"REQUIRED: `url` (http, https, or a fleet-download handle returned by mcp_fast_io_download).\n" +
-	"OPTIONAL: `output_dir` (defaults to the per-conversation workspace; a relative path is interpreted against it; an absolute path must be inside the chat-server's allowed dirs), `filename` (override the auto-detected name; the collision suffix is still appended), `timeout_seconds` (whole download; default 300, max 1800).\n\n" +
-	"NOT FOR: HTML pages you want to read as markdown — use `web_fetch` for that. Private or internal addresses are refused."
+const downloadURLDescription = "Downloads any HTTP(S) URL, or a `fleet-download://` handle a connector returned, straight into the workspace. Handles keep the signed URL out of your context; pass them on as they are. Fetch short-lived links (email attachments, reports) right away. To read a web page, use `web_fetch`.\n\n" +
+	"It follows redirects and HTML interstitials (\"your download will start\" pages, up to 3), names the file from the response or URL plus a short hash, and refuses private addresses and files over 512 MB. The result has the path, `sha256`, and a `warning` when a link to a data file returned an HTML page, usually a login page or an expired link."
 
 // DownloadURLParams is the typed tool surface.
 type DownloadURLParams struct {
-	URL            string `json:"url" description:"HTTP/HTTPS URL, or an opaque fleet-download:// handle returned by mcp_fast_io_download. Required."`
+	URL            string `json:"url" description:"HTTP/HTTPS URL, or an opaque fleet-download:// handle returned by a connector. Required."`
 	OutputDir      string `json:"output_dir,omitempty" description:"Directory to save the file in. Defaults to the per-conversation workspace (same dir bash/run_python land files in). A relative path is interpreted against the workspace; an absolute path must be inside the chat-server's allowed dirs."`
 	Filename       string `json:"filename,omitempty" description:"Override the auto-detected filename. The collision-suffix is still appended so repeated downloads of the same URL don't overwrite each other."`
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty" description:"Timeout in seconds for the whole download. Defaults to 300. Capped at 1800."`

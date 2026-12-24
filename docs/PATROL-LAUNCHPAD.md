@@ -88,8 +88,8 @@ task run in a chat), metered as the `patrol_draft` aux-usage log line. Input is
 the wizard's answers (goals, notes, the ticked connectors' names and
 descriptions, cadence in words, mode, persona) plus the person's memories,
 which the server reads itself and renders as a patrol turn receives them
-(`memoryContents`: active only, pinned first, at most 50, each with its kind
-and validity window). Each memory's content is shortened to 400 characters
+(`memoryContents`: active and unexpired only, at most 50, chosen for what the
+patrol watches, each with its kind and validity window). Each memory's content is shortened to 400 characters
 before that annotation is added, so a long memory keeps it. If the memories
 cannot be read the request fails (503) rather than drafting without them. The
 wizard holds **Draft it with AI** back the same way while the memories or the

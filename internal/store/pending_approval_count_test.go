@@ -33,6 +33,13 @@ func TestListFiltered_PopulatesPendingApprovalCount(t *testing.T) {
 	if _, err := s.CreateApproval(ctx, cPending.ID, user, "bash", "call-expired", `{}`, time.Now().Unix()-60, ApprovalSeat{}); err != nil {
 		t.Fatalf("CreateApproval expired: %v", err)
 	}
+	// A display-only preview asks for nothing: it is never counted, alone in a
+	// chat or beside cards that do wait.
+	for _, id := range []string{cPending.ID, cClean.ID} {
+		if _, err := s.CreateApproval(ctx, id, user, "preview_email", "call-preview", `{}`, 0, ApprovalSeat{}); err != nil {
+			t.Fatalf("CreateApproval preview: %v", err)
+		}
+	}
 	resolved, err := s.CreateApproval(ctx, cClean.ID, user, "send_email", "call-done", `{}`, 0, ApprovalSeat{})
 	if err != nil {
 		t.Fatalf("CreateApproval resolved: %v", err)
@@ -50,9 +57,13 @@ func TestListFiltered_PopulatesPendingApprovalCount(t *testing.T) {
 		counts[c.ID] = c.PendingApprovalCount
 	}
 	if got := counts[cPending.ID]; got != 2 {
-		t.Errorf("cPending.PendingApprovalCount = %d, want 2 (excludes expired)", got)
+		t.Errorf("cPending.PendingApprovalCount = %d, want 2 (excludes expired and previews)", got)
 	}
 	if got := counts[cClean.ID]; got != 0 {
-		t.Errorf("cClean.PendingApprovalCount = %d, want 0 (excludes resolved)", got)
+		t.Errorf("cClean.PendingApprovalCount = %d, want 0 (excludes resolved and previews)", got)
+	}
+	// The row itself stays: the card still re-hydrates, and the audit trail.
+	if pending, err := s.ListPendingApprovals(ctx, user, cClean.ID); err != nil || len(pending) != 1 || pending[0].ToolName != "preview_email" {
+		t.Errorf("ListPendingApprovals = %+v, %v, want the preview row", pending, err)
 	}
 }

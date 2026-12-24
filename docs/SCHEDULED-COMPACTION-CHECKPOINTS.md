@@ -207,8 +207,8 @@ the same stop-condition mechanism, at a different threshold:
 - **Where it pauses** (`engine.checkpointThreshold`): after a tool step whose
   real prompt size (fresh + cache-read input) reached the lower of the window
   compaction threshold (`FLEET_CONTEXT_COMPACTION_THRESHOLD`, default 0.90 of
-  the active model's window, capped at 350,000 tokens for interactive runs when
-  unset) and the input allowance the in-round guard
+  the active model's window, capped at 200,000 tokens, 90,000 on Haiku 5.5, for
+  interactive runs when unset) and the input allowance the in-round guard
   (`modelContextBudgetStep`) enforces (`windowCheckpointLimit`). On a window
   below roughly 320K tokens the allowance is the lower one: a 200K window leaves
   about 173K after the completion and provider reserves, so waiting for 180K
@@ -236,7 +236,7 @@ the same stop-condition mechanism, at a different threshold:
   (`engine.chatWindowCaps`): a patrol turn is opted into the resend budget
   (`EnableResendBudget`), which bounds its history at 80K by default. With
   `FLEET_CONTEXT_RESEND_BUDGET_TOKENS=0` it has no budget, and it used to lose
-  the 350,000-token cap as well, because the cap was for engines without the
+  the interactive cap (then 350,000 tokens) as well, because the cap was for engines without the
   resend budget. A patrol's history is the chat's and is replayed on every
   tick, so it grew to 0.90 of a 1M window: every tick resent 700K–950K tokens,
   waited minutes for a first chunk, and failed as "too long" when one step's

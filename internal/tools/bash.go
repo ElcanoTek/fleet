@@ -160,38 +160,20 @@ type BashParams struct {
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty" description:"Maximum time in seconds to wait for command completion. Defaults to 300 (5 minutes)."`
 }
 
+const bashDescription = "Runs a bash command inside the sandbox container.\n\n" +
+	"Besides coreutils it has git, `rg`, jq, awk, sed, pandoc (markdown, html, docx), ImageMagick and `python3` (use run_python for anything beyond a one-liner).\n\n" +
+	"STATE: each call is independent. The working directory, env vars and shell variables do NOT carry over, so chain steps with `&&`. Files do persist: the cwd is this conversation's private workspace, shared with run_python and the file tools. `protocols/`, `personas/`, `system_prompts/` and `skills/` are readable there.\n\n" +
+	"NETWORK: normal chats reach the public internet (`git clone`, `pip install`). Lockdown chats and sealed runs have no network at all.\n\n" +
+	"BLOCKED, and audit-logged like every call: privilege escalation and host management (sudo, mount, systemctl), ssh/scp/nc/telnet, secret paths (~/.ssh, ~/.aws, .env files), destructive patterns (rm -rf /, git push --force), and shell obfuscation: eval, `$(...)`, backticks and complex `${...}`.\n\n" +
+	"Set timeout_seconds for long commands (default 300)."
+
 // NewBashTool creates a fantasy.AgentTool bound to a per-turn sandbox.
 // The caller MUST pass a non-nil sandbox from the per-turn pool;
 // production turns flow through agent/session.go which Take()s a
 // container before constructing the tool. A nil sandbox here is a
 // programmer error and surfaces as a tool-call failure at runtime.
 func NewBashTool(sb *sandbox.Sandbox) fantasy.AgentTool {
-	description := `Executes bash commands inside the per-turn sandbox container. Use for local git, file operations, document conversion (pandoc), image manipulation (ImageMagick), shell pipelines, and one-liners.
-
-CLI TOOLS available inside the sandbox:
-- Shell + coreutils: bash, ls, cat, cp, mv, rm, mkdir, head, tail, wc, sort, uniq, tr, cut, tee, xargs.
-- Search/parse: grep, ripgrep (` + "`rg`" + `), sed, awk, find, jq, less.
-- Version control: git (local only — see NETWORK).
-- Documents: pandoc (markdown ↔ html ↔ docx ↔ pdf etc.).
-- Images: ImageMagick (` + "`convert`" + `, ` + "`identify`" + `, ` + "`montage`" + `, ` + "`mogrify`" + `).
-- Python: ` + "`python3`" + ` for one-liners (full data stack pre-imported via the run_python tool — prefer that for non-trivial work).
-
-STATE — each bash call is INDEPENDENT: cwd, env vars, and shell variables do NOT carry across calls. Chain multi-step work with ` + "`&&`" + ` or ` + "`;`" + ` in a single command. Files written in a previous call ARE still on disk in your workspace; only in-memory shell state is reset.
-
-FILESYSTEM — your cwd is a private per-conversation scratch directory inside the sandbox. Bare writes (` + "`touch foo`" + `, ` + "`echo > file`" + `) land in THIS chat's scratch and are invisible to other chats. The same workspace is visible to run_python and to the file tools, so you can write a CSV in bash and read it from Python in the next call. Supporting docs — protocols/, personas/, system_prompts/, skills/ — are exposed as symlinks inside your scratch so relative reads still work (e.g. read skills/<name>/SKILL.md and run a bundled skill script).
-
-NETWORK — outbound HTTP works in normal chats: ` + "`curl`" + `, ` + "`wget`" + `, ` + "`git clone`" + `, and ` + "`pip install`" + ` reach the public internet via rootless slirp4netns. Lockdown chats run with the network namespace sealed (no DNS, no routes); those calls will fail there. The webfetch MCP also works in both modes and stages downloads into your workspace, so prefer it when you need a one-off file and aren't sure which mode you're in.
-
-SECURITY:
-- Privilege escalation (sudo/su/doas), host management (mount/systemctl/iptables/reboot), and lateral-movement tools (ssh/scp/nc/telnet) are blocked.
-- Reads/writes of secret paths (~/.ssh, ~/.aws, .env files, id_rsa, etc.) are blocked.
-- Catastrophic patterns (rm -rf /, fork bombs, git push --force) are blocked.
-- Shell obfuscation (eval, $(...), backticks, complex ${...}) is blocked.
-- Every invocation is audit-logged.
-
-For long-running commands (servers, watch tasks), set timeout_seconds.`
-
-	return fantasy.NewAgentTool("bash", description,
+	return fantasy.NewAgentTool("bash", bashDescription,
 		func(ctx context.Context, params BashParams, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			result, err := runBashWithSandbox(ctx, sb, params)
 			if err != nil {

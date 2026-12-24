@@ -542,8 +542,8 @@ func (s *Sandbox) backend(ctx context.Context) (impl, error) {
 }
 
 // ReapDetachedProcesses terminates any background processes inside a persistent
-// sandbox that are not PID 1 or the persistent Python bridge process when a
-// turn releases its borrow. Returns false (and poisons the sandbox) if cleanup
+// sandbox that are not PID 1, the container's own command, or the persistent
+// Python bridge (and its kernel) when a turn releases its borrow. Returns false (and poisons the sandbox) if cleanup
 // could not be confirmed.
 func (s *Sandbox) ReapDetachedProcesses() bool {
 	if s == nil {

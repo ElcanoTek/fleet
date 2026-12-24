@@ -2,8 +2,10 @@ package agentcore
 
 import (
 	"context"
+	"math"
 	"strings"
 	"sync"
+	"time"
 
 	"charm.land/fantasy"
 
@@ -93,8 +95,14 @@ const (
 	AdvancedModelSlug = DefaultFallbackModel
 	// DefaultMaxCompletionTokens caps a single completion's output tokens.
 	DefaultMaxCompletionTokens = 16384
-	// SuggestAdvancedCooldownTurns is the chat suggest_advanced_model cooldown.
+	// SuggestAdvancedCooldownTurns is the chat suggest_advanced_model cooldown:
+	// how many user turns after a card is answered the assistant may ask again
+	// (and, after an ACCEPTED card, fleet itself). A dismissed card stops
+	// fleet's own cards for the rest of the conversation instead.
 	SuggestAdvancedCooldownTurns = 3
+	// SuggestAdvancedMuteWindow: a user who dismisses two fleet-staged cards
+	// this close together gets no more of them, in any chat, for this long.
+	SuggestAdvancedMuteWindow = 14 * 24 * time.Hour
 )
 
 // CompletionTokensForModel returns the per-call output allowance for slug: the
@@ -277,9 +285,39 @@ const (
 	// or compacting, causing 30-90s prefill latency and degraded mid-context
 	// reasoning while resending the entire transcript on every step. Models with
 	// <=200K windows still warn at 75% (<=150K) and compact at 90% (<=180K).
-	defaultInteractiveContextPressureWarnMaxTokens = 250_000
-	defaultInteractiveContextCompactionMaxTokens   = 350_000
+	// A model with a price step inside its window has lower caps of its own
+	// (modelInteractiveContextCaps).
+	defaultInteractiveContextPressureWarnMaxTokens = 150_000
+	defaultInteractiveContextCompactionMaxTokens   = 200_000
 )
+
+// modelInteractiveContextCaps lowers the interactive caps for models whose
+// price steps up inside their window. OpenRouter bills
+// anthropic/claude-haiku-5.5 at 5x, prompt, cache and completion alike, for
+// every call whose prompt reaches 100K tokens (the "overrides" entry of its
+// /api/v1/models pricing, read 2026-12-23), so a chat on it compacts at 90K,
+// leaving one ordinary tool step of headroom below the step. Matched by slug
+// prefix, so routing variants (":nitro") share the row.
+var modelInteractiveContextCaps = []struct {
+	prefix        string
+	warn, compact int
+}{
+	{"anthropic/claude-haiku-5.5", 70_000, 90_000},
+}
+
+// interactiveContextCaps returns the default warning and compaction token caps
+// of a chat running on slug. They apply only while the operator has not set
+// the matching FLEET_CONTEXT_*_THRESHOLD, and only ever lower the fraction of
+// the model's window.
+func interactiveContextCaps(slug string) (warn, compact int) {
+	m := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(slug)), "openrouter/")
+	for _, c := range modelInteractiveContextCaps {
+		if strings.HasPrefix(m, c.prefix) {
+			return c.warn, c.compact
+		}
+	}
+	return defaultInteractiveContextPressureWarnMaxTokens, defaultInteractiveContextCompactionMaxTokens
+}
 
 // contextPressureWarnThreshold resolves FLEET_CONTEXT_PRESSURE_WARN_THRESHOLD,
 // clamped to (0,1]. An unset, unparseable, or out-of-range value falls back to
@@ -315,6 +353,22 @@ func budgetWindDownFraction() float64 {
 		fleetEnv.lookupFloatDefault("BUDGET_WINDDOWN_FRACTION", defaultBudgetWindDownFraction),
 		defaultBudgetWindDownFraction,
 	)
+}
+
+// defaultChatTurnCheckpointUSD is the spend at which one attended chat turn is
+// told, once, to pause, report what it has and ask the user whether to go on.
+// The cost ceiling (FLEET_MAX_COST_USD, 50 by default) winds a turn down only
+// at 80%, so without this a single question could spend $40 unasked.
+const defaultChatTurnCheckpointUSD = 5.0
+
+// chatTurnCheckpointUSD resolves FLEET_CHAT_TURN_CHECKPOINT_USD: 0 disables,
+// a negative, NaN or unparseable value falls back to the default.
+func chatTurnCheckpointUSD() float64 {
+	v := fleetEnv.lookupFloatDefault("CHAT_TURN_CHECKPOINT_USD", defaultChatTurnCheckpointUSD)
+	if v < 0 || math.IsNaN(v) {
+		return defaultChatTurnCheckpointUSD
+	}
+	return v
 }
 
 // defaultContextResendBudgetTokens is the cost-aware compaction trigger for

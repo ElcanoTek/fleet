@@ -515,7 +515,10 @@ func (p *Pool) PersistentStats() (live, idle int) {
 // sandboxAlive cheaply probes whether a persistent sandbox's container is still
 // usable, so a container that died between turns is recreated rather than
 // handed back. Runs a trivial `true` through the bash path with a short
-// deadline; any error (closed sandbox, vanished container) reads as not-alive.
+// deadline; any error (closed sandbox) reads as not-alive, and so does a nonzero
+// exit: `podman exec` against a dead or missing container is not a Go error, it
+// is a normal result with exit 125 (or 126/127/137), and `true` itself cannot
+// fail in a container that works.
 func (p *Pool) sandboxAlive(sb *Sandbox) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -524,5 +527,9 @@ func (p *Pool) sandboxAlive(sb *Sandbox) bool {
 		logging.From(ctx).Warn("sandbox: persistent sandbox failed liveness probe, recreating", "err", err)
 		return false
 	}
-	return !res.TimedOut
+	if res.TimedOut || res.ExitCode != 0 {
+		logging.From(ctx).Warn("sandbox: persistent sandbox failed liveness probe, recreating", "exit_code", res.ExitCode, "timed_out", res.TimedOut, "stderr", fmt.Sprintf("%.200s", string(res.Stderr)))
+		return false
+	}
+	return true
 }

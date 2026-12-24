@@ -337,6 +337,29 @@ func isRecognizedBillingLimitSource(src string) bool {
 	}
 }
 
+// toolUseUnsupportedPattern matches OpenRouter's 404 for a model none of whose
+// endpoints take tool definitions, e.g. "No endpoints found that support tool
+// use. To learn more about provider routing, visit: ...".
+var toolUseUnsupportedPattern = regexp.MustCompile(`(?i)no endpoints found that support tool use`)
+
+// IsToolUseUnsupportedError reports whether err is the provider saying the
+// chosen model cannot use tools: a property of the model, which no retry fixes.
+func IsToolUseUnsupportedError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var providerErr *fantasy.ProviderError
+	if errors.As(err, &providerErr) {
+		detail := parseUpstreamErrorDetail(providerErr.ResponseBody)
+		for _, text := range []string{providerErr.Message, detail.Message, detail.Raw} {
+			if toolUseUnsupportedPattern.MatchString(text) {
+				return true
+			}
+		}
+	}
+	return toolUseUnsupportedPattern.MatchString(err.Error())
+}
+
 // isCreditsExhausted reports whether a provider error indicates that the
 // configured API key or account is out of credits or has hit its spend limit.
 // OpenRouter returns HTTP 402 when a request's max_tokens cost exceeds remaining

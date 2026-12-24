@@ -50,11 +50,12 @@ func TestAssembleTurnMessages_ApprovalResumeKeepsStagedTimeline(t *testing.T) {
 	assertWellFormedToolPairs(t, msgs)
 
 	// user, its runtime_today note, assistant(call), tool(outcome),
-	// assistant(staged reply), resume input, its runtime_today note.
+	// assistant(staged reply), resume input. The resume runs on the day the
+	// history's note already names, so it adds none of its own.
 	wantRoles := []fantasy.MessageRole{
 		fantasy.MessageRoleUser, fantasy.MessageRoleUser,
 		fantasy.MessageRoleAssistant, fantasy.MessageRoleTool, fantasy.MessageRoleAssistant,
-		fantasy.MessageRoleUser, fantasy.MessageRoleUser,
+		fantasy.MessageRoleUser,
 	}
 	if len(msgs) != len(wantRoles) {
 		t.Fatalf("got %d messages, want %d: %+v", len(msgs), len(wantRoles), msgs)

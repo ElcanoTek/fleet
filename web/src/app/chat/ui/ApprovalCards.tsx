@@ -1,14 +1,13 @@
 import { localizeError } from "@/app/lib/i18n/errors";
-import { memoryKindLabel } from "@/app/lib/i18n/ownedLabels";
 import { rich } from "@/app/lib/i18n/rich";
 import { formatList, getLanguage, tCount } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
-// Approval / email-preview / memory card cluster extracted from
-// chat-experience.tsx (slice 4 of #169). These cards turn a pending
-// Approval (send/preview email, run bash, suggest the advanced model) or a
-// MemoryProposal into the inline action card the user resolves from the
-// transcript. The cluster is self-contained: each card POSTs its decision to
-// the conversation/memory REST endpoints and reports the resolved state back
+// Approval / email-preview card cluster extracted from chat-experience.tsx
+// (slice 4 of #169). These cards turn a pending Approval (send/preview email,
+// run bash, suggest the advanced model) into the inline action card the user
+// resolves from the transcript. Memory suggestions are MemoryProposalGroup.tsx.
+// The cluster is self-contained: each card POSTs its decision to
+// the conversation REST endpoints and reports the resolved state back
 // through callbacks — it never reaches into ChatExperience's mutable closure
 // state. Moving it here is a pure relocation; behavior, markup, class names,
 // and the data-testid / data-approval-id / data-tool attributes are
@@ -24,11 +23,11 @@ import {
   type Approval,
   type ApprovalProgress,
   type ApprovalStatus,
-  type MemoryProposal,
   approvalIsExecuting,
   approvalProgressText,
   type ApprovalOutcomePayload,
   approvalStatusFromOutcome,
+  isPreviewCard,
   parseApprovalNarrowed,
   parsePrivateChoice,
   resultCardFromOutcome,
@@ -57,8 +56,7 @@ import {
 import { ApprovalResultCardView } from "./ApprovalResultCard";
 import { approvalRecordView, recordTitles } from "./approvalRecord";
 import { conversationApiPath, conversationApprovalApiUrl } from "@/app/lib/conversationApiUrl";
-import { Segmented } from "@/app/shared/ui/Segmented";
-import { StatusChip } from "@/app/shared/ui/StatusChip";
+import { StatusChip, type StatusTone } from "@/app/shared/ui/StatusChip";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { formatTimeLeft } from "@/app/shared/lib/timeLeft";
 import { cadenceZone, cronInZone } from "@/app/shared/lib/cadenceZone";
@@ -66,7 +64,7 @@ import { ZoneName } from "@/app/shared/ui/ZoneName";
 import { cardText } from "./cardText";
 import { describeCronExpression } from "@/app/shared/lib/cron";
 import { ChatSchedulesContext, chatPatrolCard, parseChatPatrolSummary } from "./chatPatrolCard";
-import { redirectToLogin } from "@/app/settings/lib/getGated";
+import { sendToSignIn } from "@/app/shared/lib/sessionExpired";
 import { cn } from "@/lib/utils";
 
 // Preview viewport presets for the inline email preview. These mirror the
@@ -225,6 +223,17 @@ function isTimedOutApproval(approval: Approval): boolean {
   return approval.status === "rejected" && (approval.resultText ?? "").startsWith("Approval timed out");
 }
 
+// isSupersededApproval recognizes a card a newer call to the same tool
+// replaced: by the server's stored result (store.SupersedePendingApprovals)
+// or, on a tab that watched it happen, the text useTurnStream gave it.
+function isSupersededApproval(approval: Approval): boolean {
+  const text = approval.resultText ?? "";
+  return (
+    approval.status === "rejected" &&
+    (text.startsWith("Superseded by a newer call") || text === tr("Superseded by a newer call."))
+  );
+}
+
 // actionLabel splits an mcp_<server>_<tool> name into a humanized action
 // ("Deploy page") and its server ("pages") for the generic card's header.
 // Native tools have no server half and humanize whole.
@@ -327,11 +336,6 @@ export function ApprovalCountdown({
 // way to answer it while the agent kept waiting, and the countdown eventually
 // auto-denied an action the user had already tried to approve. Only a
 // server-reported terminal status moves the card out of pending.
-// SESSION_EXPIRED_TEXT is what a card shows for the moment between a 401 and
-// the sign-in page loading.
-const SESSION_EXPIRED_TEXT = () =>
-  tr("Your sign-in expired — taking you to sign in. Nothing was lost.");
-
 // describeSubmitFailure turns a non-2xx approval POST into the one line the
 // card shows. The status is always there; the body is included when it is a
 // short plain sentence (the API's error strings), skipped when it is empty or
@@ -344,8 +348,7 @@ const SESSION_EXPIRED_TEXT = () =>
 // the user to come back.
 export async function describeSubmitFailure(response: Response): Promise<string> {
   if (response.status === 401) {
-    redirectToLogin();
-    return SESSION_EXPIRED_TEXT();
+    return sendToSignIn();
   }
   let body = "";
   try {
@@ -902,7 +905,8 @@ export function ApprovalCard({
   // send." Auto-expand ON FIRST RENDER (the whole point of the card)
   // but still let the user collapse. expanded defaults to true
   // via the initializer below.
-  const isPreviewOnly = approval.tool === "preview_email";
+  const isPreviewOnly = isPreviewCard(approval);
+  const replacedPreview = isPreviewOnly && isSupersededApproval(approval);
   const effectiveExpanded = expanded;
 
   // A send that ran without asking (an Autonomous receipt for an email to its
@@ -962,7 +966,9 @@ export function ApprovalCard({
     ? executing
       ? tr("Dismissing…")
       : approval.status === "pending"
-      ? tr("DRAFT · Email preview (not sent)")
+      ? tr("DRAFT · Preview available (not sent)")
+      : replacedPreview
+      ? tr("Replaced by a newer draft")
       : approval.status === "approved" || approval.status === "rejected"
         ? tr("Draft dismissed")
         : approval.status === "execution_unknown"
@@ -1167,7 +1173,9 @@ export function ApprovalCard({
               {tr("Private: not saved to the Outbox")}
             </div>
           ) : null}
-          {approval.resultText ? (
+          {/* The title says a preview was replaced; "superseded" would only
+              say it again in the server's words. */}
+          {approval.resultText && !replacedPreview ? (
             isPreviewOnly || approval.status === "execution_unknown" ? (
               <ApprovalResult text={approval.resultText} />
             ) : (
@@ -2270,6 +2278,24 @@ function ManageTasksCard({
   );
 }
 
+// connectorAccessChip says what a connector's tools can do (httpapi
+// connectorAccess), or null for a level this version does not know and a card
+// staged before the server sent one.
+function connectorAccessChip(level: string | undefined): { tone: StatusTone; label: string; title: string } | null {
+  switch (level) {
+    case "read_only":
+      return { tone: "neutral", label: tr("Read-only"), title: tr("Its tools only read data.") };
+    case "write":
+      return { tone: "warning", label: tr("Write-capable"), title: tr("Its tools can make changes.") };
+    case "mixed":
+      return { tone: "warning", label: tr("Read and write"), title: tr("Some of its tools only read data, and some can make changes.") };
+    case "undeclared":
+      return { tone: "neutral", label: tr("Access not declared"), title: tr("Not every tool is marked read-only, so assume it can make changes.") };
+    default:
+      return null;
+  }
+}
+
 function EnableMCPConnectorsCard({
   approval,
   submitting,
@@ -2292,6 +2318,11 @@ function EnableMCPConnectorsCard({
       ? (s.connectors as unknown[]).filter((x): x is string => typeof x === "string")
       : [];
   const reason = typeof s.reason === "string" ? s.reason.trim() : "";
+  const strings = (v: unknown) => (Array.isArray(v) ? v.map((x) => (typeof x === "string" ? x : "")) : []);
+  const access = strings(s.access);
+  const alreadyOn = strings(s.already_enabled_labels).filter(Boolean);
+  const rows = labels.map((label, i) => ({ label, chip: connectorAccessChip(access[i]) }));
+  const showAccess = rows.some((row) => row.chip !== null);
   // The card's words agree with how many connectors it names (QA #2102:
   // "MCP connector(s) enabled ✓").
   const connectorCount = labels.length;
@@ -2344,7 +2375,7 @@ function EnableMCPConnectorsCard({
       </div>
 
       <div className="grid gap-1 break-words text-[0.78rem] text-[var(--color-text-secondary)]">
-        {labels.length > 0 ? (
+        {labels.length > 0 && !showAccess ? (
           <div>
             <span className="text-[var(--color-card-text-muted)]">
               {tCount(labels.length, "Connector: ", "Connectors ({0}): ")}
@@ -2352,6 +2383,32 @@ function EnableMCPConnectorsCard({
             <span className="font-medium text-[var(--color-text-primary)]">
               {formatList(labels)}
             </span>
+          </div>
+        ) : null}
+        {showAccess ? (
+          <ul data-testid="connector-access" aria-label={tr("What each connector can do")} className="grid gap-1">
+            {rows.map(({ label, chip }) => (
+              <li key={label} className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                <span className="min-w-0 font-medium text-[var(--color-text-primary)]">{label}</span>
+                {chip ? (
+                  <StatusChip tone={chip.tone} title={chip.title}>
+                    {chip.label}
+                  </StatusChip>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {s.scope === "conversation" ? (
+          <div data-testid="connector-scope">
+            <span className="text-[var(--color-card-text-muted)]">{tr("Applies to:")}{" "}</span>
+            {tr("This conversation only")}
+          </div>
+        ) : null}
+        {alreadyOn.length > 0 ? (
+          <div data-testid="connector-already-on">
+            <span className="text-[var(--color-card-text-muted)]">{tr("Already on here, nothing to approve:")}{" "}</span>
+            {formatList(alreadyOn)}
           </div>
         ) : null}
         {reason ? (
@@ -3028,261 +3085,4 @@ function toRecipientList(...groups: Array<string | string[] | undefined>): strin
     else all.push(g);
   }
   return all.join(", ");
-}
-
-// ── Memory proposal card ─────────────────────────────────────────────────
-
-// supersedeNote maps the accept endpoint's supersede outcome to card copy.
-// Guard outcomes are surfaced honestly — silently keeping two contradictory
-// facts is the failure mode #515 exists to avoid.
-function supersedeNote(outcome?: string): string | undefined {
-  switch (outcome) {
-    case "retired":
-      return tr("Replaced the older fact (kept for audit, no longer used).");
-    case "target_pinned":
-      return tr("The older fact is pinned, so it was kept — unpin it to let this replace it.");
-    case "target_changed":
-      return tr("The older fact was edited since this was proposed, so it was kept.");
-    case "target_missing":
-      return tr("The older fact had already been deleted.");
-    case "target_retired":
-      return tr("The older fact was already retired.");
-    default:
-      return undefined;
-  }
-}
-
-// MemoryProject is the project a chat belongs to, as the destination picker
-// needs it: the id to POST to, the name to show, and whether the project is
-// shared with a team (which decides the PRESELECTED destination, never a
-// hidden one).
-export type MemoryProject = { id: string; name: string; teamShared: boolean };
-
-export type MemoryDestination = "personal" | "project";
-
-const MEMORY_DESTINATIONS = [
-  { value: "personal", label: tr("My memory") },
-  { value: "project", label: tr("Team learnings") },
-] as const;
-
-// MemoryDestinationPicker is the visible "Save to:" choice (Item D1). It is
-// deliberately a segmented control rather than a default with an override
-// somewhere else: a member working inside a team-shared project usually means
-// the team, and the one thing worse than the wrong default is not being able
-// to see which one is about to happen.
-//
-// Shared by both capture paths — the approval card and the "Save" action under
-// a reply — so members learn one model for both.
-export function MemoryDestinationPicker({
-  project,
-  value,
-  onChange,
-  disabled,
-}: {
-  project: MemoryProject;
-  value: MemoryDestination;
-  onChange: (next: MemoryDestination) => void;
-  disabled?: boolean;
-}) {
-  // Spans, not divs: this renders both as a block inside the approval card and
-  // INLINE inside the message action row, and a <div> nested in that row's
-  // <span> is invalid markup React will complain about at hydration.
-  return (
-    <span className="mb-2 flex flex-wrap items-center gap-1.5">
-      <span className="text-[0.7rem] text-[var(--color-card-text-muted)]">{tr("Save to:")}</span>
-      <Segmented
-        label={tr("Where to save this memory")}
-        value={value}
-        options={MEMORY_DESTINATIONS}
-        onChange={onChange}
-        disabled={disabled}
-      />
-      <span className="text-[0.68rem] text-[var(--color-card-text-muted)]">
-        {value === "project"
-          ? tr("everyone in {0}", [project.name])
-          : tr("only you, in every chat")}
-      </span>
-    </span>
-  );
-}
-
-export function MemoryProposalCard({
-  proposal,
-  project,
-  onResolved,
-}: {
-  proposal: MemoryProposal;
-  // The chat's project, when it is in one. null = no destination choice; the
-  // card behaves exactly as it always did.
-  project?: MemoryProject | null;
-  onResolved: (next: MemoryProposal) => void;
-}) {
-  const [submitting, setSubmitting] = useState<"save" | "dismiss" | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  // Inside a team-shared project, TEAM LEARNINGS is preselected — the
-  // destination the context and the assistant's own framing imply
-  // (docs/TEAM-SHARING.md, "Capturing one"). "Remember that this project is
-  // for testing purposes" is a fact about the project; a personal default
-  // filed it privately on one lazy click, and disagreed with the sentence the
-  // user had just read. Outside a team-shared project (a personal project, or
-  // none) there is no team to learn anything, so My memory it is.
-  //
-  // The picker is always shown, so whichever way it lands the user can flip it
-  // before saving — the promise the doc makes is "never a hidden default", not
-  // a particular one.
-  //
-  // Synced rather than read once at mount, and guarded by `touched`, for the
-  // same reason SaveToMemoryAction is: the projects list can land after the
-  // first render on a boot restore, and a late-arriving project must not stomp
-  // a choice the user has already made. Render-time adjustment (React's
-  // "adjusting state when a prop changes"), not an effect, so the picker never
-  // paints once with a default computed from a project it hadn't loaded yet.
-  const teamShared = Boolean(project?.teamShared);
-  const [destination, setDestination] = useState<MemoryDestination>(
-    teamShared ? "project" : "personal",
-  );
-  const [touched, setTouched] = useState(false);
-  const [seenTeamShared, setSeenTeamShared] = useState(teamShared);
-  if (teamShared !== seenTeamShared) {
-    setSeenTeamShared(teamShared);
-    if (!touched) setDestination(teamShared ? "project" : "personal");
-  }
-
-  const resolve = async (save: boolean) => {
-    if (submitting || proposal.status !== "pending") return;
-    setSubmitting(save ? "save" : "dismiss");
-    setError(null);
-    try {
-      if (save) {
-        const toProject = Boolean(project) && destination === "project";
-        const response = await fetch(`/api/memories/${encodeURIComponent(proposal.id)}/accept`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(toProject ? { project_id: project?.id } : {}),
-        });
-        if (response.status === 401) {
-          redirectToLogin();
-          setError(SESSION_EXPIRED_TEXT());
-          return;
-        }
-        if (!response.ok) {
-          // A failed save is NOT a dismissal. Reporting "Dismissed." told the
-          // user they had thrown the memory away when in fact nothing was
-          // written and the proposal is still there to retry — and the team
-          // destination has its own failure (a membership re-check server
-          // side) that this card is the only place to see.
-          setError(
-            response.status === 404 && toProject
-              ? tr("Couldn't save to team learnings — you may no longer be a member of this project.")
-              : tr("Couldn't save this memory (HTTP {0}).", [response.status]),
-          );
-          return;
-        }
-        // #515 stage 2: the accept response reports what happened to the
-        // older fact this proposal claimed to replace.
-        let note: string | undefined;
-        try {
-          const body = (await response.json()) as { supersede?: string };
-          note = supersedeNote(body.supersede);
-        } catch {
-          // body is display-only; a parse failure never affects the save
-        }
-        onResolved({
-          ...proposal,
-          status: "saved",
-          savedTo:
-            project && destination === "project" ? project.name : undefined,
-          resolutionNote: note,
-        });
-      } else {
-        const response = await fetch(`/api/memories/${encodeURIComponent(proposal.id)}`, {
-          method: "DELETE",
-        });
-        if (response.status === 401) {
-          redirectToLogin();
-          setError(SESSION_EXPIRED_TEXT());
-          return;
-        }
-        if (!response.ok) {
-          setError(tr("Couldn't dismiss this memory (HTTP {0}).", [response.status]));
-          return;
-        }
-        onResolved({ ...proposal, status: "dismissed" });
-      }
-    } catch {
-      setError(tr("Couldn't reach the server — nothing was saved or dismissed."));
-    } finally {
-      setSubmitting(null);
-    }
-  };
-
-  return (
-    <div className="rounded-[0.9rem] border border-[var(--color-border)] bg-[var(--color-overlay-soft)] p-3">
-      <div className="mb-2 flex items-center gap-2 text-[0.75rem] font-medium text-[var(--color-text-primary)]">
-        <span className="inline-flex size-5 items-center justify-center rounded-full bg-[var(--color-accent)] text-[0.65rem] text-[var(--color-surface-1)]">
-          {tr("M")}
-        </span>
-        {tr("Save this memory?")}
-        {proposal.kind && proposal.kind !== "fact" ? (
-          <StatusChip tone="neutral" className="font-normal">
-            {memoryKindLabel(proposal.kind)}
-          </StatusChip>
-        ) : null}
-      </div>
-      <p className="mb-3 whitespace-pre-wrap text-[0.8125rem] leading-[1.5] text-[var(--color-text-secondary)]">
-        {proposal.content}
-      </p>
-      {proposal.supersedesContent ? (
-        <p className="mb-3 text-[0.75rem] leading-[1.5] text-[var(--color-card-text-muted)]">
-          {tr("Replaces:")}{" "}<span className="line-through">{proposal.supersedesContent}</span>
-          <span className="ml-1">{tr("(the older fact is retired only if you save)")}</span>
-        </p>
-      ) : null}
-      {proposal.status === "pending" && project ? (
-        <MemoryDestinationPicker
-          project={project}
-          value={destination}
-          onChange={(next) => {
-            setTouched(true);
-            setDestination(next);
-          }}
-          disabled={submitting !== null}
-        />
-      ) : null}
-      {error ? (
-        <p
-          role="alert"
-          className="mb-2 text-[0.75rem] leading-[1.5] text-[var(--color-danger-text)]"
-        >
-          {error}
-        </p>
-      ) : null}
-      {proposal.status === "pending" ? (
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            className="rounded-[var(--radius-md)] bg-[var(--color-text-primary)] px-3 py-1.5 text-[0.75rem] font-medium text-[var(--color-surface-1)] transition hover:opacity-80 disabled:opacity-40"
-            disabled={submitting !== null}
-            onClick={() => void resolve(true)}
-          >
-            {submitting === "save" ? tr("Saving...") : tr("Save")}
-          </button>
-          <button
-            type="button"
-            className="rounded-[var(--radius-md)] border border-[var(--color-border-strong)] px-3 py-1.5 text-[0.75rem] text-[var(--color-text-secondary)] transition hover:bg-[var(--color-overlay-soft)] hover:text-[var(--color-text-primary)] disabled:opacity-40"
-            disabled={submitting !== null}
-            onClick={() => void resolve(false)}
-          >
-            {submitting === "dismiss" ? tr("Dismissing...") : tr("Don't save")}
-          </button>
-        </div>
-      ) : (
-        <div className="text-[0.75rem] text-[var(--color-card-text-muted)]">
-          {proposal.status === "saved"
-            ? `${proposal.savedTo ? tr("Saved to {0}’s team learnings.", [proposal.savedTo]) : tr("Saved to memories.")}${proposal.resolutionNote ? " " + proposal.resolutionNote : ""}`
-            : tr("Dismissed.")}
-        </div>
-      )}
-    </div>
-  );
 }

@@ -29,6 +29,9 @@ func TestChatTurnCarriesSignedInSender(t *testing.T) {
 	if want := (agentcore.MCPUserIdentity{Email: "u@x.com"}); engine.lastMCPUser != want {
 		t.Fatalf("MCPUser = %+v, want %+v (the authenticated sender)", engine.lastMCPUser, want)
 	}
+	if !engine.lastAttended {
+		t.Fatal("a turn a signed-in user sent must be attended")
+	}
 }
 
 // TestWebhookTurnCarriesNoSignedInUser: a webhook-started turn runs as the
@@ -57,5 +60,8 @@ func TestWebhookTurnCarriesNoSignedInUser(t *testing.T) {
 	}
 	if !engine.lastMCPUser.IsZero() {
 		t.Fatalf("MCPUser = %+v, want none for a webhook-started turn", engine.lastMCPUser)
+	}
+	if engine.lastAttended {
+		t.Fatal("a webhook-started turn must not be attended: nobody can answer it")
 	}
 }

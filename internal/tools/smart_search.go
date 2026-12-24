@@ -27,7 +27,7 @@ func NewSmartSearchTool() fantasy.AgentTool {
 		description = "Search the web intelligently. Tries DuckDuckGo first (free), automatically falls back to Tavily API (AI-optimized) if blocked."
 	}
 
-	return fantasy.NewAgentTool("web_search", description,
+	return fantasy.NewParallelAgentTool("web_search", description,
 		func(ctx context.Context, params SmartSearchParams, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			hasTavilyNow := envreg.Get("TAVILY_API_KEY") != ""
 

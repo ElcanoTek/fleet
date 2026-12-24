@@ -804,7 +804,7 @@ func (s *Store) MoveMemoryToProject(ctx context.Context, userEmail, memoryID, pr
 		return nil, errInput("project id required")
 	}
 	row := s.db.QueryRowContext(ctx,
-		`UPDATE memories SET project_id = $1, updated_at = $2
+		`UPDATE memories SET project_id = $1, updated_at = $2, team_chats_team_id = ''
 		 WHERE id = $3 AND user_email = $4 AND project_id IS NULL AND source <> 'proposed'
 		 RETURNING `+memoryColumns,
 		projectID, time.Now().Unix(), memoryID, normalizeEmail(userEmail),
@@ -835,7 +835,7 @@ func (s *Store) AcceptMemoryProposalIntoProject(ctx context.Context, userEmail, 
 		return nil, errInput("project id required")
 	}
 	row := s.db.QueryRowContext(ctx,
-		`UPDATE memories SET source = 'chat', project_id = $1, updated_at = $2
+		`UPDATE memories SET source = 'chat', project_id = $1, updated_at = $2, team_chats_team_id = ''
 		 WHERE id = $3 AND user_email = $4 AND source = 'proposed'
 		 RETURNING `+memoryColumns,
 		projectID, time.Now().Unix(), memoryID, normalizeEmail(userEmail),

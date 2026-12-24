@@ -66,7 +66,7 @@ async function mockPages(page: Page, support: { on: boolean }) {
   await page.route("**/api/projects", (r: Route) => r.fulfill({ json: { projects: [] } }));
   await page.route("**/api/conversations/order", (r: Route) => r.fulfill({ json: { orders: {} } }));
   await page.route("**/api/sidebar", (r: Route) => r.fulfill({ json: { layout: null, workspace_default: null } }));
-  await page.route("**/api/memories", (r: Route) => r.fulfill({ json: { memories: [] } }));
+  await page.route("**/api/memories*", (r: Route) => r.fulfill({ json: { memories: [] } }));
   await page.route("**/api/patrols", (r: Route) => r.fulfill({ json: { patrols: [] } }));
 }
 

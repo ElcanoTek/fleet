@@ -217,7 +217,7 @@ func newWebFetchTool(allowURL func(*neturl.URL) error) fantasy.AgentTool {
 	if allowURL != nil {
 		t.client.CheckRedirect = t.checkRedirect
 	}
-	return fantasy.NewAgentTool(WebFetchToolName,
+	return fantasy.NewParallelAgentTool(WebFetchToolName,
 		"Fetch content from a URL and convert it to markdown format. Useful for reading web pages, documentation, articles, and API responses.",
 		func(ctx context.Context, params WebFetchParams, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			result, err := t.run(ctx, params.URL)

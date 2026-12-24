@@ -54,6 +54,8 @@ func RedactSecrets(text string) string {
 //     (so CumulativeCacheHitRate ≤ 100% and "PromptTokens - CachedTokens" is
 //     the uncached spend checkCeilings/budgetState charge against ceilings) —
 //     updateUsage normalizes every provider's reporting onto this convention.
+//   - ReasoningTokens is cumulative too, and a SUBSET of CompletionTokens: never
+//     add the two.
 //   - LastStepPromptTokens is OVERWRITTEN on every call with that call's input
 //     size (fresh input + cache-read input). This is the value compaction
 //     compares against the model's context window — cumulative growth must NOT
@@ -66,6 +68,7 @@ type LogSession struct {
 	CompletionTokens     int          `json:"completion_tokens"`
 	CachedTokens         int          `json:"cached_tokens,omitempty"`
 	CacheCreationTokens  int          `json:"cache_creation_tokens,omitempty"`
+	ReasoningTokens      int          `json:"reasoning_tokens,omitempty"`
 	LastStepPromptTokens int          `json:"last_step_prompt_tokens,omitempty"`
 	Cost                 float64      `json:"cost"`
 	CreatedAt            int64        `json:"created_at"`
@@ -175,6 +178,10 @@ const (
 	// pre-conversation action with no run session, so the log line is the
 	// whole record, like the two synthesizers above.
 	AuxUsagePatrolDraft = "patrol_draft"
+	// AuxUsageMemoryConsolidation is the memory manager's clean-up preview
+	// (internal/agent/memory_consolidate.go): user-initiated, no run session,
+	// so the log line is the whole record.
+	AuxUsageMemoryConsolidation = "memory_consolidation"
 )
 
 // AuxUsageRecord is one host-side auxiliary model call's metered spend. Token

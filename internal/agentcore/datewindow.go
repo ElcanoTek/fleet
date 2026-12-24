@@ -76,6 +76,28 @@ func RuntimeDateMessage(day string) (fantasy.Message, bool) {
 	return fantasy.NewUserMessage(RuntimeDateTurnSuffix(t)), true
 }
 
+// LastRuntimeDate returns the UTC day ("YYYY-MM-DD") of the most recent
+// runtime_today note in messages, or "" when there is none. A multi-turn driver
+// asks it of the replayed history (after its compactions) to tell whether the
+// model can still see today's note, and sends a new one only when it cannot.
+//
+// Only a whole message that is exactly the note fleet writes for its day
+// counts: a user who pastes one with text around it, or with a changed window,
+// must not talk fleet out of stating the date.
+func LastRuntimeDate(messages []fantasy.Message) string {
+	for i := len(messages) - 1; i >= 0; i-- {
+		if !isRuntimeDateMessage(messages[i]) {
+			continue
+		}
+		text := messageText(messages[i])
+		day, _, _ := strings.Cut(strings.TrimPrefix(text, runtimeDateMessagePrefix), "\n")
+		if note, ok := RuntimeDateMessage(day); ok && messageText(note) == text {
+			return day
+		}
+	}
+	return ""
+}
+
 // date-upper-bound keys commonly used by mailbox / report MCP tools.
 var dateToKeys = []string{"date_to", "on_or_before", "end_date", "before", "until"}
 

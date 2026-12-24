@@ -140,6 +140,7 @@ func gatewayConfig(cfg *config.Config) webui.Config {
 	wc.PasswordLoginDisabled = cfg.PasswordLoginDisabled
 	wc.AccountsManagedByAuth = cfg.AccountsManagedByAuth
 	for _, pin := range cfg.PinnedModels {
+		wc.PinnedSlugs = append(wc.PinnedSlugs, pin.Slug)
 		if pin.Label != "" {
 			wc.RelabelledPinSlugs = append(wc.RelabelledPinSlugs, pin.Slug)
 		}

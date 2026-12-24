@@ -313,6 +313,13 @@ actions. What changed:
   while they might literally be reading it. Legacy pending preview rows that
   still carry a deadline sweep with honest copy ("Preview closed. It was
   display-only; nothing was sent.").
+- **`preview_email` is not a pending approval.** It keeps its approval row (the
+  audit trail, and the card on reload), but no count of waiting cards includes
+  it: the sidebar badge and "needs approval" filter, the dashboard's status
+  light, Admin → Chats and the patrol sweep (`store.notDisplayOnlyCardSQL`, and
+  `awaitsDecision` in the web client). Its card reads **Preview available**,
+  **Draft dismissed** or **Replaced by a newer draft**. `send_email` is
+  unchanged.
 - **A click after the deadline resolves the card as timed out, immediately.**
   It used to lose the atomic claim, get the row's still-`pending` state echoed
   back, and silently reset — clickable forever until the next sweep tick. The

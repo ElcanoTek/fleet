@@ -80,6 +80,7 @@ type model struct {
 	// tool's result arrives AFTER its card — an approval line in toolLines
 	// would be clobbered into a bogus "✗ failed" (observed live).
 	approvalLines []string
+	memoryLines   []string        // automatic memory saves this turn (memories.go)
 	reasoning     strings.Builder // raw reasoning this turn (shown only when showReasoning)
 	cancel        context.CancelFunc
 	frame         int
@@ -91,9 +92,12 @@ type model struct {
 	// Staged critical tools awaiting the human's call. Outlives the turn that
 	// staged them (the card is settled after turn.completed), so this is NOT
 	// reset per-turn like toolLines.
-	pending      []pendingApproval
-	reviewBusy   bool
-	cardPolicies map[string]map[string][]ApprovalDecision
+	pending []pendingApproval
+	// savedMemories are the session's automatic saves, oldest first, that
+	// /undo-memory can still take back. Outlives the turn, like pending.
+	savedMemories []savedMemory
+	reviewBusy    bool
+	cardPolicies  map[string]map[string][]ApprovalDecision
 }
 
 // pendingApproval is one staged approval card as the TUI tracks it: the id the
@@ -134,7 +138,7 @@ func newModel(cfg Config) *model {
 				}
 				return ""
 			}()))
-	m.history = append(m.history, styleDim.Render("Type a message and press Enter. Slash commands: /new /retry /model <slug> /reasoning /approvals /approve /deny /clear /quit."))
+	m.history = append(m.history, styleDim.Render("Type a message and press Enter. Slash commands: /new /retry /model <slug> /reasoning /approvals /approve /deny /undo-memory /clear /quit."))
 	return m
 }
 
@@ -219,6 +223,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refresh()
 		m.vp.GotoBottom()
 		cmds = append(cmds, m.autoResolveCard())
+
+	case memoryUndoneMsg:
+		m.finishUndoMemory(msg)
+		m.refresh()
+		m.vp.GotoBottom()
 
 	case tea.KeyPressMsg:
 		if cmd, consumed := m.onKey(msg); consumed {
@@ -346,6 +355,8 @@ func (m *model) runSlash(text string) tea.Cmd {
 			return m.loadApprovals(m.convID)
 		}
 		return m.showApprovals()
+	case "/undo-memory":
+		return m.undoMemory()
 	case "/retry":
 		if m.lastUser == "" {
 			m.history = append(m.history, styleDim.Render("— nothing to retry —"))
@@ -367,6 +378,7 @@ func (m *model) runSlash(text string) tea.Cmd {
 			"  /edit {\"name\":\"...\",\"prompt\":\"...\",\"cron\":\"...\"}  edit oldest scheduled-task card",
 			"  /approve|/deny [id] [session|pattern arg=glob]  scope this conversation; glob matches raw handler string fields (name/prompt/cron/run_at), not summary aliases",
 			"  /resume <id>  switch conversation and load its pending cards",
+			"  /undo-memory  remove the last memory saved automatically (repeat for earlier ones)",
 			styleTool.Render("  /clear     ") + styleDim.Render("clear the transcript"),
 			styleTool.Render("  /quit      ") + styleDim.Render("exit (Ctrl+D too) · Esc/Ctrl+C cancels a running turn"),
 		}, "\n"))
@@ -393,6 +405,7 @@ func (m *model) sendTurn(text string) tea.Cmd {
 	m.toolNames = m.toolNames[:0]
 	m.toolIDs = m.toolIDs[:0]
 	m.approvalLines = m.approvalLines[:0]
+	m.memoryLines = m.memoryLines[:0]
 	m.frame = 0
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -457,6 +470,8 @@ func (m *model) applyEvent(ev Event) {
 				// The card is drawn by the web chat; the terminal has no
 				// renderer for it, so say where it is rather than "done".
 				m.toolLines[n-1] = styleToolOK.Render("◧ "+name) + styleDim.Render(" interactive card · open this chat on the web to use it, or reply here")
+			} else if line := memoryResultLine(name, ev.Str("text")); line != "" {
+				m.toolLines[n-1] = line
 			} else if notRun, _ := ev.Data["not_run"].(bool); notRun {
 				// The turn ended before this call started (the stream's
 				// not_run): it did nothing, so it is neither done nor failed.
@@ -484,13 +499,19 @@ func (m *model) applyEvent(ev Event) {
 			ap.expiresAt = int64(expiry)
 		}
 		m.pending = append(m.pending, ap)
-		line := styleTool.Render("⚠ " + tool + " needs approval")
+		heading, commands := "⚠ "+tool+" needs approval", "  (/approve · /deny)"
+		if previewCard(tool) {
+			heading, commands = "👁 Preview available (nothing sent)", "  (/deny "+ap.id+" dismisses it)"
+		}
+		line := styleTool.Render(heading)
 		if summary := ap.displaySummary(); summary != "" {
 			line += styleDim.Render(" — " + summary)
 		}
-		line += styleDim.Render("  (/approve · /deny)")
+		line += styleDim.Render(commands)
 		m.approvalLines = append(m.approvalLines, line)
 		m.approvalLines = append(m.approvalLines, frozenApprovalReview(ap))
+	case "memory.auto_saved":
+		m.noteSavedMemory(ev)
 	case "tool.approval_superseded":
 		// The agent re-staged the same tool; the server voided the older card.
 		// Drop it so /approve can never settle a dead approval.
@@ -546,6 +567,10 @@ func (m *model) finishApproval(msg approvalResolvedMsg) {
 		m.history = append(m.history, styleErr.Render("error: ")+sanitizeTerminalText(msg.err.Error()))
 		return
 	}
+	if previewCard(msg.tool) {
+		m.history = append(m.history, styleDim.Render("Preview dismissed. No email was sent."))
+		return
+	}
 	if !msg.approved {
 		m.history = append(m.history, styleToolErr.Render("✗ "+msg.tool)+styleDim.Render(" denied"))
 		return
@@ -590,6 +615,9 @@ func (m *model) finishTurn(msg turnDoneMsg) {
 	} else if msg.err == nil {
 		block.WriteString("\n" + styleDim.Render("(no text response)"))
 	}
+	if len(m.memoryLines) > 0 {
+		block.WriteString("\n" + strings.Join(m.memoryLines, "\n"))
+	}
 	m.history = append(m.history, block.String())
 
 	if msg.err != nil {
@@ -604,6 +632,7 @@ func (m *model) finishTurn(msg turnDoneMsg) {
 	m.toolNames = m.toolNames[:0]
 	m.toolIDs = m.toolIDs[:0]
 	m.approvalLines = m.approvalLines[:0]
+	m.memoryLines = m.memoryLines[:0]
 }
 
 // refresh rebuilds the viewport content from history + the in-flight turn.
@@ -633,6 +662,9 @@ func (m *model) transcriptContent() string {
 		}
 		if txt := m.assistant.String(); txt != "" {
 			live.WriteString("\n" + txt) // raw while streaming; glamour on completion
+		}
+		if len(m.memoryLines) > 0 {
+			live.WriteString("\n" + strings.Join(m.memoryLines, "\n"))
 		}
 		blocks = append(blocks, live.String())
 	}
@@ -753,8 +785,25 @@ func (m *model) render() string {
 	case m.reviewBusy:
 		status = styleTool.Render("resolving approval / loading conversation…")
 	case len(m.pending) > 0:
-		n := len(m.pending)
+		// A preview waits for nobody: it is named, not counted as pending.
+		previews := 0
+		for _, a := range m.pending {
+			if previewCard(a.tool) {
+				previews++
+			}
+		}
+		n := len(m.pending) - previews
+		if n == 0 {
+			status = styleDim.Render("👁 " + plural.Count(previews, "preview", "previews") + " available — /approvals")
+			break
+		}
 		status = styleTool.Render("⚠ "+plural.Count(n, "approval", "approvals")+" pending") + styleDim.Render(" — /approve · /deny")
+		if previews > 0 {
+			// The oldest card is the one a bare /approve settles, and it may
+			// be a preview: point at the list, where each has its id.
+			status = styleTool.Render("⚠ "+plural.Count(n, "approval", "approvals")+" pending") +
+				styleDim.Render(" + "+plural.Count(previews, "preview", "previews")+" — /approvals")
+		}
 		for _, a := range m.pending {
 			if a.executing {
 				status = styleTool.Render("⚠ "+plural.Count(n, "approval card", "approval cards")+" (includes running actions)") + styleDim.Render(" — /approvals")

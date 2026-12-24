@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -639,6 +640,12 @@ func renameTeamSharesTx(ctx context.Context, tx *sql.Tx, from, to string, now in
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE conversations SET team_shared_with_id = $2, team_shared_with = $3, updated_at = $4
 			 WHERE team_shared_with_id = $1`, fromID.Int64, toID.Int64, to, now); err != nil {
+			return err
+		}
+		// Memories allowed in the merged team's chats follow its shares.
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE chat.memories SET team_chats_team_id = $2 WHERE team_chats_team_id = $1`,
+			strconv.FormatInt(fromID.Int64, 10), strconv.FormatInt(toID.Int64, 10)); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM teams WHERE id = $1`, fromID.Int64); err != nil {

@@ -186,6 +186,12 @@ type TurnInput struct {
 	// notice; the model sees the labelled text either way.
 	InputKind string
 
+	// Attended reports that a person sent this turn and can answer a question
+	// about it. It enables the spend checkpoint, which ends the turn by asking
+	// whether to go on. The zero value is unattended: a patrol, a webhook, an
+	// auto-submitted card or a resume must not stop to ask nobody.
+	Attended bool
+
 	// SenderEmail, when non-empty (multiplayer conversations), is persisted
 	// on the user entry (TextContent.SenderEmail) so every participant in the
 	// shared thread can see who sent which message.
@@ -220,7 +226,9 @@ type TurnResult struct {
 	CompletionTokens    int
 	CachedTokens        int
 	CacheCreationTokens int
-	CostUSD             float64
+	// ReasoningTokens is the hidden-thinking subset of CompletionTokens.
+	ReasoningTokens int
+	CostUSD         float64
 	// Model is the resolved OpenRouter slug this turn actually ran against.
 	Model string
 	// FellBack is true when the turn finished on another model than the one
@@ -251,6 +259,7 @@ func spentTurnResult(usage agentcore.RunUsage, modelSlug string, cancelled bool)
 		CompletionTokens:    usage.CompletionTokens,
 		CachedTokens:        usage.CachedTokens,
 		CacheCreationTokens: usage.CacheCreationTokens,
+		ReasoningTokens:     usage.ReasoningTokens,
 		CostUSD:             usage.CostUSD,
 		Model:               modelSlug,
 		Cancelled:           cancelled,
@@ -918,8 +927,12 @@ func buildSandboxPool(cfg *config.Config, personasDir, protocolsDir, systemPromp
 		filepath.Join(filepath.Dir(workspaceRoot), "data", "sandbox-keepid-prewarm"))
 	slog.Info("sandbox: container mode", "image", poolCfg.Container.Image, "pool", poolCfg.Size, "workspace", poolCfg.Container.WorkspaceHostDir, "runtime", defaultIfEmpty(poolCfg.Container.Runtime, "podman default"))
 	if poolCfg.PersistentREPL {
-		slog.Info("sandbox: run_python REPL mode=persistent — one kernel per conversation survives across turns", "idle_ttl", poolCfg.PersistentIdleTTL, "max_sessions", cfg.PythonREPLMaxSessions)
-		warnPersistentMemoryBudget(poolCfg.PersistentMaxSessions, poolCfg.Container.MemoryLimit)
+		memoryLimit := defaultIfEmpty(poolCfg.Container.MemoryLimit, sandbox.DefaultMemoryLimit)
+		// An unreadable host RAM reads as 0, which leaves the default alone.
+		hostRAM, _ := hostMemoryBytes()
+		poolCfg.PersistentMaxSessions = persistentMaxSessions(cfg.PythonREPLMaxSessions, cfg.PythonREPLMaxSessionsSet, memoryLimit, hostRAM)
+		slog.Info("sandbox: run_python REPL mode=persistent — one kernel per conversation survives across turns", "idle_ttl", poolCfg.PersistentIdleTTL, "max_sessions", poolCfg.PersistentMaxSessions, "operator_set", cfg.PythonREPLMaxSessionsSet)
+		warnPersistentMemoryBudget(poolCfg.PersistentMaxSessions, memoryLimit)
 	} else {
 		slog.Info("sandbox: run_python REPL mode=per-turn — kernel is fresh each turn (the default)")
 	}
@@ -1879,11 +1892,14 @@ func (m *Manager) composeTurnSystemPrompt(ctx context.Context, in TurnInput, per
 }
 
 // assembleTurnMessages replays the persisted history and appends this turn's
-// user message (with any image attachments) and its runtime_today note as the
-// outgoing model messages. It also returns the user HistoryEntry: the new user
-// message + its image refs + the day the note names are persisted as the first
-// entry of the turn; the run loop's accumulated entries follow. Persisting the
-// day is what lets the next turn replay the note in place
+// user message (with any image attachments) as the outgoing model messages,
+// followed by the runtime_today note when the replayed history does not already
+// end its notes on today: the first turn, the first one after UTC midnight, and
+// a turn whose earlier note a compaction summarized away. It also returns the
+// user HistoryEntry: the new user message + its image refs + the day of the
+// note, if one was sent, are persisted as the first entry of the turn; the run
+// loop's accumulated entries follow. Persisting the day exactly when the note
+// was sent is what lets the next turn replay it in place
 // (agentcore.RuntimeDateMessage), so this request is a prefix of the next.
 func assembleTurnMessages(ctx context.Context, in TurnInput, now time.Time) ([]fantasy.Message, HistoryEntry, error) {
 	history, err := replayHistory(ctx, in.History, in.UploadsRoot)
@@ -1897,11 +1913,17 @@ func assembleTurnMessages(ctx context.Context, in TurnInput, now time.Time) ([]f
 	// entry keeps them apart so the branch copy and the transcript can tell
 	// the user's own words from server-injected context (ADR-0058).
 	messages = append(messages, fantasy.NewUserMessage(ComposeUserMessage(in.UserMessage, in.InjectedContext), imageParts...))
-	today := agentcore.RuntimeToday(now)
-	note, _ := agentcore.RuntimeDateMessage(today) // RuntimeToday always yields a valid day
-	messages = append(messages, note)
-	initialSender := in.SenderEmail
-	userEntry := mustEntry("user", "text", TextContent{Text: in.UserMessage, Images: imageRefs, Kind: in.InputKind, RuntimeToday: today, SenderEmail: initialSender, AdminEmail: in.AdminEmail})
+	noteDay := ""
+	if today := agentcore.RuntimeToday(now); agentcore.LastRuntimeDate(history) != today {
+		note, _ := agentcore.RuntimeDateMessage(today) // RuntimeToday always yields a valid day
+		messages = append(messages, note)
+		noteDay = today
+	}
+	userEntry := mustEntry("user", "text", TextContent{
+		Text: in.UserMessage, Images: imageRefs, Kind: in.InputKind,
+		RuntimeToday: noteDay, TurnStart: noteDay == "",
+		SenderEmail: in.SenderEmail, AdminEmail: in.AdminEmail,
+	})
 	userEntry.InjectedContext = in.InjectedContext
 	return messages, userEntry, nil
 }
@@ -2192,10 +2214,11 @@ func (m *Manager) RunTurn(ctx context.Context, in TurnInput, sink EventSink) (*T
 	tc := TurnConfig{
 		SystemPrompt: systemPrompt,
 		Messages:     messages,
-		// assembleTurnMessages ended Messages with this turn's persisted
+		// assembleTurnMessages made sure Messages carries today's persisted
 		// runtime_today note; Run must not add a request-local one.
 		RuntimeDateInMessages: true,
 		EnableResendBudget:    in.InputKind == InputKindChatPatrol,
+		SpendCheckpoint:       in.Attended,
 		Label:                 in.ConversationID,
 		ConversationID:        in.ConversationID,
 		Model:                 model,
@@ -2323,6 +2346,7 @@ func (m *Manager) cancelledTurnResult(res agentcore.Result, userEntry HistoryEnt
 		CompletionTokens:     usage.CompletionTokens,
 		CachedTokens:         usage.CachedTokens,
 		CacheCreationTokens:  usage.CacheCreationTokens,
+		ReasoningTokens:      usage.ReasoningTokens,
 		DurationMs:           int(time.Since(startedAt).Milliseconds()),
 		Cancelled:            true,
 		Model:                modelSlug,
@@ -2356,6 +2380,7 @@ func (m *Manager) cancelledTurnResult(res agentcore.Result, userEntry HistoryEnt
 		"completion_tokens":       usage.CompletionTokens,
 		"cached_tokens":           usage.CachedTokens,
 		"cache_creation_tokens":   usage.CacheCreationTokens,
+		"reasoning_tokens":        usage.ReasoningTokens,
 		"duration_ms":             summary.DurationMs,
 		"model":                   modelSlug,
 	})
@@ -2366,6 +2391,7 @@ func (m *Manager) cancelledTurnResult(res agentcore.Result, userEntry HistoryEnt
 		CompletionTokens:    usage.CompletionTokens,
 		CachedTokens:        usage.CachedTokens,
 		CacheCreationTokens: usage.CacheCreationTokens,
+		ReasoningTokens:     usage.ReasoningTokens,
 		CostUSD:             usage.CostUSD,
 		Model:               modelSlug,
 		Cancelled:           true,
@@ -2399,6 +2425,7 @@ func (m *Manager) failedTurnResult(ctx context.Context, runErr error, res agentc
 		CompletionTokens:     usage.CompletionTokens,
 		CachedTokens:         usage.CachedTokens,
 		CacheCreationTokens:  usage.CacheCreationTokens,
+		ReasoningTokens:      usage.ReasoningTokens,
 		DurationMs:           int(time.Since(startedAt).Milliseconds()),
 		Failure:              &failure,
 		Model:                modelSlug,
@@ -2434,6 +2461,7 @@ func (m *Manager) completedTurnResult(res agentcore.Result, userEntry HistoryEnt
 		CompletionTokens:     usage.CompletionTokens,
 		CachedTokens:         usage.CachedTokens,
 		CacheCreationTokens:  usage.CacheCreationTokens,
+		ReasoningTokens:      usage.ReasoningTokens,
 		DurationMs:           int(time.Since(startedAt).Milliseconds()),
 		Model:                modelSlug,
 		SwappedToFallback:    res.SwappedToFallback,
@@ -2460,6 +2488,7 @@ func (m *Manager) completedTurnResult(res agentcore.Result, userEntry HistoryEnt
 		"completion_tokens":       usage.CompletionTokens,
 		"cached_tokens":           usage.CachedTokens,
 		"cache_creation_tokens":   usage.CacheCreationTokens,
+		"reasoning_tokens":        usage.ReasoningTokens,
 		"duration_ms":             summary.DurationMs,
 		"model":                   modelSlug,
 	})
@@ -2471,6 +2500,7 @@ func (m *Manager) completedTurnResult(res agentcore.Result, userEntry HistoryEnt
 		CompletionTokens:    usage.CompletionTokens,
 		CachedTokens:        usage.CachedTokens,
 		CacheCreationTokens: usage.CacheCreationTokens,
+		ReasoningTokens:     usage.ReasoningTokens,
 		CostUSD:             usage.CostUSD,
 		Model:               modelSlug,
 	}, nil
@@ -2513,6 +2543,11 @@ func mapRunEntriesWithSender(entries []agentcore.RunEntry, senderEmail string) [
 // its spend limit.
 const CreditsExhaustedMessage = "You're out of included credits. Top up your API key, or contact licensing@elcanotek.com to add more credits and keep going."
 
+// ToolUseUnsupportedMessage is the card shown when the chat's model cannot use
+// tools. A chat can still be pinned to one: from before the picker hid them, by
+// a typed slug, or through an operator's pin.
+const ToolUseUnsupportedMessage = "The selected model can't use tools, and every chat here needs them. Pick a different model to continue."
+
 // emitModelSelectionRequired tells the frontend to reopen its model picker
 // because the current model can't complete the turn. Mirrors chat's helper of
 // the same name; the HTTP layer detects ErrModelSelectionRequired and suppresses
@@ -2526,8 +2561,8 @@ func emitModelSelectionRequired(sink EventSink, reason agentcore.StreamErrorReas
 		raw = streamErr.Error()
 	}
 	failure := turnFailureFor(reason, failedModel, status, streamErr)
-	if failure.Reason == string(agentcore.ReasonCreditsExhausted) {
-		raw = ""
+	if failure.Reason == string(agentcore.ReasonCreditsExhausted) || agentcore.IsToolUseUnsupportedError(streamErr) {
+		raw = "" // the message already says all of it
 	}
 	sink.Emit("turn.model_required", map[string]any{
 		"reason":       failure.Reason,
@@ -2575,6 +2610,9 @@ func turnFailureFor(reason agentcore.StreamErrorReason, failedModel string, stat
 // what that attempt hit and counts nothing: a reset followed by one expiry,
 // or an expiry followed by a reset, must not be reported as two timeouts.
 func humanMessageForReason(reason agentcore.StreamErrorReason, status int, streamErr error) string {
+	if agentcore.IsToolUseUnsupportedError(streamErr) {
+		return ToolUseUnsupportedMessage
+	}
 	switch reason {
 	case agentcore.ReasonCreditsExhausted:
 		return CreditsExhaustedMessage
@@ -2652,15 +2690,38 @@ const mcpScopeCloseTimeout = 5 * time.Second
 // moment" rather than a hung spinner. The user-facing text is the error itself.
 var ErrAtCapacity = fmt.Errorf("the workspace is at capacity right now — please resend your message in a moment")
 
+// persistentMaxSessions resolves the persistent-session cap for the podman
+// backend. An operator's own FLEET_PYTHON_REPL_MAX (set) is returned unchanged.
+// The default is lowered to the number of containers whose memory limits fit in
+// two thirds of host RAM — the threshold warnPersistentMemoryBudget warns at —
+// and never below 1: persistent containers live for hours (the idle TTL), so a
+// default sized for a large box would OOM a small one. With no usable limit or
+// host RAM figure there is nothing to budget against and def stands.
+func persistentMaxSessions(def int, set bool, memoryLimit string, hostRAM uint64) int {
+	if set || hostRAM == 0 {
+		return def
+	}
+	perSession, err := sandbox.ParseMemoryLimitBytes(memoryLimit)
+	if err != nil || perSession == 0 {
+		return def
+	}
+	fit := hostRAM / 3 * 2 / perSession
+	if fit >= uint64(max(def, 1)) {
+		return def
+	}
+	return max(int(fit), 1) //nolint:gosec // G115: fit < def, an int
+}
+
 // warnPersistentMemoryBudget flags a persistent-REPL configuration whose worst
 // case oversubscribes host RAM.
 //
 // The ceiling is arithmetic, not a guess: PersistentMaxSessions conversations
 // may each hold a container capped at MemoryLimit, so the pool's worst case is
-// their product — and the DEFAULTS multiply out to 32 x 512 MiB = 16 GiB before
-// the fleet process, Postgres, or the warm pool have taken a byte. On a smaller
-// box that is an OOM waiting for a busy afternoon, and nothing said so: the cap
-// was reported as a session count, which reads as harmless.
+// their product: 64 x 512 MiB = 32 GiB before the fleet process, Postgres, or
+// the warm pool have taken a byte. On a smaller box that is an OOM waiting for a
+// busy afternoon. persistentMaxSessions keeps the DEFAULT under the threshold,
+// so this fires for an operator's own FLEET_PYTHON_REPL_MAX (or a single
+// container limit larger than the box can hold).
 //
 // Advisory only. It never clamps the operator's configuration — a box may
 // legitimately be sized for it, and containers rarely reach their cap — it just

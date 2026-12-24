@@ -126,11 +126,12 @@ func (s *Store) ImportConversation(ctx context.Context, c ImportedConversation) 
 	if err != nil {
 		return false, fmt.Errorf("import conversation %s: marshal mcp opt-ins: %w", c.ID, err)
 	}
+	// outside_input: nothing shows who wrote an imported transcript (ADR-0129).
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO conversations
 		   (id, user_email, title, persona, model, pinned, lockdown,
-		    optional_mcp_servers_enabled, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		    optional_mcp_servers_enabled, created_at, updated_at, outside_input)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, TRUE)
 		 ON CONFLICT (id) DO NOTHING`,
 		c.ID, owner, c.Title, c.Persona, c.Model,
 		c.Pinned, c.Lockdown, string(mcpJSON), c.CreatedAt, c.UpdatedAt,

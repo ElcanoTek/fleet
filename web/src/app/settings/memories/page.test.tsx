@@ -104,7 +104,7 @@ describe("Settings → Memories page", () => {
       }),
     );
 
-    // Delete m-1 via two-click InlineConfirmButton
+    // Delete m-1 via the row's two-press Delete
     const deleteButtons = screen.getAllByRole("button", { name: "Delete" });
     fireEvent.click(deleteButtons[1]);
     fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -409,25 +410,37 @@ type stagedEnableMCPConnectorsArgs struct {
 	Connectors   []string          `json:"connectors"`
 	DisplayNames map[string]string `json:"display_names,omitempty"`
 	Reason       string            `json:"reason,omitempty"`
+	// Access is each connector's access level (connectorAccess), as it was
+	// when the card was staged: what the person was shown.
+	Access map[string]string `json:"access,omitempty"`
+	// AlreadyEnabled are the requested connectors that were on already.
+	// They are named on the card and are not part of what it asks for.
+	AlreadyEnabled []string `json:"already_enabled,omitempty"`
 }
 
 func summarizeEnableMCPConnectorsInput(toolName, rawInput string) map[string]any {
 	var args stagedEnableMCPConnectorsArgs
 	_ = json.Unmarshal([]byte(rawInput), &args)
 	labels := make([]string, 0, len(args.Connectors))
+	access := make([]string, 0, len(args.Connectors))
 	for _, c := range args.Connectors {
-		if dn := strings.TrimSpace(args.DisplayNames[c]); dn != "" && !strings.EqualFold(dn, c) {
-			labels = append(labels, fmt.Sprintf("%s (%s)", dn, c))
-		} else {
-			labels = append(labels, c)
-		}
+		labels = append(labels, connectorLabel(c, args.DisplayNames))
+		access = append(access, args.Access[c])
+	}
+	already := make([]string, 0, len(args.AlreadyEnabled))
+	for _, c := range args.AlreadyEnabled {
+		already = append(already, connectorLabel(c, args.DisplayNames))
 	}
 	return map[string]any{
 		"tool":          toolName,
 		"connectors":    args.Connectors,
 		"display_names": args.DisplayNames,
 		"labels":        labels,
-		"reason":        args.Reason,
+		// One entry per label, "" when the card was staged without one.
+		"access":                 access,
+		"scope":                  connectorScopeConversation,
+		"already_enabled_labels": already,
+		"reason":                 args.Reason,
 	}
 }
 
@@ -491,12 +504,16 @@ func (s *Server) newEnableMCPConnectorsHandler(
 			enabledSet[strings.ToLower(strings.TrimSpace(n))] = true
 		}
 
+		alreadyOn, alwaysOnNames := s.requestedAlwaysOn(params.Connectors)
 		var newlyAdded []string
 		for _, n := range toEnable {
-			if !enabledSet[strings.ToLower(strings.TrimSpace(n))] {
+			if enabledSet[strings.ToLower(strings.TrimSpace(n))] {
+				alreadyOn = append(alreadyOn, n)
+			} else {
 				newlyAdded = append(newlyAdded, n)
 			}
 		}
+		maps.Copy(displayNames, alwaysOnNames)
 		if len(newlyAdded) == 0 {
 			safeReq := promptSafeSlice(params.Connectors)
 			return &tools.EnableMCPConnectorsResult{
@@ -525,6 +542,9 @@ func (s *Server) newEnableMCPConnectorsHandler(
 			Connectors:   newlyAdded,
 			DisplayNames: displayNames,
 			Reason:       params.Reason,
+			Access: connectorAccessFor(newlyAdded, s.availableOptionalConnectorsForUser(ctx, user, fresh.MCPAccounts),
+				agentcore.InteractiveHiddenTools(), policy),
+			AlreadyEnabled: alreadyOn,
 		})
 		rawInput := string(rawBytes)
 
@@ -543,7 +563,7 @@ func (s *Server) newEnableMCPConnectorsHandler(
 		if autoApprove {
 			return s.autoApproveEnableMCPConnectors(ctx, conv, user, toolCallID, rawInput, newlyAdded, merged, buf, turnStager)
 		}
-		return s.stageEnableMCPConnectorsApproval(ctx, conv, user, toolCallID, rawInput, newlyAdded, buf, turnStager)
+		return s.stageEnableMCPConnectorsApproval(ctx, conv, user, toolCallID, rawInput, newlyAdded, enabledSet, buf, turnStager)
 	}
 }
 
@@ -704,19 +724,32 @@ func (s *Server) autoApproveEnableMCPConnectors(
 	}, nil
 }
 
-func mergeStagedEnableMCPConnectorsArgs(current stagedEnableMCPConnectorsArgs, supersededArgsJSON []string) string {
+// mergeStagedEnableMCPConnectorsArgs carries what the superseded cards asked
+// for into the card that replaces them. enabledNow holds the lowercase names
+// of the connectors on right now: one of those that an older card still asked
+// for (turned on in the Tools picker since) moves to AlreadyEnabled.
+func mergeStagedEnableMCPConnectorsArgs(current stagedEnableMCPConnectorsArgs, supersededArgsJSON []string, enabledNow map[string]bool) string {
 	seen := make(map[string]bool, len(current.Connectors))
 	var mergedConns []string
 	mergedDisplay := make(map[string]string, len(current.DisplayNames))
-	var reasons []string
-	addEntry := func(conn string, disp map[string]string) {
+	mergedAccess := make(map[string]string, len(current.Access))
+	var mergedAlready, reasons []string
+	addEntry := func(conn string, from stagedEnableMCPConnectorsArgs, already bool) {
+		disp := from.DisplayNames
 		c := strings.TrimSpace(conn)
 		norm := strings.ToLower(c)
 		if norm == "" || seen[norm] {
 			return
 		}
 		seen[norm] = true
-		mergedConns = append(mergedConns, c)
+		if already || enabledNow[norm] {
+			mergedAlready = append(mergedAlready, c)
+		} else {
+			mergedConns = append(mergedConns, c)
+			if a := from.Access[c]; a != "" {
+				mergedAccess[c] = a
+			}
+		}
 		if d := strings.TrimSpace(disp[c]); d != "" {
 			mergedDisplay[c] = d
 		} else if d := strings.TrimSpace(disp[norm]); d != "" {
@@ -729,22 +762,27 @@ func mergeStagedEnableMCPConnectorsArgs(current stagedEnableMCPConnectorsArgs, s
 			continue
 		}
 		for _, c := range prev.Connectors {
-			addEntry(c, prev.DisplayNames)
+			addEntry(c, prev, false)
 		}
 		if r := strings.TrimSpace(prev.Reason); r != "" && !slices.Contains(reasons, r) {
 			reasons = append(reasons, r)
 		}
 	}
 	for _, c := range current.Connectors {
-		addEntry(c, current.DisplayNames)
+		addEntry(c, current, false)
+	}
+	for _, c := range current.AlreadyEnabled {
+		addEntry(c, current, true)
 	}
 	if r := strings.TrimSpace(current.Reason); r != "" && !slices.Contains(reasons, r) {
 		reasons = append(reasons, r)
 	}
 	outBytes, err := json.Marshal(stagedEnableMCPConnectorsArgs{
-		Connectors:   mergedConns,
-		DisplayNames: mergedDisplay,
-		Reason:       strings.Join(reasons, "; "),
+		Connectors:     mergedConns,
+		DisplayNames:   mergedDisplay,
+		Reason:         strings.Join(reasons, "; "),
+		Access:         mergedAccess,
+		AlreadyEnabled: mergedAlready,
 	})
 	if err != nil {
 		return ""
@@ -757,6 +795,7 @@ func (s *Server) stageEnableMCPConnectorsApproval(
 	conv *store.Conversation,
 	user, toolCallID, rawInput string,
 	newlyAdded []string,
+	enabledNow map[string]bool,
 	buf *turnBuffer,
 	turnStager *approvalStager,
 ) (*tools.EnableMCPConnectorsResult, error) {
@@ -770,7 +809,7 @@ func (s *Server) stageEnableMCPConnectorsApproval(
 		ctx, user, conv.ID, tools.EnableMCPConnectorsToolName, toolCallID, rawInput, expiry,
 		turnStager != nil && turnStager.inputKind == agent.InputKindApprovalResume,
 		func(supersededArgsJSON []string) string {
-			return mergeStagedEnableMCPConnectorsArgs(currentArgs, supersededArgsJSON)
+			return mergeStagedEnableMCPConnectorsArgs(currentArgs, supersededArgsJSON, enabledNow)
 		},
 	)
 	if err != nil {

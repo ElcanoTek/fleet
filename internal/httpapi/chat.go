@@ -133,6 +133,30 @@ type chatRequest struct {
 	// admin message also records the administrator on the entry
 	// (admin_email). Server-set only.
 	adminSender string
+	// showsAutoSaveNotice: the client that sent this message shows
+	// memory.auto_saved with an Undo (clientShowsAutoSaveNotice). False asks
+	// about every memory instead. Server-set only.
+	showsAutoSaveNotice bool
+	// autoSubmitted: the server's countdown submitted this show_ui card, not
+	// a person (store.UIAutoSubmitClientInputPrefix). Server-set only.
+	autoSubmitted bool
+}
+
+// typedByUser reports a turn whose message a signed-in person wrote for the
+// assistant: not one fleet or an administrator started, and not a show_ui form
+// submission, whose values the assistant may have prefilled and a countdown
+// may have sent.
+func (r *chatRequest) typedByUser() bool {
+	return r.inputKind == "" && r.adminSender == "" &&
+		!strings.HasPrefix(strings.TrimSpace(r.Message), uiSubmissionPrefix)
+}
+
+// attended reports a turn a person sent and can answer a question about: one
+// they typed (directly or from their queue) or a card they submitted
+// themselves. Not one fleet or an administrator started (a patrol or timer, a
+// resume, an admin message), and not a card the server's countdown submitted.
+func (r *chatRequest) attended() bool {
+	return r.inputKind == "" && r.adminSender == "" && !r.autoSubmitted
 }
 
 // conversationIDHeaderName names the conversation a POST /chat response is
@@ -393,6 +417,7 @@ func (s *Server) postChat(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
+	req.showsAutoSaveNotice = clientShowsAutoSaveNotice(r)
 	// Judged without U+0000, which the stored text loses: a message of nothing
 	// but 0x00 bytes is empty.
 	if strings.TrimSpace(pgtext.Content(req.Message)) == "" {
@@ -758,13 +783,10 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, user string, 
 	history = redactHistoryForSender(history, user, conv.UserEmail)
 	req.Message = s.vaultUISubmissionSecretsWithHistory(user, conv.ID, req.Message, history)
 
-	// Project context (#509): a conversation in a project injects the
-	// project's standing instructions plus its SHARED memories (tagged
-	// "[project] ") alongside personal memory.
-	projectInstructions, projectMemoryBullets := s.projectTurnContext(reqCtx, user, conv)
-	// The sender's memories and, for an in-chat patrol turn, the approval
-	// cards waiting on them.
-	memories, waitingApprovals, err := s.memoriesAndWaitingApprovals(reqCtx, user, conv.ID, req.inputKind)
+	// The project's instructions, the memories the turn may use and, for an
+	// in-chat patrol turn, the approval cards waiting on the sender. AFTER the
+	// history: memoriesForTurn relies on that order.
+	projectInstructions, memories, waitingApprovals, err := s.turnStandingContext(reqCtx, user, conv, req)
 	if err != nil {
 		fail(http.StatusInternalServerError, err)
 		return true
@@ -1074,7 +1096,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, user string, 
 		// and sent this turn, so their identity reaches the turn's MCP scope
 		// for ${FLEET_USER_EMAIL} (ADR-0087). Conversations have exactly one
 		// owner and store.Get is owner-scoped, so this is also the owner.
-		s.runTurnAsync(turnCtx, turnCancel, buf, turnToken, convSnapshot, user, req.Message, injected, req.inputKind, history, append(memoryContents(memories), projectMemoryBullets...), projectInstructions, toAgentImageAttachments(imageAttachments), steer, agentcore.NewMCPUserIdentity(user))
+		s.runTurnAsync(turnCtx, turnCancel, buf, turnToken, convSnapshot, user, req.Message, injected, req.inputKind, req.typedByUser(), req.attended(), req.showsAutoSaveNotice, history, memories, projectInstructions, toAgentImageAttachments(imageAttachments), steer, agentcore.NewMCPUserIdentity(user))
 		// The turn (and its deferred finishTurn) is done: settle this turn's
 		// queue rows against the durable #798 record — the drained row
 		// completes only if its user entry committed (a pre-commit failure
@@ -1297,6 +1319,7 @@ func (s *Server) recordTurnSpend(turnCtx context.Context, convID, user, model st
 		CompletionTokens:    res.CompletionTokens,
 		CachedTokens:        res.CachedTokens,
 		CacheCreationTokens: res.CacheCreationTokens,
+		ReasoningTokens:     res.ReasoningTokens,
 		Cancelled:           res.Cancelled,
 		Model:               model,
 	}); err != nil {
@@ -1334,6 +1357,16 @@ func (s *Server) runTurnAsync(
 	// inputKind marks a turn fleet started itself (agent.TurnInput.InputKind);
 	// "" for a turn the user typed.
 	inputKind string,
+	// mineMemories says a person typed userInput to the assistant, so the
+	// memory auto-indexer may look in it for facts about them. Each caller
+	// states it: inputKind alone does not (a webhook's payload has none).
+	mineMemories bool,
+	// attended is agent.TurnInput.Attended. Each caller states it, for the
+	// same reason: a webhook turn's inputKind is empty too.
+	attended bool,
+	// showsAutoSaveNotice is chatRequest's: whether what is mined may be
+	// saved without a card.
+	showsAutoSaveNotice bool,
 	history []agent.HistoryEntry,
 	memories []string,
 	projectInstructions string,
@@ -1474,6 +1507,7 @@ func (s *Server) runTurnAsync(
 		CommitTerminal: commits.commitTerminal,
 		SteerSource:    steerSourceOrNil(steer),
 		InputKind:      inputKind,
+		Attended:       attended,
 		SenderEmail:    senderEmail,
 		AdminEmail:     adminEmailForTurn(turnCtx, inputKind),
 		MCPUser:        mcpUser,
@@ -1626,19 +1660,20 @@ func (s *Server) runTurnAsync(
 	// retention-eligible.
 	s.runPostTurnMaintenance(persistCtx)
 
-	// Conversation memory auto-indexing (#234): when enabled, mine the completed
-	// turn for durable facts and surface each NEW one as a memory PROPOSAL — the
+	// Conversation memory auto-indexing (#234): when enabled, mine the user's
+	// message for durable facts and surface each NEW one as a memory PROPOSAL — the
 	// SAME seam the propose_memory tool uses, so nothing is written live without
-	// the user's Save. Runs LAST so the drain-critical sweeps above never wait on
-	// its LLM call, and its context is derived from turnCtx (not Background) so a
+	// the user's Save (or their opt-in to automatic saving, ADR-0128). Runs LAST
+	// so the drain-critical sweeps above never wait on its LLM call, and its context is derived from turnCtx (not Background) so a
 	// shutdown/Stop force-cancel propagates into the in-flight extraction rather
 	// than pinning the drain. Best-effort: any error is swallowed. Skips
-	// cancelled/empty turns. Off by default (opt-in).
-	// A resume turn's input is fleet's notice, not something the user said,
-	// so there is no user exchange to mine.
-	if s.cfg.LiveMemoryAutoIndexEnabled() && inputKind == "" && !res.Cancelled && strings.TrimSpace(res.FinalText) != "" {
+	// cancelled/empty turns. On by default (ADR-0111);
+	// FLEET_MEMORY_AUTOINDEX_ENABLED or the admin setting turns it off.
+	// Only a turn a person typed is mined: a webhook payload, a patrol, a
+	// resume notice or an administrator's message says nothing by the user.
+	if s.cfg.LiveMemoryAutoIndexEnabled() && mineMemories && !res.Cancelled && strings.TrimSpace(res.FinalText) != "" {
 		memCtx, memCancel := context.WithTimeout(turnCtx, 30*time.Second)
-		s.autoIndexMemories(memCtx, buf, conv.ID, user, userInput, res.FinalText)
+		s.autoIndexMemories(memCtx, buf, conv, user, userInput, showsAutoSaveNotice)
 		memCancel()
 	}
 

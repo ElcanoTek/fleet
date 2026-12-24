@@ -335,7 +335,7 @@ async function mockLaunchpad(page: Page, server: LaunchpadServer) {
   const failedRead = (r: Route) =>
     r.fulfill({ status: 503, contentType: "text/plain", body: `the connector registry ${TOKEN} is not answering` });
   await page.route("**/api/mcp-servers", (r: Route) => (server.readsFail ? failedRead(r) : r.fulfill({ json: { servers } })));
-  await page.route("**/api/memories", (r: Route) => (server.readsFail ? failedRead(r) : r.fulfill({ json: { memories } })));
+  await page.route("**/api/memories*", (r: Route) => (server.readsFail ? failedRead(r) : r.fulfill({ json: { memories } })));
   await page.route("**/api/personas", (r: Route) =>
     r.fulfill({
       json: {
@@ -714,7 +714,7 @@ async function mockHeadingPages(page: Page, admin: boolean, names: HeadingNames 
   await page.route("**/api/projects", (r: Route) => r.fulfill({ json: { projects: [] } }));
   await page.route("**/api/conversations/order", (r: Route) => r.fulfill({ json: { orders: {} } }));
   await page.route("**/api/sidebar", (r: Route) => r.fulfill({ json: { layout: null, workspace_default: null } }));
-  await page.route("**/api/memories", (r: Route) => r.fulfill({ json: { memories: [{ id: "m1", content: "Report money in EUR." }] } }));
+  await page.route("**/api/memories*", (r: Route) => r.fulfill({ json: { memories: [{ id: "m1", content: "Report money in EUR." }] } }));
   await page.route("**/api/personas", (r: Route) => r.fulfill({ json: { personas: ["assistant"], default: "assistant", user_personas: [] } }));
   // The catalog, as a new chat and as an open chat read it.
   await page.route(

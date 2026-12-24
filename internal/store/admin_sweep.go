@@ -338,7 +338,7 @@ func (s *Store) sweepActivePatrols(ctx context.Context, opts SweepOptions, cutof
 		       COALESCE((SELECT SUM(tm.cost_usd) FROM turn_metrics tm
 		         WHERE tm.conversation_id = cs.conversation_id AND tm.completed_at >= $2), 0) AS spend_win,
 		       (SELECT COUNT(*) FROM approvals a
-		         WHERE a.conversation_id = cs.conversation_id AND a.status = 'pending') AS pending_approvals,
+		         WHERE a.conversation_id = cs.conversation_id AND a.status = 'pending' AND `+notDisplayOnlyCardSQL+`) AS pending_approvals,
 		       COALESCE((SELECT MAX(q.created_at) FROM chat_input_queue q
 		         WHERE q.conversation_id = cs.conversation_id
 		           AND q.mode NOT IN ('patrol', 'resume', 'admin')), 0) AS last_human_at,

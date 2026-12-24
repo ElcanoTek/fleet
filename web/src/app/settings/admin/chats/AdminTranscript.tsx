@@ -19,6 +19,7 @@ import { ADMIN_MESSAGE_KIND, APPROVAL_RESUME_KIND, CHAT_PATROL_KIND, SUMMARY_BOU
 import { ReadOnlyFilesContext } from "@/app/chat/ui/LockedFiles";
 import { handleCleanCopy } from "@/app/shared/lib/cleanCopy";
 import { isNotRunResult } from "@/app/shared/lib/notRun";
+import { isStagedResult } from "@/app/shared/lib/stagedResult";
 import { redactUnsharedFiles, type ReadOnlyFilePolicy } from "@/app/chat/ui/workspaceHref";
 import { usePageMemoryObject } from "@/app/shared/hooks/usePageMemory";
 import { Icon } from "@/app/shared/ui/Icon";
@@ -51,7 +52,8 @@ export function toRows(entries: TranscriptEntry[]): Row[] {
         tool: e.tool ?? "",
         text: e.text,
         result: e.type === "tool_result",
-        error: Boolean(e.is_error),
+        // A suggestion card the call put up is no tool error either.
+        error: Boolean(e.is_error) && !isStagedResult(e.tool ?? "", e.text),
         // A call the turn ended before starting did nothing: not a tool error.
         notRun: e.type === "tool_result" && isNotRunResult(Boolean(e.is_error), e.not_run, e.text),
       });

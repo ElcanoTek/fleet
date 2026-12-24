@@ -234,12 +234,25 @@ type chatStore interface {
 	// Memories + memory proposals.
 	ListMemories(ctx context.Context, userEmail string) ([]store.Memory, error)
 	GetMemory(ctx context.Context, userEmail, id string) (*store.Memory, error)
-	CreateMemory(ctx context.Context, userEmail, content, source, kind string) (*store.Memory, error)
+	CreateMemory(ctx context.Context, userEmail, content, source, kind string, opts ...store.MemoryOption) (*store.Memory, error)
 	UpdateMemory(ctx context.Context, userEmail, id string, patch store.MemoryPatch) (*store.Memory, error)
 	DeleteMemory(ctx context.Context, userEmail, id string) error
 	CreateMemoryProposal(ctx context.Context, userEmail, conversationID string, p store.MemoryProposalParams) (*store.Memory, error)
-	AcceptMemoryProposal(ctx context.Context, userEmail, id string) (*store.Memory, string, error)
+	AcceptMemoryProposal(ctx context.Context, userEmail, id string, opts ...store.MemoryOption) (*store.Memory, string, error)
 	ListPendingMemoryProposalsForConversation(ctx context.Context, userEmail, conversationID string) ([]store.Memory, error)
+	// The proposals the user answered "Don't save" to (docs/MEMORY.md).
+	ListMemoryDismissals(ctx context.Context, userEmail string, limit int) ([]string, error)
+	CountMemoryDismissals(ctx context.Context, userEmail, conversationID string) (int, error)
+	CreateAutoMemory(ctx context.Context, userEmail, conversationID, content, kind string, opts ...store.MemoryOption) (*store.Memory, error)
+	UndoAutoMemory(ctx context.Context, userEmail, id string) error
+	// Personal memories in shared chats (ADR-0129).
+	SetMemoriesTeamChats(ctx context.Context, userEmail string, ids []string, allowed bool) (int, error)
+	ChatAudienceFor(ctx context.Context, convID, sender string) (store.ChatAudience, error)
+	MarkOutsideInput(ctx context.Context, convID string) error
+	DismissMemoryProposals(ctx context.Context, userEmail string, ids []string) (int, error)
+	ApplyMemoryConsolidation(ctx context.Context, userEmail string, actions []store.MemoryConsolidationAction) (store.MemoryConsolidationResult, error)
+	GetUserMemoryPrefs(ctx context.Context, userEmail string) (store.UserMemoryPrefs, error)
+	SetUserMemoryPrefs(ctx context.Context, userEmail string, patch store.UserMemoryPrefsPatch) (store.UserMemoryPrefs, error)
 
 	// Approvals.
 	CreateApproval(ctx context.Context, convID, userEmail, toolName, toolCallID, argsJSON string, expiresAt int64, seat store.ApprovalSeat) (*store.Approval, error)
@@ -323,6 +336,9 @@ type chatStore interface {
 	// check on ClaimApproval is what makes the deny authoritative.
 	ListExpiredApprovals(ctx context.Context, now int64) ([]store.Approval, error)
 	LatestApprovalByTool(ctx context.Context, convID, toolName string) (*store.Approval, error)
+	// SuggestionDismissals is what the user already said no to, for the gate on
+	// model-switch cards fleet stages itself (docs/CHAT-ESCALATION.md).
+	SuggestionDismissals(ctx context.Context, userEmail, convID string, now time.Time, window time.Duration) (store.SuggestionDismissals, error)
 	SupersedePendingApprovals(ctx context.Context, userEmail, convID, toolName string, keepIDs ...string) ([]string, error)
 	// Resume after approval (docs/RESUME-AFTER-APPROVAL.md): arm a staged
 	// card of an opted-in tool, and claim the settled armed cards of a

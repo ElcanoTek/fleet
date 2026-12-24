@@ -1339,10 +1339,10 @@ func (s *Server) projectExport(w http.ResponseWriter, r *http.Request, user, pro
 // projectMemoryContents renders a project's ACTIVE shared memories as
 // injectable bullets, each tagged so the model (and the user reading the
 // prompt) can tell shared context from personal memory.
-func projectMemoryContents(memories []store.Memory) []string {
+func projectMemoryContents(memories []store.Memory, now time.Time) []string {
 	out := make([]string, 0, len(memories))
 	for _, m := range memories {
-		if m.Source == "proposed" || m.Retired() {
+		if m.Source == "proposed" || m.Retired() || m.Expired(now) {
 			continue
 		}
 		if len(out) >= 50 {
@@ -1360,19 +1360,17 @@ func projectMemoryContents(memories []store.Memory) []string {
 	return out
 }
 
-// projectTurnContext resolves the turn-time project injection (#509): the
-// standing instructions plus the shared memories as tagged bullets. Empty for
-// non-project conversations; best-effort (a load failure degrades to no
-// project context rather than failing the turn). For a non-owner multiplayer
-// participant, only injects project context when the project is accessible to
-// the participant.
-func (s *Server) projectTurnContext(ctx context.Context, user string, conv *store.Conversation) (string, []string) {
+// projectForTurn resolves the turn-time project context (#509): the
+// conversation's project and its shared memories, or nil when there is no
+// project, it cannot be loaded (best-effort: the turn runs without it), or
+// this multiplayer participant may not see it.
+func (s *Server) projectForTurn(ctx context.Context, user string, conv *store.Conversation) (*store.Project, []store.Memory) {
 	if conv.ProjectID == "" {
-		return "", nil
+		return nil, nil
 	}
 	proj, err := s.store.GetProject(ctx, conv.ProjectID)
 	if err != nil || proj == nil {
-		return "", nil
+		return nil, nil
 	}
 	if conv.UserEmail != "" && !pgtext.SameEmail(conv.UserEmail, user) {
 		callerTeam := ""
@@ -1380,14 +1378,14 @@ func (s *Server) projectTurnContext(ctx context.Context, user string, conv *stor
 			callerTeam = u.TeamID
 		}
 		if !proj.MemberOf(user, callerTeam) {
-			return "", nil
+			return nil, nil
 		}
 	}
-	var bullets []string
-	if pm, merr := s.store.ListProjectMemories(ctx, conv.ProjectID); merr == nil {
-		bullets = projectMemoryContents(pm)
+	memories, err := s.store.ListProjectMemories(ctx, conv.ProjectID)
+	if err != nil {
+		return proj, nil
 	}
-	return proj.Instructions, bullets
+	return proj, memories
 }
 
 // maxNamedUnknownConnectors bounds how many refused connector names a 400

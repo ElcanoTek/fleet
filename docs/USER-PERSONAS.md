@@ -49,8 +49,9 @@ against the **conversation owner's** rows:
   letting a user persona skip the operator's narrowing would turn a prompt
   feature into a policy bypass.
 - `TurnInput.UserPersona` carries the user's layer, which
-  `agent.buildLayeredSystemPrompt` writes directly after the base persona
-  section (`# Personal persona: <display name>`), with one framing line for the
+  `agent.buildSystemPrompt` writes in the prompt's per-user layer, after the
+  base persona and the other deployment-wide sections
+  (`# Personal persona: <display name>`), with one framing line for the
   kind and one for the autonomy. A nil layer leaves the prompt byte-identical
   to before.
 - A reference that no longer resolves — the persona was deleted, it is still a

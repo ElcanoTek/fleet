@@ -18,6 +18,8 @@ export type StatFilter =
 
 export type StatsGridProps = {
   stats: DashboardStats | null;
+  // Why the last read of the counters failed: the ones shown are older.
+  error?: string | null;
   activeFilter: StatFilter | null;
   onFilter: (filter: StatFilter) => void;
 };
@@ -38,7 +40,7 @@ const CARDS: Array<{
   { filter: "tasks-failed-today", label: tr("Failed Today"), key: "failed_tasks_today", tone: "error" },
 ];
 
-export function StatsGrid({ stats, activeFilter, onFilter }: StatsGridProps) {
+export function StatsGrid({ stats, error = null, activeFilter, onFilter }: StatsGridProps) {
   // Agent-pool cards lead the row (slots, then active), display-only (no task
   // filter maps to them), and appear only when the server reports the pool
   // (older servers omit the fields).
@@ -55,6 +57,12 @@ export function StatsGrid({ stats, activeFilter, onFilter }: StatsGridProps) {
     });
   }
   return (
+    <>
+    {error ? (
+      <p role="alert" data-testid="stats-load-error" className="refresh-note">
+        {tr("Couldn't update the counters: {0}", [error])}
+      </p>
+    ) : null}
     <div
       className={`stats-bar${agentCards.length > 0 ? " stats-bar-agents" : ""}`}
       role="region"
@@ -101,6 +109,7 @@ export function StatsGrid({ stats, activeFilter, onFilter }: StatsGridProps) {
         );
       })}
     </div>
+    </>
   );
 }
 

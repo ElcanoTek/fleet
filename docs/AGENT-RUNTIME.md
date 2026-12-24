@@ -127,8 +127,8 @@ controls is whether that kernel survives **between turns**:
 
 A persistent sandbox is reclaimed on conversation delete, on process shutdown,
 and by an idle reaper (`FLEET_PYTHON_REPL_IDLE_TTL`, default **7200s**).
-`FLEET_PYTHON_REPL_MAX` (default **32**; `0` disables it) bounds how many are
-kept: each time a persistent sandbox is created, least-recently-used **idle**
+`FLEET_PYTHON_REPL_MAX` (default **64**, lowered on the Podman backend to what
+two thirds of host RAM can hold; `0` disables it) bounds how many are kept: each time a persistent sandbox is created, least-recently-used **idle**
 sessions are evicted until the count is back under the cap. It is a soft cap —
 checked only on that create path, and never against a session with a turn in
 flight — so the live count can exceed it and stay there until the next create or
@@ -190,6 +190,25 @@ ceilings never wind down, and setting the fraction to `1` disables the notice
 in practice (the hard ceiling fires first). The point: a run that would
 otherwise be cut off mid-thought at the ceiling gets a budgeted chance to
 finish cleanly and report a useful partial result.
+
+**Chat spend checkpoint.** The wind-down starts at 80% of the ceiling, which on
+the default 50-credit ceiling lets one chat question spend 40 credits unasked.
+So the first provider call after a chat turn's spend crosses
+`FLEET_CHAT_TURN_CHECKPOINT_USD` (default **5**, `0` disables) carries one
+request-local `SPEND CHECKPOINT` notice: stop exploring, summarize the findings
+so far, say what is open, and ask the user whether to continue. Their reply is a
+new turn with its own checkpoint. A one-shot `fleet.spend_checkpoint` SSE event
+marks it (the web client does not render it). Three limits to know:
+
+- It is **soft**. It is delivered to one completed call and never repeated, so a
+  model that ignores it runs on to the wind-down and the ceiling. A call that
+  failed before reporting usage did not deliver it, and its retry carries it.
+- It applies only to a turn **a person sent** (`TurnInput.Attended`, set by the
+  HTTP layer: a typed or queued message, or a card they submitted). Patrols and
+  timers, webhook turns, approval resumes, administrator messages, cards the
+  countdown auto-submitted, and scheduled tasks never get it, because nobody is
+  there to answer; the wind-down and ceiling govern them as before.
+- It yields to the wind-down notice when a low ceiling puts that first.
 
 **Provider first-chunk watchdog scales with the prompt (#1537).** A provider
 that accepts a request but streams nothing is cut off and treated as a
@@ -505,10 +524,16 @@ after a `context_length_exceeded` error:
 
 | Env var | Default | Behavior at/above the fraction |
 |---|---|---|
-| `FLEET_CONTEXT_PRESSURE_WARN_THRESHOLD` | `0.75` (capped at `250000` tokens for interactive runs, and for chat patrol turns when the resend budget is off, when unset) | Emit a `fleet.context_pressure` SSE event (the chat UI shows a non-blocking "conversation is N% full" banner with an inline `summarize earlier messages` button). |
-| `FLEET_CONTEXT_COMPACTION_THRESHOLD` | `0.90` (capped at `350000` tokens for interactive runs, and for chat patrol turns when the resend budget is off, when unset) | Proactively summarize the **oldest half** of the history (pinned head + recent half kept verbatim) and emit `fleet.context_compacted`. |
+| `FLEET_CONTEXT_PRESSURE_WARN_THRESHOLD` | `0.75` (capped at `150000` tokens, `70000` on `anthropic/claude-haiku-5.5`, for interactive runs, and for chat patrol turns when the resend budget is off, when unset) | Emit a `fleet.context_pressure` SSE event (the chat UI shows a non-blocking "conversation is N% full" banner with an inline `summarize earlier messages` button). |
+| `FLEET_CONTEXT_COMPACTION_THRESHOLD` | `0.90` (capped at `200000` tokens, `90000` on `anthropic/claude-haiku-5.5`, for interactive runs, and for chat patrol turns when the resend budget is off, when unset) | Proactively summarize the **oldest half** of the history (pinned head + recent half kept verbatim) and emit `fleet.context_compacted`. |
 | `FLEET_CONTEXT_RESEND_BUDGET_TOKENS` | `80000` | **Scheduled runs only** (#1534). Compact the same way once the prompt resent on every call exceeds this many tokens, whatever the model's window; `0` disables. When the prompt floor (system prompt + tool schemas + task prompt) takes more than half of it, it applies to the history on top of the floor instead (#1600). |
 | `FLEET_CONTEXT_ELIDE_BEFORE_SUMMARY` | on | **Scheduled runs only** (#1742). When either compaction above fires, first replace bulky tool results older than the recent window with short previews, and summarize only if that did not free enough; `0` (or `false`) turns it off. |
+
+The Haiku 5.5 caps exist because OpenRouter bills that model at 5x, prompt,
+cache and completion alike, for every call whose prompt reaches 100,000 tokens
+(read from its model catalog 2026-12-23). They are a table in
+`internal/agentcore/models.go` (`modelInteractiveContextCaps`), not derived from
+live prices. An explicit threshold setting replaces every cap, this one included.
 
 A value outside `(0,1]` falls back to its default. The size signal is the **per-call** input
 size (`LastStepPromptTokens`, or the run orchestration's `LastStepInputTokens`
@@ -1800,22 +1825,30 @@ latest, successful attempt.
 ## Conversation memory auto-indexing (#234)
 
 fleet's long-term memory grows when the agent calls
-`propose_memory`, when a user `POST`s a memory, or through the post-turn
+`propose_memory` (only when the user asks for something to be remembered), when a user `POST`s a memory, or through the post-turn
 memory auto-indexer. With
-**`FLEET_MEMORY_AUTOINDEX_ENABLED=true`** (default **true**), each completed
-interactive turn is mined for **durable, reusable facts** — stable
-preferences, environment/config facts, standing instructions — by a short-lived
-cheap-model call (`FLEET_MEMORY_MODEL`, defaulting to the metadata/title-model
-chain), the same host-side pattern as auto-titling.
+**`FLEET_MEMORY_AUTOINDEX_ENABLED=true`** (default **true**), the message a user
+typed is mined after the turn for **durable, reusable facts** — preferences,
+identity, standing rules — by a short-lived cheap-model call
+(`FLEET_MEMORY_MODEL`, defaulting to the metadata/title-model chain), the same
+host-side pattern as auto-titling. `FLEET_MEMORY_AUTOINDEX_ENABLED=false` or the
+Admin → Features toggle turns it off.
 
-It **never writes memory live.** Extracted facts are surfaced as memory
-**proposals** through the exact seam the `propose_memory` tool uses — a
+It **writes no memory live**, except a preference, standing rule or identity the
+person stated, saved with an Undo unless they turned that off ([ADR-0128](adr/0128-a-person-may-let-fleet-save-their-own-preferences.md)).
+Extracted facts are surfaced as memory **proposals** through the exact seam the `propose_memory` tool uses — a
 `memory.proposed` SSE card the user Saves or dismisses — so the human stays on
 the loop. Extraction runs on the already-detached post-turn goroutine (its own
-LLM-call budget, errors swallowed) and is deduped against the user's existing
-memories *and* the conversation's still-pending proposals, so a fact stated
-across several turns is proposed once, not on every turn. A bounded number of
-facts per turn caps the batch. Enabled by default (`FLEET_MEMORY_AUTOINDEX_ENABLED=false` or the Admin → Features toggle disables it).
+LLM-call budget, errors swallowed).
+
+It reads the user's message only, never the assistant's reply or tool output,
+and only on turns a person typed: webhook, patrol, approval-resume and
+administrator turns and `show_ui` form submissions are not mined. Each fact must
+quote the message, which fleet checks. Facts already saved, suggested or
+dismissed are not suggested again, a person can turn suggestions off for
+themselves, and there are limits per turn and per
+conversation, checked before the model call. The rules and their limits are in
+[MEMORY.md](MEMORY.md#automatic-suggestions).
 
 ---
 

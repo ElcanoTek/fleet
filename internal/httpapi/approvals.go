@@ -33,6 +33,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/cron"
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/mcp"
+	"github.com/ElcanoTek/fleet/internal/memtext"
 	"github.com/ElcanoTek/fleet/internal/metrics"
 	"github.com/ElcanoTek/fleet/internal/pgtext"
 	"github.com/ElcanoTek/fleet/internal/plural"
@@ -1618,7 +1619,7 @@ func validateEmailHasContent(toolName, rawInput string) error {
 
 // memoryProposer implements agent.MemoryProposer. It persists a pending
 // memory proposal and emits a memory.proposed SSE event so the frontend
-// renders a Save/Don't Save card. The conversationID scopes the proposal
+// renders a suggestion with Save and Skip. The conversationID scopes the proposal
 // so loadConversation can re-hydrate it on focus/refresh — without that,
 // the visibilitychange handler's auto-refetch wipes the card.
 type memoryProposer struct {
@@ -1630,10 +1631,95 @@ type memoryProposer struct {
 	// origin records WHO is proposing (#515 provenance): "tool" for the
 	// agent's propose_memory calls, "auto" for the post-turn extractor.
 	origin string
+	// teamChatsByDefault allows what autoSave saves in the user's team's chats
+	// whatever chat it was typed in (Server.teamChatsByDefault).
+	teamChatsByDefault bool
+	// staged counts the proposals Propose has made this turn. The gate calls
+	// Propose under its own lock, one call at a time.
+	staged int
 }
 
+// maxToolMemoryProposals is how many memories the agent may propose per turn.
+const maxToolMemoryProposals = 2
+
+// Propose serves the agent's propose_memory call. A call that needs no new
+// card (the fact is saved, its card is already waiting in this chat, or the
+// turn has used its proposals) returns agentcore.MemoryProposalSkippedError, which
+// the model reads as an answer, not a failure.
+//
+// Past dismissals are deliberately not consulted: a user who asks for a fact
+// to be remembered has changed their mind.
 func (m *memoryProposer) Propose(content, kind string) (string, error) {
+	if key := memtext.Normalize(content); key != "" {
+		existing, err := m.store.ListMemories(m.ctx, m.userEmail)
+		if err != nil {
+			// The duplicate check is a courtesy; an explicit request still
+			// gets its card.
+			logging.From(m.ctx).Warn("propose_memory: duplicate check skipped", "err", err)
+		}
+		now := time.Now()
+		for i := range existing {
+			mem := &existing[i]
+			// An expired memory is no longer given to the assistant, so a fact
+			// that is true again needs a new one.
+			if mem.Retired() || mem.Expired(now) || memtext.Normalize(mem.Content) != key {
+				continue
+			}
+			if mem.Source != "proposed" {
+				return "", agentcore.MemoryProposalSkippedError("this is already one of the user's saved memories, so no card was shown.")
+			}
+			// A card waiting in another chat is not in front of the user here,
+			// so only this chat's counts.
+			if mem.ConversationID == m.conversationID {
+				return "", agentcore.MemoryProposalSkippedError("a card for this memory is already waiting for the user's answer in this conversation, so no second one was shown.")
+			}
+		}
+	}
+	if m.staged >= maxToolMemoryProposals {
+		return "", agentcore.MemoryProposalSkippedError(fmt.Sprintf("only %d memories can be proposed per turn, so no card was shown. If this one still matters, tell the user they can add it in the Memories manager.", maxToolMemoryProposals))
+	}
+	id, err := m.stageFromTool(content, kind)
+	if err == nil {
+		m.staged++
+	}
+	return id, err
+}
+
+func (m *memoryProposer) stageFromTool(content, kind string) (string, error) {
 	return m.propose(store.MemoryProposalParams{Content: content, Kind: kind, Origin: m.origin}, "")
+}
+
+// autoSave saves a memory without asking and tells the user, so the client can
+// offer Undo (POST /memories/{id}/undo).
+func (m *memoryProposer) autoSave(content, kind string) error {
+	memory, err := m.store.CreateAutoMemory(m.ctx, m.userEmail, m.conversationID, content, kind,
+		store.WithTeamChats(m.teamChatsByDefault || m.teamID() != ""))
+	if err != nil {
+		return err
+	}
+	// user_email is for the turn buffer, which shows the event to this user
+	// alone and takes the field out.
+	m.sink.Emit("memory.auto_saved", map[string]any{
+		"id":              memory.ID,
+		"content":         memory.Content,
+		"kind":            memory.Kind,
+		"conversation_id": memory.ConversationID,
+		"team_chats":      memory.TeamChats,
+		"user_email":      m.userEmail,
+	})
+	return nil
+}
+
+// teamID is the team whose chats a memory made here belongs in on this chat's
+// account: the one that is this chat's whole audience, which could read the fact as
+// the user typed it (ADR-0129). "" for any other chat, or when it cannot be read.
+func (m *memoryProposer) teamID() string {
+	audience, err := m.store.ChatAudienceFor(m.ctx, m.conversationID, m.userEmail)
+	if err != nil {
+		logging.From(m.ctx).Warn("memory: chat audience unknown; not offering the memory to team chats", "err", err)
+		return ""
+	}
+	return audience.TeamID
 }
 
 // propose is the shared core. supersededContent (display-only) is the CURRENT
@@ -1641,6 +1727,7 @@ func (m *memoryProposer) Propose(content, kind string) (string, error) {
 // the card can show "replaces: …" without a second fetch.
 func (m *memoryProposer) propose(p store.MemoryProposalParams, supersededContent string) (string, error) {
 	p.Origin = m.origin
+	p.TeamChatsTeamID = m.teamID()
 	memory, err := m.store.CreateMemoryProposal(m.ctx, m.userEmail, m.conversationID, p)
 	if err != nil {
 		return "", err
@@ -1649,6 +1736,7 @@ func (m *memoryProposer) propose(p store.MemoryProposalParams, supersededContent
 		"proposal_id": memory.ID,
 		"content":     memory.Content,
 		"kind":        memory.Kind,
+		"team_chats":  memory.TeamChats,
 	}
 	if m.userEmail != "" {
 		payload["user_email"] = m.userEmail
@@ -1685,6 +1773,11 @@ func excerpt(s string, maxChars int) string {
 //     → skip (cooldown). An accepted suggestion used to suppress the
 //     conversation for good, so a user who switched back to the fast model
 //     for a while was never offered the advanced one again.
+//   - For a card fleet stages itself (StageHostSuggestion), any dismissal in the
+//     conversation → skip for the rest of it; and two dismissed fleet-staged
+//     cards within agentcore.SuggestAdvancedMuteWindow → skip in every chat of
+//     that user for the same window. The assistant's own requests keep the turn
+//     cooldown, and switching by hand or Retry with never passes this gate.
 //
 // The agent-facing message reflects the suppression reason so the model
 // knows not to retry.
@@ -1744,6 +1837,19 @@ func (a *approvalStager) stageSuggestionGated(reason, source string) (string, st
 	}
 	if a.inputKind != "" {
 		return "", "SUGGESTION_SUPPRESSED: this is an unattended background turn with no live user at the keyboard. Do not call suggest_advanced_model — proceed with the current model.", nil
+	}
+
+	if source != suggestionSourceModel {
+		dismissed, err := a.store.SuggestionDismissals(a.ctx, a.userEmail, a.conversationID, time.Now(), agentcore.SuggestAdvancedMuteWindow)
+		if err != nil {
+			return "", "", fmt.Errorf("lookup prior suggestion: %w", err)
+		}
+		switch {
+		case dismissed.InConversation:
+			return "", "SUGGESTION_SUPPRESSED: a model-switch suggestion was already dismissed in this conversation.", nil
+		case dismissed.UserMuted:
+			return "", "SUGGESTION_SUPPRESSED: the user recently dismissed two model-switch suggestions.", nil
+		}
 	}
 
 	prior, err := a.store.LatestApprovalByTool(a.ctx, a.conversationID, tools.SuggestAdvancedModelToolName)
@@ -2938,7 +3044,7 @@ func (s *Server) handleSuggestAdvancedApproval(execCtx context.Context, w http.R
 		// Treat anything else as a dismissal. Record the rejection so
 		// the cooldown gate in StageSuggestion sees it.
 		claimed, err := s.store.ClaimApproval(r.Context(), user, approval.ID, "rejected",
-			"User dismissed the model-switch suggestion.")
+			store.SuggestionDismissedText)
 		if err != nil {
 			writeInternalError(w, r, err)
 			return

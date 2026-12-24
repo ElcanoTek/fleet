@@ -45,15 +45,21 @@ type fakeEngine struct {
 	lastPersona     string
 	lastUserEmail   string
 	lastSenderEmail string
+	lastMemories    []string
 	lastMCPUser     agentcore.MCPUserIdentity
 	// lastLockdown is the turn's Lockdown flag: sealed sandbox, no host
 	// web tools or external connectors, allow-listed model only.
 	lastLockdown   bool
+	lastAttended   bool
 	turns          int
 	providerHealth []agentcore.ModelHealth
 	// lastCorrelation is the turn context's conv_id/turn_id, as logging
 	// sees them.
 	lastCorrelation [2]string
+	// extractions records every ExtractMemories input, extractFacts is its
+	// answer.
+	extractions  []agent.MemoryExtractionInput
+	extractFacts []agent.ExtractedFact
 }
 
 func (f *fakeEngine) RunTurn(ctx context.Context, in TurnInput, sink agent.EventSink) (*TurnResult, error) {
@@ -63,8 +69,10 @@ func (f *fakeEngine) RunTurn(ctx context.Context, in TurnInput, sink agent.Event
 	f.lastPersona = in.Persona
 	f.lastUserEmail = in.UserEmail
 	f.lastSenderEmail = in.SenderEmail
+	f.lastMemories = append([]string(nil), in.Memories...)
 	f.lastMCPUser = in.MCPUser
 	f.lastLockdown = in.Lockdown
+	f.lastAttended = in.Attended
 	f.lastCorrelation = [2]string{logging.Value(ctx, logging.KeyConvID), logging.Value(ctx, logging.KeyTurnID)}
 	f.turns++
 	f.mu.Unlock()
@@ -119,8 +127,14 @@ func (f *fakeEngine) Summarize(context.Context, SummarizeInput) (*SummarizeResul
 // SuggestTitle returns "" so runTurnAsync skips the auto-title UpdateTitle path,
 // keeping the fake store surface minimal.
 func (f *fakeEngine) SuggestTitle(context.Context, string, string) string { return "" }
-func (f *fakeEngine) ExtractMemories(context.Context, string, string, []string) []agent.ExtractedFact {
-	return nil
+func (f *fakeEngine) ExtractMemories(_ context.Context, in agent.MemoryExtractionInput) []agent.ExtractedFact {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.extractions = append(f.extractions, in)
+	return f.extractFacts
+}
+func (f *fakeEngine) SuggestMemoryConsolidation(_ context.Context, _ []agent.ConsolidationMemory) ([]agent.ConsolidationAction, error) {
+	return nil, nil
 }
 func (f *fakeEngine) SuggestRecurringTask(context.Context, string, []string) (*agent.RecurringTaskProposal, error) {
 	return nil, nil
@@ -224,9 +238,11 @@ type fakeChatStore struct {
 	// claimAfterEnqueue marks each enqueued row claimed (running) at once.
 	claimAfterEnqueue bool
 	// memoriesErr makes ListMemories (turn preparation) fail.
-	memoriesErr           error
-	autonomousAcceptances map[string]int
-	uiAutoSubmits         []store.UIAutoSubmit
+	memoriesErr                 error
+	audienceErr, markOutsideErr error
+	outsideInput                map[string]bool
+	autonomousAcceptances       map[string]int
+	uiAutoSubmits               []store.UIAutoSubmit
 	// turnMetrics keeps every RecordTurn row, in order.
 	turnMetrics []store.TurnMetric
 	// commitTurnErr makes every CommitTurnHistory (a turn's terminal history
@@ -320,6 +336,15 @@ func (s *fakeChatStore) ListExecutingApprovals(context.Context, string, string, 
 }
 func (s *fakeChatStore) ListPendingMemoryProposalsForConversation(context.Context, string, string) ([]store.Memory, error) {
 	return nil, nil
+}
+func (s *fakeChatStore) ListMemoryDismissals(context.Context, string, int) ([]string, error) {
+	return nil, nil
+}
+func (s *fakeChatStore) GetUserMemoryPrefs(context.Context, string) (store.UserMemoryPrefs, error) {
+	return store.UserMemoryPrefs{AutoSuggest: true, AutoSavePreferences: true}, nil
+}
+func (s *fakeChatStore) CountMemoryDismissals(context.Context, string, string) (int, error) {
+	return 0, nil
 }
 func (s *fakeChatStore) ListChatSchedules(context.Context, string, string, bool) ([]store.ChatSchedule, error) {
 	return nil, nil
@@ -463,6 +488,47 @@ func (s *fakeChatStore) ListMemories(context.Context, string) ([]store.Memory, e
 		return nil, s.memoriesErr
 	}
 	return nil, nil
+}
+
+// ChatAudienceFor mirrors the store's rule from the fake's conversations and
+// users; a team's id is its name with an "id-" prefix.
+func (s *fakeChatStore) ChatAudienceFor(_ context.Context, convID, sender string) (store.ChatAudience, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.audienceErr != nil {
+		return store.ChatAudience{}, s.audienceErr
+	}
+	c := s.convs[convID]
+	if c == nil {
+		return store.ChatAudience{}, store.ErrConversationNotFound
+	}
+	a := store.ChatAudience{Shared: c.Multiplayer || c.TeamVisible, OutsideInput: s.outsideInput[convID]}
+	team := ""
+	if u := s.users[strings.ToLower(sender)]; u != nil && c.TeamVisible {
+		team = u.TeamID
+	}
+	for _, email := range append([]string{c.UserEmail}, c.MultiplayerParticipants...) {
+		if u := s.users[strings.ToLower(email)]; u == nil || u.TeamID != team {
+			team = ""
+		}
+	}
+	if team != "" {
+		a.TeamID = "id-" + team
+	}
+	return a, nil
+}
+
+func (s *fakeChatStore) MarkOutsideInput(_ context.Context, convID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.markOutsideErr != nil {
+		return s.markOutsideErr
+	}
+	if s.outsideInput == nil {
+		s.outsideInput = map[string]bool{}
+	}
+	s.outsideInput[convID] = true
+	return nil
 }
 
 func (s *fakeChatStore) RecordTurn(_ context.Context, m store.TurnMetric) error {

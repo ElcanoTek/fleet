@@ -238,8 +238,14 @@ const (
 
 // NewViewFileTool creates a fantasy.AgentTool for reading file contents, bound
 // to the per-turn sandbox (#784).
+//
+// It is a parallel tool: each read is its own sandbox exec and holds no state.
+// fantasy starts a later sequential tool of the same step without waiting for
+// parallel ones already running, so a read issued in one step with a write to
+// the same file may see the file from before or after that write. It never sees
+// half of one: write_file and edit_file replace the file atomically.
 func NewViewFileTool(sb *sandbox.Sandbox) fantasy.AgentTool {
-	return fantasy.NewAgentTool("view_file",
+	return fantasy.NewParallelAgentTool("view_file",
 		"Reads and displays the contents of a file. Use this to examine file contents before editing. Relative paths resolve against the per-conversation workspace (same cwd as bash/run_python), so `protocols/foo.yaml` works.",
 		func(ctx context.Context, params ViewFileParams, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			result, err := runViewFile(ctx, sb, params)

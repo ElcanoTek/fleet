@@ -1019,8 +1019,8 @@ provider-prefixed route.
 The assistant will sometimes suggest a switch itself: a card offering **Switch &
 retry** when a question is heavier than the current model handles well, or a
 one-line banner when you attach a large spreadsheet to the fast model. Fleet can
-show the same card on its own after a reply that clearly struggled (several tool
-calls failing in a row, the same step repeated, or a very long turn) and, if your
+show the same card on its own after a reply that clearly struggled (it ended with
+several tool steps failing in a row, or kept repeating the same step) and, if your
 admin hasn't turned it off, when your message reads as pushback on a wrong answer.
 All of these are suggestions. Nothing changes unless you accept. If an answer is
 wrong and you don't want to wait for a suggestion, **Retry with** under the latest
@@ -1404,13 +1404,13 @@ rules below are about the first kind.
 | Card | When it appears | Your choices |
 | --- | --- | --- |
 | Send this email? | The assistant has drafted a message and wants to send it. The card shows the sender, the subject, and the To, Cc, and Bcc recipients each on their own line, lists every file that goes out with it by name, inline images included (visible even with the body collapsed), and shows the body (for HTML emails that exceed the preview height — or on a phone, where the collapsed preview lets vertical scrolling pass through — press **Expand full email** / **Collapse email preview** to view or interact with the full message). When your workspace keeps a team Outbox, every email sent is saved there; tick **Private: don't save to the Outbox** before **Send** to keep this one out (it starts ticked when you asked the assistant to keep the email private). | **Send** · **Cancel** |
-| Email preview | The assistant wants to show you a draft without sending it (with the same **Light** / **Dark** inbox toggle, **Mobile** / **Desktop** size toggle on wide screens, **Show source**, and **Expand full email** / **Collapse email preview** controls). | **Dismiss** — display-only by design |
+| Email preview | The assistant wants to show you a draft without sending it. It is never counted as waiting for your approval, and once settled it reads **Draft dismissed**, or **Replaced by a newer draft** when the assistant showed a newer one (with the same **Light** / **Dark** inbox toggle, **Mobile** / **Desktop** size toggle on wide screens, **Show source**, and **Expand full email** / **Collapse email preview** controls). | **Dismiss** — display-only by design |
 | Run this shell command? | A command the platform treats as risky. | **Approve & run** · **Cancel** |
 | Run "Connector studio"? · Run "Playwright browser"? | The assistant wants its built-in browser to type, click, press a key or choose an option on a page, usually while building a connection. The card lists each step in words, names where a password comes from (the form field you filled in) instead of showing it, and when the steps run in a live browser session shows the site the session started on and the site its page is on now, with a note when they differ. The call's own arguments, with the same values hidden, are under **Details**. | **Approve & run** · **Cancel** |
 | Schedule a task | The assistant proposes a scheduled task, usually because you chose **Make a background task…**. See [From chat to a task](#10-from-chat-to-a-task). The card says the schedule in words with its cron, and a schedule at a time of day names the time zone the task will run in: the workspace's default zone for tasks (UTC by default; the Operations Center clock's tooltip names it beside **New tasks default to** when it differs from the server's zone), or the zone a `CRON_TZ=` prefix on its cron names. | **Approve & schedule** · **Edit** · **Cancel** |
 | Change a task | The assistant wants to stop or update an existing scheduled task. Approving a stop does what **Stop** does in Background tasks: a task that is already running stops at its next checkpoint and keeps what it has done so far. A prompt change shows each edit as the text it replaces and the text it becomes, or text added at the end; the rest of the prompt is kept. A full rewrite shows the new prompt (a very long one is shortened on the card, and says so) under a warning that it replaces everything. (The assistant can read a task's current prompt without a card.) | **Approve & stop** or **Approve & update** · **Cancel** |
 | Start a patrol · Set a timer · Change a patrol | The assistant wants to set up a patrol or timer in this chat, or change one (see [In-chat patrols and timers](#in-chat-patrols-and-timers)). The card says it in words: the patrol or timer by name, how often it repeats and in which time zone (for a timer, how long after you approve it goes off), its run limit, and the instructions each run is given. A change names the patrol or timer and shows each setting it changes as before → after. Its instructions are marked unchanged when they are the ones it already has, and as new instructions when they differ. A change does not resume a paused patrol or timer, and the card says so. Unless the assistant asks for a second patrol, a new one takes the place of your patrol in this chat if you have one: approving gives it the new name, instructions, schedule, time zone and run limit, and resumes it if it is paused, so the card shows it as a change of that patrol. The call's own arguments are under **Details**. | **Approve** · **Cancel** |
-| Enable MCP connector? | The assistant needs one or more connected bundled optional MCP connectors that are not yet turned on in this conversation. Approving turns them on for this conversation and continues the reply with their tools mounted (unless the conversation's hourly auto-resume cap or input queue limit has been reached, in which case a notice is posted and the newly enabled tools take effect on your next message); when **Auto-approve** is active in the conversation, the assistant enables connected bundled optional connectors without stopping on a card and continues automatically when within those limits. | **Approve & continue** · **Decline** |
+| Enable MCP connector? | The assistant needs one or more connected bundled optional MCP connectors that are not yet turned on in this conversation. The card marks each one **Read-only**, **Write-capable**, **Read and write**, or **Access not declared** (not every tool is marked read-only, so assume it can make changes), says that it applies to this conversation only, and names any requested connector that was already on. Approving turns them on for this conversation and continues the reply with their tools mounted (unless the conversation's hourly auto-resume cap or input queue limit has been reached, in which case a notice is posted and the newly enabled tools take effect on your next message); when **Auto-approve** is active in the conversation, the assistant enables connected bundled optional connectors without stopping on a card and continues automatically when within those limits. | **Approve & continue** · **Decline** |
 | Run an action | Any other connector action that changes something, such as updating a record in an external system. The card names the action, the system it runs against, and the arguments it was called with. A deployment can make it read in plain words instead: **APPROVAL NEEDED** with the countdown, a title, the record with its id and a link (**Open in …**), each change as before → after, and warnings such as "Deal is Active" as badges, with the raw arguments under **Details**. Long lists show the first 10 with **Show N more**, and a search box when there are more than 25. | **Approve & run** (**Approve** on a plain-words card) · **Cancel** |
 
 Three rules for every card. **Read what is about to happen**, not just the
@@ -1594,18 +1594,34 @@ the restart its card says its outcome is unknown, not that it ran.
 
 ### Two gentler cards
 
-**Proposed memories.** When the assistant learns something worth keeping about
-you or your work, it proposes a memory rather than saving one: **Save** or
-**Don't save**. The card shows where it will go — **Save to: My memory** or
+**Memory suggestions.** When the assistant learns something worth keeping about
+you or your work, it suggests a memory under the reply: **Save** or **Skip**.
+Several suggestions share one bar, such as "3 memory suggestions": **Review**
+opens the list, and **Dismiss all** skips every one. In the open list, **Save
+all** saves them together, except one marked **Replaces:**, which would retire a
+memory you already have and so needs its own **Save**. If one cannot be saved, it
+stays in the list and says why. Once all are answered, the bar shrinks to a line
+such as "2 saved, 1 dismissed".
+
+In a project, one choice covers the whole list, **Save to: My memory** or
 **Team learnings**; inside a project shared with your team, Team learnings is
-preselected and you can flip it. See [Memory and projects](#7-memory-and-projects).
+preselected and you can flip it. A Multiplayer chat in no project offers
+**Team learnings** too, with a choice of project if your team shares several.
+
+If you are in a team, each suggestion also has a **Use in team chats** box. It
+starts ticked in a chat shared with your team and nobody else, and in every chat
+if an administrator has made team chats Multiplayer by default. See
+[Memory and projects](#7-memory-and-projects).
 
 **Model suggestions.** When a question is heavier than the current model handles
 well, or a reply clearly struggled, a card offers **Switch & retry** (when the latest turn was your own
 message), **Just switch**, or **Dismiss** (unless the reply is already waiting on an action
-approval card). Declining costs nothing, and after you dismiss one you
-won't see another for a few messages. If you switch and later move back to the
-fast model, a suggestion can appear again.
+approval card). Declining costs nothing. Once you dismiss one, Fleet doesn't offer
+another on its own for the rest of that chat, and if you dismiss two of Fleet's own
+suggestions within 14 days, it stops offering them in all your chats for 14 days.
+The assistant can still ask for a switch itself, but not until you have sent a few
+more messages. You can always change the model yourself or use **Retry with**. If you
+switch and later move back to the fast model, a suggestion can appear again.
 
 ### Interactive cards
 
@@ -1674,32 +1690,126 @@ conversation inside it.
 
 A memory is a short fact the assistant is given at the start of every one of your
 conversations: a preference, a standing rule, a piece of context about your work.
-Your memories are personal; nobody else's chats see them. A project adds a
+Your memories are personal: nobody else's messages use them. In a chat you share,
+see [Memories in shared chats](#memories-in-shared-chats). Whoever runs your
+fleet server can read, change and remove them. A project adds a
 second, shared kind, covered below.
 
-Memories arrive four ways. You can type one into the manager. You can tell the
-assistant to remember something in a conversation, and it will propose the memory
-as a card for you to **Save** or **Don't save**. You can press **Save to memory** in the
-footer of any reply to keep what the assistant just said, without composing a
-"remember this" turn. And the platform may propose memories it noticed on its own
-after a turn, marked **Proposed** in the manager until you accept them. Nothing
-enters memory without your say-so except what you typed yourself.
+The assistant is given at most 50 of them at a time. If you have more, your
+pinned memories and standing rules (preferences, constraints and who you are)
+come first, up to 30, and the rest are the ones that best match your message.
 
-Open **Memories** from **More options** (`•••`) in the composer or under **Settings → Memories**. Inside a project chat, the manager has two tabs, **My memory** and **Team learnings**; a team learning you are writing or editing stays while you look at **My memory**, until you close **Memories**. Each memory
-shows where it came from (**Manual**, **Saved from chat**, or **Auto-extracted
-from chat**) and offers these actions:
+Memories arrive five ways:
+
+- **You type one** into the manager.
+- **You ask for it.** Tell the assistant to remember something and it suggests
+  the memory for you to **Save** or **Skip**.
+- **You keep a reply.** **Save to memory** in the footer of any reply saves what
+  the assistant just said.
+- **The assistant suggests one** it noticed in what you typed. By default this is
+  on. It suggests at most two after a turn, stops while three in a conversation
+  wait for your answer, and does not suggest again what you skipped, for as long
+  as that conversation exists. After three skipped in a conversation it stops
+  suggesting there; you can still ask it to remember anything.
+- **It is saved for you.** A preference, a rule or a fact about who you are that
+  you type is saved without asking, by default (below).
+
+A suggestion is not used in any chat until you save it.
+
+Open **Memories** from **More options** (`•••`) in the composer or under **Settings → Memories**. Inside a project chat, the manager has two tabs, **My memory** and **Team learnings**; a team learning you are writing or editing stays while you look at **My memory**, until you close **Memories**.
+
+**Suggestions** still waiting for an answer, from any chat, are at the top, each
+with **Save** and **Skip**, and **Dismiss all** for the lot. **Save** here always
+puts them in your own memory; to save one to **Team learnings**, use the
+suggestion in its chat.
+
+Above the list, a summary says how many memories are active and how a chat gets
+them, for example "12 active memories · up to 50 injected per chat: 5 always
+included, 7 matched by relevance". Filter the list with **All active**, **Always
+included**, **Matched by relevance**, **Expired** and **Retired** (and **Team
+chats**, if you are in a team), by kind, or by searching. **Auto-extracted**,
+shown once there are some, lists what the assistant noticed in your messages,
+saved automatically or by your **Save**.
+
+Each memory shows where it came from (**Manual**, **Saved from chat**, or
+**Auto-extracted from chat**) and offers these actions:
 
 | Action | What it does |
 | --- | --- |
-| **Pin** | Always given to the assistant first, and protected from being replaced by a newer memory. Use it for the rules that must never lapse. |
+| **Pin** | Given to the assistant before any other memory, and protected from being replaced by a newer memory. Use it for the rules that must never lapse. |
 | **Retire** | Keep it for the record, stop giving it to the assistant. Retiring does not claim the fact stopped being true; it stops it being cited. The right move for anything stale. |
 | **Restore** | Bring a retired memory back into use. |
+| **Extend (+30d)** | On an **Expired** memory, one whose end date has passed and which the assistant no longer gets: use it again for 30 days from today. |
+| **Clear expiry** | On an **Expired** memory: use it again, with no end date. |
+| **Use in team chats** | If you are in a team: let the assistant use this memory in chats your team can read. It gets a **Team chats** badge. **Stop using in team chats** takes it back. |
 | **Move to team learnings** | Move a personal memory into a project's team learnings so every member's chats in that project get it. It moves rather than copies: the memory stops applying to your conversations outside the project, and it is not given to the assistant twice inside it. If a rule should follow you everywhere and also serve the team, keep the personal memory and add a team learning separately. If you are in several projects, you pick which one. |
-| **Delete** | Remove it entirely. |
+| **Delete** | Remove it entirely, after a second press on **Confirm delete**. |
+
+Two switches in the manager are yours alone:
+
+- **Suggest memories from my chats** is on by default. Turn it off and the
+  assistant stops suggesting on its own; asking it to remember something still
+  works.
+- **Auto-save my preferences & rules (with Undo)** is on by default. A
+  preference, a rule or a fact about who you are that you typed yourself is
+  saved without asking. The reply then shows **Saved to memory** with what was
+  saved, **Edit**, which corrects the wording there, and **Undo**, which removes
+  it. Turn it off if you prefer to confirm each suggestion first. Saved in a chat that only your team can
+  open, or in any chat but a Lockdown one where team chats are Multiplayer by
+  default, it is used in team chats too, and the line says so. It never replaces or retires a memory you
+  have, and does not run in a project shared with a team. Something close to a
+  memory you have, a suggestion still waiting or one you skipped or undid is
+  suggested rather than saved. It needs suggestions to
+  be on. The **Saved to memory** line goes when you reload the page; the memory stays in the
+  manager, where you can delete it.
+
+**Clean up & consolidate** appears once you have two or more memories. The
+assistant reviews them, which can take up to 30 seconds, and lists what it would
+**Retire**, **Merge** or **Pin**, each with its reason and the memory now and
+after. Untick what you disagree with, then press **Apply**. Nothing changes before
+that, and nothing is deleted: retired and merged memories are under **Retired**,
+where you can restore them. Read a merged sentence before you accept it, since a
+detail can get lost. With more than 200 memories, only the pinned and newest are
+reviewed.
 
 > **Good memories are rules, not data.** "Deal names may contain intentional
 > typos; never correct them" is a memory. Today's spend figure is not. Memory is
 > for how you want work done; the data belongs in the sources.
+
+### Memories in shared chats
+
+In a chat other people can read, the assistant may repeat a memory in a reply. So
+which of your memories it uses depends on who is there:
+
+| The chat | Your memories it uses |
+| --- | --- |
+| Only you can open it | All of them |
+| It is shared, but only you have written in it | All of them |
+| Others have written in it, and only your team can open it | Those you marked **Use in team chats** |
+| People outside your team can open it | None |
+
+A shared chat inside a project your team shares, or inside someone else's
+project, counts as one others have written in. So does a chat that was handed to
+you, or that you branched from someone else's. Team learnings are used in every
+case. The assistant uses the memories of whoever sent the message, never another
+participant's.
+
+**While only you have written in a shared chat, the assistant may still bring up
+any of your memories where others can read it.** If that matters, make the chat
+private.
+
+Opened from a shared chat, **Memories** says which of these applies. To allow many
+memories at once, filter the list to the ones you mean and press **Use N memories
+in team chats**, then press it again to confirm. Under the **Team chats** filter
+the same button stops using them there. If you change team, none of your memories
+is allowed in the new team's chats until you allow it.
+
+By default a memory you add is not used in team chats until you say so. If an
+administrator has enabled **Multiplayer team chats by default**, it is the other
+way around for anyone in a team: the **Use in team chats** box starts ticked, and
+memories saved from a reply, in the Patrol Launchpad or automatically are used in
+team chats too. Untick the box, or press **Stop using in team chats** on the
+memory, to keep one out. Memories you saved before that stay as they were.
 
 ### Projects
 
@@ -1710,8 +1820,11 @@ add to. Any conversation in the project, whether started there or moved in later
 has both in place, so a team working on the same thing does not re-explain itself
 chat by chat. Conversations inside a project are exempt from the expiry rule.
 
-Every conversation in a project is fed three layers of context, in this order:
-the project's instructions, its team learnings, then your own memory.
+Every private conversation in a project is fed three layers of context, in this
+order: the project's instructions, its team learnings, then your own memory.
+A shared conversation (team-shared or Multiplayer) gets the first two as well, and
+of your own memory only what
+[its audience allows](#memories-in-shared-chats).
 Instructions are set by the owner alone; team learnings are written by any
 member.
 
@@ -1873,7 +1986,10 @@ give one a place of its own, pin it or move it into a project.
 ### On the transcript
 
 **Edit message** on any of your own messages lets you change it and resend from
-that point. On any reply, the footer offers **copy** and **branch**; under the
+that point. While the chat's model cannot be used, or a turn is still running,
+**Resend** stays off and your edit stays open until it can go. Only your latest
+message can be resent, so if a newer message arrives meanwhile, **Resend** stays
+off for good: copy your edit or press **Cancel**. On any reply, the footer offers **copy** and **branch**; under the
 latest reply it also offers **regenerate** (ask again, optionally on a different
 model) and **Retry with** the stronger model (ask again on it, and keep it for
 the rest of the chat), unless that reply answers a patrol run, an automatic
@@ -1972,8 +2088,9 @@ you share it yourself. When Multiplayer mode is on:
   allowed to take part, gets the read-only view instead while the chat is
   shared with their team.
 - Every message shows the sender's email above their bubble, and each turn runs
-  under **the sender's own account** — using the sender's email, personal
-  memories, skills, per-user connector accounts, and approval cards. Because a turn's tool calls, reasoning, and token/cost summary belong to the person whose credentials ran it, turning on **Show details** shows **Turn details hidden for other users' turns** on turns started by someone else. That keeps your screen clear; it is not a privacy wall. The assistant works from the whole chat, including what it fetched on a teammate's turn, and can repeat it, so turn Multiplayer mode on only with people who may see what the chat's turns bring in.
+  under **the sender's own account** — using the sender's email, skills,
+  per-user connector accounts, approval cards, and those of their personal
+  memories that [the chat's audience allows](#memories-in-shared-chats). Because a turn's tool calls, reasoning, and token/cost summary belong to the person whose credentials ran it, turning on **Show details** shows **Turn details hidden for other users' turns** on turns started by someone else. That keeps your screen clear; it is not a privacy wall. The assistant works from the whole chat, including what it fetched on a teammate's turn, and can repeat it, so turn Multiplayer mode on only with people who may see what the chat's turns bring in.
 - Only the chat's owner gets **Edit**, **Retry**, **Regenerate** and **Retry
   with** on the latest turn, and only when its message is the owner's own:
   they resend that message as the owner's words, which would run a
@@ -2022,6 +2139,18 @@ step", or "Runs after this answer" for a message with attachments, which waits
 for the current answer to finish). A message the turn has not read when it ends
 runs as the next turn, and waiting messages survive a reload or a switch to
 another chat.
+
+By default, once a single turn has spent about 5 credits, the assistant is told to
+pause: it sums up what it has found so far, says what is still open, and asks
+whether you want it to go deeper. Reply to continue (a plain "yes, go on" is
+enough); it picks up in the same chat as a new turn, with its own 5 credits before it
+checks in again. If the work is already finished, you just get the answer. This
+is a nudge to the assistant, not a hard stop: it happens at most once a turn, the
+total can land somewhat above 5 credits, and an assistant that carries on anyway is
+still bound by the turn's cost ceiling. It applies only to turns a person sends.
+Patrols, timers, scheduled tasks and other runs that start by themselves never
+pause to ask, since nobody may be there to answer; their cost ceilings still
+apply. Your operator can change the amount or turn the check-in off.
 
 **Send now** on a waiting message stops the current answer and sends that
 message right away ("Sending now…"); whatever the assistant already found or
@@ -2089,8 +2218,10 @@ from another tab, say, or a reply is retried), the summary is not saved and the
 chat says *"The conversation changed while it was being summarized, so the
 summary was not saved. Summarize again."* Summarize again to cover the
 conversation as it is now.
-You do not have to watch for it: by default, once a request reaches about 90% of
-the model's limit, the platform summarizes the oldest part of that working view
+You do not have to watch for it: by default, once a request reaches about
+200,000 tokens (90,000 on Claude Haiku 5.5, which costs more per token on long
+requests), or about 90% of the model's limit where that is lower, the platform
+summarizes the oldest part of that working view
 by itself — between turns, or in the middle of a long turn that keeps pulling in
 data — and a note in the reply says so (it is still there when you reload the
 chat). If the assistant had read a skill before that point, the summary keeps

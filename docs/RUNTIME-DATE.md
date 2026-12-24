@@ -1,6 +1,6 @@
 # Runtime date window (#1026)
 
-Per-turn `runtime_today` so a persistent chat cannot stay anchored to
+A `runtime_today` note so a persistent chat cannot stay anchored to
 yesterday's mailbox search bounds.
 
 ## What shipped
@@ -16,8 +16,10 @@ ignore** and annotates the two failure modes the engine can see.
 1. **Structured `runtime_today` on every run.** A user message
    (`RuntimeDateTurnSuffix`) with `runtime_today` and a 3-day
    `freshness_window` (`today-2d .. today`) follows the turn's input.
-   - *Interactive chat* sends it directly after the user's message and
-     persists the day with the user entry (`runtime_today` in the entry's
+   - *Interactive chat* sends it directly after the user's message on the first
+     turn of each UTC day, and again if a compaction summarized that day's note
+     away; other turns still see it in the history. It persists the day with
+     the user entry (`runtime_today` in the entry's
      content, never the user's typed text); every later turn replays the
      identical note in the same place (`agentcore.RuntimeDateMessage`). Each
      turn's request is then a strict prefix of the next one, which an
@@ -70,6 +72,9 @@ ignore** and annotates the two failure modes the engine can see.
 - A chat turn's request is a byte-exact prefix of the next turn's, across a
   UTC-midnight rollover (`TestTurnRequestIsAPrefixOfTheNext`); a legacy user
   row replays with no note (`TestReplayLegacyUserRowHasNoRuntimeNote`).
+- One note a day: same-day turns send none, midnight and a compaction bring it
+  back (`TestSameDayTurnsSendOneRuntimeNote`,
+  `TestRuntimeNoteReturnsAfterCompaction`, `TestLastRuntimeDate`).
 - A stored day regenerates the exact note sent that day
   (`TestRuntimeDateMessage_MatchesTheDaysSuffix`), and a run whose input
   carries the note adds no second copy (`TestRun_RuntimeDateInInputAddsNoTail`).

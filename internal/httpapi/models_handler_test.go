@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,7 +26,7 @@ func TestBuildModelsResponse_NoAllowlistReturnsAll(t *testing.T) {
 	t.Parallel()
 
 	at := time.Date(2026, 6, 27, 3, 0, 0, 0, time.UTC)
-	resp := buildModelsResponse(sampleModelInfos(), nil, at)
+	resp := buildModelsResponse(sampleModelInfos(), nil, nil, at)
 	if len(resp.Models) != 3 {
 		t.Fatalf("expected all 3 models, got %d", len(resp.Models))
 	}
@@ -42,7 +43,7 @@ func TestBuildModelsResponse_NoAllowlistReturnsAll(t *testing.T) {
 func TestBuildModelsResponse_AllowlistFilters(t *testing.T) {
 	t.Parallel()
 
-	resp := buildModelsResponse(sampleModelInfos(), []string{"anthropic/*", "google/gemini-*"}, time.Time{})
+	resp := buildModelsResponse(sampleModelInfos(), []string{"anthropic/*", "google/gemini-*"}, nil, time.Time{})
 	got := map[string]bool{}
 	for _, m := range resp.Models {
 		got[m.ID] = true
@@ -64,7 +65,7 @@ func TestBuildModelsResponse_AllowlistFilters(t *testing.T) {
 func TestBuildModelsResponse_EmptyCatalogEncodesEmptyArray(t *testing.T) {
 	t.Parallel()
 
-	resp := buildModelsResponse(nil, nil, time.Time{})
+	resp := buildModelsResponse(nil, nil, nil, time.Time{})
 	b, err := json.Marshal(resp)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
@@ -106,5 +107,27 @@ func TestHandleModels_GETReturnsJSON(t *testing.T) {
 	}
 	if resp.Models == nil {
 		t.Error("models must serialize as a (possibly empty) array, not null")
+	}
+}
+
+// A model that cannot use tools 404s on every turn, and a ":batch" variant
+// cannot answer one, so neither is offered unless the operator pinned it.
+func TestBuildModelsResponse_DropsModelsAChatCannotRunOn(t *testing.T) {
+	t.Parallel()
+
+	entries := []agentcore.ModelInfo{
+		{ID: "openai/tools", SupportedParameters: []string{"temperature", "tools"}},
+		{ID: "openai/tools:batch", SupportedParameters: []string{"tools"}},
+		{ID: "openai/no-tools", SupportedParameters: []string{"temperature"}},
+		{ID: "openai/pinned-no-tools", SupportedParameters: []string{}},
+		{ID: "openai/unlisted-parameters"},
+	}
+	resp := buildModelsResponse(entries, nil, []config.PinnedModel{{Slug: "openai/pinned-no-tools"}}, time.Time{})
+	ids := make([]string, 0, len(resp.Models))
+	for _, m := range resp.Models {
+		ids = append(ids, m.ID)
+	}
+	if got, want := strings.Join(ids, ","), "openai/tools,openai/pinned-no-tools,openai/unlisted-parameters"; got != want {
+		t.Errorf("models = %s, want %s", got, want)
 	}
 }

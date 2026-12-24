@@ -1,20 +1,28 @@
 import { memoryKindLabel } from "@/app/lib/i18n/ownedLabels";
-import { getLanguage, tCount } from "@/app/lib/i18n";
+import { tCount } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
 // MemoryManagerDialog — chat's "Memories" modal (personal list and
 // the open project's team learnings) and the project picker for "Move to
 // team learnings", built on the standard .picker-modal sheet/dialog shell.
 
-import { useId, useMemo, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CloseButton } from "@/app/shared/ui/CloseButton";
 import { Icon } from "@/app/shared/ui/Icon";
 import { Segmented } from "@/app/shared/ui/Segmented";
-import { StatusChip } from "@/app/shared/ui/StatusChip";
 import { useDialogA11y } from "@/app/shared/ui/useDialogA11y";
 import { PageMemoryProvider } from "@/app/shared/hooks/usePageMemory";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { MEMORY_KINDS } from "@/app/shared/lib/memoriesApi";
+import { MemoryCleanup } from "@/app/shared/memories/MemoryCleanup";
+import { MemoryOverview } from "@/app/shared/memories/MemoryOverview";
+import { MemoryPrefsStrip } from "@/app/shared/memories/MemoryPrefsStrip";
+import { MemoryRow } from "@/app/shared/memories/MemoryRow";
+import { MemoryTeamChatsBox } from "@/app/shared/memories/MemoryTeamChatsBox";
+import { MemoryTeamChatsBar } from "@/app/shared/memories/MemoryTeamChatsBar";
+import { MemorySuggestions } from "@/app/shared/memories/MemorySuggestions";
+import { filterMemories, isSuggestion, type MemoryFilter } from "@/app/shared/memories/memoryStatus";
+import type { ProposalOutcome } from "@/app/shared/memories/useMemoryProposalActions";
 import { memoryModalSubtitle } from "./memoryModalCopy";
 import { TeamLearningsPanel } from "./ProjectHome";
 import { openedByTouch } from "./toolsPicker";
@@ -26,22 +34,6 @@ export type PromoteTarget = { id: string; name: string; team_id?: string };
 /** The open chat's project, in the shape the memory views need (Item D1). */
 export type MemoryProject = { id: string; name: string; teamShared: boolean };
 
-type MemoryFilter = "all" | "pinned" | "active" | "retired";
-
-const MEMORY_FILTERS: { id: MemoryFilter; label: string }[] = [
-  { id: "all", label: tr("All\u0004memories") },
-  { id: "pinned", label: tr("Pinned\u0004memories") },
-  { id: "active", label: tr("Active\u0004memories") },
-  { id: "retired", label: tr("Retired\u0004memories") },
-];
-
-/** The heading's count: "3 active · 1 pinned". Each count picks its own
- * label, so the participle agrees with it ("1 activo", "3 activos"). */
-export function activeCountText(active: number, pinned: number): string {
-  const pinnedText = pinned <= 0 ? "" : tCount(pinned, " · 1 pinned", " · {0} pinned");
-  return tCount(active, "1 active{1}", "{0} active{1}", [active, pinnedText]);
-}
-
 export function MemoryManagerDialog({
   mem,
   activeMemoryView,
@@ -49,6 +41,9 @@ export function MemoryManagerDialog({
   activeProjectOwner,
   teamSharedProjects,
   userEmail,
+  onSuggestionsResolved,
+  onMemoryEdited,
+  onMemoryDeleted,
 }: {
   mem: ChatMemories;
   /** memoryView, falling back to "list" outside a project (see chat-experience). */
@@ -58,9 +53,17 @@ export function MemoryManagerDialog({
   activeProjectOwner: string;
   teamSharedProjects: PromoteTarget[];
   userEmail: string;
+  /** A suggestion answered here: the open chat may show it as well. */
+  onSuggestionsResolved?: (ids: string[], outcome: ProposalOutcome) => void;
+  /** A saved memory changed here: the open chat may note it as saved. */
+  onMemoryEdited?: (id: string, content: string) => void;
+  onMemoryDeleted?: (id: string) => void;
 }) {
   const {
     memories,
+    injectionCap,
+    team,
+    chatUse,
     memoryView,
     setMemoryView,
     setMemoryManagerOpen,
@@ -69,10 +72,14 @@ export function MemoryManagerDialog({
     setMemoryDraft,
     memoryKindDraft,
     setMemoryKindDraft,
+    teamChatsByDefault,
+    newInTeamChats,
+    setNewInTeamChats,
     editingMemoryId,
     memoryError,
     isLoadingMemories,
     isSavingMemory,
+    loadMemories,
     saveMemory,
     promoteMemoryToProject,
     deleteMemory,
@@ -82,7 +89,8 @@ export function MemoryManagerDialog({
   } = mem;
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<MemoryFilter>("all");
+  const [statusFilter, setStatusFilter] = useState<MemoryFilter>("active");
+  const [kindFilter, setKindFilter] = useState("");
   const panelRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -90,29 +98,8 @@ export function MemoryManagerDialog({
     initialFocusRef: openedByTouch() ? panelRef : textareaRef,
   });
 
-  const activeCount = useMemo(
-    () => memories.filter((m) => m.retired_at == null).length,
-    [memories],
-  );
-  const pinnedCount = useMemo(
-    () => memories.filter((m) => m.pinned && m.retired_at == null).length,
-    [memories],
-  );
-
-  const filteredMemories = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return memories.filter((m) => {
-      const retired = m.retired_at != null;
-      if (statusFilter === "pinned" && (!m.pinned || retired)) return false;
-      if (statusFilter === "active" && retired) return false;
-      if (statusFilter === "retired" && !retired) return false;
-      if (q) {
-        const hay = `${m.content} ${m.kind ?? ""} ${m.source ?? ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [memories, searchQuery, statusFilter]);
+  const saved = memories.filter((m) => !isSuggestion(m));
+  const listed = filterMemories(memories, { filter: statusFilter, kind: kindFilter, query: searchQuery });
 
   const isTeamView = memoryView === "team" && Boolean(activeProjectForMemory);
 
@@ -144,14 +131,7 @@ export function MemoryManagerDialog({
             <Icon name="brain" className="size-4" />
           </span>
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-              <h2 className="picker-modal__title">{tr("Memories")}</h2>
-              {!isTeamView ? (
-                <span className="text-[0.78rem] tabular-nums text-[var(--color-text-subtle)]">
-        {activeCountText(activeCount, pinnedCount)}
-      </span>
-              ) : null}
-            </div>
+            <h2 className="picker-modal__title">{tr("Memories")}</h2>
             <p className="m-0 text-[0.75rem] leading-[1.35] text-[var(--color-text-subtle)]">
               {memoryModalSubtitle(activeMemoryView, {
                 userEmail,
@@ -181,8 +161,8 @@ export function MemoryManagerDialog({
             </div>
           ) : null}
           {!isTeamView ? (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="relative min-w-[12rem] flex-1">
+            <>
+              <div className="relative">
                 <Icon
                   name="search"
                   className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[var(--color-text-subtle)]"
@@ -196,24 +176,17 @@ export function MemoryManagerDialog({
                   className="h-8 w-full rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface-1)] pl-8 pr-2.5 text-[0.78rem] text-[var(--color-text-primary)] outline-none placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-accent)]"
                 />
               </div>
-              <div
-                className="flex flex-wrap items-center gap-1"
-                role="group"
-                aria-label={tr("Filter memories")}
-              >
-                {MEMORY_FILTERS.map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    aria-pressed={statusFilter === f.id}
-                    onClick={() => setStatusFilter(f.id)}
-                    className="pill-btn hit-area-touch h-6 px-2.5 text-[0.72rem]"
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+              <MemoryOverview
+                memories={memories}
+                injectionCap={injectionCap}
+                filter={statusFilter}
+                onFilter={setStatusFilter}
+                kind={kindFilter}
+                onKind={setKindFilter}
+                inTeam={team !== ""}
+                chat={chatUse}
+              />
+            </>
           ) : null}
         </div>
 
@@ -227,16 +200,27 @@ export function MemoryManagerDialog({
             />
           </div>
         ) : (
-          <div className="picker-modal__body grid content-start gap-3">
+          <div className="picker-modal__body grid content-start gap-3 [&>section]:mb-0">
+            <MemorySuggestions
+              memories={memories}
+              inTeam={team !== ""}
+              teamChatsByDefault={teamChatsByDefault}
+              onChanged={() => void loadMemories()}
+              onResolved={onSuggestionsResolved}
+            />
             <div className="grid gap-2.5 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface-2)] p-3">
               <textarea
                 ref={textareaRef}
                 rows={3}
+                aria-label={tr("Memory text")}
                 className="min-h-[4.5rem] w-full resize-y rounded-[var(--radius-md)] border border-[var(--color-border-strong)] bg-[var(--color-surface-1)] px-3 py-2 text-[0.84rem] leading-[1.5] text-[var(--color-text-primary)] outline-none placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-accent)]"
                 placeholder={tr("Remember that deal names may contain intentional typos.")}
                 value={memoryDraft}
                 onChange={(event) => setMemoryDraft(event.target.value)}
               />
+              {team && !editingMemoryId ? (
+                <MemoryTeamChatsBox checked={newInTeamChats} onChange={setNewInTeamChats} />
+              ) : null}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <label
@@ -275,7 +259,11 @@ export function MemoryManagerDialog({
                     type="button"
                     className="btn btn-primary btn-sm"
                     disabled={!memoryDraft.trim() || isSavingMemory}
-                    onClick={() => void saveMemory()}
+                    onClick={() =>
+                      void saveMemory().then((edited) => {
+                        if (edited) onMemoryEdited?.(edited.id, edited.content);
+                      })
+                    }
                   >
                     {isSavingMemory
                       ? tr("Saving...")
@@ -296,148 +284,65 @@ export function MemoryManagerDialog({
               </div>
             ) : null}
 
-            {isLoadingMemories ? (
+            {isLoadingMemories && memories.length === 0 ? (
               <p className="py-4 text-center text-[0.8125rem] text-[var(--color-text-muted)]">
                 {tr("Loading memories...")}
               </p>
-            ) : memories.length === 0 ? (
+            ) : saved.length === 0 ? (
               <p className="rounded-[var(--radius-md)] border border-dashed border-[var(--color-border)] px-3.5 py-5 text-center text-[0.8125rem] leading-[1.5] text-[var(--color-text-muted)]">
                 {tr("No memories yet. Add one manually or tell chat “remember this: ...”.")}
               </p>
-            ) : filteredMemories.length === 0 ? (
+            ) : listed.length === 0 ? (
               <p className="rounded-[var(--radius-md)] border border-dashed border-[var(--color-border)] px-3.5 py-5 text-center text-[0.8125rem] leading-[1.5] text-[var(--color-text-muted)]">
                 {tr("No memories match your filter.")}
               </p>
             ) : (
               <div className="grid gap-2">
-                {filteredMemories.map((memory) => {
-                  const retired = memory.retired_at != null;
-                  const sourceLabel =
-                    memory.source === "chat"
-                      ? memory.origin === "auto"
-                        ? tr("Auto-extracted from chat")
-                        : tr("Saved from chat")
-                      : memory.source === "proposed"
-                        ? tr("Proposed\u0004memory")
-                        : tr("Manual");
-                  const learned = memory.learned_at
-                    ? new Date(
-                        memory.learned_at * 1000,
-                      ).toLocaleDateString(getLanguage())
-                    : null;
-                  return (
-                    <div
-                      key={memory.id}
-                      className={`rounded-[var(--radius-md)] border px-3.5 py-3 transition ${
-                        memory.pinned && !retired
-                          ? "border-[var(--color-selected-border)] bg-[var(--color-selected-bg)]"
-                          : "border-[var(--color-border)] bg-[var(--color-surface-2)]"
-                      } ${retired ? "opacity-60" : ""}`}
-                    >
-                      <p className="whitespace-pre-wrap text-[0.85rem] leading-[1.5] text-[var(--color-text-primary)]">
-                        {memory.pinned ? (
-                          <span title={tr("Pinned\u0004memory")}>📌 </span>
-                        ) : null}
-                        {memory.content}
-                      </p>
-                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[0.7rem] text-[var(--color-text-muted)]">
-                        <span className="flex flex-wrap items-center gap-1.5">
-                          {memory.kind && memory.kind !== "fact" ? (
-                            <StatusChip tone="neutral">
-                              {memoryKindLabel(memory.kind)}
-                            </StatusChip>
-                          ) : null}
-                          <span>
-                            {sourceLabel}
-                            {learned ? tr(" · learned {0}", [learned]) : ""}
-                            {retired ? tr(" · retired\u0004memory") : ""}
-                          </span>
-                        </span>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {retired ? (
-                            <button
-                              type="button"
-                              className="pill-btn hit-area-touch"
-                              onClick={() =>
-                                void patchMemory(memory.id, {
-                                  retired: false,
-                                })
-                              }
-                            >
-                              {tr("Restore")}
-                            </button>
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                className="pill-btn hit-area-touch"
-                                onClick={() =>
-                                  void patchMemory(memory.id, {
-                                    pinned: !memory.pinned,
-                                  })
-                                }
-                              >
-                                {memory.pinned ? tr("Unpin") : tr("Pin")}
-                              </button>
-                              <button
-                                type="button"
-                                className="pill-btn hit-area-touch"
-                                onClick={() => editMemory(memory)}
-                              >
-                                {tr("Edit")}
-                              </button>
-                              <button
-                                type="button"
-                                className="pill-btn hit-area-touch"
-                                title={tr("Keep for audit, stop injecting into chats")}
-                                onClick={() =>
-                                  void patchMemory(memory.id, {
-                                    retired: true,
-                                  })
-                                }
-                              >
-                                {tr("Retire")}
-                              </button>
-                              {memory.source !== "proposed" &&
-                              teamSharedProjects.length > 0 ? (
-                                <button
-                                  type="button"
-                                  className="pill-btn hit-area-touch"
-                                  title={tr("Move this memory into a project's team learnings")}
-                                  onClick={() => {
-                                    if (teamSharedProjects.length === 1)
-                                      void promoteMemoryToProject(
-                                        memory.id,
-                                        teamSharedProjects[0].id,
-                                      );
-                                    else setPromoteMemoryId(memory.id);
-                                  }}
-                                >
-                                  {tr("Move to team learnings")}
-                                </button>
-                              ) : null}
-                            </>
-                          )}
-                          <button
-                            type="button"
-                            className="pill-btn hit-area-touch hover:text-[var(--color-danger)]!"
-                            onClick={() => void deleteMemory(memory.id)}
-                          >
-                            {tr("Delete")}
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
+                {team ? (
+                  <MemoryTeamChatsBar
+                    listed={listed}
+                    removing={statusFilter === "team"}
+                    onChanged={() => void loadMemories()}
+                  />
+                ) : null}
+                {listed.map((memory) => (
+                  <MemoryRow
+                    key={memory.id}
+                    memory={memory}
+                    inTeam={team !== ""}
+                    onPatch={(patch) => void patchMemory(memory.id, patch)}
+                    onEdit={() => {
+                      editMemory(memory);
+                      // The field is at the top, out of sight on a long list.
+                      textareaRef.current?.focus();
+                    }}
+                    onMove={
+                      teamSharedProjects.length === 0
+                        ? undefined
+                        : () => {
+                            if (teamSharedProjects.length === 1)
+                              void promoteMemoryToProject(memory.id, teamSharedProjects[0].id);
+                            else setPromoteMemoryId(memory.id);
+                          }
+                    }
+                    onDelete={() =>
+                      void deleteMemory(memory.id).then((gone) => {
+                        if (gone) onMemoryDeleted?.(memory.id);
+                      })
+                    }
+                  />
+                ))}
               </div>
             )}
+
+            {saved.length > 1 ? <MemoryCleanup onChanged={() => void loadMemories()} /> : null}
+            <MemoryPrefsStrip />
           </div>
         )}
 
         <div className="picker-modal__foot">
           <span className="min-w-0 truncate text-[0.75rem] text-[var(--color-text-subtle)]">
-            {tCount(memories.length, "{0} memory saved", "{0} memories saved")}
+            {tCount(saved.length, "{0} memory saved", "{0} memories saved")}
           </span>
           <a href="/settings/memories">
             {tr("Manage in Settings")}

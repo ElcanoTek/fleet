@@ -1,5 +1,5 @@
 // Personal memory endpoints: GET/POST /memories and the /memories/{id} item
-// routes (accept / PATCH / DELETE). Split out of server.go (#1127).
+// routes (accept / undo / PATCH / DELETE). Split out of server.go (#1127).
 
 package httpapi
 
@@ -17,6 +17,9 @@ import (
 type memoryRequest struct {
 	Content string `json:"content"`
 	Kind    string `json:"kind"`
+	// TeamChats allows the memory in the user's team's chats (ADR-0129). Left
+	// out, the instance's default decides (allowInTeamChats).
+	TeamChats *bool `json:"team_chats"`
 }
 
 // memoryPatchRequest is the PATCH /memories/{id} body: nil fields untouched
@@ -29,6 +32,7 @@ type memoryPatchRequest struct {
 	Retired   *bool   `json:"retired"`
 	ValidFrom *int64  `json:"valid_from"`
 	ValidTo   *int64  `json:"valid_to"`
+	TeamChats *bool   `json:"team_chats"`
 }
 
 // writeMemoryStoreError answers a failed memory / project store call with the
@@ -54,6 +58,33 @@ func writeMemoryStoreError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
+// memoryView is a memory in GET /memories: the record, and what fleet makes of
+// it now.
+type memoryView struct {
+	store.Memory
+	// Expired: its validity window has ended, so it is no longer injected.
+	Expired bool `json:"expired,omitempty"`
+	// Injection is "always" for a memory every turn is given, "relevance" for
+	// one a turn gets when it fits, and absent for one no turn gets.
+	Injection string `json:"injection,omitempty"`
+}
+
+func memoryViews(memories []store.Memory, now time.Time) []memoryView {
+	always, rest := memoryTiers(memories, now)
+	injection := make(map[string]string, len(always)+len(rest))
+	for i := range always {
+		injection[always[i].ID] = "always"
+	}
+	for i := range rest {
+		injection[rest[i].ID] = "relevance"
+	}
+	out := make([]memoryView, len(memories))
+	for i, m := range memories {
+		out[i] = memoryView{Memory: m, Expired: m.Expired(now), Injection: injection[m.ID]}
+	}
+	return out
+}
+
 func (s *Server) memories(w http.ResponseWriter, r *http.Request) {
 	user := userFromCtx(r.Context())
 	switch r.Method {
@@ -63,13 +94,24 @@ func (s *Server) memories(w http.ResponseWriter, r *http.Request) {
 			writeInternalError(w, r, err)
 			return
 		}
-		writeJSON(w, r, map[string]any{"memories": memories})
+		out := map[string]any{
+			"memories":      memoryViews(memories, time.Now()),
+			"injection_cap": maxInjectedMemories,
+			"team":          s.memoryTeamName(r.Context(), user),
+		}
+		// The chat the manager is opened from, and which memories it uses.
+		if convID := strings.TrimSpace(r.URL.Query().Get("conversation_id")); convID != "" {
+			if chat := s.chatMemoryUse(r.Context(), user, convID); chat != nil {
+				out["chat"] = chat
+			}
+		}
+		writeJSON(w, r, out)
 	case http.MethodPost:
 		var req memoryRequest
 		if !decodeJSONBody(w, r, &req) {
 			return
 		}
-		memory, err := s.store.CreateMemory(r.Context(), user, req.Content, "manual", req.Kind)
+		memory, err := s.store.CreateMemory(r.Context(), user, req.Content, "manual", req.Kind, s.allowInTeamChats(r.Context(), user, req.TeamChats))
 		if err != nil {
 			writeMemoryStoreError(w, r, err)
 			return
@@ -102,6 +144,10 @@ func (s *Server) memoryByID(w http.ResponseWriter, r *http.Request) {
 		// one keeps the personal behavior byte for byte.
 		var dest struct {
 			ProjectID string `json:"project_id"`
+			// TeamChats allows the accepted personal memory in team chats.
+			// Left out, the instance's default decides, not what the card
+			// suggested: that is not an answer.
+			TeamChats *bool `json:"team_chats"`
 		}
 		// A MALFORMED body is refused, not ignored. Swallowing the error fell
 		// through to the personal-memory accept and answered 200 — so a client
@@ -124,7 +170,7 @@ func (s *Server) memoryByID(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, r, map[string]any{"memory": memory, "supersede": store.SupersedeNone, "project_id": p.ID})
 			return
 		}
-		memory, supersede, err := s.store.AcceptMemoryProposal(r.Context(), user, id)
+		memory, supersede, err := s.store.AcceptMemoryProposal(r.Context(), user, id, s.allowInTeamChats(r.Context(), user, dest.TeamChats))
 		if err != nil {
 			writeMemoryStoreError(w, r, err)
 			return
@@ -133,6 +179,14 @@ func (s *Server) memoryByID(w http.ResponseWriter, r *http.Request) {
 		// what happened to the older fact this proposal claimed to replace
 		// ("retired", or the guard that kept it — pinned/changed/missing/…).
 		writeJSON(w, r, map[string]any{"memory": memory, "supersede": supersede})
+		return
+	}
+	if sub == "undo" && r.Method == http.MethodPost {
+		if err := s.store.UndoAutoMemory(r.Context(), user, id); err != nil {
+			writeMemoryStoreError(w, r, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	switch r.Method {
@@ -148,6 +202,7 @@ func (s *Server) memoryByID(w http.ResponseWriter, r *http.Request) {
 			Retired:   req.Retired,
 			ValidFrom: req.ValidFrom,
 			ValidTo:   req.ValidTo,
+			TeamChats: req.TeamChats,
 		})
 		if err != nil {
 			writeMemoryStoreError(w, r, err)
@@ -165,40 +220,29 @@ func (s *Server) memoryByID(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// memoryContents renders the injectable memory bullets (#515): retired and
-// still-proposed rows are EXCLUDED (retirement is the mechanism that stops
-// stale-fact citations — the annotations below are explainability/tiebreaker
-// signal, not staleness control), pinned rows survive the cap first (the
-// store's list order), and a lightweight annotation carries the kind (when
-// not a plain fact) and the user-declared validity window so the model can
-// weigh time-scoped facts.
-func memoryContents(memories []store.Memory) []string {
-	return memoryContentsCapped(memories, 0)
+// memoryContents renders the memories one turn is given (selectMemories) as
+// bullets, with a lightweight annotation carrying the kind (when not a plain
+// fact) and the user-declared validity window so the model can weigh
+// time-scoped facts. query is what the turn is about; "" means the newest.
+func memoryContents(memories []store.Memory, query string) []string {
+	return memoryContentsCapped(memories, query, 0)
 }
 
 // memoryContentsCapped is memoryContents with each memory's CONTENT cut to
 // maxContentRunes (0 = no cut) before its annotation is appended, so a long
 // memory keeps its kind and validity window. The Patrol Launchpad's drafter
 // uses it to bound its prompt without making a dated fact look timeless.
-func memoryContentsCapped(memories []store.Memory, maxContentRunes int) []string {
-	out := make([]string, 0, len(memories))
-	for _, memory := range memories {
-		if memory.Source == "proposed" || memory.Retired() {
-			continue
-		}
-		if len(out) >= 50 {
-			break
-		}
-		content := strings.TrimSpace(memory.Content)
-		if content == "" {
-			continue
-		}
+func memoryContentsCapped(memories []store.Memory, query string, maxContentRunes int) []string {
+	selected := selectMemories(memories, query, time.Now())
+	out := make([]string, 0, len(selected))
+	for i := range selected {
+		content := strings.TrimSpace(selected[i].Content)
 		if maxContentRunes > 0 {
 			if r := []rune(content); len(r) > maxContentRunes {
 				content = strings.TrimSpace(string(r[:maxContentRunes])) + "…"
 			}
 		}
-		if note := memoryAnnotation(&memory); note != "" {
+		if note := memoryAnnotation(&selected[i]); note != "" {
 			content += " (" + note + ")"
 		}
 		out = append(out, content)
@@ -214,6 +258,15 @@ func memoryAnnotation(m *store.Memory) string {
 	if m.Kind != "" && m.Kind != "fact" {
 		parts = append(parts, m.Kind)
 	}
+	if validity := memoryValidity(m); validity != "" {
+		parts = append(parts, validity)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// memoryValidity is a memory's validity window in words, "" when open-ended.
+func memoryValidity(m *store.Memory) string {
+	var parts []string
 	if m.ValidFrom != nil {
 		parts = append(parts, "true since "+time.Unix(*m.ValidFrom, 0).UTC().Format("2006-01-02"))
 	}

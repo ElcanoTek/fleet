@@ -340,6 +340,11 @@ type orchestrationState struct {
 	// wrap-up notice itself repeats on every provider call past the threshold
 	// (spend only grows), but operators get exactly one event.
 	windDownAnnounced bool
+	// spendCheckpointFired and spendCheckpointPromptTokens latch the one-time
+	// chat spend checkpoint (checkSpendCheckpoint): the prompt tokens metered
+	// when a call last carried the notice.
+	spendCheckpointFired        bool
+	spendCheckpointPromptTokens int
 
 	// ── step / usage tracking ──
 	logSession *LogSession
@@ -351,7 +356,10 @@ type orchestrationState struct {
 	CompletionTokens    int
 	CachedTokens        int
 	CacheCreationTokens int
-	CostUSD             float64
+	// ReasoningTokens is the hidden-thinking subset of CompletionTokens, never
+	// an addition to it; 0 when the provider does not report one.
+	ReasoningTokens int
+	CostUSD         float64
 
 	// LastServedUpstream is the OpenRouter upstream that served the most recent
 	// step ("" when the provider reported none). ServedFallback records that at
@@ -599,6 +607,15 @@ type MemoryProposer interface {
 	Propose(content, kind string) (proposalID string, err error)
 }
 
+// MemoryProposalSkippedError is what a MemoryProposer returns when it deliberately
+// staged nothing: the memory is saved already, its card is already waiting, or
+// the turn's proposals are used up. Its text says which. It travels as an error
+// but is not one: the gate answers the model with MemoryNotNeededPrefix instead
+// of MEMORY_PROPOSAL_FAILED, which would count as a failed call.
+type MemoryProposalSkippedError string
+
+func (s MemoryProposalSkippedError) Error() string { return string(s) }
+
 // newOrchestrationState matches cutlass's constructor signature (the one the
 // lifted parity tests call). The interactive driver layers on ceilings +
 // approval hooks via the setters below. The trailing int param is retained for
@@ -838,11 +855,66 @@ const budgetWindDownNoticePrefix = "BUDGET WIND-DOWN:"
 // isBudgetWindDownNotice reports whether m is the request-local wind-down
 // notice budgetWindDownStep appends.
 func isBudgetWindDownNotice(m fantasy.Message) bool {
+	return userMessageHasPrefix(m, budgetWindDownNoticePrefix)
+}
+
+// isBudgetNotice reports whether m is either request-local spend notice, the
+// wind-down's or the checkpoint's. Neither is in the next call's input, so the
+// prompt-cache step keeps both out of its breakpoints.
+func isBudgetNotice(m fantasy.Message) bool {
+	return isBudgetWindDownNotice(m) || userMessageHasPrefix(m, spendCheckpointNoticePrefix)
+}
+
+func userMessageHasPrefix(m fantasy.Message, prefix string) bool {
 	if m.Role != fantasy.MessageRoleUser || len(m.Content) == 0 {
 		return false
 	}
 	text, ok := fantasy.AsMessagePart[fantasy.TextPart](m.Content[0])
-	return ok && strings.HasPrefix(text.Text, budgetWindDownNoticePrefix)
+	return ok && strings.HasPrefix(text.Text, prefix)
+}
+
+// spendCheckpointNoticePrefix is the exact leading substring of the spend
+// checkpoint notice (isBudgetNotice matches on it).
+const spendCheckpointNoticePrefix = "SPEND CHECKPOINT:"
+
+// spendCheckpointState is one checkSpendCheckpoint answer: whether this call
+// carries the notice, and whether it is the crossing (the event fires once).
+type spendCheckpointState struct {
+	active       bool
+	first        bool
+	spentCostUSD float64
+}
+
+// checkSpendCheckpoint reports whether the next provider call carries the
+// spend checkpoint notice: the first call after spend reaches thresholdUSD,
+// and never again once a call that carried it has completed. A call that
+// failed before the provider reported usage never delivered the notice (the
+// resilience layer rebuilds its input without it), so while no prompt tokens
+// have been metered since, the retry carries it again. thresholdUSD <= 0
+// disables the checkpoint.
+func (o *orchestrationState) checkSpendCheckpoint(thresholdUSD float64) spendCheckpointState {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	st := spendCheckpointState{spentCostUSD: o.CostUSD}
+	if thresholdUSD <= 0 || o.CostUSD < thresholdUSD {
+		return st
+	}
+	if o.spendCheckpointFired && o.PromptTokens != o.spendCheckpointPromptTokens {
+		return st
+	}
+	st.active = true
+	st.first = !o.spendCheckpointFired
+	o.spendCheckpointFired = true
+	o.spendCheckpointPromptTokens = o.PromptTokens
+	return st
+}
+
+func spendCheckpointNotice(spentCostUSD float64) string {
+	return fmt.Sprintf(spendCheckpointNoticePrefix+" this turn has already spent %.2f credits. Pause here: do not start further exploration or new tool work. "+
+		"Finish only a step that would leave something half-done. "+
+		"Then answer the user now, in their language: summarize the concrete findings and progress so far, say what is still open and what going deeper would involve, "+
+		"and ask whether they want you to continue. Their reply starts a new turn with this conversation intact. "+
+		"If the work is already complete, just give the final answer.", spentCostUSD)
 }
 
 func (st budgetWindDownState) windDownNotice() string {
@@ -1592,6 +1664,7 @@ type memoryProposalArgs struct {
 
 // checkMemoryProposal intercepts propose_memory calls (interactive).
 func (o *orchestrationState) checkMemoryProposal(toolName, toolCallID, rawInput string) (bool, string) {
+	var skipped MemoryProposalSkippedError
 	return checkProposal(o, toolName, toolCallID, rawInput, "propose_memory",
 		"MEMORY_PROPOSAL_UNAVAILABLE: saving user memories is not enabled on this transport. Do NOT retry — summarize the point for the user instead.",
 		"MEMORY_PROPOSAL_FAILED",
@@ -1600,9 +1673,18 @@ func (o *orchestrationState) checkMemoryProposal(toolName, toolCallID, rawInput 
 			if p == nil {
 				return nil
 			}
-			return func(a memoryProposalArgs) (string, error) { return p.Propose(a.Content, a.Kind) }
+			return func(a memoryProposalArgs) (string, error) {
+				id, err := p.Propose(a.Content, a.Kind)
+				if errors.As(err, &skipped) {
+					return "", nil
+				}
+				return id, err
+			}
 		},
 		func(id string) string {
+			if skipped != "" {
+				return MemoryNotNeededPrefix + " " + string(skipped) + " Do NOT retry the tool."
+			}
 			return fmt.Sprintf(MemoryProposedPrefix+" this memory has been staged for user confirmation (proposal_id=%s). Summarize what you proposed and ask the user whether to save it. Do NOT retry the tool.", id)
 		})
 }
@@ -1735,6 +1817,7 @@ func (o *orchestrationState) accumulateUsage(modelSlug string, usage fantasy.Usa
 	o.CompletionTokens += int(usage.OutputTokens)
 	o.CachedTokens += int(usage.CacheReadTokens)
 	o.CacheCreationTokens += int(usage.CacheCreationTokens)
+	o.ReasoningTokens += int(usage.ReasoningTokens)
 
 	cost := ResolveStepCost(modelSlug, usage, OpenRouterCost(metadata))
 	o.CostUSD += cost
@@ -1764,6 +1847,7 @@ func (o *orchestrationState) accumulateUsage(modelSlug string, usage fantasy.Usa
 		o.logSession.CompletionTokens += int(usage.OutputTokens)
 		o.logSession.CachedTokens += int(usage.CacheReadTokens)
 		o.logSession.CacheCreationTokens += int(usage.CacheCreationTokens)
+		o.logSession.ReasoningTokens += int(usage.ReasoningTokens)
 		// The compaction trigger compares this against the model's context
 		// window: it is the true size of this call's prompt (fresh + cache-read),
 		// NOT fresh + cached added onto an already-inclusive total — fantasy's

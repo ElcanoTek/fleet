@@ -104,14 +104,22 @@ type TextContent struct {
 	// Steered is true when this user-role text entry was injected mid-turn via
 	// SteerSource (#785) rather than committed as the turn-start prompt.
 	Steered bool `json:"steered,omitempty"`
-	// RuntimeToday is the UTC day ("YYYY-MM-DD") this user turn ran on. The
-	// model read that day's runtime_today note (agentcore.RuntimeDateMessage)
-	// directly after this message, and replay regenerates the same note in
-	// the same place, so each turn's request is a strict append of the last
-	// one and the provider prompt cache keeps hitting across turns
-	// (docs/PROMPT-CACHE-CONTRACT.md, #1026). Empty on rows written before it
-	// existed: they replay with no note, as they were sent.
+	// RuntimeToday is the UTC day ("YYYY-MM-DD") of the runtime_today note
+	// (agentcore.RuntimeDateMessage) the model read directly after this
+	// message. Replay regenerates the same note in the same place, so each
+	// turn's request is a strict append of the last one and the provider
+	// prompt cache keeps hitting across turns (docs/PROMPT-CACHE-CONTRACT.md,
+	// #1026). Empty when no note was sent: on a turn whose history already
+	// showed that day's (TurnStart is then set), and on rows written before
+	// the field existed. Those replay with no note, as they were sent.
 	RuntimeToday string `json:"runtime_today,omitempty"`
+	// TurnStart marks a user message that opened its turn without a
+	// runtime_today note. Replay otherwise reads a message with neither
+	// Steered nor RuntimeToday as one of the steers written before Steered
+	// existed. When the turn before it left no turn_summary, an approval
+	// settled between the two would then count as settled during this turn,
+	// and be put back after a compaction that had already summarized it.
+	TurnStart bool `json:"turn_start,omitempty"`
 	// SenderEmail is the email of the user who sent this user message in a
 	// multiplayer conversation (migration 092). Empty (and omitted) for
 	// standard single-owner conversations so existing rows and tests are
@@ -280,8 +288,11 @@ type TurnSummaryContent struct {
 	CompletionTokens     int     `json:"completion_tokens"`
 	CachedTokens         int     `json:"cached_tokens"`
 	CacheCreationTokens  int     `json:"cache_creation_tokens"`
-	DurationMs           int     `json:"duration_ms"`
-	Cancelled            bool    `json:"cancelled,omitempty"`
+	// ReasoningTokens is the hidden-thinking subset of CompletionTokens;
+	// omitted when none was reported.
+	ReasoningTokens int  `json:"reasoning_tokens,omitempty"`
+	DurationMs      int  `json:"duration_ms"`
+	Cancelled       bool `json:"cancelled,omitempty"`
 	// Failure is set when the turn ended on a provider failure after a tool
 	// had already run (ADR-0035): the executed calls commit, and this is the
 	// only durable record that the turn failed rather than finished. It
@@ -634,7 +645,7 @@ func replayHistory(ctx context.Context, entries []HistoryEntry, uploadsRoot stri
 			switch e.Role {
 			case "user":
 				flushAssistant()
-				isSteer := c.Steered || (turnStartUserIdx > lastSummaryIdx && c.RuntimeToday == "")
+				isSteer := c.Steered || (!c.TurnStart && turnStartUserIdx > lastSummaryIdx && c.RuntimeToday == "")
 				if !isSteer {
 					turnStartUserIdx = i
 				}

@@ -1,4 +1,4 @@
-import type { Approval, MemoryProposal, Message } from "./history";
+import type { Approval, AutoSavedMemory, MemoryProposal, Message } from "./history";
 
 // One card per approval, and one per memory proposal, wherever the transcript
 // got them from.
@@ -109,6 +109,46 @@ export function placeMemoryProposal(messages: Message[], assistantId: number, in
   );
 }
 
+// placeAutoSavedMemory notes a memory saved without a click on the reply it
+// followed. A replay of the event keeps what the user already did with it.
+export function placeAutoSavedMemory(messages: Message[], assistantId: number, incoming: AutoSavedMemory): Message[] {
+  return place(
+    messages,
+    assistantId,
+    incoming,
+    (m) => m.autoSavedMemories,
+    (m, autoSavedMemories) => ({ ...m, autoSavedMemories }),
+    (existing) => existing,
+  );
+}
+
+// keepAutoSaved carries the auto-saved notes over a reload of the transcript:
+// the server's history does not hold them, and a refresh on returning to the
+// tab must not take the Undo away. Match by persisted dbId (set by
+// history.persisted) so turns added or removed in another tab never shift a
+// note onto a different reply; if the originating reply is absent, drop it.
+export function keepAutoSaved(before: Message[], loaded: Message[]): Message[] {
+  const byDbId = new Map<number, AutoSavedMemory[]>();
+  for (const m of before) {
+    if (m.role !== "assistant" || !m.autoSavedMemories?.length || m.dbId === undefined) continue;
+    const prev = byDbId.get(m.dbId);
+    byDbId.set(m.dbId, prev ? [...prev, ...m.autoSavedMemories] : [...m.autoSavedMemories]);
+  }
+  if (byDbId.size === 0) return loaded;
+  let changed = false;
+  const out = loaded.map((m) => {
+    if (m.role !== "assistant" || m.dbId === undefined) return m;
+    const notes = byDbId.get(m.dbId);
+    if (!notes?.length) return m;
+    changed = true;
+    const existing = m.autoSavedMemories ?? [];
+    const seen = new Set(existing.map((n) => n.id));
+    const merged = [...notes.filter((n) => !seen.has(n.id)), ...existing];
+    return { ...m, autoSavedMemories: merged };
+  });
+  return changed ? out : loaded;
+}
+
 // patchCards applies update to the item id in the list `read` gives on every
 // message that has it. A transcript it leaves as it was is returned as it was.
 function patchCards<T extends Keyed>(
@@ -153,6 +193,21 @@ export function patchMemoryProposal(
     update,
     (m) => m.memoryProposals,
     (m, memoryProposals) => ({ ...m, memoryProposals }),
+  );
+}
+
+// patchAutoSavedMemory does the same for a memory saved without a click.
+export function patchAutoSavedMemory(
+  messages: Message[],
+  memoryId: string,
+  update: (m: AutoSavedMemory) => AutoSavedMemory,
+): Message[] {
+  return patchCards(
+    messages,
+    memoryId,
+    update,
+    (m) => m.autoSavedMemories,
+    (m, autoSavedMemories) => ({ ...m, autoSavedMemories }),
   );
 }
 

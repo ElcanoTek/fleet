@@ -586,11 +586,14 @@ func CardDescriberFor(toolName string) string {
 func IsParallelSafeTool(name string) bool { return isParallelSafeTool(name) }
 
 // buildNoSessionApprovalSet resolves critical_tool_no_session_approval into a
-// suffix set. A member that is not a critical suffix is reported: no card is
+// suffix set. A member no critical suffix can reach is reported: no card is
 // ever staged for a tool the audit gate does not see, so such an entry is
 // inert, and most likely a typo that leaves the intended tool with apply-all.
 // It is still installed — refusing a session scope is the safe direction, and
 // a later critical_tools fix then takes effect without touching this list.
+// "Reach" is the runtime suffix rule, not list membership: critical
+// `execute_plan` gates every `ix_execute_plan` call, so the narrower entry is
+// live (and leaves `mgpub_execute_plan` its session scope).
 func buildNoSessionApprovalSet(members []string, critical map[string]bool) (map[string]bool, []string) {
 	set := make(map[string]bool, len(members))
 	var problems []string
@@ -599,17 +602,29 @@ func buildNoSessionApprovalSet(members []string, critical map[string]bool) (map[
 		if s == "" || set[s] {
 			continue
 		}
-		if !critical[s] {
-			problems = append(problems, fmt.Sprintf("critical_tool_no_session_approval member %q is not in critical_tools, so no approval card is ever staged for it and the entry does nothing", s))
+		if !overlapsCritical(s, critical) {
+			problems = append(problems, fmt.Sprintf("critical_tool_no_session_approval member %q is not covered by critical_tools, so no approval card is ever staged for it and the entry does nothing", s))
 		}
 		set[s] = true
 	}
 	return set, problems
 }
 
+// overlapsCritical reports whether some tool name can match both s and a
+// critical suffix. Both rules anchor at the end of the name, so that is exactly
+// when one of the two suffixes selects the other.
+func overlapsCritical(s string, critical map[string]bool) bool {
+	for c := range critical {
+		if suffixMatches(s, c) || suffixMatches(c, s) {
+			return true
+		}
+	}
+	return false
+}
+
 // NoSessionApprovalProblems is the preflight face of
 // buildNoSessionApprovalSet, for `fleet validate-config`: members of
-// p.CriticalToolNoSessionApproval that are not critical suffixes (the same
+// p.CriticalToolNoSessionApproval that no critical suffix covers (the same
 // merged list the gate uses).
 func NoSessionApprovalProblems(p AgentPolicy) []string {
 	critical := make(map[string]bool, len(baseCriticalToolSuffixes)+len(p.CriticalToolSuffixes))
