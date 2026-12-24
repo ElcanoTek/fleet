@@ -1916,16 +1916,25 @@ func (m *Manager) composeTurnSystemPrompt(ctx context.Context, in TurnInput, per
 // (agentcore.RuntimeDateMessage), so this request is a prefix of the next.
 //
 // A patrol that wakes on an expired cache gets a rewritten history (planWake),
+// and one set to reread the whole chat gets earlier rewrites undone; either is
 // recorded on the same entry. The returned calibration is what earlier turns
 // measured of this history's size on modelSlug.
 func assembleTurnMessages(ctx context.Context, in TurnInput, modelSlug string, now time.Time) ([]fantasy.Message, HistoryEntry, *agentcore.TokenCalibration, error) {
-	history, state, err := replayHistoryState(ctx, in.History, in.UploadsRoot)
+	history, state, err := replayHistoryState(ctx, in.History, in.UploadsRoot, false)
 	if err != nil {
 		return nil, HistoryEntry{}, nil, fmt.Errorf("replay history: %w", err)
 	}
 	calibration := storedCalibration(in.History, history, modelSlug)
 	wake := planWake(in, history, state, now)
-	if wake != nil {
+	switch {
+	case wake == nil:
+	case wake.FullHistory:
+		// The measured rate is kept as it is: it cannot say how dense the
+		// restored results are, and the first step measures them.
+		if history, _, err = replayHistoryState(ctx, in.History, in.UploadsRoot, true); err != nil {
+			return nil, HistoryEntry{}, nil, fmt.Errorf("restore full history: %w", err)
+		}
+	default:
 		before := history
 		history = state.apply(history, *wake, state.end, state.sel, map[int][][]fantasy.Message{})
 		calibration.Rewrite = agentcore.MeasureRewrite(before, history, modelSlug)

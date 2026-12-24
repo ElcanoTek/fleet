@@ -1514,7 +1514,7 @@ func (s *Server) runTurnAsync(
 		// A patrol run leaves a record for the next one, and is sent the whole
 		// chat when its schedule says so (patrol_sleep.go).
 		PatrolFullHistory: buf.patrolFullHistory,
-		PatrolSleep:       s.patrolSleep(user, conv.ID, buf.turnID, inputKind, journal),
+		PatrolSleep:       s.patrolSleep(user, conv.ID, inputKind, journal),
 		SenderEmail:       senderEmail,
 		AdminEmail:        adminEmailForTurn(turnCtx, inputKind),
 		MCPUser:           mcpUser,

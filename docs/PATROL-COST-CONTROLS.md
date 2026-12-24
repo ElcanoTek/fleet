@@ -66,8 +66,10 @@ only when all of these hold:
 The notes are half of the record. The other half is written by fleet and never
 by the model:
 
-- **Actions taken**, from the turn journal: each critical tool call and each
-  call to fleet's own scheduling tools, with its call id, arguments and outcome.
+- **Actions taken** in every turn since the previous record (or since the chat
+  began), from the turn journal, and from the stored history for turns whose
+  journal is past its retention: each critical tool call and each call to
+  fleet's own scheduling tools, with its call id, arguments and outcome.
   A call with no recorded result says its outcome is unknown. Other calls are
   counted by tool. The newest 40 lines carry over from record to record.
 - **Approval cards settled** (the newest 20) and **still waiting**, from the
@@ -92,7 +94,9 @@ user message. The tools are declared and cannot run: every call is refused by a
 wrapper that has no way to reach the tool. `tool_choice` is left as the run sends
 it, because changing it drops Anthropic's cached messages. If the provider
 rejects the request, it does not fit, or the model writes nothing after one
-refused call, a compaction falls back to the earlier isolated summary.
+refused call, a compaction falls back to the earlier isolated summary. The run's
+cost and token ceilings are read before each call, the one after a refused tool
+call included.
 
 The summary is always written by the model the run is on. Reasoning effort is
 not changed.
@@ -100,8 +104,9 @@ not changed.
 ## Why the cache is not thrashed
 
 What a wake did is stored on the patrol's own message as `wake` and committed
-before the first provider call: `carry_forward`, or `elide_before` with the
-length and SHA-256 of the previous patrol's message. It holds no content. Replay
+before the first provider call: `carry_forward`, `elide_before` with the length
+and SHA-256 of the previous patrol's message, or `full_history` when the run
+undid earlier rewrites. It holds no content. Replay
 applies the same pure functions at the same place, so the wake's later steps,
 every later turn, and a retry after a crash send the same bytes. A card settled
 after the wake is placed where its outcome was stored, behind everything already
@@ -113,6 +118,14 @@ Nothing stored is deleted or edited. People see the whole conversation.
 
 `full_history` on a patrol sends every run the whole conversation: no elision at
 its wakes and no record written for it.
+
+Turning it on also brings back what earlier wakes replaced or shortened. The
+next run of that patrol replays the chat with no wake applied, and without the
+compactions made on top of one, whose summaries cover only what the wake had
+left. That restoration is recorded once on the run's message, so the turns after
+it send the same history and use its cache. The run that restores pays the full
+price for it. Compactions of the whole history still apply. If another patrol in
+the chat keeps the default, its next cold wake shortens the history again.
 
 - In **Patrols & timers**, edit the patrol: **Reread the whole chat on every run**.
 - Ask in chat (`chat_patrol` with `full_history: true`; the card shows it).

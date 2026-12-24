@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"time"
@@ -42,13 +43,16 @@ const (
 )
 
 // WakeRecord says how a patrol's wake rewrote the history ahead of its
-// message. At most one field is set.
+// message. One field is set.
 type WakeRecord struct {
 	// CarryForward: the run started from the latest carry-forward record.
 	CarryForward bool `json:"carry_forward,omitempty"`
 	// ElideBefore: bulky tool results before this message, the previous patrol
 	// run's, were shortened.
 	ElideBefore *agentcore.HistoryAnchor `json:"elide_before,omitempty"`
+	// FullHistory: the patrol rereads the whole chat, so the rewrites of every
+	// wake before this message were undone, for this run and the turns after it.
+	FullHistory bool `json:"full_history,omitempty"`
 }
 
 // carriedMessagesHeader opens the message that quotes what people sent. The
@@ -68,6 +72,11 @@ type wakeState struct {
 	// people are the messages sent to the chat by people.
 	people []string
 	carry  *carrySnapshot
+	// rewritten: an earlier wake's rewrite is part of the replayed history.
+	// skipping: one was left out, and what follows was built on it.
+	rewritten, skipping bool
+	// restoredBefore is the index before which no rewrite is applied.
+	restoredBefore int
 
 	// sel and end are set when the replay is complete.
 	sel toolResultSelection
@@ -128,9 +137,40 @@ func (w *wakeState) noteCarryForward(record CarryForward, summaryIdx, outLen int
 	}
 }
 
+// replay applies a stored wake, or passes over it when a later run undid it.
+// After one that itself restored the history, what follows was built on the
+// history as replayed.
+func (w *wakeState) replay(out []fantasy.Message, rec WakeRecord, idx int, sel toolResultSelection, deferred map[int][][]fantasy.Message) []fantasy.Message {
+	if idx < w.restoredBefore || rec.FullHistory {
+		w.skipping = !rec.FullHistory
+		return out
+	}
+	return w.apply(out, rec, idx, sel, deferred)
+}
+
+// restoredBefore is the index before which no wake's rewrite is applied: the
+// end of entries for a run that restores them all, else the latest message
+// that did.
+func restoredBefore(entries []HistoryEntry, all bool) int {
+	if all {
+		return len(entries)
+	}
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].Type != "text" || entries[i].Role != "user" {
+			continue
+		}
+		var c TextContent
+		if json.Unmarshal(entries[i].Content, &c) == nil && c.Wake != nil && c.Wake.FullHistory {
+			return i
+		}
+	}
+	return 0
+}
+
 // apply rewrites out, the history ahead of the patrol message at idx, as the
 // wake recorded.
 func (w *wakeState) apply(out []fantasy.Message, rec WakeRecord, idx int, sel toolResultSelection, deferred map[int][][]fantasy.Message) []fantasy.Message {
+	w.rewritten = true
 	switch {
 	case rec.CarryForward && w.carry != nil:
 		out = w.carry.messages(out, w.people, idx, sel, deferred)
@@ -223,10 +263,21 @@ func carriedMessages(people []string) string {
 }
 
 // planWake decides how a patrol waking at now rewrites history, or returns nil
-// to send it whole: another kind of turn, a patrol set to keep its full
-// history, a cache that may still be warm, or nothing worth rewriting.
+// to send it as it is: another kind of turn, a cache that may still be warm, or
+// nothing worth rewriting. A patrol set to keep its full history never gets a
+// rewrite, and undoes what earlier wakes rewrote whether or not the cache is
+// warm.
 func planWake(in TurnInput, history []fantasy.Message, state wakeState, now time.Time) *WakeRecord {
-	if in.InputKind != InputKindChatPatrol || in.PatrolFullHistory || !cacheExpired(in.History, now) {
+	if in.InputKind != InputKindChatPatrol {
+		return nil
+	}
+	if in.PatrolFullHistory {
+		if state.rewritten {
+			return &WakeRecord{FullHistory: true}
+		}
+		return nil
+	}
+	if !cacheExpired(in.History, now) {
 		return nil
 	}
 	if state.carry != nil {

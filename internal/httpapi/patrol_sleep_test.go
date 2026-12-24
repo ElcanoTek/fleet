@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 	"github.com/ElcanoTek/fleet/internal/store"
+	"github.com/ElcanoTek/fleet/internal/testdb/fleetdb"
 	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
@@ -70,7 +72,7 @@ func TestJournalActionLines(t *testing.T) {
 		{"call_id c2", "failed", "rejected by the DSP"},
 		{"call_id c3", "outcome unknown"},
 		{tools.ChatPatrolToolName, "call_id c7"},
-		{"other tool calls in that run: bash ×2 (1 failed)"},
+		{"other tool calls up to then: bash ×2 (1 failed)"},
 	} {
 		for _, want := range wants {
 			if !strings.Contains(got[i], want) {
@@ -122,17 +124,125 @@ func TestSettledApprovalLines(t *testing.T) {
 
 type ledgerStore struct {
 	*scheduleFakeStore
-	turnID  string
+	convID  string
 	pending []store.Approval
 }
 
-func (s *ledgerStore) LoadTurnJournal(_ context.Context, turnID string) ([]store.TurnJournalRow, error) {
-	s.turnID = turnID
+func (s *ledgerStore) LoadConversationJournal(_ context.Context, convID string, _ time.Time) ([]store.TurnJournalRow, error) {
+	s.convID = convID
 	return []store.TurnJournalRow{{Kind: store.TurnJournalIntent, CallID: "c1", ToolName: tools.ChatPatrolToolName}}, nil
 }
 
 func (s *ledgerStore) ListPendingApprovals(context.Context, string, string) ([]store.Approval, error) {
 	return s.pending, nil
+}
+
+// A write on turn 1 is still listed by the record turn 3 writes when turn 2
+// wrote none, from the journal and, once that is purged, from the history.
+func TestLedgerListsTheActionsOfTurnsWithoutARecord(t *testing.T) {
+	t.Parallel()
+	const user = "trader@elcanotek.com"
+	st := fleetdb.New(t).Chat(t)
+	srv := newDefaultChatServer(t, &patrolRecordingEngine{}, st)
+	defer srv.StopBackground()
+	ctx := context.Background()
+	seedUser(t, st, user)
+	conv, err := st.CreateConversation(ctx, user, "Pacing", "victoria", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const tool = "mcp_dsp_update_deal"
+	start := time.Now().Add(-30 * 24 * time.Hour)
+	// turn makes one call, journals it and commits the turn's history.
+	turn := func(n int, name string) {
+		t.Helper()
+		id, callID, at := fmt.Sprintf("t%d", n), fmt.Sprintf("call-%d", n), start.Add(time.Duration(n)*time.Hour).Unix()
+		input, result := fmt.Sprintf(`{"deal_id":"D%d"}`, n), fmt.Sprintf("change ch-%d", n)
+		entry := func(role, kind string, content any) agent.HistoryEntry {
+			raw, err := json.Marshal(content)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return agent.HistoryEntry{Role: role, Type: kind, Content: raw}
+		}
+		if err := st.CreateTurn(ctx, id, conv.ID, at); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.CommitUserMessage(ctx, conv.ID, id, entry("user", "text", agent.TextContent{Text: "patrol", Kind: agent.InputKindChatPatrol})); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range []store.TurnJournalRow{
+			{TurnID: id, Seq: 1, Kind: store.TurnJournalIntent, CallID: callID, ToolName: name, Content: input, CreatedAt: at},
+			{TurnID: id, Seq: 2, Kind: store.TurnJournalResult, CallID: callID, ToolName: name, Content: result, CreatedAt: at},
+		} {
+			if err := st.InsertTurnJournal(ctx, r); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if n == 3 {
+			return // still running: it is the one writing the record
+		}
+		if _, err := st.CommitTurnHistory(ctx, conv.ID, id, []agent.HistoryEntry{
+			entry("assistant", "tool_call", agent.ToolCallContent{ID: callID, Name: name, Input: input}),
+			entry("tool", "tool_result", agent.ToolResultContent{ID: callID, Name: name, Text: result}),
+			entry("assistant", "turn_summary", agent.TurnSummaryContent{}),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.FinishTurn(ctx, id, store.TurnStatusCompleted, at, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	turn(1, tool)
+	turn(2, "bash")
+	history, err := st.LoadHistory(ctx, conv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn(3, tool)
+	sleep := srv.patrolSleep(user, conv.ID, agent.InputKindChatPatrol, &turnJournalWriter{})
+	check := func(when string) {
+		t.Helper()
+		ledger, err := sleep.Ledger(ctx, agent.LedgerSpan{History: history}, func(name string) bool { return name == tool })
+		if err != nil {
+			t.Fatal(err)
+		}
+		all := strings.Join(ledger.Actions, "\n")
+		if len(ledger.Actions) != 3 || !strings.Contains(all, "bash ×1") {
+			t.Errorf("%s: %d lines, want turn 1's write, turn 3's and one count:\n%s", when, len(ledger.Actions), all)
+		}
+		for _, want := range []string{"call_id call-1): succeeded; result \"change ch-1\"", "call_id call-3): succeeded"} {
+			if strings.Count(all, want) != 1 {
+				t.Errorf("%s: %q is listed %d times, want once:\n%s", when, want, strings.Count(all, want), all)
+			}
+		}
+	}
+	check("journalled")
+	if n, err := st.SweepTurnEvents(ctx, 14*24*time.Hour); err != nil || n != 2 {
+		t.Fatalf("swept %d turns, %v; want 2", n, err)
+	}
+	check("after the journals were purged")
+}
+
+// A staged call is left to the approval lists even when a later result row
+// settled it.
+func TestHistoryCallsLeaveStagedOnesToTheApprovals(t *testing.T) {
+	t.Parallel()
+	entry := func(kind string, content any) agent.HistoryEntry {
+		raw, err := json.Marshal(content)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return agent.HistoryEntry{Type: kind, Content: raw}
+	}
+	rows := withHistoryCalls(nil, []agent.HistoryEntry{
+		entry("tool_call", agent.ToolCallContent{ID: "c1", Name: "mcp_dsp_update_deal", Input: `{}`}),
+		entry("tool_result", agent.ToolResultContent{ID: "c1", Text: "APPROVAL_REQUIRED: staged (approval_id=a1)", IsErr: true}),
+		entry("tool_result", agent.ToolResultContent{ID: "c1", Text: "change ch-1"}),
+	})
+	if got := journalActionLines(rows, func(string) bool { return true }); len(got) != 0 {
+		t.Errorf("a staged call is listed: %v", got)
+	}
 }
 
 // The setting reaches the run and the next wake, whichever way it is made,
@@ -193,9 +303,9 @@ func TestPatrolRunIsGivenItsSleepHooksAndFullHistorySetting(t *testing.T) {
 	if at, ok, err := in.PatrolSleep.NextWake(ctx); err != nil || !ok || at.Unix() != st.schedules[sc.ID].NextRunAt {
 		t.Errorf("NextWake = %v %v %v", at, ok, err)
 	}
-	ledger, err := in.PatrolSleep.Ledger(ctx, agentcore.IsCriticalTool)
-	if err != nil || len(ledger.Actions) != 1 || len(ledger.Pending) != 1 || !strings.Contains(ledger.Pending[0], "ap-1") || st.turnID == "" {
-		t.Errorf("Ledger = %+v, %v (journal of turn %q)", ledger, err, st.turnID)
+	ledger, err := in.PatrolSleep.Ledger(ctx, agent.LedgerSpan{}, agentcore.IsCriticalTool)
+	if err != nil || len(ledger.Actions) != 1 || len(ledger.Pending) != 1 || !strings.Contains(ledger.Pending[0], "ap-1") || st.convID != conv.ID {
+		t.Errorf("Ledger = %+v, %v (journal of chat %q)", ledger, err, st.convID)
 	}
 
 	do(http.MethodPatch, base+"/"+sc.ID, `{"full_history":true}`)
@@ -206,7 +316,7 @@ func TestPatrolRunIsGivenItsSleepHooksAndFullHistorySetting(t *testing.T) {
 	if _, ok, err := in.PatrolSleep.NextWake(ctx); ok || err != nil {
 		t.Errorf("NextWake = %v, %v; want no record for a next run that is sent everything", ok, err)
 	}
-	if srv.patrolSleep(user, conv.ID, "t", "", nil) != nil || srv.patrolSleep("", conv.ID, "t", agent.InputKindChatPatrol, nil) != nil {
+	if srv.patrolSleep(user, conv.ID, "", nil) != nil || srv.patrolSleep("", conv.ID, agent.InputKindChatPatrol, nil) != nil {
 		t.Error("a turn that is not a patrol run, or has no user, got the hooks")
 	}
 }

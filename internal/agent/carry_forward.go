@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"slices"
 	"strings"
 	"time"
 
@@ -39,8 +38,8 @@ type CarryForward struct {
 
 // PatrolLedger is what fleet's own records say, one line per item.
 type PatrolLedger struct {
-	// Actions are the acting tool calls of the run that is ending, from its
-	// turn journal, with their ids and outcomes.
+	// Actions are the acting tool calls no earlier record lists, those of the
+	// run that is ending included, with their ids and outcomes.
 	Actions []string
 	// Decisions are the settled approval cards of the chat, newest last, and
 	// Pending the ones still waiting for a person.
@@ -54,8 +53,18 @@ type PatrolSleep struct {
 	// NextWake is when the chat's next patrol or timer fires. ok is false when
 	// none will, or when that one is set to keep its full history.
 	NextWake func(ctx context.Context) (at time.Time, ok bool, err error)
-	// Ledger lists the calls isCritical says act on something.
-	Ledger func(ctx context.Context, isCritical func(toolName string) bool) (PatrolLedger, error)
+	// Ledger lists the calls isCritical says act on something, of every turn in
+	// span.
+	Ledger func(ctx context.Context, span LedgerSpan, isCritical func(toolName string) bool) (PatrolLedger, error)
+}
+
+// LedgerSpan is what a new record has to account for: everything since the
+// chat's latest record, or the whole chat when it has none.
+type LedgerSpan struct {
+	// Since is when the latest record was stored, zero when there is none.
+	Since time.Time
+	// History is the stored history after it, without the run that is ending.
+	History []HistoryEntry
 }
 
 const (
@@ -114,9 +123,10 @@ func (in TurnInput) sleepSummarizer(model fantasy.LanguageModel) (func(context.C
 		if !ok || time.Until(at) <= promptCacheLifetime+cachedSummaryTimeout {
 			return ""
 		}
+		carried, span := lastCarriedActions(in.History)
 		// Without fleet's own account of the actions there is no record: the
 		// next run then replays the history itself.
-		ledger, err := sleep.Ledger(ctx, sum.IsCritical)
+		ledger, err := sleep.Ledger(ctx, span, sum.IsCritical)
 		if err != nil {
 			log.Warn("patrol carry-forward skipped: action records unreadable", "err", safe.LogSafe(err.Error()))
 			return ""
@@ -125,17 +135,21 @@ func (in TurnInput) sleepSummarizer(model fantasy.LanguageModel) (func(context.C
 		if notes == "" {
 			return ""
 		}
-		*record = newCarryForward(notes, ledger, lastCarriedActions(in.History), time.Now())
+		*record = newCarryForward(notes, ledger, carried, time.Now())
 		return notes
 	}, record
 }
 
 // newCarryForward renders the record.
 func newCarryForward(notes string, ledger PatrolLedger, earlier []string, now time.Time) CarryForward {
-	actions := make([]string, 0, len(earlier)+len(ledger.Actions))
-	for _, a := range append(slices.Clone(earlier), ledger.Actions...) {
-		if !slices.Contains(actions, a) {
-			actions = append(actions, a)
+	var actions []string
+	seen := map[string]bool{}
+	for _, list := range [][]string{earlier, ledger.Actions} {
+		for _, a := range list {
+			if !seen[a] {
+				seen[a] = true
+				actions = append(actions, a)
+			}
 		}
 	}
 	dropped := max(0, len(actions)-maxCarriedActions)
@@ -167,16 +181,21 @@ func newCarryForward(notes string, ledger PatrolLedger, earlier []string, now ti
 	return CarryForward{Text: b.String(), Actions: actions}
 }
 
-// lastCarriedActions is the action list of the chat's latest record.
-func lastCarriedActions(history []HistoryEntry) []string {
+// lastCarriedActions is the action list of the chat's latest record, and what
+// has happened since that no record lists.
+func lastCarriedActions(history []HistoryEntry) ([]string, LedgerSpan) {
 	for i := len(history) - 1; i >= 0; i-- {
 		if history[i].Type != "turn_summary" {
 			continue
 		}
 		var c TurnSummaryContent
 		if json.Unmarshal(history[i].Content, &c) == nil && c.CarryForward != nil {
-			return c.CarryForward.Actions
+			span := LedgerSpan{History: history[i+1:]}
+			if at := history[i].CreatedAt; at > 0 {
+				span.Since = time.Unix(at, 0)
+			}
+			return c.CarryForward.Actions, span
 		}
 	}
-	return nil
+	return nil, LedgerSpan{History: history}
 }

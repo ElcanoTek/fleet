@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -38,7 +39,7 @@ var ledgerNativeActions = map[string]bool{
 
 // patrolSleep is agent.TurnInput.PatrolSleep for a turn, nil unless it is a
 // patrol run.
-func (s *Server) patrolSleep(user, convID, turnID, inputKind string, journal *turnJournalWriter) *agent.PatrolSleep {
+func (s *Server) patrolSleep(user, convID, inputKind string, journal *turnJournalWriter) *agent.PatrolSleep {
 	// No user, no ledger: the store reads an empty email as "everyone's cards".
 	if inputKind != agent.InputKindChatPatrol || strings.TrimSpace(user) == "" {
 		return nil
@@ -54,14 +55,15 @@ func (s *Server) patrolSleep(user, convID, turnID, inputKind string, journal *tu
 			at, ok := nextPatrolWake(list)
 			return at, ok, nil
 		},
-		Ledger: func(ctx context.Context, isCritical func(string) bool) (agent.PatrolLedger, error) {
+		Ledger: func(ctx context.Context, span agent.LedgerSpan, isCritical func(string) bool) (agent.PatrolLedger, error) {
 			if journal.Degraded() {
 				return agent.PatrolLedger{}, errJournalIncomplete
 			}
-			rows, err := s.store.LoadTurnJournal(ctx, turnID)
+			rows, err := s.store.LoadConversationJournal(ctx, convID, span.Since)
 			if err != nil {
 				return agent.PatrolLedger{}, err
 			}
+			rows = withHistoryCalls(rows, span.History)
 			settled, err := s.store.ListResolvedApprovals(ctx, user, convID)
 			if err != nil {
 				return agent.PatrolLedger{}, err
@@ -94,15 +96,53 @@ func nextPatrolWake(list []store.ChatSchedule) (time.Time, bool) {
 	return time.Unix(next.NextRunAt, 0), true
 }
 
-// journalActionLines lists the run's acting calls (its critical tools and
+// withHistoryCalls adds the calls of history that the journal no longer holds:
+// a turn's journal is purged after FLEET_TURN_EVENT_RETENTION_DAYS, and a
+// branched chat never had one, while the stored history keeps every call. The
+// journal wins where it has the call, since it knows when the call was made.
+func withHistoryCalls(journal []store.TurnJournalRow, history []agent.HistoryEntry) []store.TurnJournalRow {
+	journalled := map[string]bool{}
+	for _, r := range journal {
+		if r.Kind == store.TurnJournalIntent {
+			journalled[r.CallID] = true
+		}
+	}
+	var rows []store.TurnJournalRow
+	answered := map[string]bool{}
+	for _, e := range history {
+		switch e.Type {
+		case "tool_call":
+			var c agent.ToolCallContent
+			if json.Unmarshal(e.Content, &c) == nil && !journalled[c.ID] {
+				rows = append(rows, store.TurnJournalRow{Kind: store.TurnJournalIntent, CallID: c.ID, ToolName: c.Name, Content: c.Input, CreatedAt: e.CreatedAt})
+			}
+		case "tool_result":
+			// The first answer is the one the turn got. A later one settles an
+			// approval card, which the approval lists report.
+			var c agent.ToolResultContent
+			if json.Unmarshal(e.Content, &c) == nil && !journalled[c.ID] && !answered[c.ID] {
+				answered[c.ID] = true
+				rows = append(rows, store.TurnJournalRow{Kind: store.TurnJournalResult, CallID: c.ID, ToolName: c.Name, Content: c.Text, IsErr: c.IsErr, CreatedAt: e.CreatedAt})
+			}
+		}
+	}
+	rows = append(rows, journal...)
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].CreatedAt < rows[j].CreatedAt })
+	return rows
+}
+
+// journalActionLines lists the acting calls (its critical tools and
 // fleet's own) one per line with their call ids and outcomes, and counts
 // its other calls by tool. A call staged for approval is left to the approval
 // lists, which know what became of it.
 func journalActionLines(rows []store.TurnJournalRow, isCritical func(string) bool) []string {
-	results := map[string]store.TurnJournalRow{}
+	// Some providers number a turn's calls from the start again, so a call id
+	// names a call only within its turn.
+	type callKey struct{ turnID, callID string }
+	results := map[callKey]store.TurnJournalRow{}
 	for _, r := range rows {
 		if r.Kind == store.TurnJournalResult {
-			results[r.CallID] = r
+			results[callKey{r.TurnID, r.CallID}] = r
 		}
 	}
 	var lines []string
@@ -113,7 +153,7 @@ func journalActionLines(rows []store.TurnJournalRow, isCritical func(string) boo
 		if r.Kind != store.TurnJournalIntent {
 			continue
 		}
-		res, answered := results[r.CallID]
+		res, answered := results[callKey{r.TurnID, r.CallID}]
 		if answered && strings.HasPrefix(res.Content, "APPROVAL_REQUIRED") {
 			continue
 		}
@@ -143,7 +183,7 @@ func journalActionLines(rows []store.TurnJournalRow, isCritical func(string) boo
 		lines = append(lines, fmt.Sprintf("%s (call_id %s): %s", line, dashboardText(r.CallID, maxDashboardCardIDLen), outcome))
 	}
 	if len(other) > 0 {
-		lines = append(lines, fmt.Sprintf("%s: other tool calls in that run: %s", waitingApprovalTime(ended), toolCounts(other, failed)))
+		lines = append(lines, fmt.Sprintf("%s: other tool calls up to then: %s", waitingApprovalTime(ended), toolCounts(other, failed)))
 	}
 	return lines
 }

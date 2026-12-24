@@ -150,10 +150,13 @@ request-local tail:
   than a compaction, and only when the cache has already expired (over an hour
   since the last turn ended). What it did is stored on the patrol's own message
   (`TextContent.Wake`) before the first provider call, and replay applies it at
-  the same place, so everything from that wake on is append-only again
+  the same place, so everything from that wake on is append-only again. A
+  patrol newly set to reread the whole chat undoes earlier rewrites, recorded
+  the same way: one full-price request, warm cache or not, then append-only
   ([`PATROL-COST-CONTROLS.md`](PATROL-COST-CONTROLS.md)). Guards:
   `TestColdPatrolWakeShortensOldResultsAndReplaysTheSame`,
-  `TestColdPatrolWakeStartsFromTheCarryForwardRecord` and
+  `TestColdPatrolWakeStartsFromTheCarryForwardRecord`,
+  `TestFullHistoryRestoresWhatEarlierWakesRewrote` and
   `TestPatrolRunsCompactOnSleepEndToEnd` (`internal/agent`). A change to the
   bytes of a stub or of the quoted-messages block costs each live patrol chat
   one uncached turn after the deploy.

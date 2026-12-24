@@ -552,13 +552,15 @@ func applyTurnSummaryCompactions(out []fantasy.Message, summaryIdx, turnStartUse
 // as a synthetic assistant message. Pre-summary entries remain in the
 // DB and the UI; they just stop entering the model's context.
 func replayHistory(ctx context.Context, entries []HistoryEntry, uploadsRoot string) ([]fantasy.Message, error) {
-	out, _, err := replayHistoryState(ctx, entries, uploadsRoot)
+	out, _, err := replayHistoryState(ctx, entries, uploadsRoot, false)
 	return out, err
 }
 
 // replayHistoryState is replayHistory with what a patrol waking on this
-// history could start from.
-func replayHistoryState(ctx context.Context, entries []HistoryEntry, uploadsRoot string) ([]fantasy.Message, wakeState, error) {
+// history could start from. restore replays it as a patrol that rereads the
+// whole chat is sent it (WakeRecord.FullHistory): no earlier wake's rewrite is
+// applied.
+func replayHistoryState(ctx context.Context, entries []HistoryEntry, uploadsRoot string, restore bool) ([]fantasy.Message, wakeState, error) {
 	wake := wakeState{turnStart: -1}
 	// Find the index of the most recent summary entry. Anything before
 	// it is supplanted by the summary itself.
@@ -577,6 +579,7 @@ func replayHistoryState(ctx context.Context, entries []HistoryEntry, uploadsRoot
 	}
 	chosenResult := sel.chosen
 	deferredExchanges := map[int][][]fantasy.Message{}
+	wake.restoredBefore = restoredBefore(effective, restore)
 
 	var out []fantasy.Message
 	var pendingAssistant []fantasy.MessagePart
@@ -656,7 +659,7 @@ func replayHistoryState(ctx context.Context, entries []HistoryEntry, uploadsRoot
 			case "user":
 				flushAssistant()
 				if c.Wake != nil {
-					out = wake.apply(out, *c.Wake, i, sel, deferredExchanges)
+					out = wake.replay(out, *c.Wake, i, sel, deferredExchanges)
 				}
 				isSteer := c.Steered || (!c.TurnStart && turnStartUserIdx > lastSummaryIdx && c.RuntimeToday == "")
 				if !isSteer {
@@ -680,7 +683,10 @@ func replayHistoryState(ctx context.Context, entries []HistoryEntry, uploadsRoot
 		case "turn_summary":
 			var c TurnSummaryContent
 			if err := json.Unmarshal(e.Content, &c); err == nil {
-				if len(c.Compactions) > 0 {
+				// A compaction made on top of a rewrite that is not applied
+				// counts messages this history does not have, and its summary
+				// covers only what the rewrite had left.
+				if len(c.Compactions) > 0 && !wake.skipping {
 					flushAssistant()
 					out = applyTurnSummaryCompactions(out, i, turnStartUserIdx, lastSummaryIdx, c.Compactions, sel, deferredExchanges)
 					wake.noteCompaction()

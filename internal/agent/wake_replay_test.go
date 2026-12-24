@@ -351,7 +351,7 @@ func TestCompactionAfterTheRecordDropsIt(t *testing.T) {
 	l.add("user", "text", TextContent{Text: "carry on"})
 	l.add("assistant", "text", TextContent{Text: "ok"})
 	l.add("assistant", "turn_summary", TurnSummaryContent{Model: wakeModel, Compactions: []agentcore.CompactionRecord{{}}})
-	_, state, err := replayHistoryState(context.Background(), l.entries, "")
+	_, state, err := replayHistoryState(context.Background(), l.entries, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,4 +403,117 @@ func TestStoredCalibration(t *testing.T) {
 	if got := storedCalibration(with(TurnSummaryContent{Model: "google/gemini-3.8-flash", TokenRate: 4}), history, wakeModel); got.Rate != 0 || got.PromptTokens != 0 {
 		t.Errorf("a turn on another model gave %+v", got)
 	}
+}
+
+// Turning full_history on after cold wakes brings the earlier history back,
+// once: that run and every turn after it replay it whole, and nothing is
+// rewritten again until a run without the setting wakes cold.
+func TestFullHistoryRestoresWhatEarlierWakesRewrote(t *testing.T) {
+	full := func(in *TurnInput) { in.PatrolFullHistory = true }
+	for _, carry := range []bool{false, true} {
+		t.Run(fmt.Sprintf("carry-forward=%v", carry), func(t *testing.T) {
+			var record *CarryForward
+			if carry {
+				record = &CarryForward{Text: compactionSummaryPrefix + "] record"}
+			}
+			l := &chatLog{at: wakeStart}
+			l.human("Watch deal 7.", "I will.")
+			for run := 1; run <= 2; run++ {
+				l.patrolStart(run)
+				l.patrolEnd(run, record)
+			}
+			l.at = l.at.Add(6 * time.Hour)
+			_, entry := wakeAt(t, l, 3, l.at, nil)
+			if storedWake(t, entry) == nil {
+				t.Fatal("the cold wake rewrote nothing")
+			}
+			l.entries = append(l.entries, entry)
+			l.patrolEnd(3, record)
+			// The rewritten run compacted: its counts and its summary belong to
+			// the rewritten history.
+			l.add("user", "text", TextContent{Text: "carry on", RuntimeToday: l.at.Format("2006-01-02")})
+			l.add("assistant", "text", TextContent{Text: "ok"})
+			l.add("assistant", "turn_summary", TurnSummaryContent{Model: wakeModel, Compactions: []agentcore.CompactionRecord{
+				{Head: 1, Removed: 2, Summary: compactionSummaryPrefix + "] summary of a rewritten history"},
+			}})
+
+			// The cache is still warm: the setting is honored all the same.
+			sent, entry := wakeAt(t, l, 4, l.at.Add(time.Minute), full)
+			if wake := storedWake(t, entry); wake == nil || *wake != (WakeRecord{FullHistory: true}) {
+				t.Fatalf("wake record = %+v, want the restoration", wake)
+			}
+			for run := 1; run <= 3; run++ {
+				if text, _, _ := toolResultTextFor(t, sent, fmt.Sprintf("read-%d", run)); text != reportTable(run) {
+					t.Errorf("run %d's result is not whole: %.80q", run, text)
+				}
+			}
+			if messageText(sent[0]) != "Watch deal 7." || strings.Contains(strings.Join(wire(t, sent), "\n"), "summary of a rewritten history") {
+				t.Error("the start of the chat was not restored")
+			}
+			l.entries = append(l.entries, entry)
+			assertReplaysPrefix(t, sent, l.entries)
+			l.patrolEnd(4, record)
+			assertReplaysPrefix(t, sent, l.entries)
+
+			// Another run with the setting only appends.
+			l.at = l.at.Add(6 * time.Hour)
+			sent5, entry := wakeAt(t, l, 5, l.at, full)
+			if wake := storedWake(t, entry); wake != nil {
+				t.Fatalf("a second restoration was recorded: %+v", wake)
+			}
+			l.entries = append(l.entries, entry)
+			l.patrolEnd(5, record)
+			assertReplaysPrefix(t, sent, l.entries)
+			assertReplaysPrefix(t, sent5, l.entries)
+
+			// Off again: the next cold wake rewrites, and can be undone again.
+			l.at = l.at.Add(6 * time.Hour)
+			sent6, entry := wakeAt(t, l, 6, l.at, nil)
+			if wake := storedWake(t, entry); wake == nil || wake.FullHistory {
+				t.Fatalf("wake record = %+v, want a rewrite", wake)
+			}
+			l.entries = append(l.entries, entry)
+			l.patrolEnd(6, record)
+			assertReplaysPrefix(t, sent6, l.entries)
+			sent7, entry := wakeAt(t, l, 7, l.at, full)
+			if text, _, _ := toolResultTextFor(t, sent7, "read-1"); text != reportTable(1) {
+				t.Error("the second restoration left run 1 out")
+			}
+			l.entries = append(l.entries, entry)
+			l.patrolEnd(7, record)
+			assertReplaysPrefix(t, sent7, l.entries)
+		})
+	}
+}
+
+// A compaction made after a restoration is of the restored history, so it
+// still applies when a later run restores again.
+func TestRestorationKeepsCompactionsOfTheRestoredHistory(t *testing.T) {
+	full := func(in *TurnInput) { in.PatrolFullHistory = true }
+	l := &chatLog{at: wakeStart}
+	for run := 1; run <= 2; run++ {
+		l.patrolStart(run)
+		l.patrolEnd(run, nil)
+	}
+	for run := 3; run <= 5; run++ {
+		l.at = l.at.Add(6 * time.Hour)
+		var change func(*TurnInput)
+		if run != 3 && run != 5 {
+			change = full
+		}
+		_, entry := wakeAt(t, l, run, l.at, change)
+		l.entries = append(l.entries, entry)
+		l.patrolEnd(run, nil)
+		if run == 4 {
+			l.add("assistant", "turn_summary", TurnSummaryContent{Model: wakeModel, Compactions: []agentcore.CompactionRecord{
+				{Head: 1, Removed: 2, Summary: compactionSummaryPrefix + "] summary of the whole history"},
+			}})
+		}
+	}
+	sent, entry := wakeAt(t, l, 6, l.at, full)
+	if !strings.Contains(strings.Join(wire(t, sent), "\n"), "summary of the whole history") {
+		t.Error("a compaction of the restored history was dropped")
+	}
+	l.entries = append(l.entries, entry)
+	assertReplaysPrefix(t, sent, l.entries)
 }

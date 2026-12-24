@@ -144,8 +144,8 @@ func TestSleepSummarizerWritesOnlyWhenItPays(t *testing.T) {
 	at := func(d time.Duration, ok bool, err error) func(context.Context) (time.Time, bool, error) {
 		return func(context.Context) (time.Time, bool, error) { return time.Now().Add(d), ok, err }
 	}
-	reads := func(err error) func(context.Context, func(string) bool) (PatrolLedger, error) {
-		return func(context.Context, func(string) bool) (PatrolLedger, error) { return ledger, err }
+	reads := func(err error) func(context.Context, LedgerSpan, func(string) bool) (PatrolLedger, error) {
+		return func(context.Context, LedgerSpan, func(string) bool) (PatrolLedger, error) { return ledger, err }
 	}
 	for _, tc := range []struct {
 		name   string
@@ -192,6 +192,56 @@ func TestSleepSummarizerWritesOnlyWhenItPays(t *testing.T) {
 	}
 	if fn, _ := (TurnInput{PatrolSleep: &PatrolSleep{NextWake: at(24*time.Hour, true, nil), Ledger: reads(nil)}}).sleepSummarizer(&itMockModel{}); fn != nil {
 		t.Error("a turn a person sent writes a record")
+	}
+}
+
+// Between a refused call and the next completion the ceiling is read again.
+func TestCachedSummaryStopsWhenTheFirstStepMeetsTheCeiling(t *testing.T) {
+	call := answers(toolCallStream("c1", tools.ChatPatrolToolName, `{"action":"list"}`))
+	var calls []fantasy.Call
+	usage := 0
+	in := summaryInput(t, &usage)
+	in.OverCeiling = func() bool { return usage >= 1 }
+	if got := summarizeBehindCachedPrompt(context.Background(), streamScriptModel(&calls, call, answers(textStream("notes"))), in, "write"); got != "" {
+		t.Errorf("summary = %q, want none", got)
+	}
+	if len(calls) != 1 || usage != 1 {
+		t.Errorf("%d calls, %d metered; want the first only", len(calls), usage)
+	}
+
+	// The compaction that asked for it buys no isolated summary either.
+	calls, usage = nil, 0
+	model := streamScriptModel(&calls, call, answers(textStream("notes")))
+	in.Droppable, in.Model = in.Prefix[1:], model
+	if got := messageText(buildInteractiveCompactionSummarizer(TurnConfig{Model: model, MaxTokens: 1024})(context.Background(), in)); !strings.HasPrefix(got, compactionSummaryPrefix) {
+		t.Errorf("compaction summary = %q, want the placeholder", got)
+	}
+	if len(calls) != 1 {
+		t.Errorf("the compaction made %d calls, want 1", len(calls))
+	}
+}
+
+// The ledger is asked for everything the latest record does not cover, not
+// only the run that is ending.
+func TestLedgerSpanStartsAtTheLatestRecord(t *testing.T) {
+	l := &chatLog{at: wakeStart}
+	l.patrolStart(1)
+	l.patrolEnd(1, nil)
+	l.patrolStart(2)
+	l.patrolEnd(2, nil)
+	if carried, span := lastCarriedActions(l.entries); carried != nil || !span.Since.IsZero() || len(span.History) != len(l.entries) {
+		t.Errorf("no record: %v, since %v, %d entries of %d", carried, span.Since, len(span.History), len(l.entries))
+	}
+	l.at = l.at.Add(time.Hour)
+	l.patrolStart(3)
+	l.patrolEnd(3, &CarryForward{Text: "x", Actions: []string{"act"}})
+	recorded, at := len(l.entries), l.at
+	l.at = l.at.Add(time.Hour)
+	l.patrolStart(4)
+	l.patrolEnd(4, nil)
+	carried, span := lastCarriedActions(l.entries)
+	if len(carried) != 1 || !span.Since.Equal(at) || len(span.History) != len(l.entries)-recorded {
+		t.Errorf("after a record: %v, since %v, %d entries", carried, span.Since, len(span.History))
 	}
 }
 
@@ -305,7 +355,7 @@ func TestPatrolRunsCompactOnSleepEndToEnd(t *testing.T) {
 			UserMessage: patrolText(n), InputKind: InputKindChatPatrol, Model: model, History: l.entries, ConversationID: "sleep",
 			PatrolSleep: &PatrolSleep{
 				NextWake: func(context.Context) (time.Time, bool, error) { return time.Now().Add(next), true, nil },
-				Ledger: func(context.Context, func(string) bool) (PatrolLedger, error) {
+				Ledger: func(context.Context, LedgerSpan, func(string) bool) (PatrolLedger, error) {
 					return PatrolLedger{Actions: []string{"ledger line"}}, nil
 				},
 			},

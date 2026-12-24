@@ -69,6 +69,7 @@ func summarizeBehindCachedPrompt(ctx context.Context, model fantasy.LanguageMode
 		// The run's own steps, in its order, so the prefix is reduced and
 		// marked as it was when it was cached.
 		PrepareStep: chainPrepareSteps(
+			summaryCeilingStep(in.OverCeiling),
 			agentcore.ToolCallInputSanitizeStep(),
 			agentcore.GeminiSignatureStep(),
 			agentcore.ModelContextBudgetStep(in.SystemPrompt, declared, int(maxTokens)),
@@ -98,4 +99,19 @@ func summarizeBehindCachedPrompt(ctx context.Context, model fantasy.LanguageMode
 		return ""
 	}
 	return strings.TrimSpace(last.Content.Text())
+}
+
+// summaryCeilingStep stops the summary before a completion the run can no
+// longer pay for: the refused call before it is metered like any other and may
+// have met the ceiling.
+func summaryCeilingStep(overCeiling func() bool) fantasy.PrepareStepFunction {
+	if overCeiling == nil {
+		return nil
+	}
+	return func(ctx context.Context, opts fantasy.PrepareStepFunctionOptions) (context.Context, fantasy.PrepareStepResult, error) {
+		if overCeiling() {
+			return ctx, fantasy.PrepareStepResult{}, agentcore.ErrCostCeilingExceeded
+		}
+		return ctx, fantasy.PrepareStepResult{Messages: opts.Messages}, nil
+	}
 }

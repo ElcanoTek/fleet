@@ -410,7 +410,7 @@ You still see the whole chat; nothing is deleted. Notes can leave something out,
 so if a run misses a detail from long ago, tell it, or turn this off for that
 patrol: open **Patrols & timers**, expand the patrol, press **Edit schedule &
 task** and turn on **Reread the whole chat on every run** (or ask the assistant
-to do it). That costs more. A patrol that runs every hour or more often is not
+to do it). Its next run gets the earlier messages back too. That costs more. A patrol that runs every hour or more often is not
 affected while it keeps running.
 
 ### ACP clients (Zed, Neovim, Emacs, JetBrains, Buzz)
