@@ -73,6 +73,18 @@ Aggregation happens strictly over rows the governed core already writes:
   existing row's conversation model as it is at the upgrade (the model the
   report already showed for it); a row whose conversation was already gone
   keeps `NULL` and falls back to the join, i.e. the empty key.
+- **A task iteration keeps the model that billed it** (F-209). Its row names
+  the task's model, or the model the run fell back to and finished on (the
+  task's fallback model, a model failover to another model; not the same
+  model on another provider): the scheduled agent reports it
+  (`agent.Agent.FellBackTo`, from `agentcore.Result.ModelSlug`), the runner
+  carries it on the session (`LogSession.FallbackModel`) to the iteration
+  (`TaskIteration.FallbackModel`), and `db.AddTaskIteration` writes it in
+  place of the task's model. A looped iteration is first written at its
+  start, before the run could fall back, so the write that finalizes the row
+  sets the model when it names a fallback; one that names none leaves it.
+  So a zero-rated task's paid fallback spend is filed under the paid model,
+  as a chat turn's is.
 - **Costs are summed as recorded, in every grouping.** A step on a zero-rated
   model records $0 when it runs (the pin's `$0` pricing override, or the
   provider's $0 for a `:free` slug, docs/PINNED-MODELS.md). An override
@@ -738,10 +750,10 @@ plus a trailing `TOTAL` row. Same admin gate + `group_by`/`from`/`to` params as 
   carry the chat's model at the upgrade, so a chat switched before then
   still has its older turns under its later model; nothing records which
   model those turns really ran on.
-- Task-side fallback attribution: a task iteration's model is the task's
-  model even when the run fell back to another one, so a zero-rated task's
-  paid fallback spend is filed under the zero-rated model (it still counts
-  in every total and in billed spend, since costs are summed as recorded).
+- Task-side per-model attribution finer than one model per run: a run that
+  fell back part way is filed whole under the model it finished on, as a
+  chat turn is. Iterations recorded before F-209 keep the task's model even
+  when their run fell back; nothing recorded which model served them.
 - `split=model` for the CSV export, and splits by anything but model or of
   anything but day and week: the model mix needs only this one, and a CSV
   with one row per bucket and model is a different file shape.

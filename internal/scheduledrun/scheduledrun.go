@@ -648,7 +648,8 @@ func (r *Runner) Run(ctx context.Context, task *models.Task) (*models.LogSession
 
 // singlePassIteration is the telemetry row for a non-looped run: iteration 1,
 // passed on a clean return and failed otherwise, carrying the session's spend
-// and the runner's copy of the task's attribution (withTaskAttribution).
+// and the runner's copy of the task's attribution (withTaskAttribution), and
+// the model the run fell back to, if it did.
 func singlePassIteration(task *models.Task, startedAt, completedAt time.Time, session *models.LogSession, runErr error) *models.TaskIteration {
 	it := &models.TaskIteration{
 		TaskID:          task.ID,
@@ -665,6 +666,7 @@ func singlePassIteration(task *models.Task, startedAt, completedAt time.Time, se
 		it.CostUSD = session.Cost
 		it.PromptTokens = int64(session.PromptTokens)
 		it.CompletionTokens = int64(session.CompletionTokens)
+		it.FallbackModel = session.FallbackModel
 	}
 	withTaskAttribution(it, task)
 	return it
@@ -1242,6 +1244,11 @@ func (r *Runner) runWorker(ctx context.Context, task *models.Task, extraPrompt s
 	ctx = mcp.WithA2ADepth(ctx, task.A2ADelegationDepth)
 	runErr := a.Execute(ctx, prompt)
 	session := convertLogSession(a.LogSession())
+	if session != nil {
+		// The model that billed the run, when it fell back: the iteration
+		// row files the spend under it, not the task's model (F-209).
+		session.FallbackModel = a.FellBackTo()
+	}
 	if runErr != nil {
 		return session, false, "", runErr
 	}

@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/fantasy"
+
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/fakellm"
 )
@@ -69,5 +71,43 @@ func TestRunTurnReportsTheModelAPatrolFellBackTo(t *testing.T) {
 	}
 	if res.Model != paidFallback || res.FellBack {
 		t.Fatalf("own-model result model = %q, fell back = %v; want %q and false", res.Model, res.FellBack, paidFallback)
+	}
+}
+
+// TestScheduledRunReportsTheModelItFellBackTo (F-209): a scheduled run on a
+// zero-rated model whose provider rejects the request is served by the task's
+// paid fallback model, and the agent names that model so the runner files the
+// run's spend under it. A run its own model serves names none. The scripted
+// model never confirms its audit, so both runs end at the round cap: a failed
+// run's spend still counts, so the attribution must hold whatever the outcome.
+func TestScheduledRunReportsTheModelItFellBackTo(t *testing.T) {
+	const freeModel, paidFallback = "meta-llama/llama-4-maverick:free", "anthropic/claude-opus-4.8"
+	fake := fakellm.New()
+	fake.SetDefault(fakellm.Scenario{Steps: []fakellm.Step{fakellm.TextStep("pacing checked")}})
+	mgr := newFakeLLMManagerWithHandler(t, rejectModel(freeModel, fake.Handler()), nil)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	resolve := func(slug string) fantasy.LanguageModel {
+		m, err := mgr.Resolve(ctx, slug)
+		if err != nil {
+			t.Fatalf("Resolve(%q): %v", slug, err)
+		}
+		return m
+	}
+
+	a := newTestScheduledAgent(t, resolve(freeModel))
+	a.fallbackModel = resolve(paidFallback)
+	if err := a.Execute(ctx, "check the pacing"); err == nil {
+		t.Fatal("the scripted run unexpectedly passed its finish check; the test no longer covers a failed run")
+	}
+	if got := a.FellBackTo(); got != paidFallback {
+		t.Fatalf("FellBackTo = %q after a run its free model's provider rejected; want %q", got, paidFallback)
+	}
+
+	own := newTestScheduledAgent(t, resolve(paidFallback))
+	_ = own.Execute(ctx, "check the pacing")
+	if got := own.FellBackTo(); got != "" {
+		t.Fatalf("FellBackTo = %q for a run its own model served; want none", got)
 	}
 }

@@ -174,3 +174,67 @@ func TestIterationOfADeletedTaskKeepsTheRunnersAttribution(t *testing.T) {
 			nullOwner, nullKey, nullModel)
 	}
 }
+
+// TestIterationThatFellBackIsFiledUnderTheModelThatServedIt (F-209): a run of
+// a task on a zero-rated model that falls back to a paid model records its
+// spend under the paid model, so group_by=model does not show paid spend as
+// the free model's. A looped iteration is first written at its start, before
+// the run has fallen back, so the final write of the same row must move it.
+// An iteration that did not fall back keeps the task's model.
+func TestIterationThatFellBackIsFiledUnderTheModelThatServedIt(t *testing.T) {
+	t.Parallel()
+
+	db := setupTestDB(t)
+	ctx := context.Background()
+	freeModel, paidFallback := "meta-llama/llama-4-maverick:free", "anthropic/claude-opus-4.8"
+	ran := time.Now().UTC().Add(-time.Minute)
+	task := &models.Task{ID: uuid.New(), Prompt: "pacing", Status: models.TaskStatusRunning,
+		CreatedAt: ran, Model: &freeModel}
+	if err := db.AddTask(ctx, task); err != nil {
+		t.Fatalf("AddTask: %v", err)
+	}
+
+	// Iteration 1 is written at its start (the looped shape), then finalized
+	// with the fallback it finished on.
+	fellBack := &models.TaskIteration{ID: uuid.New(), TaskID: task.ID, IterationNumber: 1, StartedAt: ran,
+		Status: models.IterationStatusRunning, Model: &freeModel}
+	if err := db.AddTaskIteration(ctx, fellBack); err != nil {
+		t.Fatalf("AddTaskIteration (start): %v", err)
+	}
+	done := ran.Add(10 * time.Second)
+	fellBack.CompletedAt, fellBack.CostUSD, fellBack.Status = &done, 3, models.IterationStatusFailed
+	fellBack.FallbackModel = paidFallback
+	if err := db.AddTaskIteration(ctx, fellBack); err != nil {
+		t.Fatalf("AddTaskIteration (end): %v", err)
+	}
+	// Iteration 2 is written once (the single-pass shape) and ran on the
+	// task's own model.
+	own := &models.TaskIteration{ID: uuid.New(), TaskID: task.ID, IterationNumber: 2, StartedAt: ran,
+		CompletedAt: &done, Status: models.IterationStatusPassed, Model: &freeModel}
+	if err := db.AddTaskIteration(ctx, own); err != nil {
+		t.Fatalf("AddTaskIteration: %v", err)
+	}
+	// Iteration 3 falls back on its only write; a later write of the same row
+	// that names no fallback (none does today) must not move it back.
+	single := &models.TaskIteration{ID: uuid.New(), TaskID: task.ID, IterationNumber: 3, StartedAt: ran,
+		CompletedAt: &done, CostUSD: 2, Status: models.IterationStatusPassed, Model: &freeModel, FallbackModel: paidFallback}
+	if err := db.AddTaskIteration(ctx, single); err != nil {
+		t.Fatalf("AddTaskIteration: %v", err)
+	}
+	single.FallbackModel = ""
+	if err := db.AddTaskIteration(ctx, single); err != nil {
+		t.Fatalf("AddTaskIteration (rewrite): %v", err)
+	}
+
+	rows, err := db.TaskUsage(ctx, ran.Add(-time.Minute), time.Now().UTC().Add(time.Minute), "model")
+	if err != nil {
+		t.Fatalf("TaskUsage: %v", err)
+	}
+	buckets := bucketMap(rows)
+	if b := buckets[paidFallback]; !almostEqual(b.TaskCostUSD, 5) || b.TaskIterations != 2 {
+		t.Errorf("paid fallback bucket = %+v, want both fallback runs' 5 credits (all: %+v)", b, rows)
+	}
+	if b := buckets[freeModel]; !almostEqual(b.TaskCostUSD, 0) || b.TaskIterations != 1 {
+		t.Errorf("free model bucket = %+v, want only the run it served, at 0 (all: %+v)", b, rows)
+	}
+}

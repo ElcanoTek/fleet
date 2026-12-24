@@ -547,6 +547,13 @@ type TaskIteration struct {
 	CreatedBy      *uuid.UUID `json:"-"`
 	CreatedByKeyID *string    `json:"-"`
 	Model          *string    `json:"-"`
+	// FallbackModel names the model the iteration's run fell back to and
+	// finished on (a task fallback model, a provider failover to another
+	// model), from LogSession.FallbackModel; empty when the task's own model
+	// served it. db.AddTaskIteration files the iteration's spend under it
+	// instead of the task's model: that model billed it (F-209). Never
+	// serialized, and not read back by ListTaskIterations.
+	FallbackModel string `json:"-"`
 }
 
 // User is an account with Operations Center access as this plane sees it: a
@@ -1906,6 +1913,11 @@ type LogSession struct {
 	// (#797) from the driver to the runner, redacted like every other session
 	// field before it leaves the process boundary.
 	OutputJSON string `json:"output_json,omitempty"`
+	// FallbackModel hands the runner the model the run fell back to and
+	// finished on (agent.Agent.FellBackTo), empty when the task's own model
+	// served it, so the iteration's spend is filed under the model that
+	// billed it (F-209). Never serialized: the run log keeps its shape.
+	FallbackModel string `json:"-"`
 	// RunOutcome / RunOutcomeDetail hand a successful run's declared outcome
 	// (RunOutcomeBlocked, from completion.blocked_when) from the driver to the
 	// runner, which writes them onto the task with the success transition.
