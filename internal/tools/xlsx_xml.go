@@ -289,28 +289,57 @@ func renameXLSXSheet(pkg *xlsxPackage, oldName, newName string) error {
 
 // renameSheetRefs rewrites the references to a sheet in a defined name's
 // formula, quoted ('Old name'!A1) or bare (Old!A1). The new name is always
-// quoted, which is valid whatever it contains.
+// quoted, which is valid whatever it contains. The formula is scanned token by
+// token, because a sheet's name inside a string literal ("Old!") is text, and a
+// double quote inside a quoted sheet name does not open a string.
 func renameSheetRefs(formula, oldName, newName string) string {
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'!" }
-	formula = strings.ReplaceAll(formula, quote(oldName), quote(newName))
+	oldQuoted, oldBare, renamed := quote(oldName), oldName+"!", quote(newName)
 	var out strings.Builder
-	for bare := oldName + "!"; ; {
-		i := strings.Index(formula, bare)
-		if i < 0 {
-			break
+	prev := rune(0) // the character before rest
+	for rest := formula; rest != ""; {
+		n, text := 0, ""
+		switch {
+		case rest[0] == '"':
+			n = quotedLen(rest)
+		case rest[0] == '\'':
+			n = quotedLen(rest)
+			if strings.HasPrefix(rest[n:], "!") {
+				n++
+			}
+			if rest[:n] == oldQuoted {
+				text = renamed
+			}
+		// "Old!" ending a longer name (MyOld!, [1]Old!) is another sheet.
+		case strings.HasPrefix(rest, oldBare) && !unicode.IsLetter(prev) && !unicode.IsDigit(prev) && !strings.ContainsRune("_.]", prev):
+			n, text = len(oldBare), renamed
+		default:
+			_, n = utf8.DecodeRuneInString(rest)
 		}
-		// "Old!" ending a longer name (MyOld!, 'My Old'!) is another sheet.
-		prev, _ := utf8.DecodeLastRuneInString(out.String() + formula[:i])
-		out.WriteString(formula[:i])
-		if unicode.IsLetter(prev) || unicode.IsDigit(prev) || strings.ContainsRune("_.']", prev) {
-			out.WriteString(bare)
-		} else {
-			out.WriteString(quote(newName))
+		if text == "" {
+			text = rest[:n]
 		}
-		formula = formula[i+len(bare):]
+		out.WriteString(text)
+		prev, _ = utf8.DecodeLastRuneInString(rest[:n])
+		rest = rest[n:]
 	}
-	out.WriteString(formula)
 	return out.String()
+}
+
+// quotedLen is the length of the quoted run s opens with, both quotes included.
+// Inside it a doubled quote stands for one; an unclosed run goes to the end.
+func quotedLen(s string) int {
+	for i := 1; i < len(s); i++ {
+		if s[i] != s[0] {
+			continue
+		}
+		if i+1 < len(s) && s[i+1] == s[0] {
+			i++
+			continue
+		}
+		return i + 1
+	}
+	return len(s)
 }
 
 var xlsxCellRefRe = regexp.MustCompile(`^([A-Z]{1,3})([1-9][0-9]{0,6})$`)

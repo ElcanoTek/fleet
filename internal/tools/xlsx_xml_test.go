@@ -190,3 +190,35 @@ func TestXLSXInspectCountsFormulas(t *testing.T) {
 		t.Fatalf("a malformed sheet is not reported: %s", out)
 	}
 }
+
+func TestRenameSheetRefs(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		`IF(A1="Data!",Data!$A$1,0)`:              `IF(A1="Data!",'Report'!$A$1,0)`,
+		`IF(A1="'Data'!",'Data'!$A$1,0)`:          `IF(A1="'Data'!",'Report'!$A$1,0)`,
+		`IF(A1="say ""Data!"" now",Data!A1,0)`:    `IF(A1="say ""Data!"" now",'Report'!A1,0)`,
+		`IF(A1="""Data!",Data!A1,"Data!""")`:      `IF(A1="""Data!",'Report'!A1,"Data!""")`,
+		`""&Data!A1&"it's"&Data!B1`:               `""&'Report'!A1&"it's"&'Report'!B1`,
+		`'My "x'!A1+Data!A1+'It''s Data'!A1`:      `'My "x'!A1+'Report'!A1+'It''s Data'!A1`,
+		`SUM(Data!A1:Data!B2,MyData!A1,éData!A1)`: `SUM('Report'!A1:'Report'!B2,MyData!A1,éData!A1)`,
+		`[1]Data!A1+Data!A1`:                      `[1]Data!A1+'Report'!A1`,
+		`Data!A1&"unclosed Data!`:                 `'Report'!A1&"unclosed Data!`,
+	} {
+		if got := renameSheetRefs(in, "Data", "Report"); got != want {
+			t.Errorf("%s:\n got %s\nwant %s", in, got, want)
+		}
+	}
+	if got := renameSheetRefs(`'It''s "Q1"'!A1&"'It''s "`, `It's "Q1"`, `Bob's`); got != `'Bob''s'!A1&"'It''s "` {
+		t.Errorf("quoted names: %s", got)
+	}
+
+	// Through the workbook, where the formula's quotes may be XML-escaped.
+	pkg := xlsxTestPackage("", "")
+	pkg.files["xl/workbook.xml"] = []byte(strings.Replace(xlsxTestWorkbook, `>Data!$A$1,`, `>IF(A1=&quot;Data!&quot;,Data!$A$1,0),`, 1))
+	if err := renameXLSXSheet(pkg, "Data", "Report"); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(pkg.files["xl/workbook.xml"]); !strings.Contains(got, `>IF(A1=&#34;Data!&#34;,&#39;Report&#39;!$A$1,0),`) {
+		t.Errorf("workbook: %s", got)
+	}
+}
