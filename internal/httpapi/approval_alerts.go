@@ -262,7 +262,8 @@ func (s *Server) effectiveApprovalAlertRulesForDispatch(ctx context.Context) []c
 // missing) and the authorized Multiplayer participant list under the bounded
 // alert context. Private, archived, or lockdown chats never expand beyond the
 // owner/actor, and explicitly excluded Multiplayer users are always filtered
-// out.
+// out. Lockdown is lockdownApplies, so FLEET_LOCKDOWN_ONLY covers a chat
+// created before the switch was turned on.
 func (s *Server) resolveApprovalAlertMetadata(ctx context.Context, ownerEmail, actorEmail, convID, fallbackTitle string) (string, []string) {
 	title := fallbackTitle
 	var extra []string
@@ -271,10 +272,37 @@ func (s *Server) resolveApprovalAlertMetadata(ctx context.Context, ownerEmail, a
 			if strings.TrimSpace(title) == "" {
 				title = conv.Title
 			}
-			extra = activeMultiplayerParticipants(conv)
+			if !s.lockdownApplies(conv.Lockdown) {
+				extra = s.authorizedAlertParticipants(ctx, conv)
+			}
 		}
 	}
 	return title, mergeAlertParticipants(ownerEmail, actorEmail, extra)
+}
+
+// authorizedAlertParticipants keeps the chat's listed participants who may
+// open it now. The stored list is only what the owner typed: it is checked
+// for shape, not against accounts, and disabling an account or making it a
+// viewer leaves it in place. So each name goes through the check that lets a
+// participant into the chat (GetMultiplayerConversation: a live, enabled,
+// non-viewer account, not excluded, on the chat's team), and anyone who fails
+// it, or whose check errors, gets no alert: an alert carries the chat's
+// title, link and roster.
+func (s *Server) authorizedAlertParticipants(ctx context.Context, conv *store.Conversation) []string {
+	candidates := activeMultiplayerParticipants(conv)
+	out := make([]string, 0, len(candidates))
+	for _, p := range candidates {
+		mc, err := s.store.GetMultiplayerConversation(ctx, p, conv.ID)
+		if err != nil {
+			logging.From(ctx).Warn("approval alert: participant access check failed; not alerting them",
+				"conv_id", safe.LogSafe(conv.ID), "err", safe.LogSafe(err.Error()))
+			continue
+		}
+		if mc != nil {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func activeMultiplayerParticipants(conv *store.Conversation) []string {
