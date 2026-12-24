@@ -160,7 +160,8 @@ function useElapsed(progress: TurnProgress): number {
 // name in the request. It is `aria-disabled` then, and once pressed, never
 // `disabled`: a disabled button takes no hover or focus, so its tooltip could
 // not say what it is for, and disabling the button just pressed would drop
-// keyboard focus.
+// keyboard focus. Flag's Button ignores the pointer while `aria-disabled`; this
+// one does not, for the same tooltip (the click handler checks the state).
 export function FinishTurnButton({ finishing, ready, onFinish }: { finishing: boolean; ready: boolean; onFinish: () => void }) {
   const label = finishing ? tr("Answering now…") : tr("Answer now");
   return (
@@ -174,7 +175,7 @@ export function FinishTurnButton({ finishing, ready, onFinish }: { finishing: bo
             aria-disabled={finishing || !ready}
             aria-label={label}
             data-testid="finish-turn"
-            className="h-[2.1rem] shrink-0 rounded-[var(--radius-pill)] px-2.5 text-xs aria-disabled:cursor-default aria-disabled:opacity-60"
+            className="h-[2.1rem] shrink-0 rounded-[var(--radius-pill)] px-2.5 text-xs aria-disabled:pointer-events-auto aria-disabled:cursor-default aria-disabled:opacity-60"
             onClick={() => {
               if (ready && !finishing) onFinish();
             }}
@@ -183,7 +184,7 @@ export function FinishTurnButton({ finishing, ready, onFinish }: { finishing: bo
             {label}
           </Button>
         </TooltipTrigger>
-        <TooltipContent side="top" collisionPadding={8}>
+        <TooltipContent side="top" collisionPadding={8} className="max-w-56">
           {finishing
             ? tr("Wrapping up now without running any more tools.")
             : tr("Stop using tools and answer now with what's already gathered.")}

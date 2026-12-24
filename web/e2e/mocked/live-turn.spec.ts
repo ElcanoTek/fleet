@@ -39,8 +39,10 @@ async function startTurn(page: Page) {
   await push(page, [
     ["conversation", { id: CONV, title: "Audit the deals", persona: "default" }, 1],
   ]);
-  // Nothing to name in the request until the server has named the turn.
+  // Nothing to name in the request until the server has named the turn, though
+  // the button already explains itself.
   await expect(finishButton(page)).toBeDisabled({ timeout: 15_000 });
+  await finishButton(page).hover({ timeout: 5_000 });
   await push(page, [
     ["turn.started", { turn_id: "turn-1", persona: "default" }, 2],
     ["tool.call", { id: "t1", name: "run_python", input: "{}" }, 3],
@@ -138,15 +140,19 @@ test("the button says what it does on hover and on focus, whole and above it", a
   const tip = page.locator('[data-slot="tooltip-content"]');
   const shown = async (text: string) => {
     await expect(tip).toContainText(text);
-    const [t, b] = [await tip.boundingBox(), await page.getByTestId("finish-turn").boundingBox()];
-    expect(t!.y).toBeGreaterThanOrEqual(0);
-    expect(t!.y + t!.height).toBeLessThanOrEqual(b!.y);
-    expect(t!.x).toBeGreaterThanOrEqual(0);
-    expect(t!.x + t!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+    // It slides into place, so its position is read until it settles.
+    await expect(async () => {
+      const [t, b] = [await tip.boundingBox(), await page.getByTestId("finish-turn").boundingBox()];
+      expect(t!.y).toBeGreaterThanOrEqual(0);
+      expect(t!.y + t!.height).toBeLessThanOrEqual(b!.y);
+      expect(t!.x).toBeGreaterThanOrEqual(0);
+      expect(t!.x + t!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+    }).toPass({ timeout: 5_000 });
   };
   await finishButton(page).hover();
   await shown("Stop using tools and answer now with what's already gathered.");
-  await page.mouse.move(0, 0);
+  // In steps, as a hand moves: the tooltip waits to see the pointer is not on its way to it.
+  await page.mouse.move(0, 0, { steps: 8 });
   await expect(tip).toHaveCount(0);
 
   await page.getByRole("button", { name: "Stop generating" }).focus();
@@ -155,6 +161,8 @@ test("the button says what it does on hover and on focus, whole and above it", a
   await shown("Stop using tools and answer now with what's already gathered.");
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("finish-turn")).toBeFocused();
+  // Pressing closes it. Radix drops a reopening during that fade, so wait it out.
+  await expect(tip).toHaveCount(0);
   await page.getByTestId("finish-turn").hover();
   await shown("Wrapping up now without running any more tools.");
 });
