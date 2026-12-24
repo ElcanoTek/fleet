@@ -150,6 +150,12 @@ type TurnConfig struct {
 	// SteerSource is the mid-turn input seam (#785): acknowledged messages
 	// inject at PrepareStep boundaries. nil = no steering.
 	SteerSource agentcore.SteerSource
+
+	// Finish is agentcore.Deps.Finish: the user's "finish with what you have"
+	// request. nil = the turn cannot be asked.
+	Finish *agentcore.FinishSignal
+	// LiveProgress is agentcore.RunConfig.LiveProgress.
+	LiveProgress bool
 }
 
 // messagesInput adapts a pre-built message slice to agentcore.InputSource.
@@ -204,6 +210,7 @@ func RunInteractiveTurn(ctx context.Context, tc TurnConfig, obs agentcore.Observ
 		HealthRegistry:          tc.HealthRegistry,
 		TurnJournal:             tc.TurnJournal,
 		SteerSource:             tc.SteerSource,
+		Finish:                  tc.Finish,
 	}
 
 	// Per-user remote-MCP overlay (#443): advertise the shared catalog merged
@@ -233,6 +240,7 @@ func RunInteractiveTurn(ctx context.Context, tc TurnConfig, obs agentcore.Observ
 		RuntimeDateInInput: tc.RuntimeDateInMessages,
 		EnableResendBudget: tc.EnableResendBudget,
 		SpendCheckpoint:    tc.SpendCheckpoint,
+		LiveProgress:       tc.LiveProgress,
 	}
 	return agentcore.Run(ctx, agentcore.ModeInteractive, cfg, deps)
 }

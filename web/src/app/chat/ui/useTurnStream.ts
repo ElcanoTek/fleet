@@ -121,6 +121,7 @@ import { requestFollowBottom } from "./stickToBottom";
 import { joinTextSegments } from "./textSegments";
 import { foldNarration, settleDone, settleDoneMessages, settleNarration } from "./turnNarration";
 import { parseConnectorReauth } from "./ConnectorReauthCard";
+import { EMPTY_LIVE_TURN, parseTurnProgress, type LiveTurn } from "./liveTurn";
 import { patchApproval, placeApproval, placeAutoSavedMemory, placeConnectorReauth, placeMemoryProposal, supersedeApprovals } from "./transcriptCards";
 import type { ConversationSummary, MCPServerInfo } from "./chat-experience";
 import type { PerConvComposerState } from "./usePerConvComposerState";
@@ -801,6 +802,12 @@ export interface UseTurnStream {
   // "after_write" (a change it is making finishes first), "none" (nothing to
   // stop), or undefined when the answer did not say.
   sendNowQueuedInput: (convId: string, inputId: string) => Promise<SendNowInterrupt | undefined>;
+  // The running turn of each conversation, as the server's turn.progress
+  // frames report it. No entry: no turn, or nothing reported yet.
+  liveTurns: ReadonlyMap<string, LiveTurn>;
+  // Ask the conversation's running turn to stop gathering and answer from what
+  // it has. Unlike Stop, the turn goes on to its answer.
+  finishTurn: (convId: string) => Promise<void>;
   // Follow the server-side drain of this conversation's queue to the screen
   // (#785). Call it whenever a turn's stream ends.
   followQueueDrain: (convId: string) => Promise<void>;
@@ -809,6 +816,13 @@ export interface UseTurnStream {
   // (docs/RESUME-AFTER-APPROVAL.md). waitMs bounds how long to keep looking.
   followApprovalResume: (convId: string, waitMs: number) => Promise<void>;
 }
+
+const TERMINAL_TURN_EVENTS: ReadonlySet<string> = new Set([
+  "turn.completed",
+  "turn.cancelled",
+  "turn.error",
+  "turn.model_required",
+]);
 
 export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   // Destructure into the SAME local names the moved bodies already use, so
@@ -860,7 +874,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     userEmail,
     modelError,
     markConvStreaming,
-    markConvIdle,
+    markConvIdle: markConvIdleRaw,
     abortControllersRef,
     attachedConvIdsRef,
     lastEventIdByConvRef,
@@ -905,6 +919,23 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   const putQueue = (convId: string, items: QueuedInput[]) => {
     queuedInputsRef.current = new Map(queuedInputsRef.current).set(convId, items);
     setQueuedInputs((cur) => new Map(cur).set(convId, items));
+  };
+  // The running turns' live snapshots. Each frame replaces the last; the entry
+  // goes when the turn ends or this browser stops following it, so a later
+  // turn never starts with an earlier one's numbers.
+  const [liveTurns, setLiveTurns] = useState<ReadonlyMap<string, LiveTurn>>(() => new Map<string, LiveTurn>());
+  const patchLiveTurn = (convId: string, update: (cur: LiveTurn) => LiveTurn) =>
+    setLiveTurns((cur) => new Map(cur).set(convId, update(cur.get(convId) ?? EMPTY_LIVE_TURN)));
+  const dropLiveTurn = (convId: string) =>
+    setLiveTurns((cur) => {
+      if (!cur.has(convId)) return cur;
+      const next = new Map(cur);
+      next.delete(convId);
+      return next;
+    });
+  const markConvIdle: TurnStreamDeps["markConvIdle"] = (convId) => {
+    dropLiveTurn(convId);
+    markConvIdleRaw(convId);
   };
   // One drain-follower per conversation (followQueueDrain re-enters itself
   // through the reattach it awaits).
@@ -1089,6 +1120,32 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     } finally {
       if (!unauthorized) void refreshQueue(convId);
     }
+  };
+
+  const finishTurn = async (convId: string) => {
+    const url = conversationApiPath(convId, "finish");
+    if (!url) return;
+    patchLiveTurn(convId, (cur) => ({ ...cur, finishing: true, finishFailed: false }));
+    // Names the turn on screen, so a late click cannot cut short the next one.
+    const turnId = currentTurnIdByConvRef.current.get(convId);
+    let failed = true;
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(turnId ? { turn_id: turnId } : {}),
+      });
+      if (res.ok) return;
+      if (res.status === 401) notifySessionExpired();
+      // 409: the turn ended first. Its own end is about to reach the screen.
+      failed = res.status !== 409;
+    } catch {
+      // Not delivered, as far as this browser knows: offer it again.
+    }
+    setLiveTurns((cur) => {
+      const live = cur.get(convId);
+      return live ? new Map(cur).set(convId, { ...live, finishing: false, finishFailed: failed }) : cur;
+    });
   };
 
   // ── Losing the socket is not the same as losing the turn ────────────────
@@ -3064,6 +3121,22 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     if (event.event === "connector.reauth_required") {
       const card = parseConnectorReauth(payload);
       if (card) setConvMessages(ctx.target, (curr) => placeConnectorReauth(curr, ctx.assistantId, card));
+      return;
+    }
+
+    if (TERMINAL_TURN_EVENTS.has(event.event)) {
+      // The terminal frame carries the final numbers; the live ones are over.
+      dropLiveTurn(ctx.target);
+    }
+
+    if (event.event === "turn.progress") {
+      const { progress, finishing } = parseTurnProgress(payload, performance.now());
+      patchLiveTurn(ctx.target, (cur) => ({
+        ...cur,
+        progress,
+        // A click the server has not answered yet still counts.
+        finishing: finishing || cur.finishing,
+      }));
       return;
     }
 
@@ -5700,5 +5773,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     refreshQueue,
     removeQueuedInput,
     sendNowQueuedInput,
+    liveTurns,
+    finishTurn,
   };
 }

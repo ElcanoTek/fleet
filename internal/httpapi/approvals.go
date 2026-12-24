@@ -2926,13 +2926,16 @@ func approvalOutcomeFlags(a *store.Approval) map[string]any {
 }
 
 // notRunResultTexts are the result texts of an approved row whose call was not
-// run (approvalOutcomeFlags' not_run): agentcore.NotRunRefusal itself, and the
-// texts a record is rewritten to when its call was not run: the run's end, a
-// panic in fleet's checks before it ran (RecordActionRefused), and a record
-// that could not be written (abandonRecord).
+// run (approvalOutcomeFlags' not_run): agentcore.NotRunRefusal and
+// FinishRefusal themselves, and the texts a record is rewritten to when its
+// call was not run: the run's end or the user's finish request, a panic in
+// fleet's checks before it ran (RecordActionRefused), and a record that could
+// not be written (abandonRecord).
 var notRunResultTexts = map[string]bool{
 	agentcore.NotRunRefusal:                                     true,
 	store.RefusedRecordText(agentcore.NotRunRefusal):            true,
+	agentcore.FinishRefusal:                                     true,
+	store.RefusedRecordText(agentcore.FinishRefusal):            true,
 	store.RefusedRecordText(agentcore.NotRunCheckFailedRefusal): true,
 	store.RefusedRecordText(unwrittenRecordRefusal):             true,
 }

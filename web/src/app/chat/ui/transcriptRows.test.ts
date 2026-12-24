@@ -4,6 +4,7 @@ import {
   canRetryTurn,
   hasHiddenOtherUserTurnDetails,
   messageHasRenderableContent,
+  sentRunningTurn,
   showsEmptyReplyNotice,
   turnSendersByMessageId,
   type BuildTranscriptRowsInput,
@@ -373,3 +374,19 @@ describe("turnSendersByMessageId and hasHiddenOtherUserTurnDetails", () => {
   });
 });
 
+
+describe("sentRunningTurn", () => {
+  const sent = (id: number, senderEmail?: string, steered?: boolean): Message => ({
+    ...userMsg(id, "go"),
+    ...(senderEmail ? { senderEmail } : {}),
+    ...(steered ? { steered } : {}),
+  });
+  it("is the viewer's when they sent the prompt being answered", () => {
+    expect(sentRunningTurn([sent(1, "a@x.com"), sent(2, "B@x.com")], "b@x.com")).toBe(true);
+    expect(sentRunningTurn([sent(1)], "b@x.com")).toBe(true);
+  });
+  it("is not when a teammate sent it, even if the viewer steered it", () => {
+    expect(sentRunningTurn([sent(1, "a@x.com"), sent(2, "b@x.com", true)], "b@x.com")).toBe(false);
+    expect(sentRunningTurn([], "b@x.com")).toBe(false);
+  });
+});

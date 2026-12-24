@@ -1424,6 +1424,10 @@ func (s *Server) runTurnAsync(
 		}
 	})
 
+	// The live turn bar's first snapshot: the engine's own starts with its first
+	// model call, after the turn's sandbox and connectors are up.
+	buf.Emit(agentcore.EventTurnProgress, map[string]any{})
+
 	// Mock mode: short-circuit the LLM loop with a scripted stream for
 	// Playwright + CI. Skips history replay + provider call entirely.
 	if s.cfg.MockMode {
@@ -1506,6 +1510,8 @@ func (s *Server) runTurnAsync(
 		CommitUser:     commits.commitUser,
 		CommitTerminal: commits.commitTerminal,
 		SteerSource:    steerSourceOrNil(steer),
+		Finish:         buf.finish,
+		LiveProgress:   true,
 		InputKind:      inputKind,
 		Attended:       attended,
 		SenderEmail:    senderEmail,

@@ -77,7 +77,7 @@ var (
 // stays a failure.
 func ClassifyToolOutcome(r ToolResultFacts) ToolOutcome {
 	text := strings.TrimSpace(r.Text)
-	if r.NotRun || (r.IsErr && text == NotRunRefusal) {
+	if r.NotRun || (r.IsErr && IsNotRunRefusal(text)) {
 		return OutcomeCancelled
 	}
 	if !r.IsErr {

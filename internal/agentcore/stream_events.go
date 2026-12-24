@@ -43,7 +43,8 @@ type RunEntry struct {
 	ToolInput  string // raw JSON the model emitted (tool_call only)
 	IsErr      bool   // tool_result only
 	// NotRun marks a tool_result for a call that was not run because its run
-	// had already ended (refuseAfterRunEnded, NotRunRefusal). tool_result only;
+	// had already ended (refuseAfterRunEnded, NotRunRefusal) or had been asked
+	// to finish (FinishRefusal). tool_result only;
 	// always an error result.
 	NotRun bool
 	// Card is the validated spec of a card show_ui drew by reference
@@ -188,6 +189,9 @@ type streamSink struct {
 	// carries "critical": true, so a Send now never cuts off a write the turn
 	// is running (docs/INPUT-QUEUE.md, "Send now interrupts").
 	isCritical func(toolName string) bool
+	// progress emits the live running-turn snapshot after each tool call and
+	// result. nil unless the driver asked for it (RunConfig.LiveProgress).
+	progress *turnProgress
 
 	mu sync.Mutex
 	// entries is the ordered accumulation of this run's reasoning / text /
@@ -353,6 +357,7 @@ func (s *streamSink) onToolCall(id, name, input string) {
 		payload["critical"] = true
 	}
 	s.emit("tool.call", payload)
+	s.progress.emit()
 }
 
 // classifyCriticalBy makes tool.call frames carry the run's own critical
@@ -389,7 +394,7 @@ func (s *streamSink) onToolResult(id, name, text string, isErr bool) {
 		}
 	}
 	card := s.takeShownCard(id, name, text, isErr)
-	notRun := isErr && text == NotRunRefusal && s.notRun[id] > 0
+	notRun := isErr && IsNotRunRefusal(text) && s.notRun[id] > 0
 	if notRun {
 		if s.notRun[id]--; s.notRun[id] == 0 {
 			delete(s.notRun, id)
@@ -422,6 +427,7 @@ func (s *streamSink) onToolResult(id, name, text string, isErr bool) {
 		payload[evtFieldNotRun] = true
 	}
 	s.emit("tool.result", payload)
+	s.progress.emit()
 }
 
 // noteToolStart stamps a tool call's dispatch time. The first stamp wins: the

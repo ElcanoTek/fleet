@@ -177,6 +177,13 @@ type TurnInput struct {
 	// PrepareStep boundary. nil = no steering.
 	SteerSource agentcore.SteerSource
 
+	// Finish is the user's "finish with what you have" request for this turn
+	// (docs/LIVE-TURN-BAR.md). nil = the turn cannot be asked.
+	Finish *agentcore.FinishSignal
+	// LiveProgress streams agentcore.EventTurnProgress snapshots to the sink
+	// while the turn runs. Off, the turn's events are exactly its history.
+	LiveProgress bool
+
 	// InputKind says who wrote UserMessage. Empty: the user typed it.
 	// InputKindApprovalResume: fleet started this turn itself after an
 	// approval card was settled (docs/RESUME-AFTER-APPROVAL.md), and
@@ -1838,7 +1845,7 @@ func (o turnSink) Observe(eventType string, payload map[string]any) {
 			if _, ok := payload["sender_email"]; !ok {
 				payload["sender_email"] = o.senderEmail
 			}
-		case "tool.call", "tool.result", "reasoning.start", "reasoning.delta", "reasoning.end", "turn.completed", "turn.cancelled", "turn.error", "turn.model_required":
+		case "tool.call", "tool.result", "reasoning.start", "reasoning.delta", "reasoning.end", "turn.completed", "turn.cancelled", "turn.error", "turn.model_required", agentcore.EventTurnProgress:
 			if _, ok := payload["user_email"]; !ok {
 				payload["user_email"] = o.senderEmail
 			}
@@ -2264,6 +2271,8 @@ func (m *Manager) RunTurn(ctx context.Context, in TurnInput, sink EventSink) (*T
 		ThinkingConfig:   in.ThinkingConfig,
 		TurnJournal:      in.TurnJournal,
 		SteerSource:      in.SteerSource,
+		Finish:           in.Finish,
+		LiveProgress:     in.LiveProgress,
 	}
 	tc.Overlay = overlay
 

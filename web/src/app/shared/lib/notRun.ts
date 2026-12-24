@@ -1,4 +1,5 @@
-// A tool call fleet did not run because its run had ended before the call
+// A tool call fleet did not run because the user asked the turn to finish with
+// what it had, or because its run had ended before the call
 // started: a Stop, a time or cost limit, a lost lease, a shutdown, a scheduled
 // run's own park, or (in chat) a server restart that came before the call was
 // dispatched or answered (crash recovery: the journal shows no dispatch and the
@@ -6,12 +7,13 @@
 // as not run rather than as an error.
 //
 // The result carries the structured `not_run` flag (the tool.result event, the
-// persisted chat row, the run log). The text below is only the fallback for a
-// record without the flag. It is internal/agentcore NotRunRefusal, and
-// transcripts keep it, so if the Go text changes, add the new text here and
-// keep the old one.
+// persisted chat row, the run log). The texts below are only the fallback for a
+// record without the flag. They are internal/agentcore NotRunRefusal and
+// FinishRefusal, and transcripts keep them, so if a Go text changes, add the
+// new text here and keep the old one.
 export const NOT_RUN_TEXTS: readonly string[] = [
   "Not run: the run ended before this call started, so it did nothing.",
+  "Not run: the user asked to finish with what was already gathered, so this call did nothing.",
 ];
 
 /**
