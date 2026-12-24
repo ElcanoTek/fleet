@@ -398,7 +398,14 @@ test("Edit while the selected model is unavailable keeps the turn and deletes no
   const editBox = page.locator("textarea").first();
   await expect(editBox).toHaveValue("Summarize the report");
   await editBox.fill("Summarize the report in French");
-  await page.getByRole("button", { name: "Resend" }).click();
+  await editBox.press("Enter");
+
+  // The send is refused where it is asked for: the editor stays open with the
+  // edit in it behind a disabled Resend, as the composer keeps its text behind
+  // a disabled Send. Closing it would throw the edit away (F-225).
+  await expect(page.getByRole("button", { name: "Resend" })).toBeDisabled();
+  await expect(editBox).toHaveValue("Summarize the report in French");
+  await page.getByRole("button", { name: "Cancel" }).click();
 
   // Both messages stay on screen, and nothing was deleted or sent.
   await expect(page.getByText("Summarize the report", { exact: true })).toBeVisible();

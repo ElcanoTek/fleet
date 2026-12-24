@@ -723,6 +723,10 @@ export interface UseTurnStream {
     stillHeld?: () => boolean,
   ) => void;
   regenerateLastAssistant: () => Promise<void>;
+  // Whether resendUserMessage would refuse right now (a turn is running, or
+  // the send gate is closed). The inline editor reads it to keep the edit
+  // open behind a disabled Resend instead of closing on a refused send.
+  resendBlocked: boolean;
   resendUserMessage: (
     userMessageId: number,
     editedContent: string,
@@ -4263,12 +4267,17 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   // /truncate?mode=edit_last, because a re-send it then refused would lose
   // that turn for good.
   const sendBlocked = (model?: string) => !userEmail || (modelError !== null && !model);
+  // Edit re-sends on the selected model, so it is refused whenever that
+  // model's send is, and while a turn runs. Exposed so the editor refuses
+  // where it is asked (it keeps the edit) rather than closing on a send this
+  // function then drops (F-225).
+  const resendBlocked = isStreaming || sendBlocked();
 
   const resendUserMessage = async (
     userMessageId: number,
     editedContent: string,
   ) => {
-    if (isStreaming || sendBlocked()) return;
+    if (resendBlocked) return;
     const trimmedContent = editedContent.trim();
     if (!trimmedContent) return;
     const targetKey = activeConversationIdRef.current ?? PENDING_CONV_KEY;
@@ -5307,6 +5316,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     submitPrompt,
     resumeHeldCardSend,
     regenerateLastAssistant,
+    resendBlocked,
     resendUserMessage,
     retryLastUserMessage,
     queuedInputs,

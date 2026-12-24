@@ -6818,6 +6818,7 @@ export function ChatExperience({
     submitPrompt,
     resumeHeldCardSend,
     regenerateLastAssistant,
+    resendBlocked,
     resendUserMessage,
     retryLastUserMessage,
     queuedInputs,
@@ -9675,6 +9676,7 @@ export function ChatExperience({
               isConversationOwner={isActiveConversationOwner}
               viewerEmail={userEmail}
               patchConvMessages={setConvMessages}
+              resendBlocked={resendBlocked}
               resendUserMessage={resendUserMessage}
               retryLastUserMessage={retryLastUserMessage}
               followApprovalResume={(convId, executing) =>

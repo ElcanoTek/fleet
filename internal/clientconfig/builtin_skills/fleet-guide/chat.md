@@ -1983,7 +1983,8 @@ give one a place of its own, pin it or move it into a project.
 ### On the transcript
 
 **Edit message** on any of your own messages lets you change it and resend from
-that point. On any reply, the footer offers **copy** and **branch**; under the
+that point. While the chat's model cannot be used, or a turn is still running,
+**Resend** stays off and your edit stays open until it can go. On any reply, the footer offers **copy** and **branch**; under the
 latest reply it also offers **regenerate** (ask again, optionally on a different
 model) and **Retry with** the stronger model (ask again on it, and keep it for
 the rest of the chat), unless that reply answers a patrol run, an automatic

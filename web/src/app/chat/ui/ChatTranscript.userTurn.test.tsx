@@ -215,3 +215,48 @@ describe("UserTurn's Resend", () => {
     expect(document.activeElement).not.toBe(composer());
   });
 });
+
+// Resend re-sends through the same gate as the composer: while the chat's
+// model is unavailable (or a turn is running) it is refused. The editor must
+// then stay open with what the person wrote, as the composer keeps its text
+// behind a disabled Send. It used to close, and the reset that restores the
+// original on leaving edit mode threw the edit away for good (F-225).
+describe("UserTurn's Resend while sending is blocked", () => {
+  const EDITED = `${TYPED} by region`;
+  function Blockable({ blocked, onResendMessage }: { blocked: boolean; onResendMessage: (id: number, edited: string) => void }) {
+    return (
+      <UserTurn
+        message={turn()}
+        isLastUser
+        isStreaming={false}
+        resendBlocked={blocked}
+        editRequestSignal={0}
+        onResendMessage={onResendMessage}
+      />
+    );
+  }
+
+  it("keeps the editor and the edit, and sends it once sending is allowed again", () => {
+    const sent: Array<[number, string]> = [];
+    const onResendMessage = (id: number, edited: string) => {
+      sent.push([id, edited]);
+    };
+    const { rerender } = render(<Blockable blocked onResendMessage={onResendMessage} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByDisplayValue(TYPED), { target: { value: EDITED } });
+
+    // Enter and the button are both refused, and nothing is sent.
+    fireEvent.keyDown(screen.getByDisplayValue(EDITED), { key: "Enter" });
+    expect(screen.getByRole("button", { name: "Resend" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Resend" }));
+    expect(sent).toEqual([]);
+    expect(screen.getByDisplayValue(EDITED)).toBeInTheDocument();
+
+    // The model is fixed: the same edit goes out.
+    rerender(<Blockable blocked={false} onResendMessage={onResendMessage} />);
+    expect(screen.getByDisplayValue(EDITED)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Resend" }));
+    expect(sent).toEqual([[1, EDITED]]);
+    expect(screen.queryByRole("button", { name: "Resend" })).toBeNull();
+  });
+});
