@@ -168,6 +168,22 @@ describe.each([
     expect(rows()).toEqual(["memory a"]);
   });
 
+  it("lists what was picked up automatically, once there is some", async () => {
+    render(<Manager />);
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    expect(screen.queryByRole("button", { name: /^Auto-extracted/ })).toBeNull();
+    cleanup();
+    stored = [
+      ...stored,
+      memory("noticed", { source: "chat", origin: "auto" }),
+      memory("asked", { source: "proposed", origin: "auto" }),
+      memory("gone", { source: "chat", origin: "auto", retired_at: 5 }),
+    ];
+    render(<Manager />);
+    fireEvent.click(await screen.findByRole("button", { name: "Auto-extracted 1" }));
+    expect(rows()).toEqual(["memory noticed"]);
+  });
+
   it("has no team controls for a user in no team", async () => {
     stored = [memory("a"), memory("b"), memory("asked", { source: "proposed" })];
     render(<Manager />);

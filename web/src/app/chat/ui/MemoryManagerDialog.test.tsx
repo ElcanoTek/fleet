@@ -74,7 +74,17 @@ function mockBackend(opts: { failWrites?: boolean } = {}) {
   );
 }
 
-function Harness({ projects = [] as PromoteTarget[], inProject = false }) {
+function Harness({
+  projects = [],
+  inProject = false,
+  onMemoryEdited,
+  onMemoryDeleted,
+}: {
+  projects?: PromoteTarget[];
+  inProject?: boolean;
+  onMemoryEdited?: (id: string, content: string) => void;
+  onMemoryDeleted?: (id: string) => void;
+}) {
   const mem = useChatMemories();
   const { openMemoryManager } = mem;
   useEffect(() => {
@@ -95,6 +105,8 @@ function Harness({ projects = [] as PromoteTarget[], inProject = false }) {
           activeProjectOwner={inProject ? "me@example.com" : ""}
           teamSharedProjects={projects}
           userEmail="me@example.com"
+          onMemoryEdited={onMemoryEdited}
+          onMemoryDeleted={onMemoryDeleted}
         />
       ) : null}
       {mem.promoteMemoryId ? (
@@ -149,6 +161,9 @@ describe("MemoryManagerDialog", () => {
     fireEvent.click(within(dialog()).getByRole("button", { name: "Edit" }));
     const box = within(dialog()).getByRole("textbox");
     expect(box).toHaveValue("Deal names may contain typos.");
+    // The field is above the list, so the press has to take the user to it.
+    expect(box).toHaveFocus();
+    expect(box).toHaveAccessibleName("Memory text");
     fireEvent.change(box, { target: { value: "Deal names are spelled loosely." } });
     fireEvent.click(within(dialog()).getByRole("button", { name: "Save changes" }));
 
@@ -160,12 +175,53 @@ describe("MemoryManagerDialog", () => {
     });
   });
 
+  it("tells the chat what was edited and deleted, once the server has it", async () => {
+    const edited = vi.fn();
+    const deleted = vi.fn();
+    render(<Harness onMemoryEdited={edited} onMemoryDeleted={deleted} />);
+    await screen.findByText("Deal names may contain typos.");
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Edit" }));
+    fireEvent.change(within(dialog()).getByRole("textbox"), { target: { value: "Names are loose." } });
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(edited).toHaveBeenCalledWith("m1", "Names are loose."));
+
+    mockBackend({ failWrites: true });
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Confirm delete" }));
+    await within(dialog()).findByText("db locked");
+    expect(deleted).not.toHaveBeenCalled();
+    mockBackend();
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Confirm delete" }));
+    await waitFor(() => expect(deleted).toHaveBeenCalledWith("m1"));
+  });
+
+  it("shows the latest list when an older load answers last", async () => {
+    const answers: ((r: Response) => void)[] = [];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) =>
+      String(input) === "/api/memories"
+        ? new Promise<Response>((resolve) => answers.push(resolve))
+        : Promise.resolve(Response.json({}, { status: 404 })),
+    ));
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "Open memories" }));
+    await waitFor(() => expect(answers).toHaveLength(2));
+    answers[1](Response.json({ memories: [memory({ content: "The newer answer." })] }));
+    expect(await screen.findByText("The newer answer.")).toBeInTheDocument();
+    answers[0](Response.json({ memories: [memory({ content: "The older answer." })] }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByText("The older answer.")).toBeNull();
+  });
+
   it("cancels an edit", async () => {
+    stored = [memory({ kind: "preference" })];
     render(<Harness />);
     await screen.findByText("Deal names may contain typos.");
     fireEvent.click(within(dialog()).getByRole("button", { name: "Edit" }));
     fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel edit" }));
     expect(within(dialog()).getByRole("textbox")).toHaveValue("");
+    // The edited memory's kind is not left behind for the next new one.
+    expect(within(dialog()).getByLabelText("Kind")).toHaveValue("fact");
     expect(within(dialog()).getByRole("button", { name: "Add memory" })).toBeInTheDocument();
   });
 
@@ -177,7 +233,12 @@ describe("MemoryManagerDialog", () => {
     expect(await within(dialog()).findByRole("button", { name: "Unpin" })).toBeInTheDocument();
     expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({ pinned: true });
 
+    // Deleting is for good: the first press only asks, and leaving takes it back.
     fireEvent.click(within(dialog()).getByRole("button", { name: "Delete" }));
+    fireEvent.blur(within(dialog()).getByRole("button", { name: "Confirm delete" }));
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Confirm delete" }));
     await waitFor(() => expect(screen.queryByText("Deal names may contain typos.")).not.toBeInTheDocument());
     expect(calls.some((c) => c.url === "/api/memories/m1" && c.method === "DELETE")).toBe(true);
   });
@@ -218,6 +279,7 @@ describe("MemoryManagerDialog", () => {
     mockBackend({ failWrites: true });
 
     fireEvent.click(within(dialog()).getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Confirm delete" }));
     expect(await within(dialog()).findByText("db locked")).toBeInTheDocument();
     expect(screen.getByText("Deal names may contain typos.")).toBeInTheDocument();
   });

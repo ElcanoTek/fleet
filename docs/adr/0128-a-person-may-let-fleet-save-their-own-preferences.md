@@ -24,12 +24,13 @@ identifiers) does not tell the two apart.
 
 We save a noticed fact without a click only when **all** of these hold:
 
-1. The person turned it on (`auto_save_preferences`, off by default, theirs
-   alone; no operator setting turns it on for them).
+1. The person has it enabled (`auto_save_preferences`, on by default as of
+   migration 0225, theirs alone to turn off; no operator setting overrides it).
 2. Its kind is `preference`, `constraint` or `identity`. Facts and context are
    always proposed.
 3. It claims to replace no memory, and does not read like one the person already
-   has (the word-overlap check). Nothing is retired without a click.
+   has, one still waiting for their answer, or one they declined or undid (the
+   word-overlap check). Nothing is retired without a click.
 4. The conversation is not in a team's project, or in one fleet could not read.
 5. It passed the extractor's checks on its quote.
 
@@ -48,16 +49,19 @@ when they reviewed it.
   `TestAutoIndexMemories_AutoSave`, `…_AutoSaveNotInTeamProjects`,
   `…_UndoSticks`.
 - `CreateAutoMemory` takes no supersede claim (`internal/store/memories.go`).
-- The default: migration 0223 and `TestUserMemoryPrefs`.
+- The default: migrations 0223 & 0225 and `TestUserMemoryPrefs`.
 - `ApplyMemoryConsolidation` re-checks owner, pin, state and content hash under
   row locks (`TestApplyMemoryConsolidation`).
 
 ## Consequences
 
-- A person who opts in accepts that a sentence they pasted may be saved as
-  theirs. It is announced and can be undone, but nobody approved it first.
-- A client that does not show `memory.auto_saved` must not offer the setting:
-  the notice is what stands in for the click.
+- With automatic saving on by default, a sentence a person pasted may be saved
+  as theirs. It is announced inline and can be undone with one click, and any
+  person can turn it off in Settings → Memories.
+- The notice is what stands in for the click, so the server checks the client:
+  the web UI and `fleet chat` show `memory.auto_saved` with an Undo and
+  auto-save; `fleet acp` and every other client get suggestions instead
+  (`clientShowsAutoSaveNotice`, `TestAutoSaveNeedsAClientThatShowsTheNotice`).
 - Dismissals live with their conversation, so an Undo is forgotten when that
   conversation is deleted.
 

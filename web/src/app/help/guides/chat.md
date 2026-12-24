@@ -1708,7 +1708,8 @@ Memories arrive five ways:
   wait for your answer, and does not suggest again what you skipped, for as long
   as that conversation exists. After three skipped in a conversation it stops
   suggesting there; you can still ask it to remember anything.
-- **It is saved for you**, only if you turn that on (below).
+- **It is saved for you.** A preference, a rule or a fact about who you are that
+  you type is saved without asking, by default (below).
 
 A suggestion is not used in any chat until you save it.
 
@@ -1723,7 +1724,9 @@ Above the list, a summary says how many memories are active and how a chat gets
 them, for example "12 active memories · up to 50 injected per chat: 5 always
 included, 7 matched by relevance". Filter the list with **All active**, **Always
 included**, **Matched by relevance**, **Expired** and **Retired** (and **Team
-chats**, if you are in a team), by kind, or by searching.
+chats**, if you are in a team), by kind, or by searching. **Auto-extracted**,
+shown once there are some, lists what the assistant noticed in your messages,
+saved automatically or by your **Save**.
 
 Each memory shows where it came from (**Manual**, **Saved from chat**, or
 **Auto-extracted from chat**) and offers these actions:
@@ -1737,21 +1740,24 @@ Each memory shows where it came from (**Manual**, **Saved from chat**, or
 | **Clear expiry** | On an **Expired** memory: use it again, with no end date. |
 | **Use in team chats** | If you are in a team: let the assistant use this memory in chats your team can read. It gets a **Team chats** badge. **Stop using in team chats** takes it back. |
 | **Move to team learnings** | Move a personal memory into a project's team learnings so every member's chats in that project get it. It moves rather than copies: the memory stops applying to your conversations outside the project, and it is not given to the assistant twice inside it. If a rule should follow you everywhere and also serve the team, keep the personal memory and add a team learning separately. If you are in several projects, you pick which one. |
-| **Delete** | Remove it entirely. |
+| **Delete** | Remove it entirely, after a second press on **Confirm delete**. |
 
 Two switches in the manager are yours alone:
 
 - **Suggest memories from my chats** is on by default. Turn it off and the
   assistant stops suggesting on its own; asking it to remember something still
   works.
-- **Auto-save my preferences & rules (with Undo)** is off by default. Turn it on
-  and a preference, a rule or a fact about who you are that you typed yourself is
+- **Auto-save my preferences & rules (with Undo)** is on by default. A
+  preference, a rule or a fact about who you are that you typed yourself is
   saved without asking. The reply then shows **Saved to memory** with what was
-  saved and **Undo**, which removes it. Saved in a chat that only your team can
+  saved, **Edit**, which corrects the wording there, and **Undo**, which removes
+  it. Turn it off if you prefer to confirm each suggestion first. Saved in a chat that only your team can
   open, or in any chat but a Lockdown one where team chats are Multiplayer by
   default, it is used in team chats too, and the line says so. It never replaces or retires a memory you
-  have, and does not run in a project shared with a team. It needs suggestions to
-  be on. The **Undo** line goes when you reload the page; the memory stays in the
+  have, and does not run in a project shared with a team. Something close to a
+  memory you have, a suggestion still waiting or one you skipped or undid is
+  suggested rather than saved. It needs suggestions to
+  be on. The **Saved to memory** line goes when you reload the page; the memory stays in the
   manager, where you can delete it.
 
 **Clean up & consolidate** appears once you have two or more memories. The

@@ -25,6 +25,7 @@ import { WorkspaceImage } from "./WorkspaceImage";
 import { resolveWorkspaceHref } from "./workspaceHref";
 import { StatusChip } from "@/app/shared/ui/StatusChip";
 import { isNotRunResult } from "@/app/shared/lib/notRun";
+import { isStagedResult } from "@/app/shared/lib/stagedResult";
 
 // The syntax highlighter (CodeHighlight: the vendored Prism tokenizer +
 // grammars) would be one of the larger pieces of the initial /chat bundle,
@@ -202,7 +203,9 @@ export function ToolChip({
 }) {
   const [open, setOpen] = useState(false);
   const label = prettyToolName(tc.name);
-  const isErr = tc.state === "error" && !stagedForApproval && !notRun;
+  // A suggested memory, note or skill, or an email preview: the gate answers
+  // with an error result, but its card is on screen and nothing failed.
+  const isErr = tc.state === "error" && !stagedForApproval && !notRun && !isStagedResult(tc.name, tc.resultText);
   const stateStyle: React.CSSProperties =
     isErr
       ? {

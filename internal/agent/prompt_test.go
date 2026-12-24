@@ -13,6 +13,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/config"
 	"github.com/ElcanoTek/fleet/internal/mcp"
+	"github.com/ElcanoTek/fleet/internal/tools"
 	"github.com/ElcanoTek/fleet/internal/worktree"
 )
 
@@ -752,5 +753,32 @@ func TestBuildSystemPrompt_WorkspaceRepositoryNote(t *testing.T) {
 	}
 	if strings.Contains(prompt, "is a git repository") {
 		t.Error("an unrecorded root was mentioned as a repository")
+	}
+}
+
+// The memory section sends explicit "remember this" requests to the tool and
+// leaves what a user merely states to the extractor, which saves it with an
+// Undo: proposing those as well put a card up for each. The tool's own
+// description must not say otherwise.
+func TestBuildSystemPrompt_MemoryProposalIsForExplicitRequests(t *testing.T) {
+	prompt, err := fixtureManager(t).buildSystemPrompt("victoria", nil, "test-conv", nil, "", nil, nil, nil, hostedMCPRoster{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, ok := strings.Cut(prompt, "## Memory Proposal Tool\n")
+	if !ok {
+		t.Fatal("no memory proposal section")
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	description := tools.NewProposeMemoryTool().Info().Description
+	for name, text := range map[string]string{"prompt": section, "tool description": description} {
+		for _, want := range []string{"explicitly asks", "I prefer short answers", "Fleet"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s does not say %q:\n%s", name, want, text)
+			}
+		}
+		if strings.Contains(text, "Good candidates") {
+			t.Errorf("%s still offers stated preferences as candidates:\n%s", name, text)
+		}
 	}
 }

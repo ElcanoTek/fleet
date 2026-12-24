@@ -1601,6 +1601,12 @@ export function ChatTranscript({
                                     );
                                     void loadMemories();
                                   }}
+                                  onEdited={(content) => {
+                                    patchConvMessages(currentConvKey, (messages) =>
+                                      patchAutoSavedMemory(messages, saved.id, (m) => ({ ...m, content })),
+                                    );
+                                    void loadMemories();
+                                  }}
                                 />
                               ))}
 

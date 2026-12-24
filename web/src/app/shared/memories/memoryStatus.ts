@@ -9,7 +9,7 @@ import type { ChatMemoryUse, UserMemory } from "@/app/shared/lib/memoriesApi";
 /** A proposal still waiting for Save or Skip: not a memory yet. */
 export const isSuggestion = (m: UserMemory): boolean => m.source === "proposed" && m.retired_at == null;
 
-export type MemoryFilter = "active" | "always" | "relevance" | "expired" | "retired" | "team";
+export type MemoryFilter = "active" | "always" | "relevance" | "expired" | "retired" | "team" | "auto";
 
 function matches(m: UserMemory, filter: MemoryFilter): boolean {
   if (isSuggestion(m)) return false;
@@ -23,6 +23,8 @@ function matches(m: UserMemory, filter: MemoryFilter): boolean {
       return !retired && !m.expired;
     case "team":
       return !retired && !m.expired && Boolean(m.team_chats);
+    case "auto":
+      return !retired && !m.expired && m.origin === "auto";
     default:
       return m.injection === filter;
   }
@@ -39,6 +41,7 @@ export function memoryCounts(memories: UserMemory[]): MemoryCounts {
     expired: count("expired"),
     retired: count("retired"),
     team: count("team"),
+    auto: count("auto"),
   };
 }
 

@@ -57,11 +57,11 @@ func TestMemoryPrefsEndpoint(t *testing.T) {
 			t.Errorf("prefs %+v, want suggest=%t save=%t", got, suggest, save)
 		}
 	}
-	check(do(t, h, http.MethodGet, "/memories/prefs", nil, "u@x.com"), true, false)
-	check(do(t, h, http.MethodPut, "/memories/prefs", map[string]any{"auto_save_preferences": true}, "u@x.com"), true, true)
-	check(do(t, h, http.MethodPut, "/memories/prefs", map[string]any{"auto_suggest": false}, "u@x.com"), false, true)
-	check(do(t, h, http.MethodGet, "/memories/prefs", nil, "u@x.com"), false, true)
-	check(do(t, h, http.MethodGet, "/memories/prefs", nil, "other@x.com"), true, false)
+	check(do(t, h, http.MethodGet, "/memories/prefs", nil, "u@x.com"), true, true)
+	check(do(t, h, http.MethodPut, "/memories/prefs", map[string]any{"auto_save_preferences": false}, "u@x.com"), true, false)
+	check(do(t, h, http.MethodPut, "/memories/prefs", map[string]any{"auto_suggest": false}, "u@x.com"), false, false)
+	check(do(t, h, http.MethodGet, "/memories/prefs", nil, "u@x.com"), false, false)
+	check(do(t, h, http.MethodGet, "/memories/prefs", nil, "other@x.com"), true, true)
 	if w := do(t, h, http.MethodPut, "/memories/prefs", map[string]any{"auto_suggest": "no"}, "u@x.com"); w.Code != http.StatusBadRequest {
 		t.Errorf("bad value: %d", w.Code)
 	}

@@ -75,3 +75,30 @@ describe("ToolChip for a staged call", () => {
     expect(screen.queryByTestId("tool-chip-staged")).toBeNull();
   });
 });
+
+// A proposal or a preview does its work by putting a card up: its result is an
+// is_err placeholder, and nothing failed.
+describe("ToolChip for a staging gate's answer", () => {
+  const red = (name: string, resultText: string) => {
+    const { container, unmount } = render(<ToolChip tc={{ ...call(resultText), name }} taskTrackerDisplay={null} />);
+    fireEvent.click(screen.getByRole("button"));
+    const isRed = container.innerHTML.includes("--color-danger");
+    unmount();
+    return isRed;
+  };
+
+  it("is neutral for a card that was put up, or not needed", () => {
+    expect(red("propose_memory", "MEMORY_PROPOSED: this memory has been staged for user confirmation (proposal_id=p1).")).toBe(false);
+    expect(red("propose_memory", "MEMORY_NOT_NEEDED: this is already one of the user's saved memories.")).toBe(false);
+    expect(red("propose_note", "NOTE_PROPOSED: staged for admin review (proposal_id=n1).")).toBe(false);
+    expect(red("propose_skill", "SKILL_PROPOSED: staged for the user's review (proposal_id=s1).")).toBe(false);
+    expect(red("preview_email", "PREVIEW_DISPLAYED: the user is now viewing your draft.")).toBe(false);
+  });
+
+  it("stays red for a failure, and for another tool's error in the same words", () => {
+    expect(red("propose_memory", "MEMORY_PROPOSAL_FAILED: could not stage proposal (db down).")).toBe(true);
+    expect(red("propose_memory", "MEMORY_PROPOSAL_UNAVAILABLE: saving user memories is not enabled.")).toBe(true);
+    expect(red("bash", "MEMORY_PROPOSED: echoed")).toBe(true);
+    expect(red("constructor", "boom")).toBe(true);
+  });
+});

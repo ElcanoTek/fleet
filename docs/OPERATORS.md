@@ -59,6 +59,10 @@ failure. Scripts settle cards without a terminal: one-shot mode prints every
 staged approval id to stderr, and `fleet chat --conversation <id> --approve
 <approval-id>` (or `--deny`) resolves it and prints the outcome.
 
+A memory fleet saves by itself is announced in the transcript, and `/undo-memory`
+takes back the latest one (repeat it for earlier ones); one-shot mode prints the
+notice to stderr.
+
 `/approvals` reviews full summaries and expiry deadlines; `/approvals reload`
 refreshes them from the server. `/edit {"name":"...","prompt":"...","cron":"..."}`
 edits the oldest scheduled-task proposal before approval. `/approve [id] session`

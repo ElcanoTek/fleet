@@ -5,10 +5,11 @@ import { t as tr } from "@/app/lib/i18n";
 // MemoryManagerDialog.tsx.
 //
 // loadMemories is also a turn-stream dependency (turnStreamDeps): a turn that
-// saved a memory refreshes the list, so the hook returns it as before — a
-// fresh function each render, reading the current loading flag.
+// saved a memory refreshes the list. Every call asks the server, and only the
+// latest answer is used: a change made while an older load was on its way, or
+// the manager opened on another chat, is never left showing the older answer.
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import {
   deleteMemory as deleteMemoryRequest,
@@ -51,20 +52,22 @@ export function useChatMemories(conversationId?: string | null, teamChatsByDefau
 
   const newInTeamChats = teamChatsDraft ?? (teamChatsByDefault || chatUse?.team_only === true);
 
+  const latestLoad = useRef(0);
   const loadMemories = async () => {
-    if (isLoadingMemories) return;
+    const load = ++latestLoad.current;
     setIsLoadingMemories(true);
     setMemoryError(null);
     try {
       const list = await listMemories(tr("Unable to load memories"), conversationId);
+      if (load !== latestLoad.current) return;
       setMemories(list.memories);
       setInjectionCap(list.injectionCap);
       setTeam(list.team);
       setChatUse(list.chat);
     } catch (err) {
-      setMemoryError(errorMessage(err, tr("Unable to load memories.")));
+      if (load === latestLoad.current) setMemoryError(errorMessage(err, tr("Unable to load memories.")));
     } finally {
-      setIsLoadingMemories(false);
+      if (load === latestLoad.current) setIsLoadingMemories(false);
     }
   };
 
@@ -80,9 +83,10 @@ export function useChatMemories(conversationId?: string | null, teamChatsByDefau
     void loadMemories();
   };
 
-  const saveMemory = async () => {
+  // Resolves to the memory an edit changed; null for an add, or a failure.
+  const saveMemory = async (): Promise<{ id: string; content: string } | null> => {
     const content = memoryDraft.trim();
-    if (!content || isSavingMemory) return;
+    if (!content || isSavingMemory) return null;
     setIsSavingMemory(true);
     setMemoryError(null);
     try {
@@ -95,8 +99,10 @@ export function useChatMemories(conversationId?: string | null, teamChatsByDefau
       setTeamChatsDraft(null);
       setEditingMemoryId(null);
       await loadMemories();
+      return editingMemoryId ? { id: editingMemoryId, content } : null;
     } catch (err) {
       setMemoryError(errorMessage(err, tr("Unable to save memory.")));
+      return null;
     } finally {
       setIsSavingMemory(false);
     }
@@ -115,17 +121,17 @@ export function useChatMemories(conversationId?: string | null, teamChatsByDefau
     }
   };
 
-  const deleteMemory = async (id: string) => {
+  // Resolves to whether the memory is gone.
+  const deleteMemory = async (id: string): Promise<boolean> => {
     setMemoryError(null);
     try {
       await deleteMemoryRequest(id, tr("Unable to delete memory"));
       setMemories((prev) => prev.filter((m) => m.id !== id));
-      if (editingMemoryId === id) {
-        setEditingMemoryId(null);
-        setMemoryDraft("");
-      }
+      if (editingMemoryId === id) cancelEdit();
+      return true;
     } catch (err) {
       setMemoryError(errorMessage(err, tr("Unable to delete memory.")));
+      return false;
     }
   };
 
@@ -150,6 +156,7 @@ export function useChatMemories(conversationId?: string | null, teamChatsByDefau
   const cancelEdit = () => {
     setEditingMemoryId(null);
     setMemoryDraft("");
+    setMemoryKindDraft("fact");
   };
 
   return {

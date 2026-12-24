@@ -27,8 +27,8 @@ does not claim it stopped being true — it stops fleet from citing it.
 
 - **Write is approval-gated**: the agent's `propose_memory` tool and the
   background extractor create *proposals*; a human clicks Save/Don't-save. The
-  one exception is a person who turned on
-  [automatic saving](#per-user-settings) for their own preferences. Manual
+  one exception is [automatic saving](#per-user-settings) of a person's own
+  preferences, on by default and theirs to turn off. Manual
   creation in the memory manager is immediate.
 - **Injection**: up to 50 saved memories that are neither retired nor expired
   ([which ones](#which-memories-a-turn-gets)). Non-`fact` kinds and validity
@@ -121,12 +121,16 @@ the body leaves out keeps its value.
 | Setting | Default | Effect |
 |---|---|---|
 | `auto_suggest` | on | Off: the extractor does not run for this person, and costs nothing. Asking the assistant to remember something still works. |
-| `auto_save_preferences` | off | On: some of what the extractor finds is saved without a card. |
+| `auto_save_preferences` | on | On: some of what the extractor finds is saved without a card (with inline Undo); off: every suggestion asks first. |
 
 **Automatic saving** ([ADR-0128](adr/0128-a-person-may-let-fleet-save-their-own-preferences.md))
-applies to a `preference`, `constraint` or `identity` that replaces nothing, does
-not read like a memory the person already has, and was not said in a team's
-project. Everything else is still a card. The chat stream carries
+applies to a `preference`, `constraint` or `identity` that replaces nothing, was
+not said in a team's project, and is not on the topic (by shared words) of a
+memory the person has, a suggestion still waiting for their answer, or one they
+declined or undid. Everything else is still a card. It also needs a client that
+shows the notice with an Undo: the web UI and `fleet chat` (`/undo-memory`)
+auto-save, while `fleet acp`, any other `X-Fleet-Client`, a script with an API
+key, and a message a terminal left in the queue fall back to a suggestion. The chat stream carries
 `memory.auto_saved` (`{id, content, kind, conversation_id, team_chats}`, to that person only),
 and `POST /memories/{id}/undo` deletes the memory and records it as dismissed. It
 does so for any saved memory the extractor wrote (`origin: auto`), an accepted
@@ -136,7 +140,8 @@ In a chat whose whole audience is the person's team, the memory is also allowed 
 team chats, and the note says so: that team could read the message it came from.
 With `team_chats_shared_by_default` on, it is in any chat but a Lockdown one.
 
-The chat notes `memory.auto_saved` on the reply with an **Undo**. The note is live
+The chat notes `memory.auto_saved` on the reply with **Edit**, which changes the
+text in place (`PATCH /memories/{id}`), and **Undo**. The note is live
 only: it survives a refresh of the open transcript, not a page reload, after which
 the memory manager is where to delete it.
 
@@ -164,6 +169,9 @@ dismissing, `useMemoryProposalActions`.
   server's default; the reply says when team chats may use what it saved.
 - Opened from a shared chat, the dialog says which of the user's memories that
   chat uses.
+- **Auto-extracted** filters the list to what the extractor found
+  (`origin: auto`), saved automatically or accepted from a suggestion: the record
+  does not say which. The filter shows only when there are some.
 - The clean-up's changes start ticked. Applying them is the consent.
 - Not offered: setting `valid_from` or a chosen `valid_to`. An expired memory can
   be extended by 30 days or have its expiry cleared.
@@ -210,7 +218,12 @@ the transaction that deletes the proposal, or that undoes an automatic save. A r
 goes with its conversation or its account. It is never injected into a prompt
 for a turn; only the extractor sees it.
 
-**The agent's `propose_memory` tool** is separate: at most 2 cards per turn, and
+**The agent's `propose_memory` tool** is separate, and is for explicit requests
+("remember that ..."): its instructions leave a preference, rule or identity the
+user merely states to the extractor, so that it is saved with Undo rather than
+asked about. Those instructions are the same for every user, whatever their
+settings, to keep the prompt cache; a model can still ignore them. With the
+extractor off, only an explicit request is remembered. At most 2 cards per turn, and
 no card for a fact that is already saved or already waiting in the same
 conversation (the model is told `MEMORY_NOT_NEEDED`, which is not a failure). It
 ignores past dismissals, so "remember that ..." always works.

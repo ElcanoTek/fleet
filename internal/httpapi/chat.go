@@ -133,6 +133,10 @@ type chatRequest struct {
 	// admin message also records the administrator on the entry
 	// (admin_email). Server-set only.
 	adminSender string
+	// showsAutoSaveNotice: the client that sent this message shows
+	// memory.auto_saved with an Undo (clientShowsAutoSaveNotice). False asks
+	// about every memory instead. Server-set only.
+	showsAutoSaveNotice bool
 }
 
 // typedByUser reports a turn whose message a signed-in person wrote for the
@@ -402,6 +406,7 @@ func (s *Server) postChat(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
+	req.showsAutoSaveNotice = clientShowsAutoSaveNotice(r)
 	// Judged without U+0000, which the stored text loses: a message of nothing
 	// but 0x00 bytes is empty.
 	if strings.TrimSpace(pgtext.Content(req.Message)) == "" {
@@ -1080,7 +1085,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, user string, 
 		// and sent this turn, so their identity reaches the turn's MCP scope
 		// for ${FLEET_USER_EMAIL} (ADR-0087). Conversations have exactly one
 		// owner and store.Get is owner-scoped, so this is also the owner.
-		s.runTurnAsync(turnCtx, turnCancel, buf, turnToken, convSnapshot, user, req.Message, injected, req.inputKind, req.typedByUser(), history, memories, projectInstructions, toAgentImageAttachments(imageAttachments), steer, agentcore.NewMCPUserIdentity(user))
+		s.runTurnAsync(turnCtx, turnCancel, buf, turnToken, convSnapshot, user, req.Message, injected, req.inputKind, req.typedByUser(), req.showsAutoSaveNotice, history, memories, projectInstructions, toAgentImageAttachments(imageAttachments), steer, agentcore.NewMCPUserIdentity(user))
 		// The turn (and its deferred finishTurn) is done: settle this turn's
 		// queue rows against the durable #798 record — the drained row
 		// completes only if its user entry committed (a pre-commit failure
@@ -1344,6 +1349,9 @@ func (s *Server) runTurnAsync(
 	// memory auto-indexer may look in it for facts about them. Each caller
 	// states it: inputKind alone does not (a webhook's payload has none).
 	mineMemories bool,
+	// showsAutoSaveNotice is chatRequest's: whether what is mined may be
+	// saved without a card.
+	showsAutoSaveNotice bool,
 	history []agent.HistoryEntry,
 	memories []string,
 	projectInstructions string,
@@ -1649,7 +1657,7 @@ func (s *Server) runTurnAsync(
 	// resume notice or an administrator's message says nothing by the user.
 	if s.cfg.LiveMemoryAutoIndexEnabled() && mineMemories && !res.Cancelled && strings.TrimSpace(res.FinalText) != "" {
 		memCtx, memCancel := context.WithTimeout(turnCtx, 30*time.Second)
-		s.autoIndexMemories(memCtx, buf, conv, user, userInput)
+		s.autoIndexMemories(memCtx, buf, conv, user, userInput, showsAutoSaveNotice)
 		memCancel()
 	}
 

@@ -59,7 +59,7 @@ func TestAutoIndexMemories_DedupAndPropose(t *testing.T) {
 	}}
 
 	sink := &captureSink{}
-	s.autoIndexMemories(ctx, sink, conv, user, "we use ruff")
+	s.autoIndexMemories(ctx, sink, conv, user, "we use ruff", true)
 
 	pending, err := s.store.ListPendingMemoryProposalsForConversation(ctx, user, conv.ID)
 	if err != nil {
@@ -85,7 +85,7 @@ func TestAutoIndexMemories_DedupAndPropose(t *testing.T) {
 	// A second identical pass proposes nothing new — the pending proposals are
 	// themselves deduped against.
 	sink2 := &captureSink{}
-	s.autoIndexMemories(ctx, sink2, conv, user, "we use ruff")
+	s.autoIndexMemories(ctx, sink2, conv, user, "we use ruff", true)
 	if len(sink2.events) != 0 {
 		t.Errorf("a repeat pass should propose nothing (already pending), emitted %d", len(sink2.events))
 	}
@@ -163,7 +163,7 @@ func TestAutoIndexMemories_SupersedeCandidate(t *testing.T) {
 		{Content: "timezone is PST", Kind: "fact", Replaces: 1},
 	}}
 	sink := &captureSink{}
-	s.autoIndexMemories(ctx, sink, conv, user, "we moved")
+	s.autoIndexMemories(ctx, sink, conv, user, "we moved", true)
 
 	pending, err := s.store.ListPendingMemoryProposalsForConversation(ctx, user, conv.ID)
 	if err != nil {
@@ -254,7 +254,7 @@ func (f *indexFixture) index(facts ...string) int {
 		f.eng.extractFacts = append(f.eng.extractFacts, agent.ExtractedFact{Content: c})
 	}
 	sink := &captureSink{}
-	f.s.autoIndexMemories(context.Background(), sink, f.conv, f.user, "whatever the user said")
+	f.s.autoIndexMemories(context.Background(), sink, f.conv, f.user, "whatever the user said", true)
 	return len(sink.events)
 }
 
@@ -367,7 +367,7 @@ func TestAutoIndexMemories_TeamLearnings(t *testing.T) {
 
 	const outsider = "outsider@x.com"
 	seedUser(t, st, outsider)
-	f.s.autoIndexMemories(ctx, &captureSink{}, f.conv, outsider, "hello")
+	f.s.autoIndexMemories(ctx, &captureSink{}, f.conv, outsider, "hello", true)
 	if got := f.eng.extractions[1].TeamLearnings; len(got) != 0 {
 		t.Errorf("an outsider's extraction was given %q", got)
 	}
@@ -526,7 +526,7 @@ func (f *indexFixture) memory(t *testing.T, content string) *store.Memory {
 func (f *indexFixture) extract(facts ...agent.ExtractedFact) *captureSink {
 	f.eng.extractFacts = facts
 	sink := &captureSink{}
-	f.s.autoIndexMemories(context.Background(), sink, f.conv, f.user, "whatever the user said")
+	f.s.autoIndexMemories(context.Background(), sink, f.conv, f.user, "whatever the user said", true)
 	return sink
 }
 
@@ -553,8 +553,19 @@ func TestAutoIndexMemories_AutoSave(t *testing.T) {
 	ctx := context.Background()
 	rule := agent.ExtractedFact{Content: "prefers reports as CSV", Kind: "preference"}
 
+	if sink := f.extract(rule); !slices.Equal(sink.events, []string{"memory.auto_saved"}) {
+		t.Fatalf("on by default: events %v", sink.events)
+	}
+	if err := f.s.store.DeleteMemory(ctx, f.user, f.memory(t, rule.Content).ID); err != nil {
+		t.Fatal(err)
+	}
+
+	off := false
+	if _, err := f.s.store.SetUserMemoryPrefs(ctx, f.user, store.UserMemoryPrefsPatch{AutoSavePreferences: &off}); err != nil {
+		t.Fatal(err)
+	}
 	if sink := f.extract(rule); !slices.Equal(sink.events, []string{"memory.proposed"}) {
-		t.Fatalf("off by default: events %v", sink.events)
+		t.Fatalf("turned off: events %v", sink.events)
 	}
 	if err := f.s.store.DeleteMemory(ctx, f.user, f.memory(t, rule.Content).ID); err != nil {
 		t.Fatal(err)
@@ -641,6 +652,30 @@ func TestAutoIndexMemories_UndoSticks(t *testing.T) {
 	reworded := agent.ExtractedFact{Content: "User prefers the reports as CSV files", Kind: "preference"}
 	if sink := f.extract(rule, reworded); len(sink.events) != 0 {
 		t.Errorf("after Undo: events %v, want none", sink.events)
+	}
+}
+
+// A fact on the topic of a card still waiting (the agent may have put it up
+// this very turn), or of one the user undid, is asked about, never saved.
+func TestAutoIndexMemories_AutoSaveAsksOnAnOpenTopic(t *testing.T) {
+	t.Parallel()
+	for name, settle := range map[string]func(*testing.T, *indexFixture){
+		"waiting": func(t *testing.T, f *indexFixture) { f.propose(t, f.conv, "tool", "prefers short bullet summaries") },
+		"undone":  func(t *testing.T, f *indexFixture) { f.dismiss(t, f.conv, "prefers short bullet summaries") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newIndexFixture(t)
+			f.autoSaveOn(t, true)
+			settle(t, f)
+			sink := f.extract(
+				agent.ExtractedFact{Content: "always prefers short bullet summaries over tables", Kind: "preference"},
+				agent.ExtractedFact{Content: "lives in Seattle", Kind: "identity"},
+			)
+			if want := []string{"memory.proposed", "memory.auto_saved"}; !slices.Equal(sink.events, want) {
+				t.Errorf("events %v, want %v", sink.events, want)
+			}
+		})
 	}
 }
 

@@ -109,12 +109,12 @@ export async function saveMemory(
   );
 }
 
-/** What a row's controls change. valid_to 0 clears the expiry. */
-export type MemoryPatch = { pinned?: boolean; retired?: boolean; valid_to?: number; team_chats?: boolean };
+/** What a row's controls, or an edit in the chat, change. valid_to 0 clears the expiry. */
+export type MemoryPatch = { content?: string; pinned?: boolean; retired?: boolean; valid_to?: number; team_chats?: boolean };
 
 /**
  * PATCH /api/memories/{id} for the pin/unpin, retire/restore and expiry
- * controls (#515). The server treats absent fields as untouched, so each action sends
+ * controls (#515), and the wording of an automatically saved memory. The server treats absent fields as untouched, so each action sends
  * only its own flag.
  */
 export async function patchMemory(

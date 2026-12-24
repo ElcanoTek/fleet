@@ -3,7 +3,6 @@ import { t as tr } from "@/app/lib/i18n";
 import { useCallback, useEffect, useState } from "react";
 import {
   btnClass,
-  InlineConfirmButton,
   SETTINGS_INPUT,
   useFocusOnOpen,
 } from "../ui/atoms";
@@ -161,6 +160,7 @@ export default function MemoriesPage() {
       if (editingId === id) {
         setEditingId(null);
         setDraft("");
+        setKindDraft("fact");
       }
       setNotice(tr("Memory deleted."));
     } catch (err) {
@@ -359,9 +359,7 @@ export default function MemoriesPage() {
                             else setPromoteId(promoteId === memory.id ? null : memory.id);
                           }
                     }
-                    deleteButton={
-                      <InlineConfirmButton label={tr("Delete")} onConfirm={() => void handleDelete(memory.id)} />
-                    }
+                    onDelete={() => void handleDelete(memory.id)}
                   >
                       {promoteId === memory.id && teamProjects.length > 1 ? (
                         <div className="mt-1 flex flex-wrap items-center gap-2 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-overlay-soft)] px-3 py-2 text-[0.75rem]">

@@ -1800,7 +1800,7 @@ latest, successful attempt.
 ## Conversation memory auto-indexing (#234)
 
 fleet's long-term memory grows when the agent calls
-`propose_memory`, when a user `POST`s a memory, or through the post-turn
+`propose_memory` (only when the user asks for something to be remembered), when a user `POST`s a memory, or through the post-turn
 memory auto-indexer. With
 **`FLEET_MEMORY_AUTOINDEX_ENABLED=true`** (default **true**), the message a user
 typed is mined after the turn for **durable, reusable facts** — preferences,
@@ -1809,8 +1809,8 @@ identity, standing rules — by a short-lived cheap-model call
 host-side pattern as auto-titling. `FLEET_MEMORY_AUTOINDEX_ENABLED=false` or the
 Admin → Features toggle turns it off.
 
-It **writes no memory live**, unless the person turned on automatic saving of
-their own preferences ([ADR-0128](adr/0128-a-person-may-let-fleet-save-their-own-preferences.md)).
+It **writes no memory live**, except a preference, standing rule or identity the
+person stated, saved with an Undo unless they turned that off ([ADR-0128](adr/0128-a-person-may-let-fleet-save-their-own-preferences.md)).
 Extracted facts are surfaced as memory **proposals** through the exact seam the `propose_memory` tool uses — a
 `memory.proposed` SSE card the user Saves or dismisses — so the human stays on
 the loop. Extraction runs on the already-detached post-turn goroutine (its own
