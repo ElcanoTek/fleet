@@ -3,6 +3,7 @@ package chattui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -383,6 +384,13 @@ func (m *model) editApproval(text string) tea.Cmd {
 }
 
 func (m *model) decideApproval(fields []string, approve bool) tea.Cmd {
+	return m.resolveApproval(fields, approve, false)
+}
+
+// resolveApproval settles one card. viaPolicy marks a decision the terminal
+// takes on its own from an earlier session or pattern decision
+// (autoResolveCard), as opposed to one the person just typed.
+func (m *model) resolveApproval(fields []string, approve, viaPolicy bool) tea.Cmd {
 	if len(m.pending) == 0 {
 		return m.reviewNote("— no pending approvals —")
 	}
@@ -425,9 +433,6 @@ func (m *model) decideApproval(fields []string, approve bool) tea.Cmd {
 		default:
 			return m.reviewNote("usage: /approve|/deny [id] [session|pattern arg=glob]")
 		}
-		if m.pending[idx].noSessionApproval && !m.pending[idx].executing {
-			return m.reviewNote(noSessionApprovalRefusal(m.pending[idx].id))
-		}
 	}
 	a := m.pending[idx]
 	if approve && !a.executing {
@@ -454,6 +459,25 @@ func (m *model) decideApproval(fields []string, approve bool) tea.Cmd {
 		// These tools execute only inside the approval handler. A server-side
 		// preapproval sentinel cannot call their deliberately inert Run methods.
 		if handlerOnlyCard(a.tool) {
+			// The scope stays in the terminal, so the server cannot refuse
+			// it: before a session or pattern decision is taken, or applied
+			// to this card automatically, ask the server whether this call
+			// still allows one. Its answer follows the conversation's current
+			// mode (switching to Autonomous makes schedule_task per-call), so
+			// the flag read when the card was staged is not enough.
+			if d.Scope != "" || viaPolicy {
+				refused, err := client.liveNoSessionApproval(context.Background(), conv, a.id)
+				if err == nil && refused {
+					err = errors.New(noSessionApprovalRefusal(a.id))
+				}
+				if err != nil {
+					// Fail closed: nothing is posted and the card returns
+					// for a person to decide.
+					a.noSessionApproval = a.noSessionApproval || refused
+					return approvalResolvedMsg{tool: a.tool, approved: approve, err: err, card: a, decision: d, conversation: conv}
+				}
+				a.noSessionApproval = false
+			}
 			wire.Scope = ""
 			wire.Pattern = ""
 		}
@@ -480,6 +504,22 @@ func approvalCommandFields(text string) []string {
 		}
 	}
 	return fields
+}
+
+// liveNoSessionApproval re-reads one card's no_session_approval from the
+// server, which derives it from the conversation's current approval mode. A
+// card the server no longer has is an error: the caller then decides nothing.
+func (c *Client) liveNoSessionApproval(ctx context.Context, conversation, approvalID string) (bool, error) {
+	cards, err := c.loadApprovals(ctx, conversation, approvalID)
+	if err != nil {
+		return false, fmt.Errorf("could not confirm with the server that this card allows a decision for the rest of the chat: %w", err)
+	}
+	for _, card := range cards {
+		if card.id == approvalID {
+			return card.noSessionApproval, nil
+		}
+	}
+	return false, errors.New("approval " + approvalID + " is no longer pending on the server; /approvals reload refreshes the list")
 }
 
 // noSessionApprovalRefusal mirrors the server's refusal of session and
@@ -520,7 +560,7 @@ func (m *model) autoResolveCard() tea.Cmd {
 			continue
 		}
 		m.reviewNote("Applying terminal session decision to " + a.tool + " · " + a.id)
-		return m.decideApproval([]string{"/approve", a.id}, d.Approved)
+		return m.resolveApproval([]string{"/approve", a.id}, d.Approved, true)
 	}
 	return nil
 }

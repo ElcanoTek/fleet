@@ -86,7 +86,9 @@ listed that way, or, in an Autonomous conversation, scheduling a task or
 changing your tasks. On those cards `/approvals` offers only `/approve <id>`
 and `/deny <id>`, `session` and `pattern` are refused and the card stays
 waiting, and a `session` or `pattern` decision you made on an earlier card
-never settles them for you.
+never settles them for you. This follows the conversation's mode at the time
+you decide, so a card that was waiting when the chat was switched to
+Autonomous needs its own decision too.
 Executable-tool policies reset on server restart. Scheduled-task and other
 handler-only card policies last for this terminal session and still resolve each
 card through the server's approval endpoint. `/resume <id>` switches conversation and

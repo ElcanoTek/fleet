@@ -119,14 +119,19 @@ agent_policy:
   `suggest_advanced_model` cards one at a time on the server and keeps
   `/approve session` and `/approve pattern …` for them as its own policy,
   applied card by card. The server only ever sees one-off decisions there, so
-  it cannot refuse the scope. The terminal therefore reads
-  `no_session_approval` from the `tool.approval_required` event and from
-  every reloaded `pending_approvals` row: it refuses session and pattern
-  scope on such a card before posting (approve or deny, the card stays
-  pending), records no policy from it, and never settles it automatically
-  from a policy an earlier card left behind (in an Autonomous chat a
-  `manage_tasks` `show` card allows session scope, a mutating one does not).
-  `/approvals` lists only `/approve <id>` and `/deny <id>` for it.
+  it cannot refuse the scope. The flag on a card is also only as fresh as the
+  moment it was read, and it follows the conversation's current mode
+  (switching a chat to Autonomous makes a waiting `schedule_task` card
+  per-call). So before the terminal takes a session or pattern decision on
+  such a card, and before it applies an earlier one to a card automatically,
+  it re-reads that card's `no_session_approval` from the server
+  (`GET /conversations/{id}?approval_id=…`). If the server says per-call, or
+  cannot be asked, or no longer lists the card, nothing is posted, no policy
+  is recorded, and the card stays for a person to decide. A card that already
+  arrived per-call is never settled automatically. A plain `/approve <id>` or
+  `/deny <id>` needs no re-read. `/approvals` lists only those two commands
+  for a per-call card. Because the re-read decides, a chat switched back
+  from Autonomous accepts session scope again without a reload.
 - **Staging ignores a session policy for it.** `approvalStager.Stage` skips
   the registry for a matching tool, so a policy registered before the rule
   existed (or by any path that missed the refusal) cannot pre-approve or
@@ -146,10 +151,11 @@ agent_policy:
   the two.
 - **`FLEET_AUTO_APPROVE_IN_TEST` is untouched.** It is a test-only escape
   hatch, not a session policy, and still auto-approves executable tools.
-- **The terminal client pre-checks the flag only where it must.** For a tool
-  the server settles itself, it sends what the user typed and the server's
-  400 is the answer. For a handler-only card the scope never reaches the
-  server, so the check lives in the terminal (above).
+- **The terminal client checks the flag only where it must.** For a tool
+  the server settles itself, it sends what the user typed and the server,
+  which reads the conversation's current mode, answers with its 400. For a
+  handler-only card the scope never reaches the server, so the terminal asks
+  the server for the card's current flag first (above).
 - **Boot-time only**, like every other `agent_policy` value: a change needs a
   restart. Bundles adopt the key after the release that understands it,
   because the manifest decoder is strict.
