@@ -434,6 +434,45 @@ func TestPromptCachingStep_RuntimeTodayFourthBreakpoint(t *testing.T) {
 	}
 }
 
+// A same-day turn carries no runtime_today note, so the spare breakpoint must
+// anchor the turn's own user message, not a note from hours ago: past 20
+// content blocks of tool calls, Anthropic's lookback no longer finds it.
+func TestPromptCachingStep_FourthBreakpointWithoutANote(t *testing.T) {
+	t.Setenv("FLEET_DISABLE_PROMPT_CACHE", "")
+	note, _ := RuntimeDateMessage("2026-11-03")
+	call := func(id string) fantasy.Message {
+		return fantasy.Message{Role: fantasy.MessageRoleAssistant, Content: []fantasy.MessagePart{fantasy.ToolCallPart{ToolCallID: id, ToolName: "bash", Input: `{}`}}}
+	}
+	result := func(id string) fantasy.Message {
+		return fantasy.Message{Role: fantasy.MessageRoleTool, Content: []fantasy.MessagePart{fantasy.ToolResultPart{ToolCallID: id, Output: fantasy.ToolResultOutputContentText{Text: "ok"}}}}
+	}
+	turn1 := []fantasy.Message{fantasy.NewSystemMessage("sys"), fantasy.NewUserMessage("u1"), note, newAssistantMessage("a1"), fantasy.NewUserMessage("u2")}
+	midTurn := append(slices.Clone(turn1), call("1"), result("1"), fantasy.NewUserMessage("a steer"), call("2"), result("2"))
+	nextTurn := append(slices.Clone(midTurn), newAssistantMessage("a2"), fantasy.NewUserMessage("u3"))
+	for _, tc := range []struct {
+		name string
+		msgs []fantasy.Message
+		want []int
+	}{
+		{"mid tool turn: the turn's message, not the steer or the old note", midTurn, []int{0, 4, 8, 9}},
+		{"next turn's first step: the turn before it", nextTurn, []int{0, 4, 10, 11}},
+	} {
+		_, res, err := PromptCachingStep("anthropic/claude-opus-5.5", WithCompactionSummaryBreakpoint(nil))(context.Background(), fantasy.PrepareStepFunctionOptions{Messages: tc.msgs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []int
+		for i, m := range res.Messages {
+			if hasCacheMarker(m) {
+				got = append(got, i)
+			}
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: breakpoints at %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestPromptCachingStep_CoalescesMultiPartAssistantText(t *testing.T) {
 	t.Setenv("FLEET_DISABLE_PROMPT_CACHE", "")
 	msgs := []fantasy.Message{

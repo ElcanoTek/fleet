@@ -70,13 +70,10 @@ const browserbaseHTTPTimeout = 15 * time.Second
 // The SKILL.md explains this flow in full, but bundle skills are NOT in the
 // scheduled-run roster (docs/SKILLS.md) — so in a scheduled task this
 // description is all the model gets.
-const browserbaseLiveViewDescription = "Turn a Browserbase session id into a live-view URL a human can open to watch and control that hosted browser. " +
-	"Use it when a page needs a person: a login form, a captcha, 2FA, or a consent wall the agent cannot clear itself.\n\n" +
-	"REQUIRES the Browserbase MCP connector for the browsing itself — this tool only mints the viewer link. " +
-	"Call the connector's `_start` tool first and pass the session id it returns. Note the connector's tools are named after the connection the user created (usually `mcp_browserbase_start`, but the prefix is whatever they named it), and the `## MCP Tools (live registry)` section of your system prompt lists exactly what is registered this turn — by name, or, when the roster is large, as connectors reachable through tool_search/tool_call.\n\n" +
-	"THE RETURNED URL IS A CAPABILITY: it needs no login, so anyone who gets the link can drive that browser session until it ends. Hand it to the user, tell them not to forward it, and do not paste it anywhere it will outlive the session.\n\n" +
-	"HANDOFF: in interactive chat you cannot wait for a human — post the link, say what you need done, and END YOUR TURN. Resume on the user's next message by passing the SAME session id to the connector's navigate/act/extract tools; the browser is where they left it. In a scheduled run no one is watching, and fleet gives you no tool to hand the link to a person and wait for them: do not wait — finish, and say in your result what the page needed (without the link) so a person can clear it and run the task again. Never call the connector's `end` tool while the link is still in the user's hands — that kills their view mid-task.\n\n" +
-	"SESSION: pass `session_id` from `_start` when you have it. If you could not read it — some connectors return a screenshot with it, and a tool result carrying binary is suppressed before you see it — just OMIT `session_id` and this tool uses your one running session. It refuses to guess when several are running, so pass the id explicitly then."
+const browserbaseLiveViewDescription = "Turns a Browserbase session id into a live-view URL a person can open to watch and control that hosted browser. Use it when a page needs a person: a login, CAPTCHA, 2FA or consent wall.\n\n" +
+	"It only mints the link; browsing needs the Browserbase connector (its tools are in the MCP Tools section of your system prompt, usually `mcp_browserbase_*`). Start a session there and pass its id as `session_id`. If you could not read the id, omit it: the tool uses your one running session, and refuses to guess between several.\n\n" +
+	"THE URL IS A CAPABILITY: anyone who has it can drive the browser until the session ends. Give it to the user, tell them not to forward it, and do not write it anywhere that outlives the session.\n\n" +
+	"HANDOFF: in chat, post the link, say what you need done, and END YOUR TURN; continue on the user's next message with the same session id, and never call the connector's `end` tool while they may still be using the link. In a scheduled run nobody is watching: do not wait. Finish, and say in your result what the page needed, without the link."
 
 // browserbaseDebugResponse is the subset of GET /v1/sessions/{id}/debug this
 // tool consumes. Two fields are deliberately absent:

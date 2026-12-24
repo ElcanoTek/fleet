@@ -42,7 +42,7 @@ type SharedFileWriteParams struct {
 	Mode           string `json:"mode" description:"'create' a new file (fails if it exists; description required), 'append' text to the end (creates the file if missing, then description required; a newline is added first if the file does not end with one), 'replace' the whole file (expected_sha256 required), or 'undo' the last replace (restores the version it displaced)."`
 	Content        string `json:"content,omitempty" description:"The text to write or append (UTF-8, at most 1 MB). Give either content or from_path, not both; omit both for 'undo'."`
 	FromPath       string `json:"from_path,omitempty" description:"Instead of content: a file in YOUR workspace whose text to write or append (e.g. a CSV you built with run_python). Relative paths resolve against your workspace, like view_file."`
-	Description    string `json:"description,omitempty" description:"One short line saying what the file is and when to read it (e.g. 'Reklaim optimization log: every applied SSP change; read it for what was done on a deal or client'). Every conversation on this server is shown it. Required when the call creates the file; otherwise replaces the description when given."`
+	Description    string `json:"description,omitempty" description:"One short line saying what the file is and when to read it (e.g. 'Change log: every change applied; read it for what was changed and why'). Every conversation on this server is shown it. Required when the call creates the file; otherwise replaces the description when given."`
 	ExpectedSHA256 string `json:"expected_sha256,omitempty" description:"The sha256 of the version you read (view_file prints it; every shared_file_write result returns it). Required for 'replace'; optional for 'append' and 'undo'. If the file changed since, the write is refused: read it again, merge, and retry."`
 	FolderIndex    *bool  `json:"folder_index,omitempty" description:"true marks this file as its folder's entry point (an index or README): when the folder holds many files, conversations are shown just this file for it. false clears the mark."`
 }
@@ -94,19 +94,14 @@ func sharedFileWriteHandlerFromContext(ctx context.Context) SharedFileWriteHandl
 	return h
 }
 
-const sharedFileWriteDescription = `Write a TEXT file into this server's shared file library, so EVERY conversation and scheduled task on this server can read it at shared/<path> — including brand-new chats, which are told the file exists (with your description) at the start of every turn.
+const sharedFileWriteDescription = `Writes a TEXT file to this server's shared library: every conversation and scheduled task can then read it at shared/<path>, and new chats are told it exists. Use it for records a team relies on across chats (a running log, a register, an index), not for scratch work or one-off outputs. It is the only way to write under shared/.
 
-Use it for a record the team relies on across chats: a running log (e.g. every optimization applied to a deal, with who, when and why), a register, an index. Do NOT use it for scratch work or one-off outputs — those belong in your own workspace. Never write under shared/ with bash, run_python, write_file or edit_file: that tree is read-only; this tool is the only way in.
-
-Modes:
-- create: a new file. Fails if it exists. description is required.
-- append: add text to the end (the right mode for logs: one call per new row or entry). Creates the file if it does not exist yet (then description is required). Concurrent appends from different chats never overwrite each other.
-- replace: write the whole file. Requires expected_sha256 — the sha256 of the version you read (view_file prints it at the end; this tool returns it). If someone changed the file since, the write is refused: read it again, merge your change into the new version, retry. The displaced version is kept for one undo.
+- create: a new file; needs description, and fails if the file exists.
+- append: add to the end, the right mode for logs. Creates a missing file (then needs description). Concurrent appends never overwrite each other.
+- replace: write the whole file. Needs expected_sha256 from the version you read (view_file prints it, this tool returns it). If the file changed since, it is refused: read again, merge, retry.
 - undo: restore the version the last replace displaced.
 
-Give the text as content (small edits, rows) or from_path (a file in your workspace you built with run_python — no need to paste it). Text only (UTF-8: CSV, Markdown, JSON, YAML…), up to 25 MB per file; past that, start a new file (one per month or per campaign).
-
-Files an administrator published are read-only. Everyone on this server can read what you write here, so never put credentials or anything one user should not see. When you read a shared file to answer a question, filter it (e.g. pandas in run_python) and show only the matching rows — never print a whole large file.`
+Pass content, or from_path for a workspace file you built. UTF-8 text, up to 25 MB; past that, start a new file. Files an administrator published are read-only. Everyone on this server can read what you write, so never include credentials or anything one user should not see. When answering from a shared file, filter it and show only the matching rows.`
 
 // NewSharedFileWriteTool constructs shared_file_write, bound to the turn's
 // sandbox for from_path reads (the same read path view_file uses). With a nil

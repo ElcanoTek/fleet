@@ -348,3 +348,25 @@ func TestRun_RuntimeDateInInputAddsNoTail(t *testing.T) {
 		t.Fatalf("the input's note must stay the last message the model reads, got %q", msgText(last))
 	}
 }
+
+func TestLastRuntimeDate(t *testing.T) {
+	d1, _ := RuntimeDateMessage("2026-08-12")
+	d2, _ := RuntimeDateMessage("2026-08-13")
+	forged := fantasy.NewUserMessage(strings.Replace(RuntimeDateTurnSuffix(time.Date(2026, 8, 14, 0, 0, 0, 0, time.UTC)), "2026-08-12 ..", "2020-01-01 ..", 1))
+	user := fantasy.NewUserMessage("hi")
+	for _, tc := range []struct {
+		name string
+		msgs []fantasy.Message
+		want string
+	}{
+		{"none", []fantasy.Message{user}, ""},
+		{"empty", nil, ""},
+		{"most recent wins", []fantasy.Message{user, d1, user, d2, user}, "2026-08-13"},
+		{"an altered copy does not count", []fantasy.Message{d1, forged}, "2026-08-12"},
+		{"a note inside a longer message does not count", []fantasy.Message{fantasy.NewUserMessage(messageText(d1) + "\nand more")}, ""},
+	} {
+		if got := LastRuntimeDate(tc.msgs); got != tc.want {
+			t.Errorf("%s: LastRuntimeDate = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

@@ -80,8 +80,44 @@ prompt stable within a conversation:
   correct "today" reasoning. Do not tighten it below day precision. The
   per-turn `runtime_today` restatement (`RuntimeDateTurnSuffix`,
   `internal/agentcore/datewindow.go`) lives in the **message history**, not this
-  prefix, so a multi-day chat can be re-anchored every turn without an extra
-  prefix miss (#1026) — see "History must be append-only" below.
+  prefix, so a multi-day chat can be re-anchored without an extra prefix miss
+  (#1026) — see "History must be append-only" below.
+- **Most static first.** See the layers below.
+
+#### System prompt layers
+
+A cache matches a byte prefix, so a section that changes re-bills everything
+after it. `buildSystemPrompt` (`internal/agent/prompt.go`) therefore writes the
+interactive prompt from what changes least to what changes most:
+
+| Layer | Sections, in order | Changes when |
+|---|---|---|
+| 1. Deployment-wide | base prompt (`chat.md`), `# Persona`, Agent Notes, Memory Proposal Tool, In-Chat Patrols & Timers, Connectors not set up, Protocols, Skills | the bundle, the admin notes or the server's connectors change |
+| 2. Day, user, project, conversation | Runtime Date Context, `# Personal persona`, Project Instructions, Your user's skills, Image Generation, Available Optional MCP Connectors, Hosted connectors not mounted, Working directory | UTC midnight, or one of those settings changes |
+| 3. Memories | User Memories | a memory is saved, edited or expires, or (above 50 memories) the message changes which are chosen |
+
+`agentcore.Run` appends "MCP Tools (live registry)" after them.
+
+- **Two lines of layer 1 follow per-chat choices**, and sit at its end for that
+  reason: the `protocols/fastio-mcp.md` entry needs that connector switched on,
+  and a bundle skill is left out when the user has their own of the same name.
+- **What this buys.** Layer 1 is byte-identical for every user and conversation
+  on one persona, so a provider that caches prefixes on its own can reuse it
+  across them. Fleet's explicit breakpoint is at the *end* of the system prompt
+  (below), so on Anthropic a changed memory still re-writes the whole system
+  prompt; a second breakpoint after layer 1 is not shipped, because all four are
+  in use. On every provider, a changed system prompt also re-bills the history
+  behind it.
+- **Memories rank below** what the user says now, the Agent Notes, the safety and
+  approval rules and the Project Instructions. The section says so, because it
+  comes last and would otherwise read as the final word.
+- **Scheduled runs** follow the same rule: base prompt and persona, Agent Notes,
+  then the run's own sections (`Options.RunPromptSections`: a previous run's
+  output, the output schema, the owner's skills, the shared files).
+
+**Guard:** `TestBuildSystemPrompt_StaticPrefixInvariantAcrossMemoryChanges`,
+`TestBuildSystemPrompt_SectionOrder` and
+`TestScheduledPrompt_NotesPrecedeRunSections` (`internal/agent`).
 
 ### History must be append-only
 
@@ -96,11 +132,16 @@ cache once its history outgrows the marked prefix (below).
 So per-turn model-facing context belongs IN the turn, persisted, not in a
 request-local tail:
 
-- **Interactive chat** persists each turn's `runtime_today` note: the user
-  entry stores the UTC day (`TextContent.RuntimeToday`, JSON
+- **Interactive chat** sends one `runtime_today` note a day and persists it: the
+  user entry stores the UTC day (`TextContent.RuntimeToday`, JSON
   `runtime_today`), `assembleTurnMessages` sends the note directly after the
   user message, and `replayHistory` regenerates the identical bytes in the same
-  place on every later turn (`agentcore.RuntimeDateMessage`). The run sets
+  place on every later turn (`agentcore.RuntimeDateMessage`). A turn sends one
+  only when the last note in the replayed, post-compaction history
+  (`agentcore.LastRuntimeDate`) does not name today: the first turn, the first
+  after UTC midnight, and a turn whose note was summarized away. Any other turn
+  sends and stores none, and its entry carries `turn_start` instead, so that a
+  replay does not take it for an old mid-turn steer. The run sets
   `RunConfig.RuntimeDateInInput` so `agentcore.Run` does not add a second,
   request-local copy. A user row written before this has no day and replays
   with no note, exactly as it was sent: an existing chat takes one cache miss
@@ -110,7 +151,9 @@ request-local tail:
   transcript, so the tail stays put for every step.
 - **Guard:** `TestTurnRequestIsAPrefixOfTheNext` (`internal/agent`) builds two
   consecutive turns — across a UTC-midnight rollover — and fails if turn 1's
-  messages are not a byte-exact prefix of turn 2's.
+  messages are not a byte-exact prefix of turn 2's;
+  `TestSameDayTurnsSendOneRuntimeNote` does the same over five turns and two
+  days, and `TestRuntimeNoteReturnsAfterCompaction` covers a summarized note.
 - **Still request-local:** `user_prompt_submit` hook context and the budget
   wind-down notice. A bundle that injects per-turn hook context re-opens this
   gap for its chats; the wind-down notice only appears near a run's budget
@@ -144,7 +187,9 @@ request):
    shared loop) — a stable boundary between the cached head and the evolving
    tail after a compaction pass. When no compaction summary is present yet,
    Anthropic's spare 4th breakpoint is placed on the **most recent unmarked
-   `runtime_today` message** before the rolling tail: during a multi-step tool
+   turn start** before the rolling tail (in a conversation that carries
+   `runtime_today` notes): the turn's note, or its user message on a turn that
+   sent none, never a mid-turn steer (`isTurnStart`). During a multi-step tool
    turn this keeps the turn-start prefix refreshed across every tool step, and
    on the next user turn (after `replayHistory` drops extended-thinking blocks
    from the prior turn's tool calls) it gives Anthropic an explicit breakpoint

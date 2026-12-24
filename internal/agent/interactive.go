@@ -38,8 +38,8 @@ type TurnConfig struct {
 	// Messages is the replayed conversation history + the new user message
 	// (built by replayHistory from the stored HistoryEntry rows).
 	Messages []fantasy.Message
-	// RuntimeDateInMessages reports that Messages already ends with this
-	// turn's runtime_today note, persisted with the user entry
+	// RuntimeDateInMessages reports that Messages already carries today's
+	// runtime_today note, persisted with the user entry that brought it
 	// (assembleTurnMessages); it becomes agentcore.RunConfig.RuntimeDateInInput.
 	// False for callers that build Messages themselves: Run appends the note.
 	RuntimeDateInMessages bool

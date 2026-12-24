@@ -147,9 +147,9 @@ type RunConfig struct {
 	// silently ignores it (see supportsExtendedThinking).
 	ThinkingConfig *ThinkingConfig
 
-	// RuntimeDateInInput reports that the input already ends this turn with its
-	// runtime_today note (RuntimeDateMessage), persisted with the user turn so
-	// the next turn replays it in place. Run then does not append its own
+	// RuntimeDateInInput reports that the input already carries today's
+	// runtime_today note (RuntimeDateMessage), persisted with the user turn that
+	// brought it so later turns replay it in place. Run then does not append its own
 	// request-local note. The interactive driver sets it; a one-shot run
 	// (scheduled) leaves it false and gets the tail, which is
 	// cache-stable there because the whole run is one append-only transcript.

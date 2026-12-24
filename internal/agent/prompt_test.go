@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
+	"github.com/ElcanoTek/fleet/internal/clientconfig"
 	"github.com/ElcanoTek/fleet/internal/config"
 	"github.com/ElcanoTek/fleet/internal/mcp"
 	"github.com/ElcanoTek/fleet/internal/tools"
@@ -18,7 +19,8 @@ import (
 )
 
 // TestBuildSystemPrompt_AgentNotesInjection verifies the admin-curated notes
-// section renders after the User Memories block, and that no prompt offers
+// section renders in the static layer, ahead of the date and the User Memories
+// block, and that no prompt offers
 // the propose_note tool, which is not registered. This is the prompt-assembly
 // seam the notes feature shares across both modes.
 func TestBuildSystemPrompt_AgentNotesInjection(t *testing.T) {
@@ -40,8 +42,9 @@ func TestBuildSystemPrompt_AgentNotesInjection(t *testing.T) {
 	if notesIdx < 0 {
 		t.Fatal("expected ## Agent Notes section")
 	}
-	if notesIdx < memIdx {
-		t.Error("Agent Notes must render AFTER User Memories")
+	dateIdx := strings.Index(withBoth, "## Runtime Date Context")
+	if notesIdx > dateIdx || dateIdx > memIdx {
+		t.Errorf("want Agent Notes (%d) < Runtime Date Context (%d) < User Memories (%d)", notesIdx, dateIdx, memIdx)
 	}
 	for _, want := range []string{"Xandr Limits", "xandr-limits", "Max 5 deals/min."} {
 		if !strings.Contains(withBoth, want) {
@@ -780,5 +783,104 @@ func TestBuildSystemPrompt_MemoryProposalIsForExplicitRequests(t *testing.T) {
 		if strings.Contains(text, "Good candidates") {
 			t.Errorf("%s still offers stated preferences as candidates:\n%s", name, text)
 		}
+	}
+}
+
+// staticPromptLayer is the part of a system prompt ahead of its first dated,
+// per-user or per-conversation section.
+func staticPromptLayer(t *testing.T, prompt string) string {
+	t.Helper()
+	static, _, ok := strings.Cut(prompt, "## Runtime Date Context")
+	if !ok {
+		t.Fatal("prompt has no Runtime Date Context section")
+	}
+	return static
+}
+
+// TestBuildSystemPrompt_StaticPrefixInvariantAcrossMemoryChanges: a prompt
+// cache matches an exact byte prefix, so what one user saves, or which project
+// or personal persona a chat has, must not move a byte of the deployment-wide
+// layer (docs/PROMPT-CACHE-CONTRACT.md).
+func TestBuildSystemPrompt_StaticPrefixInvariantAcrossMemoryChanges(t *testing.T) {
+	m := fixtureManager(t)
+	notes := []agentcore.Note{{Slug: "limits", Title: "Limits", Body: "Max 5 per minute."}}
+	build := func(layer *UserPersonaLayer, conv string, memories []string, project string, skills []UserSkillPromptEntry) string {
+		t.Helper()
+		got, err := m.buildSystemPrompt("victoria", layer, conv, memories, project, notes, nil, skills, hostedMCPRoster{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	base := build(nil, "conv-a", nil, "", nil)
+	want := staticPromptLayer(t, base)
+	for _, section := range []string{"# Persona: victoria", "## Agent Notes", "## Memory Proposal Tool", "## In-Chat Patrols & Timers", "## Protocols"} {
+		if !strings.Contains(want, section) {
+			t.Errorf("static layer is missing %q", section)
+		}
+	}
+	layer := &UserPersonaLayer{Ref: "user:mine", DisplayName: "Mine", Instructions: "Lead with the number."}
+	for name, got := range map[string]string{
+		"memory added":         build(nil, "conv-a", []string{"likes tables"}, "", nil),
+		"memory changed":       build(nil, "conv-a", []string{"likes charts"}, "", nil),
+		"project instructions": build(nil, "conv-a", nil, "Cite sources.", nil),
+		"personal persona":     build(layer, "conv-a", nil, "", nil),
+		"another conversation": build(nil, "conv-b", nil, "", nil),
+		"the user's own skill": build(nil, "conv-a", nil, "", []UserSkillPromptEntry{{Name: "mine", Description: "d", Path: "user-skills/mine/SKILL.md"}}),
+		"everything at once":   build(layer, "conv-b", []string{"a", "b"}, "Cite sources.", nil),
+	} {
+		if staticPromptLayer(t, got) != want {
+			t.Errorf("%s changed the static layer", name)
+		}
+	}
+
+	// Memories come last: changing them leaves everything before them as it was.
+	one := build(layer, "conv-a", []string{"likes tables"}, "Cite sources.", nil)
+	two := build(layer, "conv-a", []string{"likes charts", "in Paris"}, "Cite sources.", nil)
+	beforeOne, _, _ := strings.Cut(one, "## User Memories")
+	beforeTwo, _, _ := strings.Cut(two, "## User Memories")
+	if beforeOne != beforeTwo || beforeOne != build(layer, "conv-a", nil, "Cite sources.", nil) {
+		t.Error("a memory change moved bytes ahead of the User Memories section")
+	}
+}
+
+// TestBuildSystemPrompt_SectionOrder pins the whole order, most static first.
+func TestBuildSystemPrompt_SectionOrder(t *testing.T) {
+	m := fixtureManager(t)
+	m.skillsDir = t.TempDir()
+	writeFile(t, filepath.Join(m.skillsDir, "demo", "SKILL.md"), "---\nname: demo\ndescription: A demo skill.\n---\nBody.\n")
+	m.SetConnectorMeta([]clientconfig.ConnectorMeta{{Name: "unset_connector", Description: "No credentials yet."}})
+	hosted := hostedMCPRoster{
+		skipped:           []skippedConnector{{name: "linear", reason: SkipReasonUnreachable}},
+		availableOptional: []OptionalServerInfo{{Name: "crm", Tools: []string{"find"}}},
+	}
+	got, err := m.buildSystemPrompt("victoria",
+		&UserPersonaLayer{Ref: "user:mine", DisplayName: "Mine", Instructions: "Lead with the number."},
+		"conv-order", []string{"likes tables"}, "Cite sources.",
+		[]agentcore.Note{{Slug: "n", Title: "N", Body: "b"}}, []string{OptionalNativeImageGenName},
+		[]UserSkillPromptEntry{{Name: "mine", Description: "d", Path: "user-skills/mine/SKILL.md"}}, hosted, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last, lastName := -1, "start"
+	for _, section := range []string{
+		"Chat System Prompt", "# Persona: victoria", "## Agent Notes (Admin-Maintained Knowledge Base)", "## Memory Proposal Tool",
+		"## In-Chat Patrols & Timers", "## Connectors not set up on this server", "## Protocols", "## Skills\n",
+		"## Runtime Date Context", "# Personal persona: Mine", "## Project Instructions", "## Your user's skills",
+		"## Image Generation", "## Available Optional MCP Connectors", "## Hosted connectors not mounted this turn",
+		"## Working directory", "## User Memories",
+	} {
+		at := strings.Index(got, section)
+		if at < 0 {
+			t.Errorf("prompt is missing %q", section)
+			continue
+		}
+		if at < last {
+			t.Errorf("%q (%d) must come after %q (%d)", section, at, lastName, last)
+		}
+		last, lastName = at, section
+	}
+	if !strings.HasSuffix(got, "- likes tables\n\n") {
+		t.Error("the memories must be the last thing in the prompt")
 	}
 }

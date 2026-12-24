@@ -31,11 +31,7 @@ type publishArtifactParams struct {
 	Description string `json:"description,omitempty" description:"Optional short note describing what the file is (e.g. \"Q3 revenue report\")."`
 }
 
-const publishArtifactDescription = `Publish a file you created in the workspace as a NAMED OUTPUT ARTIFACT the operator can download after this task finishes.
-
-Use this for your DELIVERABLES — the report, the processed dataset, the rendered document — so they show up in the task's curated artifact list, separate from scratch/intermediate files. Write the file first, THEN publish it (the path must already exist). Publishing the same path again updates its description. A small per-run cap applies.
-
-Returns a confirmation. The published file is downloadable via the task's workspace file endpoint once the run reaches a terminal state.`
+const publishArtifactDescription = `Publishes a file in the workspace as a named output artifact, listed with the task's results for the operator to download once the run ends. Use it for deliverables (the report, the dataset), not intermediate files. The file must already exist. Publishing the same path again updates its description. A small per-run cap applies.`
 
 // NewPublishArtifactTool returns the scheduled-only publish_artifact tool wired
 // to rec. The scheduled driver constructs it per run with a recorder backed by

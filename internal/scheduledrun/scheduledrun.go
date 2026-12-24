@@ -1094,6 +1094,9 @@ func (r *Runner) runWorker(ctx context.Context, task *models.Task, extraPrompt s
 	// Per-task persona override (#221): a task may name a personas/<name>.yaml to
 	// swap in specialized domain expertise; empty uses the runner's global persona.
 	taskSystemPrompt, taskPersona := r.taskPromptAndPersona(ctx, task)
+	// What only this run's prompt carries. It is kept apart from the static
+	// base so the agent can place the Agent Notes between the two.
+	runSections := ""
 
 	// Resumed after ask (#510): this run follows a human answer to a question a
 	// prior run posed. Inject the Q&A so the agent continues with the answer in
@@ -1101,7 +1104,7 @@ func (r *Runner) runWorker(ctx context.Context, task *models.Task, extraPrompt s
 	// ADR-0111 removed the ask tool, so only a task paused before then (and
 	// answered through the A2A input-required follow-up) reaches this.
 	if strings.TrimSpace(task.PendingAnswer) != "" {
-		taskSystemPrompt += "\n\n## Resumed — Human Answer\n\n" +
+		runSections += "\n\n## Resumed — Human Answer\n\n" +
 			"A previous run of this task paused to ask a human a question. Continue the task using their answer.\n\n" +
 			"Your question was: " + strings.TrimSpace(task.PendingQuestion) + "\n\n" +
 			"The human answered: " + strings.TrimSpace(task.PendingAnswer) + "\n"
@@ -1113,7 +1116,7 @@ func (r *Runner) runWorker(ctx context.Context, task *models.Task, extraPrompt s
 	// transition (like the Q&A columns, #582) so a retried woken run still
 	// sees them.
 	if strings.TrimSpace(task.WakeReason) != "" {
-		taskSystemPrompt += "\n\n## Woken — Continue\n\n" +
+		runSections += "\n\n## Woken — Continue\n\n" +
 			"A previous run of this task paused itself and scheduled this wake-up. Continue the task.\n\n" +
 			"Why you woke: " + strings.TrimSpace(task.WakeReason) + "\n\n" +
 			"Your note to yourself was: " + strings.TrimSpace(task.WakeNote) + "\n"
@@ -1125,7 +1128,7 @@ func (r *Runner) runWorker(ctx context.Context, task *models.Task, extraPrompt s
 	// from where the last one left off. Deterministic + cheap: no whole-transcript
 	// replay, no extra LLM call.
 	if prior := PriorRunContextFromContext(ctx); prior != "" {
-		taskSystemPrompt += "\n\n## Previous Run\n\n" +
+		runSections += "\n\n## Previous Run\n\n" +
 			"This recurring task carries context across runs. The previous run's final output was:\n\n" +
 			prior + "\n\nContinue from there; do not repeat work already done unless the schedule implies a fresh pass.\n"
 	}
@@ -1134,9 +1137,9 @@ func (r *Runner) runWorker(ctx context.Context, task *models.Task, extraPrompt s
 	// the agent its final answer must be JSON conforming to that schema. The
 	// runner Pool validates the produced output against the same schema after the
 	// run and persists the result in the task's output_json.
-	taskSystemPrompt += structuredoutput.PromptAugmentation(task.OutputSchema)
+	runSections += structuredoutput.PromptAugmentation(task.OutputSchema)
 
-	taskSystemPrompt = r.appendOwnerSkills(ctx, taskSystemPrompt, ownerSkillEmail)
+	runSections = r.appendOwnerSkills(ctx, runSections, ownerSkillEmail)
 
 	// Shared file library announcement (#1301): the workspace already carries
 	// the readable shared/ tree (#1290 seeds the symlink; the staged copy is
@@ -1145,7 +1148,7 @@ func (r *Runner) runWorker(ctx context.Context, task *models.Task, extraPrompt s
 	// prompt happened to name a file. Same renderer as chat turns; computed
 	// once per run, so the run's system prompt stays byte-stable across its
 	// turns (docs/PROMPT-CACHE-CONTRACT.md).
-	taskSystemPrompt = r.appendSharedFilesSection(ctx, taskSystemPrompt)
+	runSections = r.appendSharedFilesSection(ctx, runSections)
 
 	a := agent.NewAgent(agent.Options{
 		AuditProtocolRef:    agent.AuditProtocolRef(r.protocolsDir),
@@ -1159,6 +1162,7 @@ func (r *Runner) runWorker(ctx context.Context, task *models.Task, extraPrompt s
 		MCPToolAllowlist:    mcpToolAllowlist,
 		NativeTools:         nativeTools,
 		SystemPrompt:        taskSystemPrompt,
+		RunPromptSections:   runSections,
 		Persona:             taskPersona,
 		MaxIterations:       maxIter,
 		MaxCostUSD:          derefFloat(task.MaxCostUSD),

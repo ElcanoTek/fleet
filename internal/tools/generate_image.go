@@ -103,12 +103,8 @@ type imageGenResult struct {
 	CostUSD     any    `json:"cost_usd,omitempty"`
 }
 
-const generateImageDescription = "Generates a photorealistic / illustrative image from a text prompt and saves it under your per-conversation workspace. " +
-	"You DO NOT pick the file extension — the model decides the output format (Nano Banana 2.1 returns JPEG/PNG; there's no API param to override) and the tool saves with the matching extension. " +
-	"Pass an optional `filename` slug (no extension) to control the basename, otherwise it defaults to image-<timestamp>. The tool returns the actual `path` written; reference that exact path in your reply via ![alt](path) — the chat UI rewrites it to a workspace URL and renders the image inline. " +
-	"Default model is Google Nano Banana 2.1 (google/gemini-nano-banana-2.1); other latest-generation options: model=google/gemini-3-pro-image (Nano Banana Pro), model=google/gemini-3.1-flash-image (Nano Banana 2), model=google/gemini-3.1-flash-lite-image (Nano Banana 2 Lite), or model=openai/gpt-5.4-image-2 (GPT-5.4 Image 2). " +
-	"Use `reference_images` to edit / restyle existing images (including ones the user attached this turn — their absolute paths are in the attachments block). " +
-	"Do NOT use this for charts, plots, or data visualizations — use run_python with matplotlib instead (free, deterministic, can read your data). Requires OPENROUTER_API_KEY."
+const generateImageDescription = "Generates a photorealistic or illustrative image from a text prompt, or edits images passed in `reference_images` (absolute paths of attachments work), and saves it in the workspace. For charts and data visualizations use run_python with matplotlib.\n\n" +
+	"Embed the returned `path` exactly as given, `![alt](path)`; the chat renders it inline. The model decides the image format, so a `filename` slug takes no extension (default image-<timestamp>). The default model is Google Nano Banana 2.1; `model` lists the others."
 
 // NewGenerateImageTool returns a fantasy.AgentTool that produces an image
 // from a prompt and writes it under the conversation workspace, bound to the
