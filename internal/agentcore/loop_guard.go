@@ -15,7 +15,30 @@ type failureStreak struct {
 	count     int
 }
 
-var volatileErrorPart = regexp.MustCompile(`(?i)"(?:\\.|[^"\\])*"|'[^']*'|\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d[.0-9Z:+-]*|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|\b(?:0x)?[a-f0-9]{8,}\b|[0-9]+`)
+// Match JSON keys before volatile tokens so even numeric field names survive.
+// Keep quoted prose: the message is often the only distinction between errors.
+var volatileErrorPart = regexp.MustCompile(`(?i)"(?:\\.|[^"\\])*"\s*:|` +
+	`\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d[.0-9Z:+-]*|` +
+	`[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|` +
+	`(?:https?://|/|[a-z]:\\)[^\s"']+|\b(?:0x)?[a-f0-9]{8,}\b|` +
+	`\b[a-z0-9_-]{12,}\b|[0-9]+`)
+var quotedIdentifier = regexp.MustCompile(`(?i)\b(file|path|id|identifier)\s+(?:\d+\s+)?["'][^"'\s]+["']`)
+
+func failureSignature(result string) string {
+	text := quotedIdentifier.ReplaceAllString(headTailPreview(result, 2048), "$1 #")
+	return volatileErrorPart.ReplaceAllStringFunc(text, func(token string) string {
+		if token[0] == '"' {
+			return token
+		}
+		// Long English words are not opaque IDs. Normalize mixed letters and
+		// digits together so changing the alphabetic part doesn't split a streak.
+		if len(token) >= 12 && !strings.ContainsAny(token, "0123456789/\\") && strings.Trim(token, "abcdefABCDEF") != "" {
+			return token
+		}
+		return "#"
+	})
+}
+
 var retryTiming = regexp.MustCompile(`(?i)retry[-_ ]after|\b429\b`)
 
 func (o *orchestrationState) failureGuidance(tool, input, result string, success bool) string {
@@ -45,7 +68,7 @@ func (o *orchestrationState) failureGuidance(tool, input, result string, success
 	if o.failures == nil {
 		o.failures = map[string]failureStreak{}
 	}
-	sig := volatileErrorPart.ReplaceAllString(headTailPreview(result, 2048), "#")
+	sig := failureSignature(result)
 	state := o.failures[name]
 	if state.count >= 6 {
 		return ""
@@ -72,10 +95,7 @@ func failureBlock(name string) string {
 // two positions in the same window. Async repeats use their own poll budget.
 type callWindow [12]string
 
-func (w *callWindow) repeated(key, previousKey string, polling bool, repeats int) bool {
-	if key == previousKey && polling {
-		return false
-	}
+func (w *callWindow) repeated(key, previousKey string, repeats int) bool {
 	copy(w[:], w[1:])
 	w[len(w)-1] = key
 	n := 0

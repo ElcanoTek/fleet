@@ -130,3 +130,68 @@ func TestBridgeNativeAndSuffix(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestFailureSignatureJSONMessages(t *testing.T) {
+	o := newOrchStateForTest()
+	const tool = "mcp_files_read"
+	for i := range 9 {
+		message := []string{"missing required field", "permission denied", "record not found"}[i%3]
+		result := fmt.Sprintf(`{"error":%q}`, message)
+		if msg := o.failureGuidance(tool, "{}", result, true); msg != "" || o.failures[tool].count != 1 {
+			t.Fatalf("distinct message %s inherited a streak: %+v %s", result, o.failures[tool], msg)
+		}
+	}
+	for i := 1; i <= 6; i++ {
+		result := fmt.Sprintf(`{"error":"file %d not found","request":"job%09dABC"}`, i*12345, i)
+		msg := o.failureGuidance(tool, "{}", result, true)
+		if o.failures[tool].count != i || strings.Contains(msg, "change strategy") != (i == 3) || strings.Contains(msg, "LOOP_GUARD") != (i == 6) {
+			t.Fatalf("varying ID at %d: %+v %s", i, o.failures[tool], msg)
+		}
+	}
+}
+
+func TestFailureSignatureVolatileTokens(t *testing.T) {
+	for _, pair := range [][2]string{
+		{`{"error":"file 12345 not found"}`, `{"error":"file 67890 not found"}`},
+		{"cannot read '/tmp/a23.txt'", "cannot read '/tmp/b42.txt'"},
+		{"failed https://example.test/files/123", "failed https://example.test/files/456"},
+		{"request deadbeef failed", "request 1234abcd failed"},
+		{"job a3d9xtqkbg12 failed", "job xf5nd30pqo9t failed"},
+	} {
+		if failureSignature(pair[0]) != failureSignature(pair[1]) {
+			t.Errorf("different signatures for %q", pair)
+		}
+	}
+	for _, message := range []string{`{"error42":"permission denied"}`, `{"error":"authentication unsuccessful"}`, "'missing required field'"} {
+		if got := failureSignature(message); got != message {
+			t.Errorf("lost prose or key %q => %q", message, got)
+		}
+	}
+}
+
+func TestInterleavedAsyncPollBudgets(t *testing.T) {
+	for _, tool := range []string{"mcp_jobs_status", toolNameToolCall} {
+		t.Run(tool, func(t *testing.T) {
+			o := newOrchStateForTest()
+			jobs := []string{`{"id":"A"}`, `{"id":"B"}`}
+			if tool == toolNameToolCall {
+				for i, args := range jobs {
+					jobs[i] = `{"name":"mcp_jobs_status","arguments":` + args + `}`
+				}
+			}
+			const working = `{"status":"working"}`
+			for i := 0; i <= maxConsecutiveAsyncPolls; i++ {
+				for _, args := range jobs {
+					if blocked, msg := pollOnce(o, tool, args, working); blocked {
+						t.Fatalf("job %s blocked on round %d: %s", args, i, msg)
+					}
+				}
+			}
+			for _, args := range jobs {
+				if blocked, msg := o.checkRepeatedCall(tool, args); !blocked || !strings.Contains(msg, "poll cap") {
+					t.Fatalf("job %s escaped poll cap: %s", args, msg)
+				}
+			}
+		})
+	}
+}
