@@ -1954,6 +1954,11 @@ function UserBubble({
     }
   }
 
+  // An editor held open while a newer turn ran is no longer on the last
+  // prompt, and Edit re-sends only that one (the server deletes the last
+  // user turn), so it can no longer go; the edit stays to copy or cancel.
+  const resendRefused = resendBlocked || !isLastUser;
+
   const cancelEdit = () => {
     editFocusBack();
     setEditing(false);
@@ -1966,7 +1971,7 @@ function UserBubble({
     }
     // Refused where it is asked: the edit stays open, as the composer keeps
     // its text behind a disabled Send, and goes once sending is allowed.
-    if (resendBlocked) return;
+    if (resendRefused) return;
     if (byKeyboard) composerFocusAfter();
     setEditing(false);
     if (onResendMessage) {
@@ -2042,7 +2047,7 @@ function UserBubble({
           <button
             type="button"
             className="inline-flex items-center gap-1 rounded-[var(--radius-md)] bg-[var(--color-text-primary)] px-3 py-1 text-[0.72rem] font-medium text-[var(--color-surface-1)] transition hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-30"
-            disabled={resendBlocked || !draft.trim() || draft === message.content}
+            disabled={resendRefused || !draft.trim() || draft === message.content}
             // A click a key made (Enter, Space) has no pointer count.
             onClick={(e) => saveEdit(e.detail === 0)}
           >

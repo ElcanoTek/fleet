@@ -4287,6 +4287,11 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // turns, an administrator's message and a teammate's message keep their
     // row (isResendablePrompt).
     if (idx < 0 || !isResendablePrompt(history[idx], userEmail)) return;
+    // Only the LAST user turn: mode=edit_last deletes the conversation's last
+    // user turn on the server, so editing an older one (an editor held open
+    // while a newer turn ran) would drop it and everything after it here
+    // while the server deleted the newer turn instead.
+    if (history.slice(idx + 1).some((m) => m.role === "user")) return;
 
     // Drop the edited user bubble and everything after it client-side;
     // submitPrompt will re-add the user bubble with the edited content.

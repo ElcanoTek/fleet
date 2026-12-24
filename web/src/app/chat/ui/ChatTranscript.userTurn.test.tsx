@@ -223,11 +223,19 @@ describe("UserTurn's Resend", () => {
 // original on leaving edit mode threw the edit away for good (F-225).
 describe("UserTurn's Resend while sending is blocked", () => {
   const EDITED = `${TYPED} by region`;
-  function Blockable({ blocked, onResendMessage }: { blocked: boolean; onResendMessage: (id: number, edited: string) => void }) {
+  function Blockable({
+    blocked,
+    last = true,
+    onResendMessage,
+  }: {
+    blocked: boolean;
+    last?: boolean;
+    onResendMessage: (id: number, edited: string) => void;
+  }) {
     return (
       <UserTurn
         message={turn()}
-        isLastUser
+        isLastUser={last}
         isStreaming={false}
         resendBlocked={blocked}
         editRequestSignal={0}
@@ -258,5 +266,25 @@ describe("UserTurn's Resend while sending is blocked", () => {
     fireEvent.click(screen.getByRole("button", { name: "Resend" }));
     expect(sent).toEqual([[1, EDITED]]);
     expect(screen.queryByRole("button", { name: "Resend" })).toBeNull();
+  });
+
+  // Held open while a newer turn ran: Edit re-sends only the last prompt (the
+  // server deletes the last user turn), so this one can no longer go, even
+  // with sending allowed. The edit stays to copy or cancel.
+  it("does not send an edit held open once a newer turn has arrived", () => {
+    const sent: Array<[number, string]> = [];
+    const onResendMessage = (id: number, edited: string) => {
+      sent.push([id, edited]);
+    };
+    const { rerender } = render(<Blockable blocked onResendMessage={onResendMessage} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByDisplayValue(TYPED), { target: { value: EDITED } });
+
+    rerender(<Blockable blocked={false} last={false} onResendMessage={onResendMessage} />);
+    expect(screen.getByRole("button", { name: "Resend" })).toBeDisabled();
+    fireEvent.keyDown(screen.getByDisplayValue(EDITED), { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "Resend" }));
+    expect(sent).toEqual([]);
+    expect(screen.getByDisplayValue(EDITED)).toBeInTheDocument();
   });
 });
