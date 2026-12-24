@@ -378,7 +378,7 @@ above fails otherwise.
 - [`MCP-CATALOG-SMOKE.md`](MCP-CATALOG-SMOKE.md) — Weekly MCP catalog smoke — dead links and live handshakes for the built-in directory
 - [`MCP-CATALOG-STATUS.md`](MCP-CATALOG-STATUS.md) — Hosted MCP connector status — the #1006 OAuth pack and the catalog audit
 - [`MCP-CATALOG.md`](MCP-CATALOG.md) — The MCP connector directory — trust classes, built-in catalog, provenance
-- [`MCP-CONCURRENCY.md`](MCP-CONCURRENCY.md) — MCP concurrency: overlapping HTTP calls, `max_concurrent_calls` for stdio servers, concurrent scheduled binding, and connector processes kept warm between a conversation's turns (ADR-0131)
+- [`MCP-CONCURRENCY.md`](MCP-CONCURRENCY.md) — MCP concurrency: overlapping HTTP calls, stdio servers taking four calls at once by default (`max_concurrent_calls`), concurrent scheduled binding, and connector processes kept warm between a conversation's turns (ADR-0131)
 - [`MCP-OAUTH-DISCOVERY.md`](MCP-OAUTH-DISCOVERY.md) — MCP OAuth discovery — the chain, proxied issuers, tenant scoping, registration, refresh scopes
 - [`MCP-RELOAD.md`](MCP-RELOAD.md) — MCP server hot-reload (#218)
 - [`MCP-TESTING.md`](MCP-TESTING.md) — Testing MCP servers

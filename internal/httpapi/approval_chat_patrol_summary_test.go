@@ -100,7 +100,7 @@ func TestSummarizeChatPatrolInput(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			summary := summarizeApprovalInput("chat_patrol", tc.input, "", true)
+			summary := summarizeApprovalInput("chat_patrol", tc.input, "", true, "")
 			// Through JSON, as the card receives it.
 			b, err := json.Marshal(summary)
 			if err != nil {
@@ -154,7 +154,7 @@ func patrolCardFor(t *testing.T, args map[string]any) map[string]any {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := json.Marshal(summarizeApprovalInput("chat_patrol", string(raw), "", true))
+	b, err := json.Marshal(summarizeApprovalInput("chat_patrol", string(raw), "", true, ""))
 	if err != nil {
 		t.Fatal(err)
 	}

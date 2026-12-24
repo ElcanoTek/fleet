@@ -12,16 +12,32 @@ import (
 	"github.com/ElcanoTek/fleet/internal/logging"
 )
 
-// Multiplexed stdio (docs/MCP-CONCURRENCY.md). A bundle server that declares
-// max_concurrent_calls above 1 says its process answers several JSON-RPC
-// requests at once. Its transport then keeps one dedicated reader that hands
-// each response to the call whose id it carries, in whatever order they come
-// back. Every other stdio server keeps StdioTransport's one-call-at-a-time
-// path unchanged.
+// Multiplexed stdio (docs/MCP-CONCURRENCY.md). A stdio server is sent several
+// JSON-RPC requests at once unless its bundle entry says max_concurrent_calls:
+// 1. Its transport keeps one dedicated reader that hands each response to the
+// call whose id it carries, in whatever order they come back. A server that
+// opted out keeps StdioTransport's one-call-at-a-time path.
 
 // MaxConcurrentCallsLimit is the largest max_concurrent_calls a server may
 // declare.
 const MaxConcurrentCallsLimit = 16
+
+// DefaultMaxConcurrentCalls is how many calls a stdio server is sent at once
+// when its manifest entry omits max_concurrent_calls.
+const DefaultMaxConcurrentCalls = 4
+
+// EffectiveMaxConcurrentCalls resolves a stdio server's max_concurrent_calls
+// (ServerDef.MaxConcurrentCalls) to the number of calls it is sent at once:
+// omitted (0) is the default, 1 is the explicit opt-out to one call at a time,
+// and nothing exceeds MaxConcurrentCallsLimit. Everything that depends on the
+// value resolves it here, so "omitted" and "the default, spelled out" are the
+// same server.
+func EffectiveMaxConcurrentCalls(n int) int {
+	if n <= 0 {
+		return DefaultMaxConcurrentCalls
+	}
+	return min(n, MaxConcurrentCallsLimit)
+}
 
 // muxProgressBuffer is how many progress updates one call may have waiting.
 // Progress is advisory: past it an update is dropped rather than letting one

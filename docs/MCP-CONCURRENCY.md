@@ -18,27 +18,35 @@ There is no manifest key for this and no limit per server beyond the run's own.
 
 ## stdio servers: `max_concurrent_calls`
 
-A stdio server gets one call at a time unless its manifest entry says it can
-take more:
+A stdio server is sent up to **four calls at once** by default. Its manifest
+entry can change the number, or opt out with `1`:
 
 ```yaml
 mcp_servers:
   - name: reports_mcp
     command: python3
     args: ["mcp/reports.py"]
-    max_concurrent_calls: 4   # 1-16; absent = 1
+    max_concurrent_calls: 1   # 1-16; absent = 4; 1 = one call at a time
 ```
 
-- Declare it only for a server that reads its next request while it still works
-  on the last one. A server that handles one request at a time gains nothing.
+- JSON-RPC lets a client send a request before the last one is answered, so a
+  server that handles one request at a time still works: the others wait in its
+  input. It gains nothing, though, and a waiting call's time limit is already
+  running. Declare `1` for such a server when its calls are slow.
+- Declare `1` for a server that starts calls in parallel but is not safe to (it
+  shares state between calls without a lock, for example).
+- `1` keeps the old transport exactly: one call at a time, the process replaced
+  when a call is cancelled, and stderr attributed to the call.
+- A reload treats an omitted key and `4` as the same server. Changing either to
+  `1`, or back, restarts it.
 - Allowed values are 1 to 16. Anything else, or the key on an HTTP server, fails
   the manifest load, so `fleet validate-config` reports it.
 - Named-account variants inherit it; each variant is its own process with its
-  own limit. An Agent Plugin server cannot set it.
+  own limit. An Agent Plugin server cannot set it, so it always has the default.
 - A bundle can use the key only once a fleet that knows it is deployed. Older
   releases reject the manifest.
 
-With a value above 1, one reader matches each answer to its call by JSON-RPC id,
+Unless the value is 1, one reader matches each answer to its call by JSON-RPC id,
 in whatever order answers arrive.
 
 - **A cancelled call** sends `notifications/cancelled` and stops waiting. The
@@ -52,7 +60,7 @@ in whatever order answers arrive.
   process is restarted once, however many calls saw it die.
 - **stderr** is logged for the connector (scrubbed as before) but with no
   conversation or turn id: with several calls running there is no telling which
-  one wrote a line. A server at the default keeps its per-call attribution.
+  one wrote a line. A server set to `1` keeps its per-call attribution.
 
 ## Scheduled runs connect concurrently
 

@@ -64,6 +64,11 @@ type Bundle struct {
 	// resolveBrandLoadingLogo, which also checked the file's content.
 	BrandLoadingLogoPath string
 
+	// EmailLogoPath is the absolute, symlink-resolved file of the bundle's
+	// report-email header logo (EmailLogoFile), or "" when the bundle ships
+	// none that can be used. Set at load by resolveEmailLogo.
+	EmailLogoPath string
+
 	// TaskTemplates is the bundle's catalog of pre-filled scheduled-task
 	// configurations (manifest task_templates block), in manifest order. Empty
 	// in the generic bundle's absence of the section; the shipped generic bundle
@@ -942,10 +947,10 @@ type ServerDef struct {
 	ApprovedCallTimeoutSeconds int `yaml:"approved_call_timeout_seconds"`
 
 	// MaxConcurrentCalls is how many tool calls this stdio server answers at
-	// once, 1 to mcp.MaxConcurrentCallsLimit. 0 (absent) means 1: fleet sends
-	// it one call at a time. Declare more only for a server that reads its
-	// next request while it still works on the last one; fleet then matches
-	// each answer to its call by JSON-RPC id, in whatever order they arrive.
+	// once, 1 to mcp.MaxConcurrentCallsLimit. 0 (absent) means
+	// mcp.DefaultMaxConcurrentCalls; fleet matches each answer to its call by
+	// JSON-RPC id, in whatever order they arrive. Declare 1 for a server that
+	// must be sent one call at a time.
 	// It bounds the server's named-account variants too, each on its own.
 	// stdio only: an HTTP server's calls are separate requests and already
 	// overlap. See docs/MCP-CONCURRENCY.md.

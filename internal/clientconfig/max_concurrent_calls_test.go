@@ -6,7 +6,8 @@ import (
 )
 
 // TestMaxConcurrentCalls pins the manifest key: it reaches the server config,
-// is absent by default, and is refused out of range or on an HTTP server.
+// is 0 when omitted (which mcp.EffectiveMaxConcurrentCalls makes the default),
+// and is refused out of range or on an HTTP server.
 func TestMaxConcurrentCalls(t *testing.T) {
 	load := func(extra string) (int, error) {
 		b, err := Load(writeManifest(t, "\nmcp_servers:\n  - name: reports\n    always: true\n"+extra))
@@ -18,6 +19,7 @@ func TestMaxConcurrentCalls(t *testing.T) {
 	for extra, want := range map[string]int{
 		"    command: reports\n":                               0,
 		"    command: reports\n    max_concurrent_calls: 1\n":  1,
+		"    command: reports\n    max_concurrent_calls: 4\n":  4,
 		"    command: reports\n    max_concurrent_calls: 16\n": 16,
 	} {
 		if got, err := load(extra); err != nil || got != want {

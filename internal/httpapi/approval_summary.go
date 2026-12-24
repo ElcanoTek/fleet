@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -24,15 +27,15 @@ import (
 // approvalClientFields is the review payload shared by live SSE events and
 // GET /conversations/{id} pending cards so a terminal cannot see a truncated
 // summary for one tool class and a full snapshot for another. ownPrivate is
-// summarizeApprovalInput's.
-func approvalClientFields(toolName, rawInput, convID string, ownPrivate bool) map[string]any {
+// summarizeApprovalInput's, and so is emailLogoPath.
+func approvalClientFields(toolName, rawInput, convID string, ownPrivate bool, emailLogoPath string) map[string]any {
 	frozen := frozenApprovalArgs(rawInput)
 	if toolName == tools.SuggestAdvancedModelToolName && suggestedModel(rawInput) == "" {
 		// Legacy suggestions did not freeze their target: require a new card.
 		frozen = map[string]any{"complete": false}
 	}
 	out := map[string]any{
-		"summary":      summarizeApprovalInput(toolName, rawInput, convID, ownPrivate),
+		"summary":      summarizeApprovalInput(toolName, rawInput, convID, ownPrivate, emailLogoPath),
 		"pattern_args": handlerApprovalPatternArgs(toolName, rawInput),
 		"frozen_args":  frozen,
 		// True when the bundle lists the tool in
@@ -80,8 +83,8 @@ func resumesAfterApproval(toolName string) bool {
 	return agentcore.ResumeAfterApproval(toolName) && !handlerOnlyApproval(toolName)
 }
 
-func approvalRequiredEvent(approval *store.Approval, rawInput, convID string, ownPrivate bool) map[string]any {
-	ev := approvalClientFields(approval.ToolName, rawInput, convID, ownPrivate)
+func approvalRequiredEvent(approval *store.Approval, rawInput, convID string, ownPrivate bool, emailLogoPath string) map[string]any {
+	ev := approvalClientFields(approval.ToolName, rawInput, convID, ownPrivate, emailLogoPath)
 	if summary, ok := ev["summary"].(map[string]any); ok {
 		ev["summary"] = withBrowserSessionSite(summary, approval.ToolName, rawInput, approval.UserEmail)
 	}
@@ -98,13 +101,15 @@ func approvalRequiredEvent(approval *store.Approval, rawInput, convID string, ow
 // summarizer to resolve workspace-relative inline attachment paths
 // when expanding `cid:` image references to data: URLs for the
 // preview iframe — pass "" when no per-conversation context is
-// available (the substitution becomes a no-op). ownPrivate says whether the
+// available (no attachment is then inlined). ownPrivate says whether the
 // conversation directory holds the private attachments/ and user-skills/ of
 // the person the card is for: true while their own turn stages it, and for a
 // card shown later only when workspaceShowsOwnPrivateFiles says so under the
 // swap lock. Otherwise no image is inlined from those directories, which may
-// then hold another person's files.
-func summarizeApprovalInput(toolName, rawInput, convID string, ownPrivate bool) map[string]any {
+// then hold another person's files. emailLogoPath is the client bundle's email
+// header logo (Bundle.EmailLogoPath, "" for none), which an email preview shows
+// for cid:brand-logo.
+func summarizeApprovalInput(toolName, rawInput, convID string, ownPrivate bool, emailLogoPath string) map[string]any {
 	if toolName == "bash" {
 		return summarizeBashInput(toolName, rawInput)
 	}
@@ -128,7 +133,7 @@ func summarizeApprovalInput(toolName, rawInput, convID string, ownPrivate bool) 
 	// the only difference is the `tool` field, which drives the UI
 	// branch that swaps Send for Dismiss.
 	if tools.IsEmailToolName(toolName) {
-		return summarizeSendEmailInput(toolName, rawInput, convID, ownPrivate)
+		return summarizeSendEmailInput(toolName, rawInput, convID, ownPrivate, emailLogoPath)
 	}
 	// Everything else — bundle-declared critical tools like a pages deploy or
 	// a deal write — gets a tool-shaped summary. These used to fall through to
@@ -583,7 +588,7 @@ func summarizeBashInput(toolName, rawInput string) map[string]any {
 // anything beyond that in an approval payload is almost certainly a bug
 // and blowing up a browser state blob to multi-megabytes is a bigger UX
 // regression than hiding the preview behind a "too large" notice.
-func summarizeSendEmailInput(toolName, rawInput, convID string, ownPrivate bool) map[string]any {
+func summarizeSendEmailInput(toolName, rawInput, convID string, ownPrivate bool, emailLogoPath string) map[string]any {
 	var args map[string]any
 	if err := json.Unmarshal([]byte(rawInput), &args); err != nil {
 		return map[string]any{"tool": toolName, "raw": rawInput}
@@ -592,16 +597,15 @@ func summarizeSendEmailInput(toolName, rawInput, convID string, ownPrivate bool)
 	// reading content alone is enough.
 	full := firstString(args, "content")
 	// Substitute `src="cid:foo"` refs with data: URLs sourced from the
-	// matching inline_attachments entries. The preview iframe has no
+	// matching inline_attachments entries, or, for the header logo, from
+	// the client bundle. The preview iframe has no
 	// SMTP envelope so cid: URLs would otherwise render as broken
 	// images; the user sees a chart-shaped void in the draft and
 	// reports "I clicked send blindly". The actual approval.args_json
 	// keeps the original cid: + inline_attachments so the real
 	// SendGrid call still attaches the images and the recipient's
 	// inbox renders them via the normal MIME path.
-	if convID != "" {
-		full = expandCidImagesToDataURLs(full, args, convID, ownPrivate)
-	}
+	full = expandCidImagesToDataURLs(full, args, convID, ownPrivate, emailLogoPath)
 	// Rune-counted like the other previews so a non-ASCII email body isn't
 	// cut mid-character; the 1 MiB content cap is a BYTE budget, so it is
 	// cut with capBytes (a byte slice snapped back to a rune boundary).
@@ -671,10 +675,108 @@ var cidPattern = regexp.MustCompile(`(?i)cid:([^\s"'<>]+)\b`)
 // refuse to read anything larger than 4 MiB (the same per-attachment cap the email pipeline
 // enforces elsewhere) so a misbehaving agent can't blow up the
 // approval row's summary payload.
-func expandCidImagesToDataURLs(html string, args map[string]any, convID string, ownPrivate bool) string {
-	atts, ok := args["inline_attachments"].([]any)
-	if !ok || len(atts) == 0 || html == "" {
+//
+// cid:brand-logo falls back to the client bundle's email logo at
+// emailLogoPath when inline_attachments has no entry of that name. An entry
+// always wins, even one whose file cannot be shown: the email would carry that
+// file, not the bundle's.
+func expandCidImagesToDataURLs(html string, args map[string]any, convID string, ownPrivate bool, emailLogoPath string) string {
+	refs := map[string]bool{}
+	for _, m := range cidPattern.FindAllStringSubmatch(html, -1) {
+		refs[strings.ToLower(m[1])] = true
+	}
+	if len(refs) == 0 {
 		return html
+	}
+	atts, _ := args["inline_attachments"].([]any)
+	cidMap := inlineAttachmentDataURLs(atts, convID, ownPrivate)
+	if refs[brandLogoCID] && !hasInlineCID(atts, brandLogoCID) {
+		if dataURL := emailLogoDataURL(emailLogoPath); dataURL != "" {
+			cidMap[brandLogoCID] = dataURL
+		}
+	}
+	if len(cidMap) == 0 {
+		return html
+	}
+	// ONE pass over the document replaces every `cid:<id>` reference
+	// (single or double quotes, case-insensitive scheme) by looking the
+	// captured id up in the map, instead of one compile-and-rescan per
+	// attachment. A reference with no matching image is returned
+	// verbatim, so unresolvable cids survive exactly as before. The single
+	// pass also means a substituted data URL is never itself rescanned.
+	return cidPattern.ReplaceAllStringFunc(html, func(match string) string {
+		cidVal := match[len("cid:"):] // the pattern guarantees the prefix
+		if dataURL, ok := cidMap[strings.ToLower(cidVal)]; ok {
+			return dataURL
+		}
+		return match
+	})
+}
+
+// brandLogoCID is the Content-ID the bundles' email renderer gives the header
+// logo (clientconfig.EmailLogoFile).
+const brandLogoCID = "brand-logo"
+
+// emailLogoMaxBytes caps the bundle logo inlined into a preview. Real ones are
+// a few KiB; the whole preview body is cut at 1 MiB, so a larger logo would
+// cost the reader the email's text.
+const emailLogoMaxBytes = 256 << 10 // 256 KiB
+
+// inlineCID is the Content-ID one inline_attachments entry declares.
+func inlineCID(entry map[string]any) string {
+	return strings.TrimSpace(firstString(entry, "cid", "content_id"))
+}
+
+// hasInlineCID reports whether an inline_attachments entry declares cid (given
+// in lowercase), whatever the entry's case and whether or not its file can be
+// read.
+func hasInlineCID(atts []any, cid string) bool {
+	return slices.ContainsFunc(atts, func(raw any) bool {
+		entry, _ := raw.(map[string]any)
+		return strings.ToLower(inlineCID(entry)) == cid
+	})
+}
+
+// emailLogoDataURL reads the bundle's email logo as a data: URL, or "" when
+// there is none to show: no path, gone since load, over the cap, or not the
+// PNG its name says.
+func emailLogoDataURL(path string) string {
+	if path == "" {
+		return ""
+	}
+	// G304: path is Bundle.EmailLogoPath, a fixed name containment-checked
+	// against the bundle root at load; nothing of the call reaches it.
+	f, err := os.Open(path) //nolint:gosec // see comment above
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, emailLogoMaxBytes+1))
+	if err != nil || len(data) > emailLogoMaxBytes {
+		return ""
+	}
+	const pngType = "image/png"
+	if http.DetectContentType(data) != pngType {
+		return ""
+	}
+	return "data:" + pngType + ";base64," + base64.StdEncoding.EncodeToString(data)
+}
+
+// emailLogoPath is the client bundle's email header logo, or "" for none.
+func (s *Server) emailLogoPath() string {
+	if s.clientConfig == nil {
+		return ""
+	}
+	return s.clientConfig.EmailLogoPath
+}
+
+// inlineAttachmentDataURLs reads the workspace files inline_attachments names
+// into data: URLs, keyed by lowercase cid (expandCidImagesToDataURLs says
+// which files). An entry whose file cannot be shown is left out.
+func inlineAttachmentDataURLs(atts []any, convID string, ownPrivate bool) map[string]string {
+	cidMap := make(map[string]string)
+	if len(atts) == 0 || convID == "" {
+		return cidMap
 	}
 	// The conversation directory is opened without following a symbolic link
 	// (the sandbox can replace it with one), and every read goes through it:
@@ -683,19 +785,17 @@ func expandCidImagesToDataURLs(html string, args map[string]any, convID string, 
 	// supplied.
 	wsDir, err := tools.OpenConversationDir(context.Background(), convID)
 	if err != nil {
-		return html
+		return cidMap
 	}
 	defer func() { _ = wsDir.Close() }()
 	const maxAttachmentBytes = 4 << 20
-
-	cidMap := make(map[string]string)
 
 	for _, raw := range atts {
 		entry, ok := raw.(map[string]any)
 		if !ok {
 			continue
 		}
-		cid := strings.TrimSpace(firstString(entry, "cid", "content_id"))
+		cid := inlineCID(entry)
 		path := strings.TrimSpace(firstString(entry, "path", "file"))
 		if cid == "" || path == "" {
 			continue
@@ -743,23 +843,7 @@ func expandCidImagesToDataURLs(html string, args map[string]any, convID string, 
 		// Store the data URL mapped by the case-insensitive cid.
 		cidMap[strings.ToLower(cid)] = dataURL
 	}
-
-	if len(cidMap) > 0 {
-		// ONE pass over the document replaces every `cid:<id>` reference
-		// (single or double quotes, case-insensitive scheme) by looking the
-		// captured id up in the map, instead of one compile-and-rescan per
-		// attachment. A reference with no matching attachment is returned
-		// verbatim, so unresolvable cids survive exactly as before. The single
-		// pass also means a substituted data URL is never itself rescanned.
-		html = cidPattern.ReplaceAllStringFunc(html, func(match string) string {
-			cidVal := match[len("cid:"):] // the pattern guarantees the prefix
-			if dataURL, ok := cidMap[strings.ToLower(cidVal)]; ok {
-				return dataURL
-			}
-			return match
-		})
-	}
-	return html
+	return cidMap
 }
 
 // sniffContentType returns "text/html" if the body looks like HTML, else

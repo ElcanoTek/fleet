@@ -126,6 +126,9 @@ type approvalStager struct {
 	// (Server.taskTimezone), snapshotted into the staged args so the card
 	// names it. "" (tests, legacy construction) names none.
 	taskTimezone string
+	// emailLogoPath is the client bundle's email header logo, shown in an
+	// email card's preview (summarizeApprovalInput). "" shows none.
+	emailLogoPath string
 	// connectorStudioRefusal returns the refusal connector_studio's handler
 	// is certain to give a call (Server.connectorStudioCertainRefusal), given
 	// the cards this turn staged for it, so it is refused before a card
@@ -658,7 +661,7 @@ func (a *approvalStager) RecordAction(toolName, toolCallID, rawInput, undoHint s
 	a.emitUserScoped("tool.action_recorded", map[string]any{
 		"approval_id": approval.ID,
 		"tool":        toolName,
-		"summary":     summarizeApprovalInput(toolName, rawInput, a.conversationID, true),
+		"summary":     summarizeApprovalInput(toolName, rawInput, a.conversationID, true, a.emailLogoPath),
 		"undo_hint":   strings.TrimSpace(undoHint),
 		// The exact persisted record text, so the live card and the reloaded
 		// card read identically (the client used to synthesize its own).
@@ -823,7 +826,7 @@ func (a *approvalStager) recordAutonomousAction(toolName, toolCallID, callInput,
 	payload := withApprovalCard(map[string]any{
 		"approval_id":    approval.ID,
 		"tool":           toolName,
-		"summary":        summarizeApprovalInput(toolName, rawInput, a.conversationID, true),
+		"summary":        summarizeApprovalInput(toolName, rawInput, a.conversationID, true, a.emailLogoPath),
 		"undo_hint":      strings.TrimSpace(undoHint),
 		"result_text":    result,
 		"record_running": true,
@@ -1546,7 +1549,7 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 		})
 	}
 
-	reqEv := approvalRequiredEvent(approval, rawInput, a.conversationID, true)
+	reqEv := approvalRequiredEvent(approval, rawInput, a.conversationID, true, a.emailLogoPath)
 	if !sessionApprovalAllowedForCall(toolName, rawInput, a.isAutonomous()) {
 		reqEv["no_session_approval"] = true
 	}
@@ -1920,7 +1923,7 @@ func (a *approvalStager) stageSuggestionGated(reason, source string) (string, st
 		return "", "", err
 	}
 
-	a.emitUserScoped("tool.approval_required", approvalRequiredEvent(approval, string(rawInput), a.conversationID, true))
+	a.emitUserScoped("tool.approval_required", approvalRequiredEvent(approval, string(rawInput), a.conversationID, true, a.emailLogoPath))
 
 	msg := fmt.Sprintf(
 		"SUGGESTION_DISPLAYED: the user is now seeing your model-switch suggestion (suggestion_id=%s). The card has three actions — Switch & retry (default), Just switch, Dismiss — and the user picks. Do NOT call suggest_advanced_model again. Briefly summarize what you've done so far and stop iterating; the user's choice will arrive on the next turn.",

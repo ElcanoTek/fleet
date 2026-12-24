@@ -412,6 +412,22 @@ scheduled task's `private_emails` option sends `fleet/private_emails: true`
 with every MCP call of its runs, so email a server sends from inside another
 tool stays out too.
 
+## The email preview shows the bundle's header logo
+
+An email's inline images are `cid:` references, which only resolve inside a
+sent message, so the card's summary swaps each one for the workspace file its
+`inline_attachments` entry names. The header logo the bundles' renderer writes,
+`cid:brand-logo`, had no such file when a draft named no entry for it and
+showed as a broken image. It now falls back to the bundle's own
+`assets/email-logo.png` (`Bundle.EmailLogoPath`).
+
+- An `inline_attachments` entry for `brand-logo` always wins, even when its file
+  cannot be shown: that file is what the email would carry.
+- The path is fixed, resolved inside the bundle at load. The file must be a PNG
+  of at most 256 KiB; otherwise, or with no file, the reference stays as it was.
+- Only the preview changes. The stored arguments, and so the email sent, do not:
+  a sender that needs the attachment still refuses a call without it.
+
 ## A running call shows its progress
 
 For tools a bundle lists in `agent_policy.critical_tool_progress`, an approved

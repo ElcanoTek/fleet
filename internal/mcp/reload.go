@@ -29,7 +29,8 @@ type ServerDef struct {
 	Env     map[string]string
 	Dir     string
 	// MaxConcurrentCalls is how many tool calls the stdio process answers at
-	// once (manifest max_concurrent_calls). 0 and 1 mean one at a time.
+	// once (manifest max_concurrent_calls), resolved by
+	// EffectiveMaxConcurrentCalls: 0 is the default, 1 is one at a time.
 	MaxConcurrentCalls int
 	// http
 	URL     string
@@ -54,7 +55,7 @@ func serverDefEqual(a, b ServerDef) bool {
 		a.Command == b.Command &&
 		a.Dir == b.Dir &&
 		a.URL == b.URL &&
-		max(a.MaxConcurrentCalls, 1) == max(b.MaxConcurrentCalls, 1) &&
+		EffectiveMaxConcurrentCalls(a.MaxConcurrentCalls) == EffectiveMaxConcurrentCalls(b.MaxConcurrentCalls) &&
 		eqStrings(a.Args, b.Args) &&
 		maps.Equal(a.Env, b.Env) &&
 		maps.Equal(a.Headers, b.Headers) &&
@@ -117,9 +118,9 @@ func buildServer(ctx context.Context, def ServerDef, hc *http.Client) (*Server, 
 		// only against a reload or a close.
 		concurrent: def.Command == "",
 	}
-	if def.Command != "" && def.MaxConcurrentCalls > 1 {
+	if limit := EffectiveMaxConcurrentCalls(def.MaxConcurrentCalls); def.Command != "" && limit > 1 {
 		s.concurrent = true
-		s.slots = make(chan struct{}, min(def.MaxConcurrentCalls, MaxConcurrentCallsLimit))
+		s.slots = make(chan struct{}, limit)
 	}
 	if err := s.initialize(ctx); err != nil {
 		_ = transport.Close()

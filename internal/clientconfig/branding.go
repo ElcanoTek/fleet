@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/mail"
 	"os"
 	"path/filepath"
@@ -26,7 +27,25 @@ func (b *Bundle) resolveBranding() error {
 	if err := b.resolveBrandLoadingLogo(); err != nil {
 		return err
 	}
+	b.resolveEmailLogo()
 	return b.resolveBrandSupport()
+}
+
+// EmailLogoFile is the bundle-relative logo of the report-email header. The
+// bundle's email connectors read this fixed path and send the file inline as
+// cid:brand-logo, so it is a convention, not a manifest key.
+const EmailLogoFile = "assets/email-logo.png"
+
+// resolveEmailLogo records the EmailLogoFile an email preview may show, under
+// the same containment rules as the declared brand images. Nobody declared
+// this file, so a bundle without a usable one still loads: the preview then
+// has no logo.
+func (b *Bundle) resolveEmailLogo() {
+	resolved, err := b.resolveBrandImage("email logo", EmailLogoFile)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.Warn("clientconfig: email logo ignored; email previews will not show it", "err", err)
+	}
+	b.EmailLogoPath = resolved
 }
 
 // applyBrandingDefaults fills neutral generic strings for any unset branding

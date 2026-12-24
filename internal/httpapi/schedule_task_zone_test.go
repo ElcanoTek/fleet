@@ -81,7 +81,7 @@ func TestScheduleTaskCardNamesTheZoneTheTaskIsSavedWith(t *testing.T) {
 			if approval == nil || live == nil {
 				t.Fatalf("staged approval %v, live summary %v", approval, live)
 			}
-			reloaded, _ := approvalClientFields(approval.ToolName, approval.ArgsJSON, conv.ID, true)["summary"].(map[string]any)
+			reloaded, _ := approvalClientFields(approval.ToolName, approval.ArgsJSON, conv.ID, true, "")["summary"].(map[string]any)
 			for which, summary := range map[string]map[string]any{"live": live, "reloaded": reloaded} {
 				got, has := summary["timezone"]
 				if tc.want == "" {
@@ -194,7 +194,7 @@ func TestScheduleTaskZoneReachesTheChatTurnStager(t *testing.T) {
 	if approval == nil {
 		t.Fatalf("no approval staged for %q", id)
 	}
-	summary, _ := approvalClientFields(approval.ToolName, approval.ArgsJSON, conv.ID, true)["summary"].(map[string]any)
+	summary, _ := approvalClientFields(approval.ToolName, approval.ArgsJSON, conv.ID, true, "")["summary"].(map[string]any)
 	if summary["timezone"] != "America/Sao_Paulo" {
 		t.Errorf("card summary timezone = %v, want America/Sao_Paulo", summary["timezone"])
 	}

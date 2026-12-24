@@ -63,7 +63,7 @@ func (k mcpLeaseKey) sameSeat(o mcpLeaseKey) bool {
 // process's memory; it is never logged.
 func mcpCredentialFingerprint(def mcp.ServerDef) ([sha256.Size]byte, error) {
 	// json.Marshal writes map keys sorted, so equal environments digest equal.
-	b, err := json.Marshal([]any{def.Command, def.Args, def.Dir, def.MaxConcurrentCalls, def.Env})
+	b, err := json.Marshal([]any{def.Command, def.Args, def.Dir, mcp.EffectiveMaxConcurrentCalls(def.MaxConcurrentCalls), def.Env})
 	if err != nil {
 		return [sha256.Size]byte{}, err
 	}

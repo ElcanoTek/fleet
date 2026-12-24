@@ -1895,6 +1895,7 @@ func (s *Server) newTurnStager(ctx context.Context, conv *store.Conversation, us
 		persistenceFailures: &s.approvalPersistenceFailures,
 		taskConnectors:      s.chatTaskConnectorsFor(user, conv.ID),
 		taskTimezone:        s.taskTimezone,
+		emailLogoPath:       s.emailLogoPath(),
 		connectorStudioRefusal: func(c context.Context, p tools.ConnectorStudioParams, kept map[string]bool) error {
 			return s.connectorStudioCertainRefusal(c, user, conv.ID, p, kept)
 		},

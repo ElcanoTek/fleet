@@ -8,6 +8,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/config"
+	"github.com/ElcanoTek/fleet/internal/mcp"
 	"github.com/ElcanoTek/fleet/internal/mcpbroker"
 )
 
@@ -312,4 +313,24 @@ func TestMCPLeasePoolFromEnv(t *testing.T) {
 	off.setGeneration(1)
 	off.releaseConversation("c")
 	off.close()
+}
+
+// TestMCPCredentialFingerprint_MaxConcurrentCalls pins that an omitted
+// max_concurrent_calls and the default spelled out share a warm process, and
+// that the serial opt-out does not.
+func TestMCPCredentialFingerprint_MaxConcurrentCalls(t *testing.T) {
+	t.Parallel()
+	digest := func(n int) [32]byte {
+		d, err := mcpCredentialFingerprint(mcp.ServerDef{Command: "x", MaxConcurrentCalls: n})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	if digest(0) != digest(mcp.DefaultMaxConcurrentCalls) {
+		t.Error("omitted and the default are different leases")
+	}
+	if digest(0) == digest(1) {
+		t.Error("the serial opt-out shares the default's lease")
+	}
 }
