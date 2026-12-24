@@ -33,7 +33,9 @@ const FAST_REFRESH_SECONDS = 5;
 const IDLE_REFRESH_SECONDS = 30;
 const MAX_BACKOFF_SECONDS = 60;
 // A load still out after this long no longer holds the automatic refresh
-// back: its connection is likely dead, and a new load replaces it.
+// back: its connection is likely dead. It is aborted, counted as a failure
+// (so the wait grows, and an endpoint that is only slow gets time to answer)
+// and replaced.
 const STUCK_LOAD_MS = 30_000;
 
 const EMPTY_FILTERS: TaskFilters = {
@@ -132,8 +134,18 @@ export function useDashboardData(active: boolean): UseDashboardData {
   const runIdRef = useRef(0);
   // The current load, while it is out, and whether an automatic refresh came
   // due meanwhile — see refresh().
-  const inFlightRef = useRef<{ runId: number; startedAt: number } | null>(null);
+  const inFlightRef = useRef<{ controller: AbortController; startedAt: number } | null>(null);
   const refreshQueuedRef = useRef(false);
+  // Cancels the load that is out, if any: its requests are aborted, and its
+  // run id retired so the abort is not reported as an error.
+  const cancelLoad = useCallback(() => {
+    refreshQueuedRef.current = false;
+    const out = inFlightRef.current;
+    if (!out) return;
+    inFlightRef.current = null;
+    runIdRef.current++;
+    out.controller.abort();
+  }, []);
   // Monotonic generation counter for tag catalogue requests. Incremented on
   // each fetch start and on deactivation/unmount so in-flight requests cannot
   // overwrite newer state across activations or reload-triggered retries.
@@ -164,15 +176,17 @@ export function useDashboardData(active: boolean): UseDashboardData {
     // the next id; after the awaits, a call whose id is no longer current bails
     // out and writes nothing — including not flipping loading off for the run
     // that superseded it.
+    // This load is newer than the one out and than whatever a queued refresh
+    // was waiting for, so both go.
+    cancelLoad();
     const runId = ++runIdRef.current;
-    inFlightRef.current = { runId, startedAt: Date.now() };
-    // This load is newer than whatever a queued refresh was waiting for.
-    refreshQueuedRef.current = false;
+    const controller = new AbortController();
+    inFlightRef.current = { controller, startedAt: Date.now() };
     setLoading(true);
     const qs = buildTaskQuery(filters, page, pageSize);
     const results = await Promise.allSettled([
-      orchestratorApi.stats(),
-      orchestratorApi.tasks(qs),
+      orchestratorApi.stats(controller.signal),
+      orchestratorApi.tasks(qs, controller.signal),
     ]);
     if (runId !== runIdRef.current) return;
     inFlightRef.current = null;
@@ -200,7 +214,7 @@ export function useDashboardData(active: boolean): UseDashboardData {
     const again = refreshQueuedRef.current && !failed;
     refreshQueuedRef.current = false;
     if (again) void load();
-  }, [filters, page, pageSize]);
+  }, [filters, page, pageSize, cancelLoad]);
 
   // refresh is the AUTOMATIC load (the interval, the tab or window coming
   // back). Only one is out at a time: it never supersedes the load in flight,
@@ -213,6 +227,7 @@ export function useDashboardData(active: boolean): UseDashboardData {
       refreshQueuedRef.current = true;
       return;
     }
+    if (out) setFailures((n) => n + 1);
     void reload();
   }, [reload]);
 
@@ -229,10 +244,10 @@ export function useDashboardData(active: boolean): UseDashboardData {
     });
     return () => {
       cancelled = true;
-      // Signed out, unmounted, or about to load anew: nothing waits on.
-      refreshQueuedRef.current = false;
+      // Signed out, unmounted, or about to load anew: nobody waits for it.
+      cancelLoad();
     };
-  }, [active, reload]);
+  }, [active, reload, cancelLoad]);
 
   // Adaptive auto-refresh: 5s while anything is in flight (pending/running
   // tasks or active agents) so short-lived statuses are actually visible,

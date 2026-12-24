@@ -23,8 +23,8 @@ const tagCatalogueMock = vi.fn();
 
 vi.mock("@/app/shared/lib/orchestratorApi", () => ({
   orchestratorApi: {
-    stats: () => statsMock(),
-    tasks: (qs: string) => tasksMock(qs),
+    stats: (signal?: AbortSignal) => statsMock(signal),
+    tasks: (qs: string, signal?: AbortSignal) => tasksMock(qs, signal),
     tagCatalogue: () => tagCatalogueMock(),
   },
 }));
@@ -163,7 +163,7 @@ describe("useDashboardData paging", () => {
     expect(result.current.pageSize).toBe(50);
     expect(result.current.page).toBe(1);
     await waitFor(() =>
-      expect(tasksMock).toHaveBeenLastCalledWith(expect.stringContaining("limit=50&offset=0")),
+      expect(tasksMock).toHaveBeenLastCalledWith(expect.stringContaining("limit=50&offset=0"), expect.any(AbortSignal)),
     );
   });
 
@@ -454,15 +454,55 @@ describe("useDashboardData automatic refresh", () => {
     expect(result.current.tasks).toEqual([{ id: "filtered" }]);
   });
 
-  it("a load that never answers stops holding the refresh back", async () => {
-    renderHook(() => useDashboardData(true));
+  // Answers after `ms`, or rejects when its request is aborted, as fetch does.
+  const slowly = (ms: number, value: unknown) => (_qs: string, signal?: AbortSignal) =>
+    new Promise((resolve, reject) => {
+      setTimeout(() => resolve(value), ms);
+      signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+    });
+  const signalOf = (call: number) => tasksMock.mock.calls[call][1] as AbortSignal;
+
+  it("aborts a stuck load and backs off, so a consistently slow endpoint still lands", async () => {
+    const { result } = renderHook(() => useDashboardData(true));
     await flush();
-    tasksMock.mockReset().mockReturnValueOnce(new Promise(() => {})).mockResolvedValue({ data: [], total: 0 });
+    tasksMock.mockReset().mockImplementation(slowly(35_000, { data: [{ id: "slow" }], total: 1 }));
     await tick(5_000);
     await tick(25_000);
     expect(tasksMock).toHaveBeenCalledTimes(1);
-    await tick(5_000);
+    expect(signalOf(0).aborted).toBe(false);
+    await tick(5_000); // 30s out
     expect(tasksMock).toHaveBeenCalledTimes(2);
+    expect(signalOf(0).aborted).toBe(true);
+    expect(statsMock.mock.calls.at(-2)![0]).toBe(signalOf(0));
+    expect(result.current.refreshSeconds).toBe(10);
+    expect(result.current.error).toBeNull(); // our own abort is not an outage
+
+    await tick(30_000);
+    expect(tasksMock).toHaveBeenCalledTimes(3);
+    expect(result.current.refreshSeconds).toBe(20);
+    // At a 20s cadence the load is next judged at 40s, after its answer.
+    await tick(35_000);
+    expect(signalOf(2).aborted).toBe(false);
+    expect(result.current.tasks).toEqual([{ id: "slow" }]);
+    expect(result.current.refreshSeconds).toBe(5);
+  });
+
+  it("aborts the load a reload or filter change replaces, without backing off, and the one out at unmount", async () => {
+    const { result, unmount } = renderHook(() => useDashboardData(true));
+    await flush();
+    tasksMock.mockReset().mockImplementation(slowly(20_000, { data: [], total: 0 }));
+    await tick(5_000);
+    act(() => void result.current.reload());
+    expect(signalOf(0).aborted).toBe(true);
+    act(() => result.current.setFilters({ query: "x" }));
+    await flush();
+    expect(tasksMock).toHaveBeenCalledTimes(3);
+    expect(signalOf(1).aborted).toBe(true);
+    expect(signalOf(2).aborted).toBe(false);
+    expect(result.current.refreshSeconds).toBe(5);
+    expect(result.current.error).toBeNull();
+    unmount();
+    expect(signalOf(2).aborted).toBe(true);
   });
 
   it("backs off after failures and recovers with the first good answer", async () => {
