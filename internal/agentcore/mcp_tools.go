@@ -305,6 +305,7 @@ type toolBuildConfig struct {
 // callable (#1006: the section used to be written before the roster existed,
 // and above the threshold it listed 159 names none of which resolved).
 type toolRoster struct {
+	registry *deferredToolRegistry
 	// directMCP holds the model-facing `mcp_<server>_<tool>` names registered
 	// directly, sorted. Empty when the MCP set was deferred.
 	directMCP []string
@@ -405,6 +406,7 @@ func buildFantasyTools(
 	// hiddenNames are the tools interactive_hidden_tools removed, so the
 	// tool_call bridge can say why such a name is not callable.
 	var hiddenNames map[string]bool
+	critical := map[string]bool{}
 	// personaDenied are the tools Gate-4 removed, so tool_describe and
 	// tool_call can say why (the same words as the out-of-roster answer)
 	// instead of "no tool named": a tool both the persona and the hidden list
@@ -527,6 +529,7 @@ func buildFantasyTools(
 		// wrapping only the advertised bridge would leave the hidden tool itself
 		// as a future bypass route.
 		if st.Tool.Critical {
+			critical[mt.Name()] = true
 			if orch, ok := policyOrchestration(policy); ok && orch != nil {
 				if orch.runCriticalTools == nil {
 					orch.runCriticalTools = make(map[string]string)
@@ -559,6 +562,9 @@ func buildFantasyTools(
 		// only to the disclosure plumbing. containToolRoster is idempotent.
 		reg := newDeferredToolRegistry(containToolRoster(mcpTools, cfg.panicAttribution, policy))
 		reg.hidden = hiddenNames
+		reg.critical = critical
+		reg.removed = roster.removed
+		roster.registry = reg
 		reg.personaDenied = personaDenied
 		reg.personaName = cfg.personaName
 		bridges := reg.bridgeTools()
@@ -589,7 +595,23 @@ func buildFantasyTools(
 		// panic in a tool, policy hook, output screen, artifact stager, or bridge
 		// dispatch becomes one paired in-band result, while every ordinary result
 		// crosses the hard byte cap before Fantasy can retain it.
-		return containToolRoster(BoundModelOutputTools(allTools), cfg.panicAttribution, policy), roster, nil
+		wrapped := containToolRoster(BoundModelOutputTools(allTools), cfg.panicAttribution, policy)
+		reg.native = make(map[string]fantasy.AgentTool)
+		for _, t := range wrapped {
+			name := t.Info().Name
+			if name == toolNameToolCall {
+				continue
+			}
+			if !PersonaPermitsTool(cfg.personaPolicy, name) {
+				if reg.personaDenied == nil {
+					reg.personaDenied = map[string]bool{}
+				}
+				reg.personaDenied[name] = true
+				continue
+			}
+			reg.native[name] = t
+		}
+		return wrapped, roster, nil
 	}
 
 	allTools = append(allTools, mcpTools...)

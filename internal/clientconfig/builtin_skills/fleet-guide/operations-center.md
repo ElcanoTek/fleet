@@ -536,6 +536,18 @@ here without returning to the board. A Viewer sees only the read-only actions
 (**History**, **Discuss in chat**, **Download logs**); edit, resubmit, delete,
 stop and wake are hidden.
 
+A `LOOP_GUARD` entry means Fleet stopped a repeated call. Six matching
+failures block that tool until another tool succeeds or a new run begins.
+The fourth identical call in the last 12 also triggers the guard, even if
+the task alternates between requests. Checks on jobs still in progress
+have their own limit. Check the preceding errors before resubmitting.
+
+A large MCP result in the transcript may be a preview. Dense numeric data
+can reach 12,000 estimated tokens before the 64 KiB ceiling. Look for the
+row count, column names and sample rows, plus a workspace path if Fleet
+saved the full result. The file reader (`view_file`) also defaults to a
+64 KiB page including metadata.
+
 Under the token and cost figures, a run recorded since this release shows its
 **Run ID**, and its **Trace ID** when your deployment has tracing turned on,
 each with a **Copy** button. Your administrator can use them to find that run's

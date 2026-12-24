@@ -185,6 +185,10 @@ func runGovernedToolCall(ctx context.Context, f toolCallFraming, params fantasy.
 	if admittedCallRuns(f.policy, f.name, params.ID, params.Input) {
 		noteAdmissionRecordTaken(ctx)
 	}
+	var dispatched bool
+	if f.name == toolNameToolCall {
+		ctx = context.WithValue(ctx, bridgeDispatchKey{}, &dispatched)
+	}
 	out := f.execute(ctx)
 	// governed is the tool's own governed payload, before fleet's notes and
 	// any post_tool_use fragment are joined to it. It is what the policy
@@ -194,6 +198,11 @@ func runGovernedToolCall(ctx context.Context, f toolCallFraming, params fantasy.
 	// leaves nothing to parse, so {"status_code":400} would read as a clean
 	// success (and a send recorded as delivered).
 	governed := out.resp
+	if orch, ok := policyOrchestration(f.policy); ok && !dispatched {
+		if guidance := orch.failureGuidance(f.name, params.Input, governed.Content, !out.failed); guidance != "" {
+			out.modelNote = appendHookContext(out.modelNote, guidance)
+		}
+	}
 	out.resp.Content = appendHookContext(out.resp.Content, out.modelNote)
 	// post_tool_use hooks (#788) fire on success AND failure, and the
 	// fragment joins BEFORE the model-output boundary and the durable outcome
