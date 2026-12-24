@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -262,7 +263,8 @@ func (s *Server) effectiveApprovalAlertRulesForDispatch(ctx context.Context) []c
 // missing) and the authorized Multiplayer participant list under the bounded
 // alert context. Private, archived, or lockdown chats never expand beyond the
 // owner/actor, and explicitly excluded Multiplayer users are always filtered
-// out.
+// out. Lockdown is lockdownApplies, so FLEET_LOCKDOWN_ONLY covers a chat
+// created before the switch was turned on.
 func (s *Server) resolveApprovalAlertMetadata(ctx context.Context, ownerEmail, actorEmail, convID, fallbackTitle string) (string, []string) {
 	title := fallbackTitle
 	var extra []string
@@ -271,10 +273,60 @@ func (s *Server) resolveApprovalAlertMetadata(ctx context.Context, ownerEmail, a
 			if strings.TrimSpace(title) == "" {
 				title = conv.Title
 			}
-			extra = activeMultiplayerParticipants(conv)
+			if !s.lockdownApplies(conv.Lockdown) {
+				extra = s.authorizedAlertParticipants(ctx, conv)
+			}
 		}
 	}
 	return title, mergeAlertParticipants(ownerEmail, actorEmail, extra)
+}
+
+// authorizedAlertParticipants keeps the chat's listed participants who may
+// open it now. The stored list is only what the owner typed: it is checked
+// for shape, not against accounts, and disabling an account or making it a
+// viewer leaves it in place. So each name goes through the check that lets a
+// participant into the chat (GetMultiplayerConversation: a live, enabled,
+// non-viewer account, not excluded, on the chat's team), and anyone who fails
+// it, or whose check errors, gets no alert: an alert carries the chat's
+// title, link and roster.
+func (s *Server) authorizedAlertParticipants(ctx context.Context, conv *store.Conversation) []string {
+	candidates := activeMultiplayerParticipants(conv)
+	out := make([]string, 0, len(candidates))
+	for _, p := range candidates {
+		mc, err := s.store.GetMultiplayerConversation(ctx, p, conv.ID)
+		if err != nil {
+			logging.From(ctx).Warn("approval alert: participant access check failed; not alerting them",
+				"conv_id", safe.LogSafe(conv.ID), "err", safe.LogSafe(err.Error()))
+			continue
+		}
+		if mc != nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// approvalAlertRecipientCanSignIn reports whether email names an enabled
+// account, the bar membershipMiddleware sets for opening any chat. The owner
+// and the person whose card it is are added to an alert without the
+// Multiplayer check participants go through, and a Multiplayer chat stays
+// open to its participants after its owner's account is disabled, so this is
+// what keeps a disabled owner from being sent the chat's title, link and
+// roster. A failed lookup counts as no (the alert discloses the chat). With
+// no store there is no directory to ask, so every recipient passes.
+func (s *Server) approvalAlertRecipientCanSignIn(ctx context.Context, email string) bool {
+	if s.store == nil {
+		return true
+	}
+	u, err := s.store.GetUser(ctx, email)
+	if err != nil {
+		if !errors.Is(err, store.ErrUserNotFound) {
+			logging.From(ctx).Warn("approval alert: recipient account check failed; not alerting them",
+				"err", safe.LogSafe(err.Error()))
+		}
+		return false
+	}
+	return u != nil && u.Enabled
 }
 
 func activeMultiplayerParticipants(conv *store.Conversation) []string {
@@ -402,6 +454,16 @@ func (s *Server) dispatchApprovalAlerts(ctx context.Context, rules []clientconfi
 		}
 		return prefs.IsRuleMuted(ruleName)
 	}
+	liveCache := map[string]bool{}
+	canSignIn := func(email string) bool {
+		key := pgtext.EmailKey(email)
+		live, ok := liveCache[key]
+		if !ok {
+			live = s.approvalAlertRecipientCanSignIn(ctx, email)
+			liveCache[key] = live
+		}
+		return live
+	}
 	for i := range rules {
 		rule := rules[i]
 		if !rule.IsEnabled() {
@@ -420,6 +482,14 @@ func (s *Server) dispatchApprovalAlerts(ctx context.Context, rules []clientconfi
 			}
 			if isMutedFor(recipient, rule.Name) {
 				log.Debug("approval alert: muted by user preference; skipping",
+					"rule", safe.LogSafe(rule.Name),
+					"conv_id", safe.LogSafe(data.ConversationID))
+				continue
+			}
+			// A rule addressed to people (not a shared channel) reaches only
+			// someone who can still sign in to open the chat.
+			if !channelOnce && !canSignIn(recipient) {
+				log.Debug("approval alert: recipient account is not enabled; skipping",
 					"rule", safe.LogSafe(rule.Name),
 					"conv_id", safe.LogSafe(data.ConversationID))
 				continue

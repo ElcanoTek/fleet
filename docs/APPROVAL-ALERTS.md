@@ -71,7 +71,7 @@ approval_alerts:
 | `tool` | yes | — | Bare MCP tool name to invoke on `server` (e.g. `send_email`, `slack_send_message`). |
 | `cooldown_seconds` | no | `60` | Per-`(rule, user, conversation)` dedup window. Prevents a batch of cards staged in one turn from sending a burst of alerts. `0` disables cooldown. |
 | `stop_on_success` | no | `false` | When `true`, stops evaluating later rules once this rule delivers (or while it is within its cooldown window after a recent delivery). |
-| `audience` | no | `actor` | Who to alert: `actor` (user whose turn staged the card), `owner` (conversation owner), `participants` (owner, acting user, and explicitly added non-excluded Multiplayer participants — never broadcasting to an entire team/workspace), or `once` (one delivery per conversation cooldown window, ideal for a shared Slack channel). |
+| `audience` | no | `actor` | Who to alert: `actor` (user whose turn staged the card), `owner` (conversation owner), `participants` (owner, acting user, and explicitly added non-excluded Multiplayer participants who can open the chat now: an address with no account, a disabled account or a viewer is skipped, and a Lockdown chat, which under `FLEET_LOCKDOWN_ONLY` is every chat, alerts only the owner and acting user; it never broadcasts to an entire team/workspace), or `once` (one delivery per conversation cooldown window, ideal for a shared Slack channel). Every audience but `once` skips a person whose account is disabled or missing, the owner included. |
 | `args` | yes | — | Tool argument map. String values (including inside nested maps/slices) are rendered as Go `text/template`s; booleans, numbers, and other scalar types are preserved as native JSON values. |
 
 ### Template variables

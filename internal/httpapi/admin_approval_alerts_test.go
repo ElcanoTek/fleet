@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -354,5 +355,45 @@ func TestUserApprovalAlertPrefs_APIAndDispatchMute(t *testing.T) {
 	s.background.wg.Wait()
 	if len(broker.snapshot()) != 1 {
 		t.Fatalf("expected unmuted user to receive 1 alert, got %d", len(broker.snapshot()))
+	}
+}
+
+// The participants alert end to end, the way the ticket's case reaches it:
+// the owner adds people to a Multiplayer chat through its own endpoint, which
+// checks each address's shape and nothing else, and then a card in that chat
+// fires the default participants email. Only people who can open the chat
+// get one; an address with no account and a viewer do not.
+func TestApprovalAlerts_ParticipantsEmailSkipsWhoCannotOpenTheChat(t *testing.T) {
+	t.Parallel()
+
+	s, h, broker := approvalAlertsFixture(t)
+	seedUsers(t, s, "mate@x.com", "viewer@x.com")
+	setRole(t, s, "viewer@x.com", "viewer", "")
+	convID := createConv(t, h, "user@x.com", "Q4 deal")
+	if w := do(t, h, http.MethodPost, "/conversations/"+convID+"/multiplayer", map[string]any{"multiplayer": true}, "user@x.com"); w.Code != http.StatusOK {
+		t.Fatalf("turn on Multiplayer: %d %s", w.Code, w.Body.String())
+	}
+	add := map[string]any{"add": []string{"mate@x.com", "viewer@x.com", "external@outside.com"}}
+	if w := do(t, h, http.MethodPost, "/conversations/"+convID+"/multiplayer", add, "user@x.com"); w.Code != http.StatusOK {
+		t.Fatalf("add participants: %d %s", w.Code, w.Body.String())
+	}
+
+	s.fireApprovalAlerts(&store.Approval{
+		ID:             "ap-mp",
+		ConversationID: convID,
+		UserEmail:      "user@x.com",
+		ToolName:       "mcp_pubmatic_update_deal",
+		MCPServer:      "pubmatic",
+	}, "user@x.com", "")
+	s.background.wg.Wait()
+
+	var got []string
+	for _, c := range broker.snapshot() {
+		if c.Server == "ses_outbound" {
+			got = append(got, c.Args["to_email"].(string))
+		}
+	}
+	if want := []string{"user@x.com", "mate@x.com"}; !slices.Equal(got, want) {
+		t.Fatalf("emailed %v, want %v", got, want)
 	}
 }

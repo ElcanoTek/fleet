@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/mcp"
 	"github.com/ElcanoTek/fleet/internal/remotemcp"
 	"github.com/ElcanoTek/fleet/internal/store"
+	"github.com/ElcanoTek/fleet/internal/testdb/fleetdb"
 	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
@@ -480,5 +482,135 @@ func TestActiveMultiplayerParticipants_FiltersPrivateLockdownAndExcluded(t *test
 	})
 	if len(got) != 1 || got[0] != "bob@example.com" {
 		t.Errorf("multiplayer participants = %v, want [bob@example.com]", got)
+	}
+}
+
+// An approval alert addressed to a Multiplayer chat's participants goes only
+// to people who can open that chat right now, decided by the same check that
+// lets a participant in (store.GetMultiplayerConversation). The participant
+// list is what the owner typed, so it can name an address with no account,
+// an account disabled since, or a read-only viewer: none of them can open
+// the chat, so none of them is sent its title, link and roster.
+func TestResolveApprovalAlertMetadata_OnlyParticipantsWhoCanOpenTheChat(t *testing.T) {
+	t.Parallel()
+
+	const (
+		owner    = "owner@x.com"
+		mate     = "mate@x.com"
+		peer     = "peer@x.com"
+		disabled = "gone@x.com"
+		viewer   = "viewer@x.com"
+		outsider = "outsider@outside.com" // never provisioned
+	)
+	db := fleetdb.New(t)
+	s := serverFixtureOn(t, db)
+	seedUsers(t, s, owner, mate, peer, disabled, viewer)
+	st := s.concreteStore(t)
+	ctx := context.Background()
+
+	// The chat is stamped to the owner's team; mate, added by name, is on
+	// another team and is alerted all the same (the guide says so).
+	setRole(t, s, owner, "member", "alpha")
+	setRole(t, s, mate, "member", "beta")
+	conv, err := st.CreateConversation(ctx, owner, "Q4 plan", "default", "", false)
+	if err != nil {
+		t.Fatalf("CreateConversation: %v", err)
+	}
+	if _, err := st.SetConversationMultiplayer(ctx, owner, conv.ID, true, []string{mate, peer, disabled, viewer, outsider}, nil); err != nil {
+		t.Fatalf("SetConversationMultiplayer: %v", err)
+	}
+	var stamped string
+	if err := rawChatDB(t, db).QueryRowContext(ctx, `SELECT COALESCE(team_shared_with, '') FROM conversations WHERE id = $1`, conv.ID).Scan(&stamped); err != nil || stamped != "alpha" {
+		t.Fatalf("chat's team = %q, %v; want alpha", stamped, err)
+	}
+	role := "viewer"
+	if _, err := st.SetUserAccess(ctx, viewer, &role, nil, nil); err != nil {
+		t.Fatalf("demote %s to viewer: %v", viewer, err)
+	}
+	if _, err := rawChatDB(t, db).ExecContext(ctx, `UPDATE core.users SET enabled = FALSE WHERE email = $1`, disabled); err != nil {
+		t.Fatalf("disable %s: %v", disabled, err)
+	}
+
+	title, got := s.resolveApprovalAlertMetadata(ctx, owner, owner, conv.ID, "")
+	if title != "Q4 plan" {
+		t.Errorf("title = %q, want %q", title, "Q4 plan")
+	}
+	if want := []string{owner, mate, peer}; !slices.Equal(got, want) {
+		t.Fatalf("participants = %v, want %v (no disabled, viewer or unprovisioned address)", got, want)
+	}
+
+	// FLEET_LOCKDOWN_ONLY makes every chat a Lockdown chat, this one too
+	// though its own flag predates the switch: it never expands past the
+	// owner and the person whose card it is: peer, who could open it, is
+	// not alerted.
+	s.cfg.LockdownOnly = true
+	if _, got := s.resolveApprovalAlertMetadata(ctx, owner, mate, conv.ID, ""); !slices.Equal(got, []string{owner, mate}) {
+		t.Fatalf("participants under FLEET_LOCKDOWN_ONLY = %v, want [%s %s]", got, owner, mate)
+	}
+	s.cfg.LockdownOnly = false
+	if _, got := s.resolveApprovalAlertMetadata(ctx, owner, mate, conv.ID, ""); !slices.Equal(got, []string{owner, mate, peer}) {
+		t.Fatalf("participants with the switch off again = %v, want [%s %s %s]", got, owner, mate, peer)
+	}
+}
+
+// A Multiplayer chat stays open to its participants after its owner's
+// account is disabled, so a participant can still stage a card there. The
+// owner can no longer sign in to open it, so no audience emails them: not
+// participants, which always adds the owner, and not owner, which names
+// only them. The participant whose card it is still gets theirs.
+func TestApprovalAlerts_DisabledOwnerIsNotAlerted(t *testing.T) {
+	t.Parallel()
+
+	const (
+		owner = "owner@x.com"
+		mate  = "mate@x.com"
+	)
+	db := fleetdb.New(t)
+	s := serverFixtureOn(t, db)
+	seedUsers(t, s, owner, mate)
+	st := s.concreteStore(t)
+	ctx := context.Background()
+	conv, err := st.CreateConversation(ctx, owner, "Q4 plan", "default", "", false)
+	if err != nil {
+		t.Fatalf("CreateConversation: %v", err)
+	}
+	if _, err := st.SetConversationMultiplayer(ctx, owner, conv.ID, true, []string{mate}, nil); err != nil {
+		t.Fatalf("SetConversationMultiplayer: %v", err)
+	}
+	if _, err := rawChatDB(t, db).ExecContext(ctx, `UPDATE core.users SET enabled = FALSE WHERE email = $1`, owner); err != nil {
+		t.Fatalf("disable %s: %v", owner, err)
+	}
+	if mc, err := st.GetMultiplayerConversation(ctx, mate, conv.ID); err != nil || mc == nil {
+		t.Fatalf("the participant lost the chat with its owner: %v, %v", mc, err)
+	}
+
+	broker := &alertRecordingBroker{}
+	s.agent = newAlertEngine(broker, []mcp.ServerTool{{ServerName: "ses_outbound", Tool: mcp.Tool{Name: "send_email"}}})
+	zero := 0
+	rule := func(name, audience string) clientconfig.ApprovalAlertRule {
+		return clientconfig.ApprovalAlertRule{
+			Name: name, Server: "ses_outbound", Source: clientconfig.ApprovalAlertSourceBundle, Tool: "send_email",
+			Audience: audience, CooldownSeconds: &zero,
+			Args: map[string]any{"to_email": "{{.RecipientEmail}}", "subject": name},
+		}
+	}
+	s.clientConfig = &clientconfig.Bundle{ApprovalAlerts: []clientconfig.ApprovalAlertRule{
+		rule("email-participants", clientconfig.ApprovalAlertAudienceParticipants),
+		rule("email-owner", clientconfig.ApprovalAlertAudienceOwner),
+	}}
+	s.approvalAlertEnv = func(string) string { return "" }
+
+	s.fireApprovalAlerts(&store.Approval{
+		ID: "ap-owner-gone", ConversationID: conv.ID, UserEmail: mate, ToolName: "mcp_pubmatic_update_deal", MCPServer: "pubmatic",
+	}, owner, "")
+	s.background.wg.Wait()
+
+	calls := broker.snapshot()
+	got := make([]string, 0, len(calls))
+	for _, c := range calls {
+		got = append(got, c.Args["subject"].(string)+" -> "+c.Args["to_email"].(string))
+	}
+	if want := []string{"email-participants -> " + mate}; !slices.Equal(got, want) {
+		t.Fatalf("sent %v, want %v (nothing to the disabled owner)", got, want)
 	}
 }
