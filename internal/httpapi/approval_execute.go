@@ -430,6 +430,23 @@ func (s *Server) snapshotApprovalEmailAttachments(ctx context.Context, approval 
 // someone else's until ctx ends. An approval with no conversation has no
 // workspace to isolate.
 func (s *Server) isolateApprovalWorkspace(ctx context.Context, approval *store.Approval) (restore func(), err error) {
+	return s.approvalWorkspaceView(ctx, approval, true)
+}
+
+// awaitApprovalWorkspace is isolateApprovalWorkspace for an approved bash
+// command: it never shares a held view and waits for any turn that holds the
+// workspace, the approver's own included, until ctx ends. A joined view holds
+// the swap lock until it is restored, which is fine for a bounded copy or
+// read but would stall every other swap (a turn's end among them) for as long
+// as the command ran.
+func (s *Server) awaitApprovalWorkspace(ctx context.Context, approval *store.Approval) (restore func(), err error) {
+	return s.approvalWorkspaceView(ctx, approval, false)
+}
+
+// approvalWorkspaceView gives approval its approver's view of the
+// workspace: isolateApprovalWorkspace when shareHeld, awaitApprovalWorkspace
+// otherwise.
+func (s *Server) approvalWorkspaceView(ctx context.Context, approval *store.Approval, shareHeld bool) (restore func(), err error) {
 	if s.store == nil || approval.ConversationID == "" {
 		return func() {}, nil
 	}
@@ -445,10 +462,16 @@ func (s *Server) isolateApprovalWorkspace(ctx context.Context, approval *store.A
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if unlock, ok := s.joinHeldPrivateWorkspace(conv, approval.UserEmail); ok {
-		s.materializeUserSkills(ctx, approval.UserEmail, approval.ConversationID)
-		return unlock, nil
+	if shareHeld {
+		if unlock, ok := s.joinHeldPrivateWorkspace(conv, approval.UserEmail); ok {
+			s.materializeUserSkills(ctx, approval.UserEmail, approval.ConversationID)
+			return unlock, nil
+		}
 	}
+	// The wait for a turn that holds the workspace ends with ctx (a card's
+	// Stop, the approver losing access to the chat, the call's timeout, or
+	// the account being deleted, which waits for this approval before it
+	// stops that turn), and nothing is swapped once it has.
 	if err := s.activateApproverWorkspace(ctx, conv, approval); err != nil {
 		if passApprovalWorkspaceError(err) {
 			return nil, err
@@ -689,7 +712,11 @@ func (s *Server) resolveStagedFileReferences(ctx context.Context, approval *stor
 	if convID == "." || !filepath.IsLocal(convID) || filepath.Base(convID) != convID {
 		return nil, errors.New("workspace file reference: the approval has no conversation workspace")
 	}
-	sb, cleanup, err := s.takeApprovalSandbox(ctx, approval)
+	// The read shares a view of the approver's that a running turn (or
+	// another approval) holds, as an approved email's attachment copies do:
+	// it is bounded, and waiting for the approver's own turn to end would
+	// spend the call's budget and fail the call once the turn ran longer.
+	sb, cleanup, err := s.takeApprovalSandbox(ctx, approval, s.isolateApprovalWorkspace)
 	if err != nil {
 		return nil, fmt.Errorf("workspace file reference: %w", err)
 	}
@@ -718,7 +745,7 @@ func (s *Server) runStagedBash(ctx context.Context, approval *store.Approval) (s
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 
-	sb, cleanup, err := s.takeApprovalSandbox(ctx, approval)
+	sb, cleanup, err := s.takeApprovalSandbox(ctx, approval, s.awaitApprovalWorkspace)
 	if err != nil {
 		return "", err
 	}
@@ -843,8 +870,11 @@ func (s *Server) runStagedChatPatrol(ctx context.Context, approval *store.Approv
 
 // takeApprovalSandbox acquires the sandbox an approved action runs in: the
 // command of an approved bash call, or the read of an approved MCP call's
-// workspace-file references.
-func (s *Server) takeApprovalSandbox(ctx context.Context, approval *store.Approval) (*sandbox.Sandbox, func(), error) {
+// workspace-file references. view gives the action its approver's view of
+// the conversation's workspace first (awaitApprovalWorkspace or
+// isolateApprovalWorkspace); the sandbox's cleanup closes it, then restores
+// the view.
+func (s *Server) takeApprovalSandbox(ctx context.Context, approval *store.Approval, view func(context.Context, *store.Approval) (func(), error)) (*sandbox.Sandbox, func(), error) {
 	// Honor the conversation's lockdown seal (#562). An approval is a
 	// deferred tool call from a specific conversation, so it must run under
 	// the same network posture the turn that staged it would have used —
@@ -873,53 +903,24 @@ func (s *Server) takeApprovalSandbox(ctx context.Context, approval *store.Approv
 	if pool == nil {
 		return nil, func() {}, fmt.Errorf("approval handler: no sandbox pool wired (chat-server boot misconfigured?)")
 	}
-	var isolatedConv *store.Conversation
-	if s.store != nil && approval != nil && approval.ConversationID != "" {
-		conv, cerr := s.getOwnedOrMultiplayerConversation(ctx, approval.UserEmail, approval.ConversationID)
-		if cerr != nil {
-			return nil, func() {}, fmt.Errorf("resolve conversation for approval workspace: %w", cerr)
-		}
-		if conv == nil {
-			return nil, func() {}, fmt.Errorf("resolve conversation for approval workspace: conversation %s not found", approval.ConversationID)
-		}
-		// The wait for a turn that holds the workspace ends with ctx (a card's
-		// Stop, the approver losing access to the chat, the call's timeout, or
-		// the account being deleted, which waits for this approval before it
-		// stops that turn), and nothing is swapped once it has.
-		if err := s.activateApproverWorkspace(ctx, conv, approval); err != nil {
-			if passApprovalWorkspaceError(err) {
-				return nil, func() {}, err
-			}
-			// The detail can name host paths: log it (a link refusal is
-			// already logged by the opener), return a fixed message.
-			if !errors.Is(err, tools.ErrWorkspaceDirLink) {
-				logging.From(ctx).Error("approval: isolate participant workspace failed", "conv_id", safe.LogSafe(conv.ID), "err", safe.LogSafe(err.Error()))
-			}
-			return nil, func() {}, fmt.Errorf("isolate participant workspace for approval: %w", errWorkspaceUnavailable)
-		}
-		s.materializeUserSkills(ctx, approval.UserEmail, approval.ConversationID)
-		isolatedConv = conv
+	restore, err := view(ctx, approval)
+	if err != nil {
+		return nil, func() {}, err
 	}
 	sb, cleanup, err := takeStagedBashSandbox(ctx, pool, lockdown)
 	if err != nil {
-		if isolatedConv != nil {
-			s.restoreTurnPrivateWorkspace(isolatedConv, approval.UserEmail)
-		}
+		restore()
 		return nil, func() {}, err
 	}
-	if isolatedConv != nil {
-		origCleanup := cleanup
-		cleanup = func() {
-			if sb != nil {
-				sb.Close()
-			}
-			if origCleanup != nil {
-				origCleanup()
-			}
-			s.restoreTurnPrivateWorkspace(isolatedConv, approval.UserEmail)
+	return sb, func() {
+		if sb != nil {
+			sb.Close()
 		}
-	}
-	return sb, cleanup, nil
+		if cleanup != nil {
+			cleanup()
+		}
+		restore()
+	}, nil
 }
 
 // stagedBashLockdown resolves whether an approved bash command must run

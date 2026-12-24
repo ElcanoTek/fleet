@@ -15,6 +15,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -306,11 +307,13 @@ func TestStoppedFileReferenceApprovalStopsWaitingForTheWorkspace(t *testing.T) {
 	if err != nil || conv == nil {
 		t.Fatalf("conversation: %v, %v", conv, err)
 	}
-	if err := f.srv.activateTurnPrivateWorkspace(conv, "u@x.com"); err != nil {
+	// Another person's turn holds the workspace with their view, which the
+	// approval cannot share (it would share one of the approver's own).
+	if err := f.srv.activateTurnPrivateWorkspace(conv, "other@x.com"); err != nil {
 		t.Fatalf("activateTurnPrivateWorkspace: %v", err)
 	}
 	var releaseOnce sync.Once
-	release := func() { releaseOnce.Do(func() { f.srv.restoreTurnPrivateWorkspace(conv, "u@x.com") }) }
+	release := func() { releaseOnce.Do(func() { f.srv.restoreTurnPrivateWorkspace(conv, "other@x.com") }) }
 	t.Cleanup(release)
 
 	done := make(chan error, 1)
@@ -330,6 +333,66 @@ func TestStoppedFileReferenceApprovalStopsWaitingForTheWorkspace(t *testing.T) {
 	}
 	if f.broker.tool != "" {
 		t.Fatalf("the stopped call was sent to %s", f.broker.tool)
+	}
+}
+
+// An approved call whose arguments reference a workspace file, approved while
+// a turn of its approver's own is running, reads the file through the view
+// that turn holds (the one the approval would activate) and is sent at once,
+// as an approved email's attachments are. It used to wait for that turn to
+// end, inside the call's own budget (60 s by default), so a turn running
+// longer failed the approved call with "not sent", and a turn ending just in
+// time left the call only what remained of its budget.
+func TestFileReferenceApprovalSharesItsApproversRunningTurn(t *testing.T) {
+	f := newFileReferenceFixture(t)
+	conv, err := f.srv.getOwnedOrMultiplayerConversation(context.Background(), "u@x.com", f.conv)
+	if err != nil || conv == nil {
+		t.Fatalf("conversation: %v, %v", conv, err)
+	}
+	// The approver's own turn holds the workspace for the whole test.
+	if err := f.srv.activateTurnPrivateWorkspace(conv, "u@x.com"); err != nil {
+		t.Fatalf("activateTurnPrivateWorkspace: %v", err)
+	}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { f.srv.restoreTurnPrivateWorkspace(conv, "u@x.com") }) }
+	t.Cleanup(release)
+
+	approval := f.approval(t, 7, 11)
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.srv.runStagedTool(context.Background(), approval)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("runStagedTool: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		release()
+		<-done
+		t.Fatal("the approved call waited for its approver's own running turn to end")
+	}
+	want := base64.StdEncoding.EncodeToString(f.data[7:18])
+	if got := f.broker.args["content_base64"]; got != want {
+		t.Fatalf("content_base64 = %#v, want base64 of the referenced window %q", got, want)
+	}
+	// The turn still holds the workspace with its own view, and its end
+	// releases it for the next turn.
+	if f.srv.isParticipantWorkspaceActive(f.conv, "u@x.com") {
+		t.Fatal("the approval left a participant's view in the owner's running turn")
+	}
+	release()
+	next := make(chan error, 1)
+	go func() { next <- f.srv.activateTurnPrivateWorkspace(conv, "u@x.com") }()
+	select {
+	case err := <-next:
+		if err != nil {
+			t.Fatalf("next turn: %v", err)
+		}
+		f.srv.restoreTurnPrivateWorkspace(conv, "u@x.com")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the next turn cannot take the workspace after the shared read")
 	}
 }
 
