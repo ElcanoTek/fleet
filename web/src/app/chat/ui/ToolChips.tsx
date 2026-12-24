@@ -14,6 +14,7 @@ import { lazy, Suspense, useState } from "react";
 import {
   prettyToolName,
   safePretty,
+  effectiveToolName,
   toolIcon,
   type Message,
   type PythonStream,
@@ -202,7 +203,9 @@ export function ToolChip({
   notRun?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const label = prettyToolName(tc.name);
+  // The tool that ran, not the bridge it was dispatched through.
+  const toolName = effectiveToolName(tc);
+  const label = prettyToolName(toolName);
   // A suggested memory, note or skill, or an email preview: the gate answers
   // with an error result, but its card is on screen and nothing failed.
   const isErr = tc.state === "error" && !stagedForApproval && !notRun && !isStagedResult(tc.name, tc.resultText);
@@ -229,9 +232,9 @@ export function ToolChip({
         onClick={() => setOpen((v) => !v)}
         className="inline-flex items-center gap-1.5 rounded-full border bg-[color-mix(in_srgb,var(--color-overlay-soft)_55%,transparent)] px-2.5 py-1 text-[0.72rem] transition hover:bg-[var(--color-overlay-soft)]"
         style={stateStyle}
-        title={tc.name}
+        title={toolName}
       >
-        <span>{toolIcon(tc.name)}</span>
+        <span>{toolIcon(toolName)}</span>
         <span className="font-medium">{label}</span>
         {stagedForApproval ? (
           <span data-testid="tool-chip-staged" className="text-[var(--color-text-muted)]">

@@ -1,4 +1,4 @@
-# The running turn bar and "Finish with what you have"
+# The running turn bar and "Answer now"
 
 What a person can see about a turn while it runs, and how they can end the work
 without losing the answer.
@@ -23,7 +23,7 @@ that replaces the last:
 |---|---|
 | `started_at`, `elapsed_ms` | When the turn began (unix ms) and its age when the frame was sent. The browser counts on from `elapsed_ms`, so its own clock does not matter. |
 | `tool_calls`, `tool_errors`, `retries` | Counted from the transcript, so a rolled-back attempt is not counted. A call that was not run is not an error. |
-| `current_activity` | The running tool's name; empty while the model works. |
+| `current_activity` | The running tool's name; empty while the model works. A connector tool dispatched through the `tool_call` bridge is reported under its own name. |
 | `context_tokens`, `context_limit` | The last model call: how full the window is. |
 | `cumulative_input_tokens`, `cumulative_output_tokens`, `cached_tokens` | Every model call of the turn added up. |
 | `cost_usd`, `budget_usd`, `soft_budget_usd` | Metered spend; the hard ceiling and the spend check-in, when set. |
@@ -35,7 +35,7 @@ not history. Someone who reconnects gets it after the replay, without an SSE
 slow reader misses a snapshot rather than being disconnected. As with the
 summary of a finished turn, only the turn's sender receives it.
 
-### Finish with what you have
+### Answer now
 
 `POST /conversations/{id}/finish` (browser: `/api/conversations/{id}/finish`),
 optional body `{"turn_id": "…"}`:
@@ -70,11 +70,16 @@ In the run (`internal/agentcore/finish_signal.go`):
   details** on. Clients pay for outcomes, so the default view shows no time,
   tool, context, token or credit telemetry. The context percentage opens a panel
   that sets the window beside the turn's added-up tokens, which are otherwise
-  easy to mistake for each other.
+  easy to mistake for each other. Its activity text is the transcript status
+  line's ([`CHAT-WORKING-STATUS.md`](CHAT-WORKING-STATUS.md)), read from the
+  same tool calls; `current_activity` stands in when the browser has none.
 - **The button** (`FinishTurnButton`) is beside **Stop** whether details are on
-  or off, and shows no numbers. It appears for the chat's owner and the turn's
-  sender, as the endpoint decides it. It is disabled until the server has named
-  the turn (`turn.started`), and the request always carries that `turn_id`:
+  or off, and shows no numbers. Its label, **Answer now**, then **Answering
+  now…** once pressed, is written out at every width, and its tooltip (hover or
+  keyboard focus) says what it does. It appears for the chat's owner and the turn's
+  sender, as the endpoint decides it. It does nothing until the server has named
+  the turn (`turn.started`): it is `aria-disabled`, not `disabled`, so the
+  tooltip still opens, and the request always carries that `turn_id`:
   without one, a late request could cut short the next queued turn.
 
 ## Not included

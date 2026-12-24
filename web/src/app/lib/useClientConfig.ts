@@ -49,6 +49,9 @@ export type ClientBranding = {
   // actually backed branding.logo at load, so an empty string means "no logo",
   // never "logo configured but broken".
   logo_url?: string;
+  // Web path of the bundle's animated loading logo (branding.loading_logo),
+  // absent when it declares none.
+  loading_logo_url?: string;
   // Optional support contact button + dialog copy configured in the bundle's
   // branding.support block.
   support?: ClientSupportContact;

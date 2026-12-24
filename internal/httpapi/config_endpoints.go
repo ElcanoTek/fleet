@@ -139,6 +139,10 @@ type clientConfigBranding struct {
 	// is the proxied route. Omitted from JSON when empty so an older web build
 	// sees exactly what it saw before.
 	LogoURL string `json:"logo_url,omitempty"`
+	// LoadingLogoURL is the web path of the bundle's animated loading logo
+	// (branding.loading_logo), omitted when it declares none; the web then
+	// animates the mark above, or fleet's own.
+	LoadingLogoURL string `json:"loading_logo_url,omitempty"`
 	// Support carries the bundle's optional support contact button and dialog
 	// copy. Omitted when the bundle declares no branding.support block.
 	Support *clientconfig.SupportContact `json:"support,omitempty"`
@@ -148,6 +152,10 @@ type clientConfigBranding struct {
 // from. It intentionally mirrors /api/theme: one public proxy per brand asset,
 // so the login shell can render both before a session exists.
 const brandLogoWebPath = "/api/brand/logo"
+
+// brandLoadingLogoWebPath is the same for branding.loading_logo. Unlike the
+// mark it needs a session: only the signed-in chat renders it.
+const brandLoadingLogoWebPath = "/api/brand/loading-logo"
 
 type clientConfigEmptyState struct {
 	Cards         []map[string]any `json:"cards"`
@@ -200,6 +208,9 @@ func (s *Server) clientConfigHandler(w http.ResponseWriter, r *http.Request) {
 		// web never renders an <img> at a route that 404s.
 		if b.BrandLogoPath != "" {
 			resp.Branding.LogoURL = brandLogoWebPath
+		}
+		if b.BrandLoadingLogoPath != "" {
+			resp.Branding.LoadingLogoURL = brandLoadingLogoWebPath
 		}
 		if b.Branding.Support != nil {
 			sc := *b.Branding.Support

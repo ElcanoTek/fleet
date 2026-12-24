@@ -17,7 +17,7 @@
 // choices — removed panels, pins, order, width — are a per-browser overlay
 // (BoardPrefs, stored by useBoardPrefs), never written to the transcript.
 
-import { awaitsDecision, type Message, type ToolCall } from "../history";
+import { awaitsDecision, effectiveToolName, type Message, type ToolCall } from "../history";
 import { isInput, walkInputs, type CardSpec, type Component } from "../genui/model";
 import { cardSpecOf, isRenderableCardCall, type GenUiState } from "../genui/transcript";
 
@@ -298,7 +298,7 @@ export function boardStatus(messages: Message[], isStreaming: boolean): BoardSta
   if (!isStreaming) return { kind: "standby" };
   const last = messages[messages.length - 1];
   const running = last?.role === "assistant" ? (last.toolCalls ?? []).filter((t) => t.state === "pending").pop() : undefined;
-  return { kind: "working", label: running ? running.name : null };
+  return { kind: "working", label: running ? effectiveToolName(running) : null };
 }
 
 /** What the server is told about the board on a dashboard-view turn. */

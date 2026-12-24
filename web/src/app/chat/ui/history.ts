@@ -1,5 +1,5 @@
 import { localizeError } from "@/app/lib/i18n/errors";
-import { formatFixed } from "@/app/lib/i18n";
+import { formatFixed, formatNumber } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
 import { joinTextSegments } from "./textSegments";
 import { isNotRunResult, isUnwrittenRecord } from "@/app/shared/lib/notRun";
@@ -2026,6 +2026,183 @@ export function sspConnector(server: string): { display: string; toolPrefixes: s
   return hit ? { display: hit.display, toolPrefixes: [...hit.tools] } : undefined;
 }
 
+type NamedCall = { name: string; input?: string };
+
+function jsonRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+function parseRecord(raw: string | undefined): Record<string, unknown> | null {
+  if (!raw) return null;
+  try {
+    return jsonRecord(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+// The tool a call runs and the arguments it gets. A connector tool loaded on
+// demand is dispatched through the `tool_call` bridge, with both in its input
+// (the arguments sometimes in a one-element array, which the server repairs).
+function resolveCall(tc: NamedCall): { name: string; args: Record<string, unknown> | null } {
+  const input = parseRecord(tc.input);
+  if (tc.name !== "tool_call") return { name: tc.name, args: input };
+  const inner = typeof input?.name === "string" ? input.name.trim() : "";
+  if (!inner) return { name: tc.name, args: null };
+  const args = input?.arguments;
+  return { name: inner, args: jsonRecord(Array.isArray(args) && args.length === 1 ? args[0] : args) };
+}
+
+/**
+ * The tool a call runs: the one behind the `tool_call` bridge, since "Tool
+ * call" tells a person nothing. Mirrors agentcore's bridgedToolName.
+ */
+export function effectiveToolName(tc: NamedCall): string {
+  return tc.name === "tool_call" ? resolveCall(tc).name : tc.name;
+}
+
+const MAX_QUERY_CHARS = 28;
+const MAX_FILE_CHARS = 40;
+
+// One short line of model-written text: no line breaks or invisible control
+// characters (a bidi override would reorder the label), cut on a whole
+// character.
+function snippet(value: unknown, max: number): string {
+  if (typeof value !== "string") return "";
+  const chars = Array.from(value.replace(/[\p{C}\s]+/gu, " ").trim());
+  return chars.length <= max ? chars.join("") : `${chars.slice(0, max - 1).join("").trimEnd()}…`;
+}
+
+const fileName = (args: Record<string, unknown>) =>
+  typeof args.path === "string" ? snippet(args.path.split(/[\\/]/).filter(Boolean).pop(), MAX_FILE_CHARS) : "";
+
+// The host alone: a path or a query string can carry a token, and so can the
+// user part of an address.
+function webHost(value: unknown): string {
+  if (typeof value !== "string") return "";
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:" ? snippet(url.hostname, MAX_FILE_CHARS) : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * What one call is on, from its input: a file's name (never its folders), a
+ * search's first words, a site's host. Only the inputs listed here are shown,
+ * because this line is in the default view; any other call reads as its
+ * humanToolLabel.
+ */
+export function toolCallLabel(tc: NamedCall): string {
+  const { name, args } = resolveCall(tc);
+  const plain = humanToolLabel(name);
+  if (!args) return plain;
+  const file = fileName(args);
+  const host = webHost(args.url);
+  // Explorer's email search takes its words as `query` or `keywords`.
+  const words = args.query || args.keywords;
+  const query = snippet(Array.isArray(words) ? words.join(", ") : words, MAX_QUERY_CHARS);
+  switch (name) {
+    case "view_file":
+      return file ? tr("Reading {0}", [file]) : plain;
+    case "edit_file":
+      return file ? tr("Editing {0}", [file]) : plain;
+    case "write_file":
+      return file ? tr("Writing {0}", [file]) : plain;
+    case "xlsx_workbook":
+      if (!file) return plain;
+      return args.action === "inspect" ? tr("Reading {0}", [file]) : tr("Updating {0}", [file]);
+    case "web_fetch":
+      return host ? tr("Fetching {0}", [host]) : plain;
+    case "download_url":
+      return host ? tr("Downloading from {0}", [host]) : plain;
+    case "web_search":
+    case "smart_search":
+      return query ? tr("Searching the web for “{0}”", [query]) : plain;
+    case "mcp_explorer_search_emails":
+    case "mcp_explorer_search_emails_fuzzy":
+    case "mcp_email_search_emails":
+      return query ? tr("Searching inbox for “{0}”", [query]) : plain;
+    case "mcp_fastio_helpers_find":
+      return query ? tr("Searching Fast.io for “{0}”", [query]) : plain;
+  }
+  return plain;
+}
+
+/**
+ * One line for what a live turn is on, "" before its first call. It covers
+ * every call still waiting for its result, or the newest call when none is, so
+ * the moment between a result and the next call keeps its context.
+ *
+ * One call says what it is on (toolCallLabel). Calls running together stay
+ * short: those that read the same are counted once ("Searching inbox (3)"),
+ * two kinds are both named, and past two the first is named with how many more
+ * calls run beside it.
+ */
+export function toolActivityLabel(calls: readonly ToolCall[]): string {
+  const pending = calls.filter((tc) => tc.state === "pending");
+  const live = pending.length > 0 ? pending : calls.slice(-1);
+  if (live.length === 1) return toolCallLabel(live[0]);
+  const counts = new Map<string, number>();
+  for (const tc of live) {
+    const label = humanToolLabel(effectiveToolName(tc));
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  const labels = [...counts].map(([label, n]) => (n > 1 ? `${label} (${formatNumber(n)})` : label));
+  if (labels.length <= 2) return labels.join(" · ");
+  const [firstCount] = counts.values();
+  return tr("{0} +{1} more", [labels[0], formatNumber(live.length - firstCount)]);
+}
+
+// Connectors whose tools are named after a product: "<product> <action>", as
+// the SSPs above. Product names are not translated.
+const productPrefixes: Array<{ match: string; display: string }> = [
+  { match: "mcp_fast_io_", display: "Fast.io" },
+  { match: "mcp_fastio_helpers_", display: "Fast.io" },
+  { match: "mcp_microsoft-365_", display: "Microsoft 365" },
+  { match: "mcp_microsoft_365_", display: "Microsoft 365" },
+  // Before mcp_pages_: its server id is `pages_refresh`.
+  { match: "mcp_pages_refresh_", display: "Pages" },
+  { match: "mcp_pages_", display: "Pages" },
+  { match: "mcp_keel_", display: "Keel" },
+  { match: "mcp_lens_", display: "Lens" },
+];
+
+// Fast.io actions with a phrase of their own. `storage` and `share` pick what
+// they do (list, move, delete) in their input, so they claim nothing specific.
+function fastIoLabel(action: string): string | null {
+  switch (action) {
+    case "find":
+    case "search":
+    case "resolve_path":
+      return tr("Searching Fast.io");
+    case "list_partitions":
+    case "workspace_info":
+    case "workspace":
+      return tr("Checking Fast.io folders");
+    case "download":
+    case "download_partitions":
+      return tr("Downloading Fast.io data");
+    case "upload":
+    case "upload_file":
+    case "upload_chunked":
+    case "web_import":
+      return tr("Uploading to Fast.io");
+    case "storage":
+    case "share":
+      return tr("Working in Fast.io");
+  }
+  return null;
+}
+
+function outboundEmailLabel(action: string): string {
+  if (action === "send_email") return tr("Sending email");
+  if (action === "render_email") return tr("Rendering email");
+  if (action.startsWith("validate_") || action.startsWith("check_")) return tr("Validating email");
+  return tr("Preparing email");
+}
+
 /**
  * Human-readable, present-progressive label for the thinking indicator.
  * Distinct from `prettyToolName` (used in chips) because the indicator sits
@@ -2048,13 +2225,44 @@ export function humanToolLabel(name: string): string {
     case "web_fetch":
       return tr("Fetching page");
     case "smart_search":
+    case "web_search":
       return tr("Searching the web");
+    case "tool_search":
+      return tr("Finding the right tool");
+    case "tool_describe":
+      return tr("Checking tool options");
+    case "tool_call":
+      // Only a bridge call whose input names no tool gets here (effectiveToolName).
+      return tr("Using a tool");
+    case "xlsx_workbook":
+      return tr("Working on spreadsheet");
+    case "preview_email":
+      return tr("Previewing email");
+    case "download_url":
+      return tr("Downloading file");
+    case "show_ui":
+      return tr("Building view");
+    case "generate_image":
+      return tr("Creating image");
+    case "playwright_browser":
+      return tr("Using the browser");
+    case "manage_tasks":
+      return tr("Checking scheduled tasks");
+    case "schedule_task":
+    case "create_task":
+      return tr("Scheduling task");
+    case "memory":
+    case "save_memory":
+      return tr("Checking memory");
+    case "propose_memory":
+      return tr("Suggesting a memory");
     case "chat_patrol":
       return tr("Configuring in-chat patrol");
     case "mcp_email_send_email":
       return tr("Sending email");
     case "mcp_email_search_emails":
     case "mcp_explorer_search_emails":
+    case "mcp_explorer_search_emails_fuzzy":
       return tr("Searching inbox");
   }
   for (const { match, tools, display } of sspPrefixes) {
@@ -2070,6 +2278,16 @@ export function humanToolLabel(name: string): string {
     }
     rest = rest.replace(/_/g, " ").trim();
     return rest ? `${display} ${rest}` : display;
+  }
+  if (name.startsWith("mcp_ses_outbound_")) {
+    return outboundEmailLabel(name.slice("mcp_ses_outbound_".length));
+  }
+  for (const { match, display } of productPrefixes) {
+    if (!name.startsWith(match)) continue;
+    const action = name.slice(match.length);
+    const phrase = display === "Fast.io" ? fastIoLabel(action) : null;
+    // Microsoft 365's tools are hyphenated (list-mail-messages).
+    return phrase ?? `${display} ${action.replace(/[_-]+/g, " ").trim()}`.trim();
   }
   if (name.startsWith("mcp_explorer_")) {
     return tr("Email {0}", [humanize(name.slice("mcp_explorer_".length)).toLowerCase()]);

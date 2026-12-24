@@ -16,6 +16,7 @@ branding:
   share_description: "Persistent multi-turn conversations with real tool use."
   logo: "assets/acme-mark.svg"
   share_image: "assets/acme-share.png"
+  loading_logo: "assets/acme-loading.svg"
   support:
     label: "Contact Support"
     email: "support@example.com"
@@ -110,11 +111,43 @@ route (never on `/brand/meta`), so operator or escalation contact details are
 not exposed to unauthenticated visitors or link-unfurl scrapers. When omitted,
 no support button is rendered.
 
+### Loading logo (`branding.loading_logo`)
+
+While the assistant works, the chat shows an animated mark beside the status
+line. Which one, first match wins:
+
+1. **`loading_logo`**: the bundle's own animated SVG, shown as it ships.
+2. **`logo`**: the bundle's still mark inside a halo Fleet animates in the
+   theme's primary color.
+3. Neither: Fleet's orbital mark.
+
+`loading_logo` is an SVG that animates itself with CSS `@keyframes` in its own
+`<style>`. It is rendered in an `<img>`, so it runs no script, loads no other
+file (fonts and images must be inline) and does not see the page's CSS
+variables: give it literal colors that read on both the light and the dark
+background. Draw it for about 20 px, and stop the motion for people who ask for
+that, which Fleet does for its own marks but cannot do inside your file:
+
+```css
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+```
+
+A bad file fails at bundle load (`fleet validate-config` reports it). It must be
+a bundle-relative regular file that stays inside the bundle after symlinks are
+resolved, end in `.svg`, be at most 256 KiB, be well-formed XML with an `<svg>`
+root, and hold no `<script>` and no `on*` event handler.
+
+It is served at `/api/brand/loading-logo` with an ETag, `nosniff` and a
+`default-src 'none'; style-src 'unsafe-inline'; sandbox` policy. Unlike the logo
+it is **not** a public path: only the signed-in chat shows it. A manifest is
+decoded strictly, so add the field only once every deployment that loads the
+bundle runs a Fleet release that knows it.
+
 ## Applying a change
 
 Bundle branding is read when the bundle loads, so a re-theme takes a restart
 (`fleet restart`); downstream caching is 5 minutes. `fleet validate-config`
-reports a bad `logo` or `share_image` path before you restart into it.
+reports a bad `logo`, `share_image` or `loading_logo` before you restart into it.
 
 Unfurl scrapers cache aggressively on their own side, so a changed `share_image`
 can take a while to appear in Slack even after a restart — Slack's

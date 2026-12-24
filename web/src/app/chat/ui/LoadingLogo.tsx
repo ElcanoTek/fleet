@@ -4,13 +4,15 @@ import { useEffect, useState } from "react";
 import { useClientConfig } from "@/app/lib/useClientConfig";
 
 /**
- * LoadingLogo v4 — orbital
+ * LoadingLogo: the "we're working" mark, in the deployment's own brand.
  *
- * Petals orbit the center star 360° and lock back in.
- * Star counter-rotates −90°. Particles emit during orbit.
- *
- * CSS is injected into <head> (not SVG defs) for reliable cross-browser animation.
- * A unique prefix per instance prevents style collisions if mounted multiple times.
+ *   1. branding.loading_logo — the bundle's animated SVG, as it ships. Its
+ *      motion is CSS inside the file, which runs in an <img> with no script.
+ *   2. branding.logo — the bundle's still mark inside a kinetic halo
+ *      (BrandHalo): the vendor's animated mark in a client's chat would be a
+ *      branding leak.
+ *   3. neither — fleet's orbital mark (OrbitalMark). It is also what shows
+ *      while the client config is loading.
  *
  * Usage:
  *   <LoadingLogo size={80} />
@@ -19,13 +21,8 @@ import { useClientConfig } from "@/app/lib/useClientConfig";
  * The default color rides the shared --color-primary token so the logo
  * themes with the rest of the app; any CSS color (or var()) works.
  *
- * Branded deployments: when the client bundle declares branding.logo, the
- * orbital fleet mark would put the VENDOR's logo in the client's chat, so
- * this component renders the bundle's mark instead — gently pulsing inside a
- * rotating arc in the same theme color. LoadingLogo only mounts on
- * authenticated surfaces (the chat transcript), so useClientConfig is safe
- * here; while the config is loading it falls back to the fleet mark, same as
- * an unbranded deployment.
+ * LoadingLogo only mounts on authenticated surfaces (the chat transcript), so
+ * useClientConfig is safe here.
  */
 
 let instanceCount = 0;
@@ -36,24 +33,154 @@ interface LoadingLogoProps {
   className?: string;
 }
 
+type MarkProps = { size: number; color: string; className?: string };
+
 export function LoadingLogo({
   size = 80,
   color = "var(--color-primary)",
   className,
 }: LoadingLogoProps) {
-  // Stable, per-instance prefix so multiple mounted logos don't collide on
-  // CSS/SVG ids. Lazy useState runs the initializer exactly once on mount —
-  // unlike reading useRef().current during render (which the react-hooks
-  // rules flag, and which also re-evaluated `++instanceCount` every render).
-  const [prefix] = useState(() => `ll${++instanceCount}`);
   const { branding } = useClientConfig();
-  const brandLogoSrc = branding.logo_url || "";
+  // The address that failed to load, so a later one is tried afresh.
+  const [failedSrc, setFailedSrc] = useState("");
+  const animatedSrc = branding.loading_logo_url;
+  if (animatedSrc && animatedSrc !== failedSrc) {
+    return (
+      <img
+        src={animatedSrc}
+        alt={tr("Loading")}
+        width={size}
+        height={size}
+        className={className}
+        style={{ display: "block", width: size, height: size, objectFit: "contain" }}
+        onError={() => setFailedSrc(animatedSrc)}
+      />
+    );
+  }
+  if (branding.logo_url) {
+    return <BrandHalo src={branding.logo_url} size={size} color={color} className={className} />;
+  }
+  return <OrbitalMark size={size} color={color} className={className} />;
+}
 
+// useMarkStyles puts a mark's CSS in <head> (not SVG defs) for reliable
+// cross-browser animation, and returns the prefix that keeps the ids of several
+// mounted marks apart. Lazy useState runs the initializer exactly once on
+// mount.
+function useMarkStyles(css: (prefix: string) => string): string {
+  const [prefix] = useState(() => `ll${++instanceCount}`);
   useEffect(() => {
-    const p = prefix;
     const style = document.createElement("style");
-    style.id = `${p}-styles`;
-    style.textContent = `
+    style.id = `${prefix}-styles`;
+    style.textContent = css(prefix);
+    document.head.appendChild(style);
+    return () => style.remove();
+  }, [prefix, css]);
+  return prefix;
+}
+
+// ── A client's still mark, in motion ─────────────────────────────────────
+
+// Six sparks, a sixth of a turn apart, thrown outward one after another.
+const SPARKS = [0, 1, 2, 3, 4, 5];
+
+const haloCSS = (p: string) => `
+  #${p}-bloom, #${p}-arc-outer, #${p}-arc-inner, .${p}-spark { transform-origin: 16px 16px; }
+  #${p}-bloom { animation: ${p}-bloom 2.4s ease-in-out infinite; }
+  @keyframes ${p}-bloom {
+    0%, 100% { opacity: .45; transform: scale(.86); }
+    50%      { opacity: 1;   transform: scale(1.12); }
+  }
+  #${p}-arc-outer { animation: ${p}-spin 2.2s cubic-bezier(.45,.15,.55,.85) infinite; }
+  #${p}-arc-inner { animation: ${p}-spin 3.4s linear infinite reverse; }
+  @keyframes ${p}-spin { to { transform: rotate(360deg); } }
+  #${p}-brandmark { animation: ${p}-pulse 2.4s cubic-bezier(.34,1.4,.64,1) infinite; }
+  @keyframes ${p}-pulse {
+    0%, 100% { transform: scale(1); }
+    50%      { transform: scale(.92); }
+  }
+  ${SPARKS.map(
+    (i) => `
+  #${p}-spark${i} { animation: ${p}-burst${i} 2.4s ${(i * 0.4).toFixed(1)}s linear infinite; }
+  @keyframes ${p}-burst${i} {
+    0%   { opacity: 0;  transform: rotate(${i * 60}deg) translateY(-9px) scale(0); }
+    25%  { opacity: .9; transform: rotate(${i * 60 + 35}deg) translateY(-12.5px) scale(1); }
+    70%, 100% { opacity: 0; transform: rotate(${i * 60 + 100}deg) translateY(-19px) scale(.2); }
+  }`,
+  ).join("")}
+  @media (prefers-reduced-motion: reduce) {
+    #${p}-bloom, #${p}-arc-outer, #${p}-arc-inner, #${p}-brandmark, .${p}-spark {
+      animation: none !important;
+    }
+  }
+`;
+
+function BrandHalo({ src, size, color, className }: MarkProps & { src: string }) {
+  const p = useMarkStyles(haloCSS);
+  return (
+    <span
+      className={className}
+      role="img"
+      aria-label={tr("Loading")}
+      style={{ position: "relative", display: "block", width: size, height: size }}
+    >
+      <svg
+        viewBox="0 0 32 32"
+        aria-hidden="true"
+        style={{ position: "absolute", inset: 0, width: "100%", height: "100%", overflow: "visible" }}
+      >
+        <defs>
+          <radialGradient id={`${p}-grad`}>
+            <stop offset="0%" stopColor={color} stopOpacity="0.45" />
+            <stop offset="100%" stopColor={color} stopOpacity="0" />
+          </radialGradient>
+        </defs>
+        <circle id={`${p}-bloom`} cx="16" cy="16" r="16" fill={`url(#${p}-grad)`} />
+        {/* A comet: a long head, then dashes that thin out behind it. */}
+        <circle
+          id={`${p}-arc-outer`}
+          cx="16"
+          cy="16"
+          r="15"
+          fill="none"
+          stroke={color}
+          strokeWidth="1.6"
+          strokeDasharray="2 4 4 4 22 58.25"
+          strokeLinecap="round"
+          opacity="0.9"
+        />
+        <circle
+          id={`${p}-arc-inner`}
+          cx="16"
+          cy="16"
+          r="12.4"
+          fill="none"
+          stroke={color}
+          strokeWidth="0.8"
+          strokeDasharray="14 24.96"
+          strokeLinecap="round"
+          opacity="0.55"
+        />
+        {SPARKS.map((i) => (
+          <circle key={i} id={`${p}-spark${i}`} className={`${p}-spark`} cx="16" cy="16" r="1.1" fill={color} opacity="0" />
+        ))}
+      </svg>
+      <img
+        id={`${p}-brandmark`}
+        src={src}
+        alt=""
+        style={{ position: "absolute", inset: "18%", width: "64%", height: "64%", objectFit: "contain" }}
+      />
+    </span>
+  );
+}
+
+// ── Fleet's own mark: LoadingLogo v4, orbital ────────────────────────────
+//
+// Petals orbit the center star 360° and lock back in. Star counter-rotates
+// −90°. Particles emit during orbit.
+
+const orbitalCSS = (p: string) => `
       #${p}-glow {
         transform-origin: 826.655px 826.715px;
         animation: ${p}-glow 2.2s cubic-bezier(0.4,0,0.6,1) infinite;
@@ -154,82 +281,10 @@ export function LoadingLogo({
           animation: none !important;
         }
       }
-    `;
-    style.textContent += `
-      #${p}-brandmark {
-        animation: ${p}-brandpulse 2.2s ease-in-out infinite;
-      }
-      @keyframes ${p}-brandpulse {
-        0%, 100% { opacity: 1;   transform: scale(1); }
-        50%      { opacity: .72; transform: scale(.94); }
-      }
-      #${p}-brandarc {
-        transform-origin: 50% 50%;
-        animation: ${p}-brandspin 1.6s linear infinite;
-      }
-      @keyframes ${p}-brandspin {
-        to { transform: rotate(360deg); }
-      }
-    `;
-    document.head.appendChild(style);
-    return () => {
-      document.getElementById(`${p}-styles`)?.remove();
-    };
-  }, [prefix]);
+`;
 
-  const p = prefix;
-
-  if (brandLogoSrc) {
-    return (
-      <span
-        className={className}
-        role="img"
-        aria-label={tr("Loading")}
-        style={{
-          position: "relative",
-          display: "block",
-          width: size,
-          height: size,
-        }}
-      >
-        <img
-          id={`${p}-brandmark`}
-          src={brandLogoSrc}
-          alt=""
-          style={{
-            position: "absolute",
-            inset: "18%",
-            width: "64%",
-            height: "64%",
-          }}
-        />
-        <svg
-          id={`${p}-brandarc`}
-          viewBox="0 0 32 32"
-          aria-hidden="true"
-          style={{
-            position: "absolute",
-            inset: 0,
-            width: "100%",
-            height: "100%",
-            overflow: "visible",
-          }}
-        >
-          <circle
-            cx="16"
-            cy="16"
-            r="15"
-            fill="none"
-            stroke={color}
-            strokeWidth="1.6"
-            strokeDasharray="24 70.2"
-            strokeLinecap="round"
-            opacity="0.9"
-          />
-        </svg>
-      </span>
-    );
-  }
+function OrbitalMark({ size, color, className }: MarkProps) {
+  const p = useMarkStyles(orbitalCSS);
 
   const STAR = `
     M 1135.96 575.54

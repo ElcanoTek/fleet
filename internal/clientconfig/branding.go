@@ -1,7 +1,11 @@
 package clientconfig
 
 import (
+	"bytes"
+	"encoding/xml"
+	"errors"
 	"fmt"
+	"io"
 	"net/mail"
 	"os"
 	"path/filepath"
@@ -17,6 +21,9 @@ func (b *Bundle) resolveBranding() error {
 		return err
 	}
 	if err := b.resolveBrandShareImage(); err != nil {
+		return err
+	}
+	if err := b.resolveBrandLoadingLogo(); err != nil {
 		return err
 	}
 	return b.resolveBrandSupport()
@@ -132,6 +139,96 @@ func (b *Bundle) resolveBrandShareImage() error {
 		}
 	}
 	b.BrandShareImagePath = resolved
+	return nil
+}
+
+// BrandLoadingLogoMaxBytes caps branding.loading_logo. The HTTP layer applies
+// the same cap, so a file that passes validation is one the route serves.
+const BrandLoadingLogoMaxBytes = 256 << 10 // 256 KiB
+
+// resolveBrandLoadingLogo validates branding.loading_logo and records the
+// absolute file /brand/loading-logo serves. Empty is the norm (the web animates
+// branding.logo, or fleet's own mark) and is not an error.
+//
+// It goes further than the other brand images because the file is markup the
+// operator is told to animate: the content is read once here, so an SVG that
+// is too large, malformed (an <img> would show it broken) or carries script
+// fails at startup, not in front of a user. The CSP it is served with and the
+// <img> it renders in already keep a script inert; this is the third layer.
+func (b *Bundle) resolveBrandLoadingLogo() error {
+	const field = "branding.loading_logo"
+	rel := strings.TrimSpace(b.Branding.LoadingLogo)
+	b.Branding.LoadingLogo = rel
+	resolved, err := b.resolveBrandImage(field, rel)
+	if err != nil || resolved == "" {
+		return err
+	}
+	// The resolved name too: a .svg symlink to a .png inside the bundle would
+	// be served as the type of the file it points at.
+	if !strings.EqualFold(filepath.Ext(rel), ".svg") || !strings.EqualFold(filepath.Ext(resolved), ".svg") {
+		return fmt.Errorf("%s %q: unsupported extension (an animated loading logo must be an .svg)", field, rel)
+	}
+	f, err := os.Open(resolved) //nolint:gosec // G304: operator-authored path, containment-checked by resolveBrandImage above
+	if err != nil {
+		return fmt.Errorf("%s %q: %w", field, rel, err)
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, BrandLoadingLogoMaxBytes+1))
+	if err != nil {
+		return fmt.Errorf("%s %q: %w", field, rel, err)
+	}
+	if len(data) > BrandLoadingLogoMaxBytes {
+		return fmt.Errorf("%s %q: larger than %d KiB", field, rel, BrandLoadingLogoMaxBytes>>10)
+	}
+	if err := checkInertSVG(data); err != nil {
+		return fmt.Errorf("%s %q: %w", field, rel, err)
+	}
+	b.BrandLoadingLogoPath = resolved
+	return nil
+}
+
+// checkInertSVG accepts a well-formed SVG document with no script in it. It
+// parses rather than pattern-matching alone, so a namespaced <svg:script> or an
+// event handler on its own line is found, and text that merely reads like one
+// (a CSS class named "on") is not. The raw "<script" test stays as well: it
+// also refuses one hidden in a comment or CDATA section.
+func checkInertSVG(data []byte) error {
+	if bytes.Contains(bytes.ToLower(data), []byte("<script")) {
+		return errors.New("must not contain a <script> element")
+	}
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	root := false
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("not a well-formed SVG: %w", err)
+		}
+		el, ok := tok.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		if !root {
+			if el.Name.Local != "svg" {
+				return fmt.Errorf("not an SVG: the root element is <%s>", el.Name.Local)
+			}
+			root = true
+		}
+		if strings.EqualFold(el.Name.Local, "script") {
+			return errors.New("must not contain a <script> element")
+		}
+		for _, a := range el.Attr {
+			// No SVG attribute other than an event handler starts with "on".
+			if strings.HasPrefix(strings.ToLower(a.Name.Local), "on") {
+				return fmt.Errorf("must not contain event handlers (%s on <%s>)", a.Name.Local, el.Name.Local)
+			}
+		}
+	}
+	if !root {
+		return errors.New("not an SVG: the file has no <svg> element")
+	}
 	return nil
 }
 

@@ -155,7 +155,7 @@ type TurnConfig struct {
 	// inject at PrepareStep boundaries. nil = no steering.
 	SteerSource agentcore.SteerSource
 
-	// Finish is agentcore.Deps.Finish: the user's "finish with what you have"
+	// Finish is agentcore.Deps.Finish: the user's "Answer now"
 	// request. nil = the turn cannot be asked.
 	Finish *agentcore.FinishSignal
 	// LiveProgress is agentcore.RunConfig.LiveProgress.

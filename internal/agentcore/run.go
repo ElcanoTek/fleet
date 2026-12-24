@@ -279,7 +279,7 @@ type Deps struct {
 	// nil. Driver-supplied data, not a Mode branch (see TestSeamPurity).
 	SteerSource SteerSource
 
-	// Finish, when set, is the user's "finish with what you have" request
+	// Finish, when set, is the user's "Answer now" request
 	// (finish_signal.go). nil: the run cannot be asked. Driver-supplied data,
 	// not a Mode branch.
 	Finish *FinishSignal

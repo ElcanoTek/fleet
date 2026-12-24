@@ -73,6 +73,11 @@ branding:
   # a broken image on every page.
   # logo: "assets/acme-mark.svg"
   #
+  # Optional: an animated .svg (CSS @keyframes, no script, at most 256 KiB) the
+  # chat shows while the assistant works. Omit it and fleet animates the logo
+  # above, or its own mark. See docs/BRANDING.md.
+  # loading_logo: "assets/acme-loading.svg"
+  #
   # Optional: theme the actual web UI (not just the text above) by overriding
   # globals.css custom properties per light/dark mode. Served as a
   # render-blocking stylesheet (chat-server /theme.css) so the shell — including

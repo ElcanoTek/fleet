@@ -193,6 +193,48 @@ describe("the default view while the agent works", () => {
     expect(screen.queryByText(NARRATION_2)).toBeNull();
   });
 
+  it("says what the tools are on, counts the steps done, and keeps the last one between steps", async () => {
+    const stream = controlledStream();
+    mockBackend(stream);
+    await sendPrompt();
+    const bridged = (id: string, name: string, args: unknown) => ({ event: "tool.call", data: { id, name: "tool_call", input: JSON.stringify({ name, arguments: args }) } });
+    const done = (id: string, name: string) => ({ event: "tool.result", data: { id, name, text: "ok", is_err: false } });
+    const text = () => status().textContent;
+    await stream.push(bridged("a", "mcp_explorer_search_emails", { query: "Amazon" }));
+    expect(text()).toBe("Searching inbox for “Amazon”");
+    await stream.push(bridged("b", "mcp_explorer_search_emails", { query: "Target" }), { event: "tool.call", data: { id: "c", name: "view_file", input: '{"path":"/workspace/x/plan.md"}' } });
+    expect(text()).toBe("Searching inbox (2) · Reading file");
+    await stream.push(bridged("d", "mcp_fastio_helpers_find", { query: "q" }));
+    expect(text()).toBe("Searching inbox (2) +2 more");
+    await stream.push(done("a", "tool_call"));
+    expect(screen.getByTestId("assistant-working-steps")).toHaveTextContent("· 1 step");
+    await stream.push(done("b", "tool_call"), done("d", "tool_call"), done("c", "view_file"));
+    // Between steps: the newest call, not "Thinking", and no folder names.
+    expect(text()).toBe("Searching Fast.io for “q”· 4 steps");
+
+    // Show details has the calls themselves, so the count goes.
+    fireEvent.click(detailsToggle());
+    expect(screen.queryByTestId("assistant-working-steps")).toBeNull();
+    fireEvent.click(detailsToggle());
+    await stream.push({ event: "text.replace", data: { text: ANSWER } }, { event: "turn.completed", data: { model: "vendor/one", cost_usd: 0 } });
+    await stream.close();
+    expect(screen.queryByTestId("assistant-working-steps")).toBeNull();
+  });
+
+  it("says Answering now… instead of the last tool once asked to", async () => {
+    const stream = controlledStream();
+    mockBackend(stream);
+    await sendPrompt();
+    await stream.push(
+      { event: "tool.call", data: { id: "a", name: "bash", input: "{}" } },
+      { event: "tool.result", data: { id: "a", name: "bash", text: "ok", is_err: false } },
+      { event: "tool.call", data: { id: "b", name: "view_file", input: "{}" } },
+    );
+    expect(status()).toHaveTextContent("Reading file· 1 step");
+    await stream.push({ event: "turn.progress", data: { finishing: true } });
+    expect(status().textContent).toBe("Answering now…");
+  });
+
   it("streams a long answer as before, without waiting for the turn to end", async () => {
     const stream = controlledStream();
     mockBackend(stream);

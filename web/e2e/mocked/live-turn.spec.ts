@@ -1,10 +1,10 @@
 import { AxeBuilder } from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mockChatBoot } from "./_mocks";
 import { loginViaCookie } from "./_session";
 
 // The running turn (docs/LIVE-TURN-BAR.md): its numbers show only with "Show
-// details" on; "Finish with what you have" is beside Stop either way.
+// details" on; "Answer now" is beside Stop either way.
 const CONV = "c0ffee00-0000-4000-8000-000000000001";
 type TurnWindow = Window & { pushFrames: (chunk: string) => void };
 
@@ -50,6 +50,8 @@ async function startTurn(page: Page) {
   return finishes;
 }
 
+const SEARCH = JSON.stringify({ name: "mcp_explorer_search_emails", arguments: { query: "Amazon" } });
+
 const PROGRESS = {
   elapsed_ms: 84_000,
   tool_calls: 14,
@@ -72,7 +74,7 @@ function push(page: Page, frames: [event: string, data: unknown, id?: number][])
   return page.evaluate((c) => (window as unknown as TurnWindow).pushFrames(c), chunk);
 }
 
-const finishButton = (page: Page) => page.getByRole("button", { name: "Finish with what you have" });
+const finishButton = (page: Page) => page.getByRole("button", { name: "Answer now" });
 const bar = (page: Page) => page.getByTestId("running-turn-bar");
 
 test.beforeEach(async ({ context }) => {
@@ -86,7 +88,7 @@ test("details off: no numbers, and the turn can be asked to finish", async ({ pa
   await expect(page.locator("main")).not.toContainText(/credits|Context \d|tool calls/);
 
   await finishButton(page).click();
-  const finishing = page.getByRole("button", { name: "Finishing with gathered results…" });
+  const finishing = page.getByRole("button", { name: "Answering now…" });
   await expect(finishing).toHaveAttribute("aria-disabled", "true");
   await finishing.click({ force: true });
   expect(finishes).toEqual([{ turn_id: "turn-1" }]);
@@ -108,6 +110,13 @@ test("details on: the running turn's numbers, live, until it ends", async ({ pag
   await expect(bar(page)).toContainText("1.83 of 50.00 credits");
   await expect(page.getByTestId("running-turn-elapsed")).toHaveText(/^01:2[5-9]$/);
 
+  await push(page, [
+    ["tool.call", { id: "t2", name: "tool_call", input: SEARCH }, 4],
+    ["tool.call", { id: "t3", name: "view_file", input: "{}" }, 5],
+    ["tool.result", { id: "t1", name: "run_python", text: "ok", is_err: false }, 6],
+  ]);
+  await expect(page.getByTestId("running-turn-activity")).toHaveText("Searching inbox · Reading file");
+
   await page.getByRole("button", { name: "Context 18%" }).click();
   await expect(page.getByRole("dialog")).toContainText("180.0k of 1.00M tokens");
   await expect(page.getByRole("dialog")).toContainText("2.80M tokens");
@@ -117,27 +126,68 @@ test("details on: the running turn's numbers, live, until it ends", async ({ pag
   expect(violations).toEqual([]);
 
   await push(page, [["turn.progress", { ...PROGRESS, tool_calls: 15, cost_usd: 2.5, current_activity: "", finishing: true }]]);
-  await expect(bar(page)).toContainText("Finishing with gathered results…");
+  await expect(bar(page)).toContainText("Answering now…");
   await expect(bar(page)).toContainText("2.50 of 50.00 credits");
 
-  await push(page, [["text.replace", { text: "Done." }, 4], ["turn.completed", { cost_usd: 2.6 }, 5]]);
+  await push(page, [["text.replace", { text: "Done." }, 7], ["turn.completed", { cost_usd: 2.6 }, 8]]);
   await expect(bar(page)).toHaveCount(0);
 });
 
-test("a phone says the turn is finishing, which the icon alone does not", async ({ page }) => {
-  await page.setViewportSize({ width: 360, height: 740 });
+test("the button says what it does on hover and on focus, whole and above it", async ({ page }) => {
   await startTurn(page);
+  const tip = page.locator('[data-slot="tooltip-content"]');
+  const shown = async (text: string) => {
+    await expect(tip).toContainText(text);
+    const [t, b] = [await tip.boundingBox(), await page.getByTestId("finish-turn").boundingBox()];
+    expect(t!.y).toBeGreaterThanOrEqual(0);
+    expect(t!.y + t!.height).toBeLessThanOrEqual(b!.y);
+    expect(t!.x).toBeGreaterThanOrEqual(0);
+    expect(t!.x + t!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  };
+  await finishButton(page).hover();
+  await shown("Stop using tools and answer now with what's already gathered.");
+  await page.mouse.move(0, 0);
+  await expect(tip).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Stop generating" }).focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(finishButton(page)).toBeFocused();
+  await shown("Stop using tools and answer now with what's already gathered.");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("finish-turn")).toBeFocused();
+  await page.getByTestId("finish-turn").hover();
+  await shown("Wrapping up now without running any more tools.");
+});
+
+test("the status line says what the tools are on, then that it is answering", async ({ page }) => {
+  await startTurn(page);
+  const status = page.getByTestId("assistant-working-status");
+  await expect(status).toHaveText("Running Python");
+  await push(page, [["tool.call", { id: "t2", name: "tool_call", input: SEARCH }, 4]]);
+  await expect(status).toHaveText("Running Python · Searching inbox");
+  await push(page, [["tool.result", { id: "t1", name: "run_python", text: "ok", is_err: false }, 5]]);
+  await expect(status).toHaveText("Searching inbox for “Amazon”· 1 step");
   await finishButton(page).click();
-  await expect(page.locator("p", { hasText: "Finishing with gathered results…" })).toBeVisible();
+  await expect(status).toHaveText("Answering now…");
 });
 
 test("a phone keeps the finish control beside Stop, inside the screen", async ({ page, context }) => {
   await context.addInitScript(() => window.localStorage.setItem("chat-show-stats", "1"));
   await page.setViewportSize({ width: 360, height: 740 });
   await startTurn(page);
-  for (const box of [finishButton(page), page.getByRole("button", { name: "Stop generating" }), bar(page)]) {
+  // The label is written out, not only the icon, and neither state pushes Stop off.
+  await expect(page.getByText("Answer now", { exact: true })).toBeVisible();
+  const inside = async (box: Locator) => {
     const r = await box.boundingBox();
     expect(r!.x).toBeGreaterThanOrEqual(0);
     expect(r!.x + r!.width).toBeLessThanOrEqual(360);
-  }
+    return r!;
+  };
+  for (const box of [finishButton(page), page.getByRole("button", { name: "Stop generating" }), bar(page)]) await inside(box);
+  await finishButton(page).click();
+  await expect(page.getByTestId("finish-turn")).toHaveText("Answering now…");
+  const pressed = await inside(page.getByTestId("finish-turn"));
+  const stop = await inside(page.getByRole("button", { name: "Stop generating" }));
+  expect(pressed.x + pressed.width).toBeLessThanOrEqual(stop.x);
+  expect(Math.abs(pressed.y + pressed.height / 2 - (stop.y + stop.height / 2))).toBeLessThan(2);
 });

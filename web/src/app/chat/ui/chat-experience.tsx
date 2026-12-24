@@ -9734,6 +9734,7 @@ export function ChatExperience({
               isLoadingHistory={isLoadingHistory}
               isLockdown={isLockdown}
               messages={messages}
+              finishingTurn={liveTurn?.finishing ?? false}
               cardMessages={cardMessages}
               earlierMessages={
                 !heldWindow
@@ -9954,14 +9955,11 @@ export function ChatExperience({
                   the outcome. The control to finish early is in the composer
                   either way. */}
               {showStats && isStreaming && liveTurn?.progress ? (
-                <RunningTurnBar progress={liveTurn.progress} finishing={liveTurn.finishing} />
-              ) : null}
-              {/* On a phone the finish button is an icon, so its state is said
-                  here (the button itself announces it to screen readers). */}
-              {!showStats && isStreaming && liveTurn?.finishing ? (
-                <p aria-hidden="true" className="mb-1 px-1 text-xs text-[var(--color-text-muted)] sm:hidden">
-                  {tr("Finishing with gathered results…")}
-                </p>
+                <RunningTurnBar
+                  progress={liveTurn.progress}
+                  finishing={liveTurn.finishing}
+                  calls={messages.at(-1)?.role === "assistant" ? messages.at(-1)?.toolCalls : undefined}
+                />
               ) : null}
               {isStreaming && liveTurn?.finishFailed ? (
                 <p role="alert" className="mx-auto mb-1 w-full max-w-[53rem] px-1 text-xs text-[var(--color-danger)]">

@@ -177,7 +177,7 @@ type TurnInput struct {
 	// PrepareStep boundary. nil = no steering.
 	SteerSource agentcore.SteerSource
 
-	// Finish is the user's "finish with what you have" request for this turn
+	// Finish is the user's "Answer now" request for this turn
 	// (docs/LIVE-TURN-BAR.md). nil = the turn cannot be asked.
 	Finish *agentcore.FinishSignal
 	// LiveProgress streams agentcore.EventTurnProgress snapshots to the sink

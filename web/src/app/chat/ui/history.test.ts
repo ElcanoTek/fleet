@@ -15,7 +15,10 @@ import {
   hydrateResolvedApproval,
   approvalStatusFromOutcome,
   approvalMayHaveChangedSchedules,
+  effectiveToolName,
   humanToolLabel,
+  toolActivityLabel,
+  toolCallLabel,
   isResendablePrompt,
   parsePythonStream,
   prettyToolName,
@@ -656,6 +659,7 @@ describe("humanToolLabel", () => {
     ["smart_search", "Searching the web"],
     ["mcp_email_send_email", "Sending email"],
     ["mcp_explorer_search_emails", "Searching inbox"],
+    ["mcp_explorer_search_emails_fuzzy", "Searching inbox"],
     ["mcp_explorer_find_latest_report", "Email find latest report"],
     ["mcp_email_search_emails", "Searching inbox"],
     ["mcp_email_archive_thread", "Email archive thread"],
@@ -678,9 +682,124 @@ describe("humanToolLabel", () => {
     ["mcp_nexxen_mcp_nx_create_deal", "Nexxen create deal"],
     ["mcp_medianet_mcp_medianet_list_deals", "Media.net list deals"],
     ["mcp_fastio_download", "Fastio download"],
+    ["web_search", "Searching the web"],
+    ["tool_search", "Finding the right tool"],
+    ["tool_describe", "Checking tool options"],
+    ["tool_call", "Using a tool"],
+    ["xlsx_workbook", "Working on spreadsheet"],
+    ["preview_email", "Previewing email"],
+    ["download_url", "Downloading file"],
+    ["show_ui", "Building view"],
+    ["generate_image", "Creating image"],
+    ["playwright_browser", "Using the browser"],
+    ["manage_tasks", "Checking scheduled tasks"],
+    ["schedule_task", "Scheduling task"],
+    ["save_memory", "Checking memory"],
+    ["propose_memory", "Suggesting a memory"],
+    ["mcp_fastio_helpers_find", "Searching Fast.io"],
+    ["mcp_fastio_helpers_workspace_info", "Checking Fast.io folders"],
+    ["mcp_fastio_helpers_download_partitions", "Downloading Fast.io data"],
+    ["mcp_fastio_helpers_upload_file", "Uploading to Fast.io"],
+    // Lists, moves or deletes, depending on its input.
+    ["mcp_fast_io_storage", "Working in Fast.io"],
+    ["mcp_fast_io_comment", "Fast.io comment"],
+    ["mcp_ses_outbound_send_email", "Sending email"],
+    ["mcp_ses_outbound_render_email", "Rendering email"],
+    ["mcp_ses_outbound_validate_email_content", "Validating email"],
+    ["mcp_ses_outbound_check_email_template", "Validating email"],
+    ["mcp_ses_outbound_list_email_templates", "Preparing email"],
+    ["mcp_microsoft-365_list-mail-messages", "Microsoft 365 list mail messages"],
+    ["mcp_microsoft_365_get_me", "Microsoft 365 get me"],
+    ["mcp_pages_get_page", "Pages get page"],
+    ["mcp_pages_refresh_refresh_campaign_page", "Pages refresh campaign page"],
+    ["mcp_keel_list_datasets", "Keel list datasets"],
+    ["mcp_lens_get_job", "Lens get job"],
     ["unknown_tool", "Unknown tool"],
   ])("%s → %s", (input, expected) => {
     expect(humanToolLabel(input)).toBe(expected);
+  });
+});
+
+describe("effectiveToolName", () => {
+  it.each([
+    ["bash", '{"name":"mcp_x_y"}', "bash"],
+    ["tool_call", '{"name":"mcp_explorer_search_emails","arguments":{}}', "mcp_explorer_search_emails"],
+    ["tool_call", '{"name":" mcp_x_y "}', "mcp_x_y"],
+    ["tool_call", '{"name":""}', "tool_call"],
+    ["tool_call", '{"name":7}', "tool_call"],
+    ["tool_call", "null", "tool_call"],
+    ["tool_call", '{"name":"mcp_x', "tool_call"],
+    ["tool_call", "", "tool_call"],
+  ])("%s %s → %s", (name, input, expected) => {
+    expect(effectiveToolName({ name, input })).toBe(expected);
+  });
+});
+
+describe("toolCallLabel", () => {
+  const label = (name: string, args: unknown) => toolCallLabel({ name, input: JSON.stringify(args) });
+
+  it.each([
+    ["view_file", { path: "/workspace/protocols/fastio-mcp.md" }, "Reading fastio-mcp.md"],
+    ["edit_file", { path: "notes.md" }, "Editing notes.md"],
+    ["write_file", { path: "C:\\Users\\brad\\plan.md" }, "Writing plan.md"],
+    ["xlsx_workbook", { action: "set_cell", path: "out/qa_test.xlsx" }, "Updating qa_test.xlsx"],
+    ["xlsx_workbook", { action: "inspect", path: "out/qa_test.xlsx" }, "Reading qa_test.xlsx"],
+    ["view_file", { path: "/" }, "Reading file"],
+    ["web_search", { query: "  weather\n in   Boston " }, "Searching the web for “weather in Boston”"],
+    ["smart_search", { query: "" }, "Searching the web"],
+    ["mcp_explorer_search_emails", { query: "Amazon" }, "Searching inbox for “Amazon”"],
+    ["mcp_explorer_search_emails_fuzzy", { keywords: ["pacing", "Q3"] }, "Searching inbox for “pacing, Q3”"],
+    ["mcp_explorer_search_emails", { date_from: "2026-01-01" }, "Searching inbox"],
+    ["mcp_fastio_helpers_find", { query: "invoices" }, "Searching Fast.io for “invoices”"],
+    ["web_fetch", { url: "https://docs.example.com/a/b?token=s3cret#frag" }, "Fetching docs.example.com"],
+    ["download_url", { url: "https://user:pa55@files.example.com:8443/x.csv?sig=abc" }, "Downloading from files.example.com"],
+    ["download_url", { url: "fleet-download://opaque-handle" }, "Downloading file"],
+    ["web_fetch", { url: "/relative?token=s3cret" }, "Fetching page"],
+    // Nothing else of an input is ever shown.
+    ["bash", { command: "cat /etc/secret", path: "/etc/secret", query: "x" }, "Running shell"],
+    ["mcp_keel_list_datasets", { query: "x", path: "/a/b" }, "Keel list datasets"],
+    ["view_file", ["not", "an", "object"], "Reading file"],
+  ])("%s %j → %s", (name, args, expected) => {
+    expect(label(name, args)).toBe(expected);
+  });
+
+  it("reads through the tool_call bridge, wrapped arguments included", () => {
+    const name = "mcp_explorer_search_emails";
+    expect(label("tool_call", { name, arguments: { query: "Amazon" } })).toBe("Searching inbox for “Amazon”");
+    expect(label("tool_call", { name, arguments: [{ query: "Amazon" }] })).toBe("Searching inbox for “Amazon”");
+    expect(label("tool_call", { name })).toBe("Searching inbox");
+  });
+
+  it("cuts long values on whole characters and drops invisible ones", () => {
+    expect(label("web_search", { query: "x".repeat(28) })).toBe(`Searching the web for “${"x".repeat(28)}”`);
+    expect(label("web_search", { query: "🎄".repeat(29) })).toBe(`Searching the web for “${"🎄".repeat(27)}…”`);
+    expect(label("view_file", { path: `a/${"n".repeat(60)}.md` })).toBe(`Reading ${"n".repeat(39)}…`);
+    expect(label("view_file", { path: "a/evil\u202Efdp.exe" })).toBe("Reading evil fdp.exe");
+  });
+
+  it("falls back to the plain label for an input that is not whole", () => {
+    expect(toolCallLabel({ name: "view_file", input: '{"path":"a' })).toBe("Reading file");
+    expect(toolCallLabel({ name: "view_file" })).toBe("Reading file");
+  });
+});
+
+describe("toolActivityLabel", () => {
+  const call = (name: string, state: ToolCall["state"] = "pending", args: unknown = {}): ToolCall => ({ id: name, name, input: JSON.stringify(args), state });
+  const search = (query: string) => call("mcp_explorer_search_emails", "pending", { query });
+  const read = (path: string, state: ToolCall["state"] = "pending") => call("view_file", state, { path });
+
+  it.each<[string, ToolCall[], string]>([
+    ["nothing yet", [], ""],
+    ["one call, with what it is on", [call("bash", "done"), search("Amazon")], "Searching inbox for “Amazon”"],
+    ["the newest call when none is running", [call("bash", "done"), read("a/b.md", "error")], "Reading b.md"],
+    ["one tool running three times", [search("a"), search("b"), search("c")], "Searching inbox (3)"],
+    ["two tools", [search("a"), read("b.md")], "Searching inbox · Reading file"],
+    ["two tools, one twice", [read("a"), call("bash"), read("b")], "Reading file (2) · Running shell"],
+    ["two tools that read the same", [search("a"), call("mcp_email_search_emails")], "Searching inbox (2)"],
+    ["three tools", [search("a"), read("b"), call("bash")], "Searching inbox +2 more"],
+    ["many calls", [read("a"), read("b"), call("bash"), call("run_python"), call("bash")], "Reading file (2) +3 more"],
+  ])("%s", (_when, calls, expected) => {
+    expect(toolActivityLabel(calls)).toBe(expected);
   });
 });
 

@@ -59,6 +59,11 @@ type Bundle struct {
 	// re-validate per request.
 	BrandShareImagePath string
 
+	// BrandLoadingLogoPath is the absolute, symlink-resolved file backing
+	// branding.loading_logo, or "" when the bundle declares none. Set by
+	// resolveBrandLoadingLogo, which also checked the file's content.
+	BrandLoadingLogoPath string
+
 	// TaskTemplates is the bundle's catalog of pre-filled scheduled-task
 	// configurations (manifest task_templates block), in manifest order. Empty
 	// in the generic bundle's absence of the section; the shipped generic bundle
@@ -727,6 +732,16 @@ type Branding struct {
 	// resolution, must be a regular file, and must carry an extension the HTTP
 	// layer knows a content type for.
 	ShareImage string `yaml:"share_image"`
+	// LoadingLogo is a bundle-relative path to an animated SVG the chat shows
+	// while the assistant works (e.g. "assets/acme-loading.svg"). Its motion is
+	// the file's own CSS @keyframes: the web renders it in an <img>, where no
+	// script runs. Empty means the web animates Logo itself, or fleet's own
+	// mark when there is no Logo either.
+	//
+	// Validated at bundle load (see resolveBrandLoadingLogo): the path checks
+	// Logo gets, plus .svg only, at most BrandLoadingLogoMaxBytes, well-formed
+	// XML with an <svg> root, and no <script> or on* event handler.
+	LoadingLogo string `yaml:"loading_logo,omitempty"`
 	// Support configures an optional prominent support/escalation contact
 	// button in the authenticated web shell (e.g. a direct line to an
 	// engineering lead or support team). Nil when omitted by the bundle, in

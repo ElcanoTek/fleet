@@ -60,6 +60,22 @@ provider may split one sentence across blocks
 
 Final answers are untouched: same text, same rendering.
 
+**The status line says what is happening** (`toolActivityLabel`, `history.ts`):
+
+- One running call says what it is on: a file's name (never its folders), the
+  first 28 characters of a search, or the host of an address (never its path,
+  query string or user part). `toolCallLabel` lists the tools and the one input
+  field each may show; nothing else from an input reaches this line, because
+  everyone sees it with details off.
+- Calls running together stay short: "Searching inbox · Reading file",
+  "Searching inbox (3)" for calls that read the same, and past two kinds the
+  first and how many more calls run.
+- A tool reached through the `tool_call` bridge is named by its own name.
+- Between calls the newest one stays, and a muted "· 3 steps" counts the calls
+  that have ended. With details on the chips show them, so there is no count.
+- After **Answer now** it reads **Answering now…**, whatever call is still
+  ending.
+
 ## What it does not do
 
 - **Working notes are live only.** The server persists the final answer, not

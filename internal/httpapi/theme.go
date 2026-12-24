@@ -254,6 +254,17 @@ func (s *Server) brandShareImage(w http.ResponseWriter, r *http.Request) {
 	s.serveBrandImage(w, r, path, "branding.share_image", brandShareImageMaxBytes)
 }
 
+// brandLoadingLogo serves the bundle's branding.loading_logo, the animated SVG
+// the chat shows while the assistant works, or 404 when the bundle declares
+// none. The size cap is the one the load-time validator applied.
+func (s *Server) brandLoadingLogo(w http.ResponseWriter, r *http.Request) {
+	path := ""
+	if s.clientConfig != nil {
+		path = s.clientConfig.BrandLoadingLogoPath
+	}
+	s.serveBrandImage(w, r, path, "branding.loading_logo", clientconfig.BrandLoadingLogoMaxBytes)
+}
+
 // serveBrandImage streams a load-validated bundle image. field names the manifest
 // key for log messages. An empty path means the bundle declared none — a 404, and
 // the web falls back to fleet's own asset.
@@ -295,9 +306,9 @@ func (s *Server) serveBrandImage(w http.ResponseWriter, r *http.Request, path, f
 	// Same short max-age as /theme.css: a re-theme (operator restart) propagates
 	// promptly without a hard reload.
 	w.Header().Set("Cache-Control", "public, max-age=300")
-	// G304: path is not request-derived — there is no request input on either
-	// route. It is Bundle.BrandLogoPath or Bundle.BrandShareImagePath, both of
-	// which clientconfig.resolveBrandImage already containment-checked against
+	// G304: path is not request-derived — there is no request input on any of
+	// these routes. It is Bundle.BrandLogoPath, Bundle.BrandShareImagePath or
+	// Bundle.BrandLoadingLogoPath, all of which clientconfig.resolveBrandImage already containment-checked against
 	// the bundle root (lexically via filepath.IsLocal, then again after
 	// EvalSymlinks) at load time.
 	f, err := os.Open(path) //nolint:gosec // see comment above
