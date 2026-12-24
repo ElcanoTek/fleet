@@ -1377,8 +1377,8 @@ func (s *Server) runTurnAsync(
 	// in sent (a webhook trigger), which drops those keys.
 	mcpUser agentcore.MCPUserIdentity,
 ) {
-	// Turn-start timestamp, stamped on every tool-call audit row derived from
-	// this turn (rows carry a per-call duration, not a per-call start — see
+	// Turn-start timestamp, for the turn's tool-call audit rows whose call
+	// never reached a tool (every other row carries the call's own start; see
 	// deriveToolCallEntries).
 	startedAtUnix := time.Now().Unix()
 	buf.inputKind = inputKind
@@ -1589,7 +1589,7 @@ func (s *Server) runTurnAsync(
 	// are redacted before insertion (see deriveToolCallEntries). Best-effort: a
 	// failure is logged but never fails the turn — the ledger is observability,
 	// not a turn-blocking dependency.
-	if entries := deriveToolCallEntries(res.NewHistory, conv.ID, buf.turnID, user, startedAtUnix, buf.toolDurationsSnapshot(), buf.cardStaged); len(entries) > 0 {
+	if entries := deriveToolCallEntries(res.NewHistory, conv.ID, buf.turnID, user, startedAtUnix, buf.toolTimingsSnapshot(), buf.cardStaged); len(entries) > 0 {
 		if err := s.store.RecordToolCalls(persistCtx, entries); err != nil {
 			logging.From(turnCtx).Error("RecordToolCalls failed", "user", safe.LogSafe(user), "conv_id", safe.LogSafe(conv.ID), "err", err)
 		}

@@ -49,6 +49,13 @@ the child re-validates it and treats a value that fails as absent. A spec that p
 overlay is refused before backend dispatch, so a scheduled scope can never be
 handed a person's identity; a scope without `user` drops the keys that need it.
 
+A chat turn's bundle scope may also carry `conversationId`. The child can then
+give it stdio processes an earlier turn of the same conversation used, instead
+of starting new ones (ADR-0131, [MCP-CONCURRENCY.md](MCP-CONCURRENCY.md)). It
+selects a process and never a permission: the scope is authorized from scratch
+as below. It is refused on a task or remote scope. `conversation_release` tells
+the child a conversation was deleted, so its warm processes end.
+
 The `fleet mcp-broker` backend implements that interface. It resolves account
 suffixes, identity-routing refusal, `${FLEET_TASK_ID}`, the signed-in user's
 `${FLEET_USER_EMAIL}`, and `${FLEET_WORKSPACE}` inside the child; owns one MCP client per opaque scope; and

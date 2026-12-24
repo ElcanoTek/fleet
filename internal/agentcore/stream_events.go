@@ -76,6 +76,12 @@ const (
 	// tool's dispatch (the outermost Run wrapper) to its result. Absent when
 	// the call never reached dispatch (invalid / not-found / provider-executed).
 	evtFieldDurationMS = "duration_ms"
+	// The rest of a dispatched call's timing (docs/TOOL-TIMING.md), beside
+	// duration_ms on tool.result: when the tool really started (unix ms), how
+	// long the call queued before that, and, for a tool_call, the tool it ran.
+	evtFieldStartedAtMS   = "started_at_ms"
+	evtFieldQueueWaitMS   = "queue_wait_ms"
+	evtFieldInnerToolName = "inner_tool_name"
 
 	// Context-pressure event payload fields (#209).
 	evtFieldUsedTokens    = "used_tokens"
@@ -215,6 +221,10 @@ type streamSink struct {
 	// provider's streaming time is excluded: fantasy dispatches a step's tools
 	// only after that step's stream has ended.
 	toolStarts map[string]time.Time
+	// toolWaits and toolInner hold, like toolStarts, how long each in-flight
+	// call queued and the tool a tool_call ran.
+	toolWaits map[string]time.Duration
+	toolInner map[string]string
 	// shownCards holds, per show_ui call id, the validated specs by-reference
 	// cards resolved to until their results are recorded, one per occurrence
 	// of the id (show_ui_source.go).
@@ -232,6 +242,8 @@ func newStreamSink(obs Observer, attribution ...panicAttribution) *streamSink {
 		observer:      obs,
 		reasoningBufs: make(map[string]*strings.Builder),
 		toolStarts:    make(map[string]time.Time),
+		toolWaits:     make(map[string]time.Duration),
+		toolInner:     make(map[string]string),
 	}
 	if len(attribution) > 0 {
 		sink.attribution = attribution[0]
@@ -400,7 +412,10 @@ func (s *streamSink) onToolResult(id, name, text string, isErr bool) {
 		ToolCallID: id, ToolName: name, Text: text, IsErr: isErr, Card: card, NotRun: notRun,
 	})
 	started, timed := s.toolStarts[id]
+	waited, inner := s.toolWaits[id], s.toolInner[id]
 	delete(s.toolStarts, id)
+	delete(s.toolWaits, id)
+	delete(s.toolInner, id)
 	s.mu.Unlock()
 	if s.logSession != nil {
 		s.logSession.AddToolResult(id, name, text, isErr, notRun)
@@ -413,6 +428,11 @@ func (s *streamSink) onToolResult(id, name, text string, isErr bool) {
 	}
 	if timed {
 		payload[evtFieldDurationMS] = time.Since(started).Milliseconds()
+		payload[evtFieldStartedAtMS] = started.UnixMilli()
+		payload[evtFieldQueueWaitMS] = waited.Milliseconds()
+		if inner != "" {
+			payload[evtFieldInnerToolName] = inner
+		}
 	}
 	if card != "" {
 		// Whole, unlike text: the browser draws the card from it.
@@ -436,6 +456,18 @@ func (s *streamSink) noteToolStart(id string) {
 		s.toolStarts[id] = time.Now()
 	}
 	s.mu.Unlock()
+}
+
+// noteToolQueueWait adds time an already started call spent waiting its turn
+// on its MCP server: that is queueing, not work, so it moves the call's start
+// forward by the same amount.
+func (s *streamSink) noteToolQueueWait(id string, d time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if started, ok := s.toolStarts[id]; ok {
+		s.toolStarts[id] = started.Add(d)
+		s.toolWaits[id] += d
+	}
 }
 
 // noteToolNotRun flags a call whose result is the not-run refusal
@@ -467,6 +499,25 @@ func withToolTiming(ctx context.Context, s *streamSink) context.Context {
 func noteToolStart(ctx context.Context, id string) {
 	if s, ok := ctx.Value(toolTimingKey{}).(*streamSink); ok {
 		s.noteToolStart(id)
+	}
+}
+
+// noteToolOrderWait records how long a call waited for its turn in its step,
+// before it started (noteToolStart).
+func noteToolOrderWait(ctx context.Context, id string, d time.Duration) {
+	if s, ok := ctx.Value(toolTimingKey{}).(*streamSink); ok {
+		s.mu.Lock()
+		s.toolWaits[id] += d
+		s.mu.Unlock()
+	}
+}
+
+// noteInnerTool records the tool a tool_call dispatched.
+func noteInnerTool(ctx context.Context, id, name string) {
+	if s, ok := ctx.Value(toolTimingKey{}).(*streamSink); ok {
+		s.mu.Lock()
+		s.toolInner[id] = name
+		s.mu.Unlock()
 	}
 }
 

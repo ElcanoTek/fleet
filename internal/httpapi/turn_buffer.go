@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -114,20 +115,20 @@ type turnBuffer struct {
 	// insert. Written under mu on the same line that sets needsBackfill.
 	droppedOnFull int
 
-	// toolDurations records each tool.result's duration_ms by call id (guarded
+	// toolTimings records each tool.result's timing by call id (guarded
 	// by mu). Kept apart from events because the sliding window can evict
 	// early frames, and the tool-call audit ledger needs every call's timing.
-	toolDurations map[string]int64
+	toolTimings map[string]toolTiming
 
 	// stagedCards holds the approval ids of the turn's tool.approval_required
 	// frames (guarded by mu): each names a card that was persisted first. The
 	// audit ledger reads it as proof that a gated call staged its card, and it
-	// is kept apart from events for the same reason as toolDurations.
+	// is kept apart from events for the same reason as toolTimings.
 	stagedCards map[string]bool
 
 	// compactions counts the turn's fleet.context_compacted frames (guarded by
 	// mu), an end-of-turn struggle signal (docs/CHAT-ESCALATION.md). Counted
-	// on Emit for the same reason as toolDurations: the window can evict them.
+	// on Emit for the same reason as toolTimings: the window can evict them.
 	compactions int
 
 	// criticalCalls holds the ids of the turn's audit-gated (critical) tool
@@ -304,7 +305,7 @@ func (b *turnBuffer) Emit(event string, payload any) {
 	}
 	ev := bufferedEvent{ID: id, Name: event, Data: data}
 	b.events = append(b.events, ev)
-	b.noteToolDuration(event, payload)
+	b.noteToolTiming(event, payload)
 	b.noteStagedCard(event, payload)
 	b.noteCriticalCall(event, payload)
 	if event == "fleet.context_compacted" {
@@ -349,8 +350,16 @@ func (b *turnBuffer) Emit(event string, payload any) {
 	}
 }
 
-// noteToolDuration captures a tool.result frame's duration_ms. Caller holds mu.
-func (b *turnBuffer) noteToolDuration(event string, payload any) {
+// toolTiming is the timing one tool.result frame carried: when the tool
+// started, how long it ran, how long the call queued before that, and the
+// tool a tool_call ran.
+type toolTiming struct {
+	startedAtMS, durationMS, queueWaitMS int64
+	innerTool                            string
+}
+
+// noteToolTiming captures a tool.result frame's timing. Caller holds mu.
+func (b *turnBuffer) noteToolTiming(event string, payload any) {
 	if event != "tool.result" {
 		return
 	}
@@ -363,10 +372,14 @@ func (b *turnBuffer) noteToolDuration(event string, payload any) {
 	if id == "" || !ok {
 		return
 	}
-	if b.toolDurations == nil {
-		b.toolDurations = make(map[string]int64)
+	t := toolTiming{durationMS: ms}
+	t.startedAtMS, _ = m["started_at_ms"].(int64)
+	t.queueWaitMS, _ = m["queue_wait_ms"].(int64)
+	t.innerTool, _ = m["inner_tool_name"].(string)
+	if b.toolTimings == nil {
+		b.toolTimings = make(map[string]toolTiming)
 	}
-	b.toolDurations[id] = ms
+	b.toolTimings[id] = t
 }
 
 // noteStagedCard captures a tool.approval_required frame's approval id. Caller
@@ -458,16 +471,12 @@ func (b *turnBuffer) criticalCallInFlight() bool {
 	return len(b.criticalCalls) > 0
 }
 
-// toolDurationsSnapshot returns a copy of the per-call tool durations seen so
-// far, keyed by tool-call id.
-func (b *turnBuffer) toolDurationsSnapshot() map[string]int64 {
+// toolTimingsSnapshot returns a copy of the per-call tool timings seen so far,
+// keyed by tool-call id.
+func (b *turnBuffer) toolTimingsSnapshot() map[string]toolTiming {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	out := make(map[string]int64, len(b.toolDurations))
-	for id, ms := range b.toolDurations {
-		out[id] = ms
-	}
-	return out
+	return maps.Clone(b.toolTimings)
 }
 
 // broadcastControl fans out a one-shot control frame (e.g. "shutdown") to all

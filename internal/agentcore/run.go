@@ -656,6 +656,7 @@ func Run(ctx context.Context, mode Mode, cfg RunConfig, deps Deps) (result Resul
 		recordNarrowedRoster(deps.Policy, cfg.MCPRosterNarrowing, roster)
 		// So does out-of-roster recovery (#1744), on every build: the first
 		// and each mid-run MCP rebuild.
+		roster.parallel = parallelToolNames(tools)
 		eng.outOfRoster.setRoster(roster)
 		return tools, roster, observerBoundary.Err()
 	}

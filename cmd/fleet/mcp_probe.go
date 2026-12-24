@@ -337,8 +337,10 @@ func probeBundleServer(name string, spec config.MCPServerConfig, timeout time.Du
 		// no task identity and no signed-in user, so the probe env matches
 		// production.
 		env := agentcore.SpawnEnv(spec.Env, shared, "", agentcore.MCPUserIdentity{})
-		addErr = client.AddStdioServer(ctx, name, spec.Command, spec.Args, env,
-			agentcore.StdioCwd(spec.Dir, spec.DirPinned, shared))
+		addErr = client.AddStdioServerDef(ctx, mcp.ServerDef{
+			Name: name, Command: spec.Command, Args: spec.Args, Env: env,
+			Dir: agentcore.StdioCwd(spec.Dir, spec.DirPinned, shared), MaxConcurrentCalls: spec.MaxConcurrentCalls,
+		})
 	default:
 		addErr = fmt.Errorf("manifest entry has neither command nor url")
 	}

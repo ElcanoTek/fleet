@@ -90,6 +90,9 @@ func (b *Bundle) validate() error {
 		if err := validateApprovedCallTimeout(s); err != nil {
 			return err
 		}
+		if err := validateMaxConcurrentCalls(s); err != nil {
+			return err
+		}
 		// The account-suffix convention is purely lexical, so its base vars
 		// must not be underscore-prefixes of one another — fail the load
 		// loudly rather than cross-wire credentials at spawn time (#1124).
@@ -217,6 +220,21 @@ func validateBatchSecondsPerDeal(s *ServerDef) error {
 func validateApprovedCallTimeout(s *ServerDef) error {
 	if s.ApprovedCallTimeoutSeconds < 0 || s.ApprovedCallTimeoutSeconds > MaxApprovedCallTimeoutSeconds {
 		return fmt.Errorf("mcp_servers[%q]: approved_call_timeout_seconds must be between 1 and %d seconds (or omitted for the default), got %d", s.Name, MaxApprovedCallTimeoutSeconds, s.ApprovedCallTimeoutSeconds)
+	}
+	return nil
+}
+
+// validateMaxConcurrentCalls checks a stdio server's concurrency. On an HTTP
+// server it would promise a bound fleet does not apply, so it is refused.
+func validateMaxConcurrentCalls(s *ServerDef) error {
+	if s.MaxConcurrentCalls == 0 {
+		return nil
+	}
+	if s.MaxConcurrentCalls < 1 || s.MaxConcurrentCalls > mcp.MaxConcurrentCallsLimit {
+		return fmt.Errorf("mcp_servers[%q]: max_concurrent_calls must be between 1 and %d (or omitted for one call at a time), got %d", s.Name, mcp.MaxConcurrentCallsLimit, s.MaxConcurrentCalls)
+	}
+	if s.Type != "stdio" {
+		return fmt.Errorf("mcp_servers[%q]: max_concurrent_calls applies to stdio servers only; calls to a %s server already overlap", s.Name, s.Type)
 	}
 	return nil
 }

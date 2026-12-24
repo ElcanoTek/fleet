@@ -372,6 +372,7 @@ above fails otherwise.
 - [`MCP-CATALOG-SMOKE.md`](MCP-CATALOG-SMOKE.md) — Weekly MCP catalog smoke — dead links and live handshakes for the built-in directory
 - [`MCP-CATALOG-STATUS.md`](MCP-CATALOG-STATUS.md) — Hosted MCP connector status — the #1006 OAuth pack and the catalog audit
 - [`MCP-CATALOG.md`](MCP-CATALOG.md) — The MCP connector directory — trust classes, built-in catalog, provenance
+- [`MCP-CONCURRENCY.md`](MCP-CONCURRENCY.md) — MCP concurrency: overlapping HTTP calls, `max_concurrent_calls` for stdio servers, concurrent scheduled binding, and connector processes kept warm between a conversation's turns (ADR-0131)
 - [`MCP-OAUTH-DISCOVERY.md`](MCP-OAUTH-DISCOVERY.md) — MCP OAuth discovery — the chain, proxied issuers, tenant scoping, registration, refresh scopes
 - [`MCP-RELOAD.md`](MCP-RELOAD.md) — MCP server hot-reload (#218)
 - [`MCP-TESTING.md`](MCP-TESTING.md) — Testing MCP servers
@@ -443,10 +444,11 @@ above fails otherwise.
 - [`TESTING.md`](TESTING.md) — Testing fleet
 - [`TIMERS.md`](TIMERS.md) — `fleet timers install` — one-command setup for the scheduled-maintenance timers
 - [`TOOL-DISCLOSURE.md`](TOOL-DISCLOSURE.md) — BM25 progressive tool disclosure
+- [`TOOL-ORDERING.md`](TOOL-ORDERING.md) — Ordered parallel tool calls: reads in a step overlap, writes keep the model's order
 - [`TOOL-OUTPUT-BOUNDARY.md`](TOOL-OUTPUT-BOUNDARY.md) — Bounded model-visible tool output
 - [`TOOLS-PICKER.md`](TOOLS-PICKER.md) — Chat Tools picker: search, categories, connection statuses and the library
 - [`TOOL-PANIC-CONTAINMENT.md`](TOOL-PANIC-CONTAINMENT.md) — Agent tool panic containment
-- [`TOOL-TIMING.md`](TOOL-TIMING.md) — Per-call tool timing: `duration_ms` on `tool.result` and in the tool-call audit ledger
+- [`TOOL-TIMING.md`](TOOL-TIMING.md) — Per-call tool timing: start, duration, queue wait and inner tool on `tool.result` and in the tool-call audit ledger
 - [`TOOL-OUTCOMES.md`](TOOL-OUTCOMES.md) — What a tool result means: why a staged approval or preview is not an error in the audit ledger, and what proves one
 - [`XLSX-WORKBOOK.md`](XLSX-WORKBOOK.md) — `xlsx_workbook`: XML-aware edits that change one cell and leave every other byte alone
 - [`TURN-JOURNAL.md`](TURN-JOURNAL.md) — Durable turn journal & commit-gated terminal success (#798)

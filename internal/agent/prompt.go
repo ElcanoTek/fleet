@@ -58,6 +58,9 @@ type Manager struct {
 	// openMCPScope creates one isolated broker-owned client for an interactive
 	// turn. Nil preserves the shared-client compatibility path.
 	openMCPScope MCPScopeOpener
+	// releaseMCPLeases ends a deleted conversation's warm connector
+	// processes; nil without a credential owner that keeps any.
+	releaseMCPLeases MCPLeaseReleaser
 	// reloadMCP refreshes the credential-owning child and returns only public
 	// state. Nil in broker mode makes operator reload fail explicitly.
 	reloadMCP   MCPReloader
@@ -241,6 +244,9 @@ type MCPServerSpec struct {
 	// DirPinned marks Dir as a contract (an Agent Plugin's plugin root) that a
 	// workspace never overrides.
 	DirPinned bool
+	// MaxConcurrentCalls is how many calls a stdio server answers at once
+	// (manifest max_concurrent_calls); 0 and 1 mean one at a time.
+	MaxConcurrentCalls int
 	// AccountVars are the base credential env-var names whose `<VAR>_<ACCOUNT>`
 	// suffixes name this server's provisioned credential seats (creds.AccountsFor).
 	AccountVars []string
@@ -325,6 +331,8 @@ func BuildMCPBases(cfg *config.Config) map[string]agentcore.MCPServerBase {
 			DirPinned:   sc.DirPinned,
 			HTTPHeaders: sc.Headers,
 			IdentityEnv: sc.IdentityEnv,
+
+			MaxConcurrentCalls: sc.MaxConcurrentCalls,
 		}
 		if sc.Type == "http" {
 			base.HTTPURL = sc.URL
@@ -343,12 +351,15 @@ func BuildMCPSpecs(cfg *config.Config) map[string]MCPServerSpec {
 	out := make(map[string]MCPServerSpec, len(cfg.MCPServers))
 	for name, sc := range cfg.MCPServers {
 		out[name] = MCPServerSpec{
-			Enabled:       sc.Enabled,
-			Command:       sc.Command,
-			Args:          sc.Args,
-			Env:           sc.Env,
-			Dir:           sc.Dir,
-			DirPinned:     sc.DirPinned,
+			Enabled:   sc.Enabled,
+			Command:   sc.Command,
+			Args:      sc.Args,
+			Env:       sc.Env,
+			Dir:       sc.Dir,
+			DirPinned: sc.DirPinned,
+
+			MaxConcurrentCalls: sc.MaxConcurrentCalls,
+
 			URL:           sc.URL,
 			Headers:       sc.Headers,
 			TLS:           sc.TLS,

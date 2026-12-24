@@ -213,14 +213,14 @@ func (r *productionMCPRuntime) Close() error { return r.stop() }
 // is the signed-in user the turn belongs to — the zero value when there is none
 // (a webhook-started turn) — and becomes ScopeSpec.User for the child to
 // substitute into ${FLEET_USER_EMAIL} (ADR-0087).
-func (r *productionMCPRuntime) openInteractiveScope(ctx context.Context, selection agentcore.MCPSelection, policy agent.MCPScopePolicy, workspace string, user agentcore.MCPUserIdentity) (*agent.MCPScope, error) {
-	return r.openScope(ctx, selection, policy, "", workspace, user)
+func (r *productionMCPRuntime) openInteractiveScope(ctx context.Context, selection agentcore.MCPSelection, policy agent.MCPScopePolicy, conversationID, workspace string, user agentcore.MCPUserIdentity) (*agent.MCPScope, error) {
+	return r.openScope(ctx, selection, policy, "", conversationID, workspace, user)
 }
 
 // openTaskScope opens a scheduled run's scope. It takes no user: a task run has
 // no one at the keyboard, so its ${FLEET_USER_EMAIL} keys are always dropped.
 func (r *productionMCPRuntime) openTaskScope(ctx context.Context, selection agentcore.MCPSelection, policy agent.MCPScopePolicy, taskID, workspace string) (*agent.MCPScope, error) {
-	return r.openScope(ctx, selection, policy, taskID, workspace, agentcore.MCPUserIdentity{})
+	return r.openScope(ctx, selection, policy, taskID, "", workspace, agentcore.MCPUserIdentity{})
 }
 
 // openRemoteOverlay asks the credential-owning child to construct one user's
@@ -286,7 +286,7 @@ func sortedEnabledNames(enabled map[string]bool) []string {
 	return names
 }
 
-func (r *productionMCPRuntime) openScope(ctx context.Context, selection agentcore.MCPSelection, policy agent.MCPScopePolicy, taskID, workspace string, user agentcore.MCPUserIdentity) (*agent.MCPScope, error) {
+func (r *productionMCPRuntime) openScope(ctx context.Context, selection agentcore.MCPSelection, policy agent.MCPScopePolicy, taskID, conversationID, workspace string, user agentcore.MCPUserIdentity) (*agent.MCPScope, error) {
 	choices := make([]mcpbroker.ScopeChoice, 0, len(selection))
 	for _, choice := range selection {
 		choices = append(choices, mcpbroker.ScopeChoice{Server: choice.Server, Account: choice.Account})
@@ -297,6 +297,8 @@ func (r *productionMCPRuntime) openScope(ctx context.Context, selection agentcor
 		Workspace: workspace,
 		User:      brokerScopeUser(taskID, user),
 		Policy:    brokerScopePolicy(policy),
+
+		ConversationID: conversationID,
 	})
 	if err != nil {
 		return nil, err

@@ -83,6 +83,15 @@ func (s *Server) handleConversationAudit(w http.ResponseWriter, r *http.Request,
 		if e.DurationMS != nil {
 			row["duration_ms"] = *e.DurationMS
 		}
+		if e.StartedAtMS != nil {
+			row["started_at_ms"] = *e.StartedAtMS
+		}
+		if e.QueueWaitMS != nil {
+			row["queue_wait_ms"] = *e.QueueWaitMS
+		}
+		if e.InnerToolName != "" {
+			row["inner_tool_name"] = e.InnerToolName
+		}
 		rows = append(rows, row)
 	}
 	writeJSON(w, r, map[string]any{"tool_calls": rows})

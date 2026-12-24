@@ -262,7 +262,7 @@ var contractVolatile = []struct {
 	re   *regexp.Regexp
 	with string
 }{
-	{regexp.MustCompile(`(\\?"(?:duration_ms|execution_time_ms)\\?":)\d+`), "${1}0"},
+	{regexp.MustCompile(`(\\?"(?:duration_ms|execution_time_ms|started_at_ms|queue_wait_ms)\\?":)\d+`), "${1}0"},
 	{regexp.MustCompile(`(\\?"working_directory\\?":\\?")[^"\\]*`), "${1}WORKSPACE"},
 }
 

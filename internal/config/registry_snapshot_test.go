@@ -187,8 +187,11 @@ var preRegistryAllowedEnvVars = map[string]bool{
 
 	// ── remote MCP OAuth (#443) ── the AES key is a SECRET held host-side; it
 	// is decoded in-process and never logged or shipped into the sandbox.
-	"FLEET_PUBLIC_BASE_URL":                true,
-	"FLEET_MCP_OAUTH_ENCRYPTION_KEY":       true,
+	"FLEET_PUBLIC_BASE_URL":          true,
+	"FLEET_MCP_OAUTH_ENCRYPTION_KEY": true,
+	// Added after the registry (ADR-0131): the broker's connector lease pool.
+	"FLEET_MCP_LEASE_IDLE_SECONDS":         true,
+	"FLEET_MCP_LEASE_MAX_SERVERS":          true,
 	"FLEET_REMOTE_MCP_ALLOW_INSECURE_HTTP": true,
 
 	// ── built-in Microsoft 365 OAuth + Graph MCP surface (internal/ms365mcp) ──
@@ -733,6 +736,12 @@ var preRegistryEnvKnobs = []envKnob{
 		scope: scopeExternal, readBy: "internal/otelsetup (head sampler)",
 		lenient: true,
 		why:     "tracing dial with a documented total order over bad input: unset/unparseable/NaN/±Inf/≥1 all mean AlwaysSample and ≤0 means never. Refusing to boot the whole service over an observability knob is worse than sampling everything, so validate-config reports a malformed ratio as an advisory instead"},
+
+	// Added after the registry (ADR-0131): the broker's connector lease pool.
+	{key: "FLEET_MCP_LEASE_IDLE_SECONDS", kind: kindInt, min: bound(0),
+		scope: scopeExternal, readBy: "cmd/fleet (mcpLeasePoolFromEnv)"},
+	{key: "FLEET_MCP_LEASE_MAX_SERVERS", kind: kindInt, min: bound(0),
+		scope: scopeExternal, readBy: "cmd/fleet (mcpLeasePoolFromEnv)"},
 
 	// ── built-in Microsoft 365 MCP proxy (internal/ms365mcp) ──
 	{key: "MS365_MCP_ATTACHMENT_URL_TTL_S", kind: kindInt, min: bound(1), max: bound(3600),

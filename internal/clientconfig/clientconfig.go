@@ -582,6 +582,7 @@ func (b *Bundle) MCPServerConfigs() map[string]config.MCPServerConfig {
 		default: // stdio
 			sc.Command = s.Command
 			sc.Args = append([]string(nil), s.Args...)
+			sc.MaxConcurrentCalls = s.MaxConcurrentCalls
 			if s.literalEnv {
 				// An Agent Plugin server: the loader already applied the spec's
 				// only permitted expansion; ${VAR}-looking text must stay literal.

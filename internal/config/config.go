@@ -993,6 +993,9 @@ type MCPServerConfig struct {
 	// it resolves its own bundled files relative to that root. A pinned Dir is
 	// never overridden by a workspace.
 	DirPinned bool
+	// MaxConcurrentCalls is how many calls a stdio server answers at once
+	// (manifest max_concurrent_calls); 0 and 1 mean one at a time.
+	MaxConcurrentCalls int
 	// AccountVars are the base credential env-var names the account-suffix scan
 	// uses to discover this server's provisioned `<VAR>_<ACCOUNT>` seats
 	// (creds.AccountsFor). Surfaced (names only) in the MCP catalog + the

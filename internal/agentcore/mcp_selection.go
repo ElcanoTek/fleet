@@ -115,6 +115,9 @@ type MCPServerBase struct {
 	// interactive OpenScope sets it; every other path leaves it zero, which
 	// drops the token-bearing keys.
 	User MCPUserIdentity
+	// MaxConcurrentCalls is how many calls a stdio server answers at once
+	// (manifest max_concurrent_calls); 0 and 1 mean one at a time.
+	MaxConcurrentCalls int
 	// TaskID is the scheduled task this base is bound for, substituted for
 	// ${FLEET_TASK_ID} at spawn (SpawnEnv). Only the scheduled per-run paths
 	// (scheduledrun, the broker child's task scope) set it; every other path
@@ -322,11 +325,25 @@ func UnknownMCPServerError(server string) error {
 // their start-up times instead of roughly the slowest one. Results are
 // reported in selection order regardless of which server finished first, and
 // the error returned for a Required failure is the first one that happened.
-// A run that retries connects (WithConnectRetry) still binds sequentially, so
-// its shared retry allowance is charged as before. Repeating one choice binds
-// it once; two different choices that resolve to the same registration name
-// are refused.
+// A run that retries connects (WithConnectRetry) makes every FIRST attempt
+// that way too, then retries what failed one server at a time, in selection
+// order: the allowance is charged for each pause, and serial retries give
+// each server the same share of it as before. Repeating one choice binds it
+// once; two different choices that resolve to the same registration name are
+// refused.
 func BindMCPSelectionReport(ctx context.Context, client *mcp.Client, selection MCPSelection, bases map[string]MCPServerBase, workdir string) (registered []string, failed []MCPConnectFailure, err error) {
+	return BindMCPSelectionUsing(ctx, client, selection, bases, workdir, nil)
+}
+
+// MCPStdioStarter supplies the running server for one resolved stdio
+// definition: the seam the broker child leases warm processes through. The
+// starter keeps ownership; the client only uses the server until it closes.
+// It is called from several goroutines at once.
+type MCPStdioStarter func(ctx context.Context, def mcp.ServerDef) (*mcp.Server, error)
+
+// BindMCPSelectionUsing is BindMCPSelectionReport with the stdio servers taken
+// from start. nil starts a process per server that client owns.
+func BindMCPSelectionUsing(ctx context.Context, client *mcp.Client, selection MCPSelection, bases map[string]MCPServerBase, workdir string, start MCPStdioStarter) (registered []string, failed []MCPConnectFailure, err error) {
 	plans := make([]mcpBindPlan, 0, len(selection))
 	byName := make(map[string]MCPChoice, len(selection))
 	for _, choice := range selection {
@@ -370,61 +387,66 @@ func BindMCPSelectionReport(ctx context.Context, client *mcp.Client, selection M
 		requiredMu  sync.Mutex
 		requiredErr error
 	)
+	// retry[i] holds a server whose first attempt failed in a way the run's
+	// retry allowance covers: not a failure yet.
+	retry := make([]bool, len(plans))
+	settle := func(i int) {
+		// The first Required failure is the cause; a later one may be only
+		// the cancellation it triggered.
+		if outcomes[i] == nil || retry[i] || !plans[i].base.Required {
+			return
+		}
+		requiredMu.Lock()
+		defer requiredMu.Unlock()
+		if requiredErr == nil {
+			requiredErr = outcomes[i]
+			if errors.Is(requiredErr, errMCPBindIncomplete) {
+				requiredErr = fmt.Errorf("register server %q: %w", plans[i].name, requiredErr)
+			}
+			cancel()
+		}
+	}
 	bind := func(i int) {
 		// Deferred so a panicking connect (recovered by safe.Go) still records
 		// a Required failure and cancels its siblings at once, instead of
 		// surfacing only after the slowest of them finishes.
-		defer func() {
-			if outcomes[i] == nil || !plans[i].base.Required {
-				return
-			}
-			requiredMu.Lock()
-			// The first Required failure is the cause; a later one may be only
-			// the cancellation it triggered.
-			if requiredErr == nil {
-				requiredErr = outcomes[i]
-				if errors.Is(requiredErr, errMCPBindIncomplete) {
-					requiredErr = fmt.Errorf("register server %q: %w", plans[i].name, requiredErr)
-				}
-				cancel()
-			}
-			requiredMu.Unlock()
-		}()
+		defer settle(i)
 		// A worker that waited for a slot re-checks: a Required failure or the
 		// caller ending the run while it queued means nothing more is spawned.
 		if err := bindCtx.Err(); err != nil {
 			outcomes[i] = fmt.Errorf("register server %q: %w", plans[i].name, err)
 			return
 		}
-		outcomes[i] = bindMCPServer(bindCtx, client, plans[i], workdir)
+		outcomes[i] = bindMCPServer(bindCtx, client, plans[i], workdir, start)
+		// A stdio server is started once, as before.
+		retry[i] = plans[i].base.HTTPURL != "" && mcp.ConnectRetryAllowed(bindCtx, outcomes[i])
 	}
-	if mcp.ConnectRetryBudgetLeft(ctx) > 0 {
-		// A run that retries connects (scheduled runs) binds one server at a
-		// time, as it always has: the retry allowance is charged per pause, so
-		// concurrent retries would each be billed for the same wall-clock wait
-		// and starve one another. Only interactive turns, which never retry,
-		// take the concurrent path.
-		for i := range plans {
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, mcpBindConcurrency)
+	for i := range plans {
+		wg.Add(1)
+		safe.Go("mcp.bind."+plans[i].name, func() {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+			case <-bindCtx.Done():
+				outcomes[i] = bindCtx.Err()
+				return
+			}
+			defer func() { <-sem }()
 			bind(i)
+		})
+	}
+	wg.Wait()
+	for i, plan := range plans {
+		if !retry[i] || bindCtx.Err() != nil {
+			continue
 		}
-	} else {
-		var wg sync.WaitGroup
-		sem := make(chan struct{}, mcpBindConcurrency)
-		for i := range plans {
-			wg.Add(1)
-			safe.Go("mcp.bind."+plans[i].name, func() {
-				defer wg.Done()
-				select {
-				case sem <- struct{}{}:
-				case <-bindCtx.Done():
-					outcomes[i] = bindCtx.Err()
-					return
-				}
-				defer func() { <-sem }()
-				bind(i)
-			})
-		}
-		wg.Wait()
+		outcomes[i] = mcp.RetryFailedConnect(bindCtx, plan.name, outcomes[i], func(ctx context.Context) error {
+			return bindMCPServer(ctx, client, plan, workdir, start)
+		})
+		retry[i] = false
+		settle(i)
 	}
 
 	for i, plan := range plans {
@@ -464,15 +486,13 @@ type mcpBindPlan struct {
 	env  map[string]string
 }
 
-// bindMCPServer connects one resolved server onto client. Errors carry the
+// bindMCPServer makes one attempt to connect a resolved server onto client. Errors carry the
 // server name; a Required server's error aborts the whole bind.
-func bindMCPServer(ctx context.Context, client *mcp.Client, plan mcpBindPlan, workdir string) error {
+func bindMCPServer(ctx context.Context, client *mcp.Client, plan mcpBindPlan, workdir string, start MCPStdioStarter) error {
 	name, base := plan.name, plan.base
 	// HTTP servers register via headers (no env overlay, no account variants).
 	if base.HTTPURL != "" {
-		if err := mcp.RetryTransientConnect(ctx, name, func(attemptCtx context.Context) error {
-			return client.AddHTTPServerWithOptions(attemptCtx, name, base.HTTPURL, mcp.HTTPServerOptions{Headers: base.HTTPHeaders, TLS: base.HTTPTLS})
-		}); err != nil {
+		if err := client.AddHTTPServerWithOptions(ctx, name, base.HTTPURL, mcp.HTTPServerOptions{Headers: base.HTTPHeaders, TLS: base.HTTPTLS}); err != nil {
 			return fmt.Errorf("register http server %q: %w", name, err)
 		}
 		return nil
@@ -488,11 +508,23 @@ func bindMCPServer(ctx context.Context, client *mcp.Client, plan mcpBindPlan, wo
 	// (transport error, bad command, init timeout) is logged and SKIPPED by the
 	// caller so the rest of the selection still registers and the run proceeds
 	// with the tools that did come up. A Required server still aborts the run.
-	env := SpawnEnv(plan.env, workdir, base.TaskID, base.User)
-	cwd := StdioCwd(base.Dir, base.DirPinned, workdir)
-	if err := client.AddStdioServer(ctx, name, base.Command, base.Args, env, cwd); err != nil {
+	def := mcp.ServerDef{
+		Name: name, Command: base.Command, Args: base.Args,
+		Env:                SpawnEnv(plan.env, workdir, base.TaskID, base.User),
+		Dir:                StdioCwd(base.Dir, base.DirPinned, workdir),
+		MaxConcurrentCalls: base.MaxConcurrentCalls,
+	}
+	if start == nil {
+		if err := client.AddStdioServerDef(ctx, def); err != nil {
+			return fmt.Errorf("register server %q: %w", name, err)
+		}
+		return nil
+	}
+	server, err := start(ctx, def)
+	if err != nil {
 		return fmt.Errorf("register server %q: %w", name, err)
 	}
+	client.AttachServer(server)
 	return nil
 }
 

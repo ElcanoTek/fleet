@@ -202,7 +202,7 @@ func TestNew_RejectsIncompleteMCPBrokerInjection(t *testing.T) {
 	}{
 		{
 			name: "scope opener without base broker",
-			opts: ManagerOptions{OpenMCPScope: func(context.Context, agentcore.MCPSelection, MCPScopePolicy, string, agentcore.MCPUserIdentity) (*MCPScope, error) {
+			opts: ManagerOptions{OpenMCPScope: func(context.Context, agentcore.MCPSelection, MCPScopePolicy, string, string, agentcore.MCPUserIdentity) (*MCPScope, error) {
 				return nil, nil
 			}},
 			want: "open MCP scope requires MCP broker",
@@ -248,7 +248,7 @@ func TestManagerRunTurn_OpensAndClosesScopedMCP(t *testing.T) {
 		}
 		opts.MCPBroker = inertMCPBroker{}
 		opts.MCPCatalog = []mcp.ServerTool{}
-		opts.OpenMCPScope = func(_ context.Context, selection agentcore.MCPSelection, _ MCPScopePolicy, workspace string, user agentcore.MCPUserIdentity) (*MCPScope, error) {
+		opts.OpenMCPScope = func(_ context.Context, selection agentcore.MCPSelection, _ MCPScopePolicy, _, workspace string, user agentcore.MCPUserIdentity) (*MCPScope, error) {
 			gotUser = user
 			gotSelection = append(agentcore.MCPSelection(nil), selection...)
 			gotWorkspace = workspace
@@ -304,7 +304,7 @@ func TestManagerRunTurn_OpensAndClosesScopedMCP(t *testing.T) {
 func TestManagerScopeCleanupIgnoresCancelledTurnContext(t *testing.T) {
 	closeCtxErr := errors.New("scope was not closed")
 	mgr := &Manager{
-		openMCPScope: func(context.Context, agentcore.MCPSelection, MCPScopePolicy, string, agentcore.MCPUserIdentity) (*MCPScope, error) {
+		openMCPScope: func(context.Context, agentcore.MCPSelection, MCPScopePolicy, string, string, agentcore.MCPUserIdentity) (*MCPScope, error) {
 			return &MCPScope{
 				Broker: inertMCPBroker{},
 				Close: func(ctx context.Context) error {
@@ -315,7 +315,7 @@ func TestManagerScopeCleanupIgnoresCancelledTurnContext(t *testing.T) {
 		},
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	_, _, cleanup, err := mgr.openTurnMCPScope(ctx, nil, MCPScopePolicy{}, "/workspace", agentcore.MCPUserIdentity{})
+	_, _, cleanup, err := mgr.openTurnMCPScope(ctx, nil, MCPScopePolicy{}, "", "/workspace", agentcore.MCPUserIdentity{})
 	if err != nil {
 		t.Fatalf("openTurnMCPScope: %v", err)
 	}
@@ -330,7 +330,7 @@ func TestManagerRunTurn_ScopeOpenFailureFailsClosed(t *testing.T) {
 	fake := fakellm.New()
 	mgr := newFakeLLMManager(t, fake)
 	wantErr := errors.New("broker unavailable")
-	mgr.openMCPScope = func(context.Context, agentcore.MCPSelection, MCPScopePolicy, string, agentcore.MCPUserIdentity) (*MCPScope, error) {
+	mgr.openMCPScope = func(context.Context, agentcore.MCPSelection, MCPScopePolicy, string, string, agentcore.MCPUserIdentity) (*MCPScope, error) {
 		return nil, wantErr
 	}
 	committed := false

@@ -31,7 +31,7 @@ data: {"id":"call_contract_narrated_1","input":"{\"command\":\"echo CONTRACT_NAR
 
 id: 8
 event: tool.result
-data: {"duration_ms":0,"id":"call_contract_narrated_1","is_err":false,"name":"bash","text":"{\"exit_code\":0,\"stdout\":\"CONTRACT_NARRATED_ONE\\n\",\"stderr\":\"\",\"command\":\"echo CONTRACT_NARRATED_ONE\",\"working_directory\":\"WORKSPACE\",\"execution_time_ms\":0}"}
+data: {"duration_ms":0,"id":"call_contract_narrated_1","is_err":false,"name":"bash","queue_wait_ms":0,"started_at_ms":0,"text":"{\"exit_code\":0,\"stdout\":\"CONTRACT_NARRATED_ONE\\n\",\"stderr\":\"\",\"command\":\"echo CONTRACT_NARRATED_ONE\",\"working_directory\":\"WORKSPACE\",\"execution_time_ms\":0}"}
 
 id: 9
 event: text.delta
@@ -63,7 +63,7 @@ data: {"id":"call_contract_narrated_2","input":"{\"command\":\"echo CONTRACT_NAR
 
 id: 16
 event: tool.result
-data: {"duration_ms":0,"id":"call_contract_narrated_2","is_err":false,"name":"bash","text":"{\"exit_code\":0,\"stdout\":\"CONTRACT_NARRATED_TWO\\n\",\"stderr\":\"\",\"command\":\"echo CONTRACT_NARRATED_TWO\",\"working_directory\":\"WORKSPACE\",\"execution_time_ms\":0}"}
+data: {"duration_ms":0,"id":"call_contract_narrated_2","is_err":false,"name":"bash","queue_wait_ms":0,"started_at_ms":0,"text":"{\"exit_code\":0,\"stdout\":\"CONTRACT_NARRATED_TWO\\n\",\"stderr\":\"\",\"command\":\"echo CONTRACT_NARRATED_TWO\",\"working_directory\":\"WORKSPACE\",\"execution_time_ms\":0}"}
 
 id: 17
 event: text.delta

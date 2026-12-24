@@ -28,6 +28,9 @@ type ServerDef struct {
 	Args    []string
 	Env     map[string]string
 	Dir     string
+	// MaxConcurrentCalls is how many tool calls the stdio process answers at
+	// once (manifest max_concurrent_calls). 0 and 1 mean one at a time.
+	MaxConcurrentCalls int
 	// http
 	URL     string
 	Headers map[string]string
@@ -51,6 +54,7 @@ func serverDefEqual(a, b ServerDef) bool {
 		a.Command == b.Command &&
 		a.Dir == b.Dir &&
 		a.URL == b.URL &&
+		max(a.MaxConcurrentCalls, 1) == max(b.MaxConcurrentCalls, 1) &&
 		eqStrings(a.Args, b.Args) &&
 		maps.Equal(a.Env, b.Env) &&
 		maps.Equal(a.Headers, b.Headers) &&
@@ -75,7 +79,7 @@ func buildServer(ctx context.Context, def ServerDef, hc *http.Client) (*Server, 
 	var transport Transport
 	switch {
 	case def.Command != "":
-		t, err := newStdioTransport(def.Name, def.Command, def.Args, def.Env, def.Dir)
+		t, err := newStdioServerTransport(def)
 		if err != nil {
 			return nil, &serverBuildError{err: err}
 		}
@@ -109,6 +113,13 @@ func buildServer(ctx context.Context, def ServerDef, hc *http.Client) (*Server, 
 		name:      def.Name,
 		transport: transport,
 		def:       def,
+		// Each HTTP call is a request of its own, so calls need the lock
+		// only against a reload or a close.
+		concurrent: def.Command == "",
+	}
+	if def.Command != "" && def.MaxConcurrentCalls > 1 {
+		s.concurrent = true
+		s.slots = make(chan struct{}, min(def.MaxConcurrentCalls, MaxConcurrentCallsLimit))
 	}
 	if err := s.initialize(ctx); err != nil {
 		_ = transport.Close()
@@ -141,9 +152,10 @@ func wrapBuildError(err error, transportPrefix, initPrefix string) error {
 	return fmt.Errorf("%s: %w", transportPrefix, be.err)
 }
 
-// drainAndClose retires an old server: it acquires Server.mu — which, because
-// callTool holds that mutex for the whole call, waits for any in-flight tool
-// call to finish (a graceful drain) — then marks the server retired and closes
+// drainAndClose retires an old server: it acquires Server.mu exclusively —
+// which, because callTool holds that lock (exclusively or shared) for the
+// whole call, waits for every in-flight tool call to finish (a graceful
+// drain) — then marks the server retired and closes
 // its transport. The wait is bounded: every transport Call respects its context
 // (StdioTransport selects on ctx.Done for both the stdin write and the response
 // read; HTTPTransport uses a bounded client), so an in-flight call cannot block
@@ -154,12 +166,7 @@ func wrapBuildError(err error, transportPrefix, initPrefix string) error {
 // mutex yet, so it observes retired==true here and refuses, or (b) holds the
 // mutex mid-call, so we wait — and if it restarts the transport meanwhile, we
 // close whatever transport it leaves behind, so no stdio subprocess leaks.
-func drainAndClose(s *Server) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.retired = true
-	_ = s.transport.Close()
-}
+func drainAndClose(s *Server) { _ = s.Close() }
 
 // Reload diffs newServers against the live registry and applies the minimum set
 // of mutations without tearing down unchanged servers (#218): new names are

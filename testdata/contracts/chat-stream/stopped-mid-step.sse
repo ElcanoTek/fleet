@@ -19,15 +19,15 @@ data: {"id":"call_contract_stop_3","input":"{\"path\":\"contract-not-run.txt\",\
 
 id: 5
 event: tool.result
-data: {"duration_ms":0,"id":"call_contract_stop_1","is_err":false,"name":"bash","text":"{\"exit_code\":0,\"stdout\":\"CONTRACT_STOP_FIRST\\n\",\"stderr\":\"\",\"command\":\"echo CONTRACT_STOP_FIRST\",\"working_directory\":\"WORKSPACE\",\"execution_time_ms\":0}"}
+data: {"duration_ms":0,"id":"call_contract_stop_1","is_err":false,"name":"bash","queue_wait_ms":0,"started_at_ms":0,"text":"{\"exit_code\":0,\"stdout\":\"CONTRACT_STOP_FIRST\\n\",\"stderr\":\"\",\"command\":\"echo CONTRACT_STOP_FIRST\",\"working_directory\":\"WORKSPACE\",\"execution_time_ms\":0}"}
 
 id: 6
 event: tool.result
-data: {"duration_ms":0,"id":"call_contract_stop_2","is_err":true,"name":"bash","not_run":true,"text":"Not run: the run ended before this call started, so it did nothing."}
+data: {"duration_ms":0,"id":"call_contract_stop_2","is_err":true,"name":"bash","not_run":true,"queue_wait_ms":0,"started_at_ms":0,"text":"Not run: the run ended before this call started, so it did nothing."}
 
 id: 7
 event: tool.result
-data: {"duration_ms":0,"id":"call_contract_stop_3","is_err":true,"name":"write_file","not_run":true,"text":"Not run: the run ended before this call started, so it did nothing."}
+data: {"duration_ms":0,"id":"call_contract_stop_3","is_err":true,"name":"write_file","not_run":true,"queue_wait_ms":0,"started_at_ms":0,"text":"Not run: the run ended before this call started, so it did nothing."}
 
 id: 8
 event: turn.cancelled

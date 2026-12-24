@@ -673,14 +673,19 @@ func (s *Server) CancelInflightTurns() int {
 func (s *Server) ActiveTurns() int { return int(s.activeTurnCount.Load()) }
 
 // releasePersistentSandbox tears down the persistent per-conversation
-// run_python sandbox (#213) for convID after its conversation is deleted, so
-// the kernel + container are reclaimed promptly instead of waiting for the idle
-// reaper. A no-op when persistent mode is off, the engine is absent (mock/test
-// setups), or the conversation never had a persistent sandbox — every layer
-// down to Pool.ReleaseChatSession is nil-safe. If a turn is still in flight, the
-// pool defers the actual close to the turn's last sandbox borrow.
+// run_python sandbox (#213) for convID after its conversation is deleted, and
+// the connector processes kept warm for it (ADR-0131), so both are reclaimed
+// promptly instead of waiting for the idle reaper. A no-op when persistent
+// mode is off, the engine is absent (mock/test setups), or the conversation
+// never had a persistent sandbox — every layer down to
+// Pool.ReleaseChatSession is nil-safe. If a turn is still in flight, the pool
+// defers the actual close to the turn's last sandbox borrow.
 func (s *Server) releasePersistentSandbox(convID string) {
 	if s.agent == nil || convID == "" {
+		return
+	}
+	if engine, ok := s.agent.(interface{ ReleaseChatSession(convID string) }); ok {
+		engine.ReleaseChatSession(convID)
 		return
 	}
 	s.agent.SandboxPool().ReleaseChatSession(convID)

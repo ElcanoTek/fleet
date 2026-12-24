@@ -926,6 +926,16 @@ type ServerDef struct {
 	// (<server>_<account>). See docs/APPROVED-CALL-BUDGET.md.
 	ApprovedCallTimeoutSeconds int `yaml:"approved_call_timeout_seconds"`
 
+	// MaxConcurrentCalls is how many tool calls this stdio server answers at
+	// once, 1 to mcp.MaxConcurrentCallsLimit. 0 (absent) means 1: fleet sends
+	// it one call at a time. Declare more only for a server that reads its
+	// next request while it still works on the last one; fleet then matches
+	// each answer to its call by JSON-RPC id, in whatever order they arrive.
+	// It bounds the server's named-account variants too, each on its own.
+	// stdio only: an HTTP server's calls are separate requests and already
+	// overlap. See docs/MCP-CONCURRENCY.md.
+	MaxConcurrentCalls int `yaml:"max_concurrent_calls"`
+
 	// Optional marks a server users must opt into per conversation (chat's
 	// Optional-server semantics). DisplayName/Description/Beta/EnabledByDefault
 	// drive the settings-UI catalog rendering.

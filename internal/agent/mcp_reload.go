@@ -111,7 +111,7 @@ func MCPServerDefs(specs map[string]MCPServerSpec) []mcp.ServerDef {
 			// serverDefEqual sees a changed def and restarts every server on
 			// every reload.
 			defs = append(defs, mcp.ServerDef{Name: name, Command: spec.Command, Args: spec.Args, Env: env,
-				Dir: agentcore.StdioCwd(spec.Dir, spec.DirPinned, shared)})
+				Dir: agentcore.StdioCwd(spec.Dir, spec.DirPinned, shared), MaxConcurrentCalls: spec.MaxConcurrentCalls})
 		}
 	}
 	return defs

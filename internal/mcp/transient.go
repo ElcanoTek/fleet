@@ -400,7 +400,18 @@ func SpendConnectRetryBudget(ctx context.Context, d time.Duration) {
 // bad URL fails the same way on every attempt. Each retry is logged with the
 // server name and the error class; the returned error is the last attempt's.
 func RetryTransientConnect(ctx context.Context, server string, connect func(context.Context) error) error {
-	err := connect(ctx)
+	return RetryFailedConnect(ctx, server, connect(ctx), connect)
+}
+
+// ConnectRetryAllowed reports whether RetryFailedConnect would try again
+// after err.
+func ConnectRetryAllowed(ctx context.Context, err error) bool {
+	return err != nil && ctx.Err() == nil && ConnectRetryBudgetLeft(ctx) > 0 && isRetryableConnectError(err)
+}
+
+// RetryFailedConnect is RetryTransientConnect for a caller that has already
+// made the first attempt: err is that attempt's outcome, nil included.
+func RetryFailedConnect(ctx context.Context, server string, err error, connect func(context.Context) error) error {
 	budget := connectRetryBudgetFrom(ctx)
 	if budget == nil {
 		return err

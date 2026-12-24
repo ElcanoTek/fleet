@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
@@ -53,6 +54,12 @@ type ReloadBackend interface {
 	Reload(ctx context.Context) (*ReloadResult, error)
 }
 
+// LeaseBackend optionally extends Backend with processes kept warm between a
+// conversation's scopes. ReleaseConversation ends the ones leased to id.
+type LeaseBackend interface {
+	ReleaseConversation(ctx context.Context, id string) error
+}
+
 // Server answers mcpbroker requests by running each against a Backend — the end
 // that holds the connector secrets and the MCP subprocesses. A Client in another
 // process reaches it over a connection.
@@ -66,6 +73,7 @@ const (
 	errBrokerScopeOpenFailed  = "mcpbroker: credential-owner scope open failed"
 	errBrokerScopeCloseFailed = "mcpbroker: credential-owner scope close failed"
 	errBrokerReloadFailed     = "mcpbroker: credential-owner reload failed"
+	errBrokerReleaseFailed    = "mcpbroker: credential-owner conversation release failed"
 )
 
 // NewServer returns a Server that dispatches requests to backend.
@@ -322,6 +330,18 @@ func (s *Server) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 				return resp
 			})
 
+		case methodReleaseConversation:
+			spawn(req, "mcpbroker.conversation_release", true, func(callCtx context.Context) response {
+				resp := response{ID: req.ID}
+				if leasing, ok := s.backend.(LeaseBackend); ok {
+					if err := leasing.ReleaseConversation(callCtx, req.Conversation); err != nil {
+						logMasked(callCtx, "conversation release", "", err)
+						resp.Err = errBrokerReleaseFailed
+					}
+				}
+				return resp
+			})
+
 		default:
 			write(response{ID: req.ID, Err: "mcpbroker: unknown method " + string(req.Method)})
 		}
@@ -337,7 +357,7 @@ func (s *Server) call(callCtx context.Context, req request, stopCh <-chan struct
 		req.Args = map[string]any{}
 	}
 	// Re-attach the parent's per-call budget (request.CallTimeoutMs):
-	// mcp.Server.callTool starts it once it holds the server mutex.
+	// mcp.Server.callTool starts it once it holds its place on the server.
 	runCtx := mcp.WithCallTimeout(callCtx, time.Duration(req.CallTimeoutMs)*time.Millisecond)
 	// Re-attach the parent's fleet `_meta` entries (request.Meta);
 	// WithRequestMeta keeps only the fleet/ namespace.
@@ -357,6 +377,8 @@ func (s *Server) call(callCtx context.Context, req request, stopCh <-chan struct
 		})
 		runCtx = mcp.WithProgress(runCtx, push)
 	}
+	var queueWait atomic.Int64
+	runCtx = mcp.WithQueueWait(runCtx, func(d time.Duration) { queueWait.Add(int64(d)) })
 	var text string
 	var isErr bool
 	var err error
@@ -369,7 +391,7 @@ func (s *Server) call(callCtx context.Context, req request, stopCh <-chan struct
 		return response{ID: req.ID, Err: "mcpbroker: backend does not support scoped sessions"}
 	}
 	stopProgress()
-	resp := response{ID: req.ID}
+	resp := response{ID: req.ID, QueueWaitMs: time.Duration(queueWait.Load()).Milliseconds()}
 	if err != nil {
 		// Operational errors can embed connector stderr, URLs, headers,
 		// or provider detail. Discard both the error and any partial text;
@@ -423,6 +445,10 @@ func validateScopeSpec(spec ScopeSpec) error {
 	// would hand a task someone's identity: refuse it rather than pick one.
 	if spec.User != nil && spec.TaskID != "" {
 		return errors.New("mcpbroker: a scheduled (task) scope cannot carry a signed-in user")
+	}
+	// Leasing belongs to a chat conversation's own bundle servers.
+	if spec.ConversationID != "" && (spec.TaskID != "" || spec.Remote != nil) {
+		return errors.New("mcpbroker: only a conversation's bundle scope can carry a conversation ID")
 	}
 	if spec.Remote == nil {
 		return nil
