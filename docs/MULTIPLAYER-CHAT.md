@@ -295,7 +295,14 @@ Operators can enable **Multiplayer team chats by default** via
   ([ADR-0129](adr/0129-personal-memories-in-shared-chats-follow-the-audience.md)).
   Memories saved before stay as they are.
 - Owners can still turn Multiplayer mode off or remove specific participants on
-  any individual chat.
+  any individual chat. Either one, like archiving the chat, forgets the
+  approve/deny-for-this-chat decisions of everyone who loses access. A
+  decision clicked on an action that is still running is recorded only when
+  the action ends, and only if its approver can still use the chat then, so
+  a revocation during the action is never undone by it; the same holds when
+  an administrator moves the chat to the recycle bin
+  (`registerSessionPolicyChecked`,
+  `internal/httpapi/session_approval_revocation_test.go`).
 
 ### Web UI & API surface
 

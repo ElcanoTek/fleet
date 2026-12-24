@@ -154,6 +154,11 @@ type Server struct {
 	// registered (registerTurnChecked) — in startTurn, after the sender's
 	// access is re-checked.
 	beforeTurnRegister func()
+	// beforeSessionPolicyRegister is a test seam: it runs right before an
+	// approve/deny-for-this-chat decision is recorded
+	// (registerSessionPolicyChecked), after the approver's access is
+	// re-checked.
+	beforeSessionPolicyRegister func()
 	// accountDrain overrides how long an account deletion waits for the
 	// account's work to stop (tests); 0 is defaultAccountDrainTimeout.
 	accountDrain time.Duration

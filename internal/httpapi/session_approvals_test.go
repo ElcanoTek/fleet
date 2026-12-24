@@ -3,8 +3,6 @@ package httpapi
 import (
 	"context"
 	"testing"
-
-	"github.com/ElcanoTek/fleet/internal/config"
 )
 
 func TestSessionApprovalRegistry_Match(t *testing.T) {
@@ -46,38 +44,38 @@ func TestSessionApprovalRegistry_Match(t *testing.T) {
 func TestMaybeRegisterSessionPolicy(t *testing.T) {
 	t.Parallel()
 
-	s := New(&config.Config{}, &fakeEngine{}, nil)
+	s, c1 := sessionPolicyFixture(t, "u@e.com")
 
 	// session approve → policy present, mode approve.
-	s.maybeRegisterSessionPolicy(context.Background(), "c1", "u@e.com", "mcp_t", approvalRequest{Approved: true, Scope: "session"})
-	if p, ok := s.sessionApprovals.MatchForUser("c1", "u@e.com", "mcp_t", `{}`); !ok || p.Mode != "approve" {
+	s.maybeRegisterSessionPolicy(context.Background(), c1, "u@e.com", "mcp_t", approvalRequest{Approved: true, Scope: "session"})
+	if p, ok := s.sessionApprovals.MatchForUser(c1, "u@e.com", "mcp_t", `{}`); !ok || p.Mode != "approve" {
 		t.Errorf("session approve should register an approve policy: ok=%v mode=%q", ok, p.Mode)
 	}
-	if _, ok := s.sessionApprovals.MatchForUser("c1", "other@e.com", "mcp_t", `{}`); ok {
+	if _, ok := s.sessionApprovals.MatchForUser(c1, "other@e.com", "mcp_t", `{}`); ok {
 		t.Error("session approve policy must not leak to another multiplayer participant")
 	}
 
 	// session deny → mode deny.
-	s.maybeRegisterSessionPolicy(context.Background(), "c1", "u@e.com", "mcp_d", approvalRequest{Approved: false, Scope: "session"})
-	if p, ok := s.sessionApprovals.MatchForUser("c1", "u@e.com", "mcp_d", `{}`); !ok || p.Mode != "deny" {
+	s.maybeRegisterSessionPolicy(context.Background(), c1, "u@e.com", "mcp_d", approvalRequest{Approved: false, Scope: "session"})
+	if p, ok := s.sessionApprovals.MatchForUser(c1, "u@e.com", "mcp_d", `{}`); !ok || p.Mode != "deny" {
 		t.Errorf("session deny should register a deny policy: ok=%v mode=%q", ok, p.Mode)
 	}
-	if _, ok := s.sessionApprovals.MatchForUser("c1", "other@e.com", "mcp_d", `{}`); ok {
+	if _, ok := s.sessionApprovals.MatchForUser(c1, "other@e.com", "mcp_d", `{}`); ok {
 		t.Error("session deny policy must not leak to another multiplayer participant")
 	}
 
 	// "once" (and empty) → nothing registered.
-	s.maybeRegisterSessionPolicy(context.Background(), "c1", "u@e.com", "mcp_o", approvalRequest{Approved: true, Scope: "once"})
-	if _, ok := s.sessionApprovals.MatchForUser("c1", "u@e.com", "mcp_o", `{}`); ok {
+	s.maybeRegisterSessionPolicy(context.Background(), c1, "u@e.com", "mcp_o", approvalRequest{Approved: true, Scope: "once"})
+	if _, ok := s.sessionApprovals.MatchForUser(c1, "u@e.com", "mcp_o", `{}`); ok {
 		t.Error(`scope "once" must not register a session policy`)
 	}
 
 	// pattern scope carries the glob.
-	s.maybeRegisterSessionPolicy(context.Background(), "c1", "u@e.com", "mcp_p", approvalRequest{Approved: true, Scope: "pattern", Pattern: "to=*@ok.com"})
-	if _, ok := s.sessionApprovals.MatchForUser("c1", "u@e.com", "mcp_p", `{"to":"x@ok.com"}`); !ok {
+	s.maybeRegisterSessionPolicy(context.Background(), c1, "u@e.com", "mcp_p", approvalRequest{Approved: true, Scope: "pattern", Pattern: "to=*@ok.com"})
+	if _, ok := s.sessionApprovals.MatchForUser(c1, "u@e.com", "mcp_p", `{"to":"x@ok.com"}`); !ok {
 		t.Error("pattern policy should match a conforming call")
 	}
-	if _, ok := s.sessionApprovals.MatchForUser("c1", "u@e.com", "mcp_p", `{"to":"x@no.com"}`); ok {
+	if _, ok := s.sessionApprovals.MatchForUser(c1, "u@e.com", "mcp_p", `{"to":"x@no.com"}`); ok {
 		t.Error("pattern policy should not match a non-conforming call")
 	}
 }
@@ -105,4 +103,35 @@ func TestSessionApprovalRegistry_Forget(t *testing.T) {
 	}
 	var nilReg *SessionApprovalRegistry
 	nilReg.Forget("conv-a") // nil-safe like the other methods
+}
+
+// sessionPolicyFixture is a server with a real store and a chat owned by
+// owner, whose id it returns: a session decision is recorded only for
+// someone who may decide in the chat (registerSessionPolicyChecked).
+func sessionPolicyFixture(t *testing.T, owner string) (*Server, string) {
+	t.Helper()
+	s := memberFixture(t, owner)
+	s.sessionApprovals = NewSessionApprovalRegistry()
+	conv, err := s.concreteStore(t).CreateConversation(context.Background(), owner, "t", "victoria", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, conv.ID
+}
+
+// A decision is recorded only for someone who may decide in the chat: not
+// for a chat that does not exist, nor for someone who is not its owner or
+// one of its participants.
+func TestMaybeRegisterSessionPolicy_RequiresAccess(t *testing.T) {
+	t.Parallel()
+
+	s, c1 := sessionPolicyFixture(t, "u@e.com")
+	s.maybeRegisterSessionPolicy(context.Background(), c1, "stranger@e.com", "mcp_t", approvalRequest{Approved: true, Scope: "session"})
+	if _, ok := s.sessionApprovals.MatchForUser(c1, "stranger@e.com", "mcp_t", `{}`); ok {
+		t.Error("a decision was recorded for someone with no access to the chat")
+	}
+	s.maybeRegisterSessionPolicy(context.Background(), "no-such-chat", "u@e.com", "mcp_t", approvalRequest{Approved: true, Scope: "session"})
+	if _, ok := s.sessionApprovals.MatchForUser("no-such-chat", "u@e.com", "mcp_t", `{}`); ok {
+		t.Error("a decision was recorded for a chat that does not exist")
+	}
 }

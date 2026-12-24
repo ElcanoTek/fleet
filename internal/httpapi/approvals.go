@@ -2284,6 +2284,12 @@ type scheduleTaskEdits struct {
 // when the user picked a non-"once" scope on the approval card. In-memory only
 // (lost on restart, by design). Logged as the audit record (this POST has no
 // live SSE buffer to emit into — the staging turn has finished).
+//
+// The decision is recorded only if user may still decide in the chat now
+// (registerSessionPolicyChecked): an approved call records it when the call
+// ends, which can be long after the click, and a revocation in between (the
+// person removed, Multiplayer turned off, the chat archived, transferred or
+// deleted) has already forgotten every decision of the people it removed.
 func (s *Server) maybeRegisterSessionPolicy(ctx context.Context, convID, user, toolName string, req approvalRequest) {
 	scope := strings.TrimSpace(req.Scope)
 	if scope == "" || scope == "once" || s.sessionApprovals == nil {
@@ -2305,8 +2311,60 @@ func (s *Server) maybeRegisterSessionPolicy(ctx context.Context, convID, user, t
 	case scope == "pattern":
 		pattern = strings.TrimSpace(req.Pattern)
 	}
-	s.sessionApprovals.RegisterForUser(convID, user, toolName, SessionApprovalPolicy{Mode: mode, Pattern: pattern, CreatedAt: time.Now()})
+	granted, err := s.registerSessionPolicyChecked(ctx, convID, user, toolName, SessionApprovalPolicy{Mode: mode, Pattern: pattern, CreatedAt: time.Now()})
+	if err != nil {
+		logging.From(ctx).Error("session approval not recorded: access re-check failed", "user", safe.LogSafe(user), "tool", safe.LogSafe(toolName), "conv_id", safe.LogSafe(convID), "err", safe.LogSafe(err.Error()))
+		return
+	}
+	if !granted {
+		logging.From(ctx).Info("audit: session approval not recorded: the approver no longer has access to the chat", "user", safe.LogSafe(user), "mode", safe.LogSafe(mode), "tool", safe.LogSafe(toolName), "conv_id", safe.LogSafe(convID), "scope", safe.LogSafe(scope))
+		return
+	}
 	logging.From(ctx).Info("audit: session approval pre-granted", "user", safe.LogSafe(user), "mode", safe.LogSafe(mode), "tool", safe.LogSafe(toolName), "conv_id", safe.LogSafe(convID), "scope", safe.LogSafe(scope), "pattern", safe.LogSafe(pattern))
+}
+
+// registerSessionPolicyChecked records p for user in convID if user is, at
+// this moment, the chat's owner or one of its active Multiplayer
+// participants (getOwnedOrMultiplayerConversation: not deleted, and for a
+// participant not archived and not locked down), and reports whether it did.
+//
+// Re-reading the chat is not enough on its own: a revocation commits its
+// change and then forgets the removed people's decisions
+// (enforceMultiplayerRevocation, adminMoveToBin), so a decision whose re-read
+// saw the chat just before the commit would be recorded just after the
+// forget and outlive it. The epochs every revocation advances under
+// inflightMu are read before the re-read and compared again, under that lock,
+// as the decision is recorded: either the decision is recorded before the
+// revocation advances them, and its forget then removes it, or the
+// revocation has advanced them and the decision is refused. That is the
+// same fence registerTurnChecked puts round a turn admitted before a
+// revocation.
+func (s *Server) registerSessionPolicyChecked(ctx context.Context, convID, user, toolName string, p SessionApprovalPolicy) (bool, error) {
+	if s.store == nil {
+		return false, nil
+	}
+	s.inflightMu.Lock()
+	mpEpoch, ownerEpoch, removalSeen := s.multiplayerEpochs[convID], s.ownershipEpochs[convID], s.removalSeq
+	s.inflightMu.Unlock()
+	conv, err := s.getOwnedOrMultiplayerConversation(ctx, user, convID)
+	if err != nil {
+		return false, err
+	}
+	if conv == nil {
+		return false, nil
+	}
+	if s.beforeSessionPolicyRegister != nil {
+		s.beforeSessionPolicyRegister()
+	}
+	s.inflightMu.Lock()
+	defer s.inflightMu.Unlock()
+	if s.multiplayerEpochs[convID] != mpEpoch || s.ownershipEpochs[convID] != ownerEpoch ||
+		s.transferring[convID] || s.removing[convID] > 0 || s.removedSeq[convID] > removalSeen ||
+		s.turnAccountClosed(user, conv.UserEmail) {
+		return false, nil
+	}
+	s.sessionApprovals.RegisterForUser(convID, user, toolName, p)
+	return true, nil
 }
 
 // approvalHandler runs the staged tool when the user approves, or marks it
@@ -2502,7 +2560,7 @@ func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{
 		// of orphaning a second result row keyed off the approval id.
 		appendToolResultToHistory(execCtx, s.store, convID, approval.ToolName,
 			resolutionCallID(approval), historyMsg, approval.UserEmail)
-		s.maybeRegisterSessionPolicy(ctx, convID, user, approval.ToolName, req)
+		s.maybeRegisterSessionPolicy(execCtx, convID, user, approval.ToolName, req)
 		s.noteApprovalSettled(convID, approval)
 		return approvalBody(s.resumeReplyFlag(execCtx, map[string]any{"status": "rejected"}, approval))
 	}
