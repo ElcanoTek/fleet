@@ -18,8 +18,8 @@ const ManageTasksToolName = "manage_tasks"
 // MaxManagedTasks caps how many tasks one approved call may touch. A bulk edit
 // is a single click for the human and N writes for the system, so the ceiling
 // exists to keep a mistyped filter from being an estate-wide event. Above it the
-// call is refused with the match count, so the user narrows the filter rather
-// than discovering the blast radius afterwards.
+// call is refused with the match count and a breakdown (ManageTasksOverview), so
+// the filter is narrowed rather than the blast radius discovered afterwards.
 const MaxManagedTasks = 25
 
 // MaxStopTaskIDs caps an explicit stop list. Deliberately much smaller than
@@ -96,9 +96,11 @@ type ManageTasksParams struct {
 
 const manageTasksDescription = `Reads, changes or stops EXISTING scheduled tasks (the Background tasks page). Use schedule_task to create one.
 
-- "show" (no approval card): the current prompt, schedule, model and tags of tasks selected by task_ids or match. ALWAYS show a task before changing its prompt; what you remember of it is not the stored prompt.
+- "show" (no approval card): the current prompt, schedule, model and tags of tasks selected by task_ids or match. ALWAYS show a task before changing its prompt; what you remember of it is not the stored prompt. Over 25 matches it returns no prompts but an overview instead: the count, a breakdown by status, kind, schedule, tag and model, and sample names with ids to narrow by.
 - "update": change the prompt, schedule, model, step cap or tags of tasks selected by task_ids or match, many in one call. Pick the narrowest prompt change: prompt_edits ([{old, new}], old copied verbatim from "show") for any adjustment, prompt_append to add a section, and prompt, which deletes everything not in it, only when the user asked for a rewrite.
 - "stop": cancel tasks. A recurring one stops recurring; a running one halts at its next checkpoint. It cannot be undone from chat, so it needs explicit task_ids.
+
+One call changes at most 25 tasks. Before a broad "update", "show" the same match to see how many it selects.
 
 "update" and "stop" wait for the user to approve a card naming exactly what changes, then report each task touched and any skipped. If you do not know an id, use match; a guessed id edits somebody else's job.`
 
@@ -126,7 +128,9 @@ type ManagedTaskSkip struct {
 type ManageTasksShowResult struct {
 	Tasks    []ManagedTaskView `json:"tasks"`
 	NotShown []ManagedTaskSkip `json:"not_shown,omitempty"`
-	Note     string            `json:"note"`
+	// Overview is set instead of Tasks when the selector is over the cap.
+	Overview *ManageTasksOverview `json:"overview,omitempty"`
+	Note     string               `json:"note"`
 }
 
 // ManageTasksShowHandler resolves a show call's selector against the
@@ -209,6 +213,9 @@ func NewManageTasksTool() fantasy.AgentTool {
 				}
 			}
 			res.Note = manageTasksShowNote
+			if res.Overview != nil {
+				res.Note = manageTasksOverviewNote
+			}
 			if out, mErr := json.MarshalIndent(res, "", "  "); mErr == nil {
 				return fantasy.NewTextResponse(string(out)), nil
 			}

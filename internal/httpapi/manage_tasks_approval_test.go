@@ -242,6 +242,9 @@ func TestManageTasksShowHandler(t *testing.T) {
 	if len(res.Tasks) != 1 || res.Tasks[0].Prompt != "Never pass a country filter." || res.Tasks[0].Cron != "0 6 * * *" {
 		t.Fatalf("tasks = %#v", res.Tasks)
 	}
+	if res.Overview != nil {
+		t.Fatalf("overview = %#v on a selection under the cap", res.Overview)
+	}
 	if len(res.NotShown) != 1 || res.NotShown[0].Reason != "you did not create this task" {
 		t.Fatalf("not_shown = %#v", res.NotShown)
 	}

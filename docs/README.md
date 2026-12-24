@@ -446,6 +446,8 @@ above fails otherwise.
 - [`TOOLS-PICKER.md`](TOOLS-PICKER.md) — Chat Tools picker: search, categories, connection statuses and the library
 - [`TOOL-PANIC-CONTAINMENT.md`](TOOL-PANIC-CONTAINMENT.md) — Agent tool panic containment
 - [`TOOL-TIMING.md`](TOOL-TIMING.md) — Per-call tool timing: `duration_ms` on `tool.result` and in the tool-call audit ledger
+- [`TOOL-OUTCOMES.md`](TOOL-OUTCOMES.md) — What a tool result means: why a staged approval or preview is not an error in the audit ledger, and what proves one
+- [`XLSX-WORKBOOK.md`](XLSX-WORKBOOK.md) — `xlsx_workbook`: XML-aware edits that change one cell and leave every other byte alone
 - [`TURN-JOURNAL.md`](TURN-JOURNAL.md) — Durable turn journal & commit-gated terminal success (#798)
 - [`TURN-OUTCOME.md`](TURN-OUTCOME.md) — Turn outcome — a server-side answer the client reads instead of inferring (#1593)
 - [`UNATTENDED-BUILTINS.md`](UNATTENDED-BUILTINS.md) — Built-in tools in unattended runs: `web_fetch`, `download_url`, `playwright_browser`, `connector_studio` and saved browser connectors follow the run's network posture (in chat too), `agent_policy.unattended_disabled_tools` (ADR-0094, ADR-0126, ADR-0127)

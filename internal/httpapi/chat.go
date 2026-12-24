@@ -1589,7 +1589,7 @@ func (s *Server) runTurnAsync(
 	// are redacted before insertion (see deriveToolCallEntries). Best-effort: a
 	// failure is logged but never fails the turn — the ledger is observability,
 	// not a turn-blocking dependency.
-	if entries := deriveToolCallEntries(res.NewHistory, conv.ID, buf.turnID, user, startedAtUnix, buf.toolDurationsSnapshot()); len(entries) > 0 {
+	if entries := deriveToolCallEntries(res.NewHistory, conv.ID, buf.turnID, user, startedAtUnix, buf.toolDurationsSnapshot(), buf.cardStaged); len(entries) > 0 {
 		if err := s.store.RecordToolCalls(persistCtx, entries); err != nil {
 			logging.From(turnCtx).Error("RecordToolCalls failed", "user", safe.LogSafe(user), "conv_id", safe.LogSafe(conv.ID), "err", err)
 		}

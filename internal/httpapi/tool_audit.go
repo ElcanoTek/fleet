@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
+	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/redact"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
@@ -38,21 +39,22 @@ var auditRedactor = sync.OnceValue(func() *redact.Redactor { return redact.NewRe
 // startedAt is the turn's start time, stamped on every row. durations maps a
 // tool-call id to the duration_ms its tool.result frame carried (dispatch to
 // result, measured in agentcore); a call with no entry keeps DurationMS nil.
-func deriveToolCallEntries(history []agent.HistoryEntry, convID, turnID, userEmail string, startedAt int64, durations map[string]int64) []store.ToolCallEntry {
+//
+// IsError is the classified outcome, not the raw result flag: a gate flags the
+// call it answers even when it did its job and put a card in front of the user
+// (agentcore.ClassifyToolOutcome). cardStaged reports whether an approval id
+// names a card this turn persisted and announced; without that proof the call
+// stays an error.
+func deriveToolCallEntries(history []agent.HistoryEntry, convID, turnID, userEmail string, startedAt int64, durations map[string]int64, cardStaged func(id string) bool) []store.ToolCallEntry {
 	// First pass: collect tool_result text/outcome keyed by tool-call id.
-	type result struct {
-		text  string
-		isErr bool
-		seen  bool
-	}
-	results := make(map[string]result)
+	results := make(map[string]agent.ToolResultContent)
 	for _, h := range history {
 		if h.Role == "tool" && h.Type == "tool_result" {
 			var c agent.ToolResultContent
 			if err := json.Unmarshal(h.Content, &c); err != nil {
 				continue
 			}
-			results[c.ID] = result{text: c.Text, isErr: c.IsErr, seen: true}
+			results[c.ID] = c
 		}
 	}
 
@@ -75,12 +77,14 @@ func deriveToolCallEntries(history []agent.HistoryEntry, convID, turnID, userEma
 			ArgsSummary: capBytes(auditRedactor().Redact(c.Input), auditSummaryMaxBytes),
 			StartedAt:   startedAt,
 		}
-		if r, ok := results[c.ID]; ok && r.seen {
+		if r, ok := results[c.ID]; ok {
 			// Result text is already redacted upstream; re-run defensively
 			// (Redact is idempotent) so a pre-gated tool that bypassed the
 			// stream redactor can't leak here either.
-			entry.ResultSummary = capBytes(auditRedactor().Redact(r.text), auditSummaryMaxBytes)
-			entry.IsError = r.isErr
+			entry.ResultSummary = capBytes(auditRedactor().Redact(r.Text), auditSummaryMaxBytes)
+			entry.IsError = agentcore.ClassifyToolOutcome(agentcore.ToolResultFacts{
+				Tool: c.Name, Text: r.Text, IsErr: r.IsErr, NotRun: r.NotRun, CardStaged: cardStaged,
+			}).IsError()
 			if ms, ok := durations[c.ID]; ok {
 				entry.DurationMS = &ms
 			}

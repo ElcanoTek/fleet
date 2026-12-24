@@ -107,6 +107,7 @@ func (s *Server) newManageTasksShowHandler(user string) tools.ManageTasksShowHan
 		if res == nil {
 			return out, nil
 		}
+		out.Overview = res.Overview
 		for _, t := range res.Shown {
 			out.Tasks = append(out.Tasks, tools.ManagedTaskView{
 				ID: t.ID, Name: t.Label, Status: t.Status, Cron: t.Cron, Timezone: t.Timezone,

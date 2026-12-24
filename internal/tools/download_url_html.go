@@ -96,6 +96,41 @@ func interstitialTarget(page []byte, base *url.URL) string {
 	return found
 }
 
+var (
+	signInTitleRE  = regexp.MustCompile(`(?i)\b(?:sign|log)[ -]?(?:in|on)\b`)
+	expiredTitleRE = regexp.MustCompile(`(?i)\bexpired\b|\bno longer (?:available|valid)\b`)
+)
+
+// interstitialKind says what a page that stands where a file should be looks
+// like, from its title: "a sign-in page", "an expired-link page", or "" for any
+// other page.
+func interstitialKind(page []byte) string {
+	z := html.NewTokenizer(bytes.NewReader(page))
+	for {
+		switch z.Next() {
+		case html.ErrorToken:
+			return ""
+		case html.StartTagToken:
+			if name, _ := z.TagName(); atom.Lookup(name) != atom.Title {
+				continue
+			}
+			if z.Next() != html.TextToken {
+				return ""
+			}
+			title := string(z.Text())
+			switch {
+			case expiredTitleRE.MatchString(title):
+				return "an expired-link page"
+			case signInTitleRE.MatchString(title):
+				return "a sign-in page"
+			}
+			return ""
+		default:
+			// Only the title says what the page is.
+		}
+	}
+}
+
 func attr(tok html.Token, name string) string {
 	for _, a := range tok.Attr {
 		if a.Key == name {

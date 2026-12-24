@@ -53,6 +53,37 @@ model reads the values ──▶ calls MCP tools as usual (approval cards apply)
   loop (`agentcore.Run`) and its approval cards. The card has no path that
   skips them.
 
+### Validation errors carry a code
+
+Each problem in a `UI_INVALID` result starts with a stable code, then the path
+and the message: `[missing_title] title: required: a short card title`. The
+wording can change; the code does not, so refused cards can be counted by cause
+from the tool results. The codes are the `IssueCode` constants in
+`internal/genui/spec.go` (`missing_title`, `missing_components`,
+`unknown_top_level_key`, `unknown_component_type`, `unknown_property`,
+`missing_required_property`, `invalid_enum`, `missing_input_id`,
+`missing_submit_action`, …); `invalid_value` is every mistake without a more
+specific one. A refusal made before validation (a secret in the card, a
+`from_result` that names nothing usable) has no code.
+
+### Presentation slips are repaired, meaning never is
+
+Before validation, `genui.Normalize` fixes two slips that have one possible
+reading: spaces around `tone`, `variant`, `align`, a chart's `kind` or a status
+item's `status`, and `null` for an optional presentation property (`title`,
+`description`, `label`, `help`, `caption`, `placeholder`, `prefix`, …), which is
+dropped as if it had been left out. Everything that decides what a card asks,
+sends or allows is still refused when wrong: actions in full (their `kind` and
+`style` included), `id`, `value`, `options`, `format`, `select`, bounds,
+`required`, `disabled`, `visible_if`, `field_errors`, `replaces`, `panel` and
+`auto_submit`.
+
+The browser draws an inline card from the call's own arguments, so a repaired
+spec travels as the result's `card` field, as a referenced card's does
+([below](#a-card-a-tool-built-from_result)). A card that needed no repair is
+sent exactly as before. After crash recovery the journal has no `card` field, so
+a repaired card is drawn from the arguments as the model wrote them.
+
 ## A card a tool built (`from_result`)
 
 A bundle can build a card in code. For example, a deal-plan server's
@@ -104,8 +135,8 @@ instead:
   `tool.result` stream event and on the persisted `tool_result` row. Replay
   sends the model only the result's text. The web draws a call whose input is
   a reference from that `card`, so a reload and a second tab agree as they do
-  for inline cards. A result without a `card` (any other tool, an inline card)
-  is unchanged. This adds no table, no migration and no new event, and the
+  for inline cards. A result without a `card` (any other tool, an inline card
+  that needed no repair) is unchanged. This adds no table, no migration and no new event, and the
   card stays declarative data ([ADR-0086](adr/0086-show-ui-card-by-reference.md)).
 
 Honest scope:

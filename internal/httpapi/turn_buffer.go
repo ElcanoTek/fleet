@@ -119,6 +119,12 @@ type turnBuffer struct {
 	// early frames, and the tool-call audit ledger needs every call's timing.
 	toolDurations map[string]int64
 
+	// stagedCards holds the approval ids of the turn's tool.approval_required
+	// frames (guarded by mu): each names a card that was persisted first. The
+	// audit ledger reads it as proof that a gated call staged its card, and it
+	// is kept apart from events for the same reason as toolDurations.
+	stagedCards map[string]bool
+
 	// compactions counts the turn's fleet.context_compacted frames (guarded by
 	// mu), an end-of-turn struggle signal (docs/CHAT-ESCALATION.md). Counted
 	// on Emit for the same reason as toolDurations: the window can evict them.
@@ -299,6 +305,7 @@ func (b *turnBuffer) Emit(event string, payload any) {
 	ev := bufferedEvent{ID: id, Name: event, Data: data}
 	b.events = append(b.events, ev)
 	b.noteToolDuration(event, payload)
+	b.noteStagedCard(event, payload)
 	b.noteCriticalCall(event, payload)
 	if event == "fleet.context_compacted" {
 		b.compactions++
@@ -360,6 +367,30 @@ func (b *turnBuffer) noteToolDuration(event string, payload any) {
 		b.toolDurations = make(map[string]int64)
 	}
 	b.toolDurations[id] = ms
+}
+
+// noteStagedCard captures a tool.approval_required frame's approval id. Caller
+// holds mu.
+func (b *turnBuffer) noteStagedCard(event string, payload any) {
+	if event != "tool.approval_required" {
+		return
+	}
+	m, _ := payload.(map[string]any)
+	id, _ := m["approval_id"].(string)
+	if id == "" {
+		return
+	}
+	if b.stagedCards == nil {
+		b.stagedCards = make(map[string]bool)
+	}
+	b.stagedCards[id] = true
+}
+
+// cardStaged reports whether the turn announced a persisted card with this id.
+func (b *turnBuffer) cardStaged(id string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.stagedCards[id]
 }
 
 // noteCriticalCall tracks the turn's critical tool calls in flight: a

@@ -94,16 +94,47 @@ const (
 // Issue is one validation problem, addressed by a JSON-ish path into the
 // tool call's arguments so the model can find it.
 type Issue struct {
-	Path    string `json:"path"`
-	Message string `json:"message"`
+	Code    IssueCode `json:"code"`
+	Path    string    `json:"path"`
+	Message string    `json:"message"`
 }
 
 func (i Issue) String() string {
-	if i.Path == "" {
-		return i.Message
+	s := i.Message
+	if i.Path != "" {
+		s = i.Path + ": " + s
 	}
-	return i.Path + ": " + i.Message
+	if i.Code != "" {
+		s = "[" + string(i.Code) + "] " + s
+	}
+	return s
 }
+
+// IssueCode names the kind of mistake, stable while the wording of a message
+// changes, so refused cards can be counted by cause.
+type IssueCode string
+
+const (
+	CodeInvalidJSON             IssueCode = "invalid_json"
+	CodeMissingTitle            IssueCode = "missing_title"
+	CodeMissingComponents       IssueCode = "missing_components"
+	CodeUnknownTopLevelKey      IssueCode = "unknown_top_level_key"
+	CodeUnknownComponentType    IssueCode = "unknown_component_type"
+	CodeUnknownProperty         IssueCode = "unknown_property"
+	CodeMissingRequiredProperty IssueCode = "missing_required_property"
+	CodeInvalidEnum             IssueCode = "invalid_enum"
+	CodeInvalidType             IssueCode = "invalid_type"
+	CodeMissingInputID          IssueCode = "missing_input_id"
+	CodeInvalidID               IssueCode = "invalid_id"
+	CodeDuplicateID             IssueCode = "duplicate_id"
+	CodeDuplicateValue          IssueCode = "duplicate_value"
+	CodeMissingSubmitAction     IssueCode = "missing_submit_action"
+	CodeInvalidExpression       IssueCode = "invalid_expression"
+	CodeLimitExceeded           IssueCode = "limit_exceeded"
+	// CodeInvalidValue is every other mistake: a value of the right type that
+	// the component cannot take.
+	CodeInvalidValue IssueCode = "invalid_value"
+)
 
 // Card is the show_ui tool's argument shape. Components and actions stay
 // loosely typed (any) because the tool schema cannot express a recursive
@@ -408,8 +439,13 @@ type exprRef struct {
 	repeater string // scope the expression is written in
 }
 
+// addf reports an issue with no more specific code than CodeInvalidValue.
 func (v *validator) addf(path, format string, args ...any) {
-	v.issues = append(v.issues, Issue{Path: path, Message: fmt.Sprintf(format, args...)})
+	v.addCodef(CodeInvalidValue, path, format, args...)
+}
+
+func (v *validator) addCodef(code IssueCode, path, format string, args ...any) {
+	v.issues = append(v.issues, Issue{Code: code, Path: path, Message: fmt.Sprintf(format, args...)})
 }
 
 // ValidPanelKey reports whether s is a usable dashboard panel key: 1 to
@@ -434,22 +470,22 @@ func ValidPanelKey(s string) bool {
 func Validate(raw []byte) (Card, []Issue) {
 	var c Card
 	if len(raw) > MaxSpecBytes {
-		return c, []Issue{{Message: fmt.Sprintf("card is %d bytes; the limit is %d. Split it, or put long data in a file and summarize it", len(raw), MaxSpecBytes)}}
+		return c, []Issue{{Code: CodeLimitExceeded, Message: fmt.Sprintf("card is %d bytes; the limit is %d. Split it, or put long data in a file and summarize it", len(raw), MaxSpecBytes)}}
 	}
 	var top map[string]any
 	if err := json.Unmarshal(raw, &top); err != nil {
-		return c, []Issue{{Message: "arguments are not a JSON object: " + err.Error()}}
+		return c, []Issue{{Code: CodeInvalidJSON, Message: "arguments are not a JSON object: " + err.Error()}}
 	}
 	v := &validator{fields: map[string]*field{}}
 	allowedTop := map[string]bool{"title": true, "description": true, "components": true, "actions": true, "replaces": true, "field_errors": true, "panel": true, "auto_submit": true}
 	for k := range top {
 		if !allowedTop[k] {
-			v.addf(k, "unknown top-level key (allowed: title, description, components, actions, replaces, field_errors, panel, auto_submit)")
+			v.addCodef(CodeUnknownTopLevelKey, k, "unknown top-level key (allowed: title, description, components, actions, replaces, field_errors, panel, auto_submit)")
 		}
 	}
 	title, _ := top["title"].(string)
 	if strings.TrimSpace(title) == "" {
-		v.addf("title", "required: a short card title")
+		v.addCodef(CodeMissingTitle, "title", "required: a short card title")
 	}
 	v.checkString("title", title)
 	if d, ok := top["description"]; ok {
@@ -457,7 +493,7 @@ func Validate(raw []byte) (Card, []Issue) {
 	}
 	comps, ok := top["components"].([]any)
 	if !ok || len(comps) == 0 {
-		v.addf("components", "required: a non-empty array of components")
+		v.addCodef(CodeMissingComponents, "components", "required: a non-empty array of components")
 	}
 	for i, comp := range comps {
 		v.component(fmt.Sprintf("components[%d]", i), comp, 1, "")
@@ -469,7 +505,7 @@ func Validate(raw []byte) (Card, []Issue) {
 	if cyc := visibilityCycles(gates); len(cyc) > 0 {
 		for _, id := range cyc {
 			if f, ok := v.fields[id]; ok {
-				v.addf(f.path+".visible_if", "is part of a visibility cycle (%s show each other); gate them on an input outside the cycle", strings.Join(cyc, ", "))
+				v.addCodef(CodeInvalidExpression, f.path+".visible_if", "is part of a visibility cycle (%s show each other); gate them on an input outside the cycle", strings.Join(cyc, ", "))
 			}
 		}
 	}
@@ -477,9 +513,9 @@ func Validate(raw []byte) (Card, []Issue) {
 	for _, c := range v.conds {
 		switch {
 		case neverTrue(c.src, kinds):
-			v.addf(c.path, "can never be true whatever the inputs are (it contradicts itself), so it never changes; fix the logic or drop it")
+			v.addCodef(CodeInvalidExpression, c.path, "can never be true whatever the inputs are (it contradicts itself), so it never changes; fix the logic or drop it")
 		case v.unreachable(c.refs):
-			v.addf(c.path, "%s", unreachableMsg)
+			v.addCodef(CodeInvalidExpression, c.path, "%s", unreachableMsg)
 		}
 	}
 	v.actions(top["actions"], len(v.fields) > 0)
@@ -501,7 +537,7 @@ func Validate(raw []byte) (Card, []Issue) {
 	}
 	if as, ok := top["auto_submit"]; ok && as != nil {
 		if _, isBool := as.(bool); !isBool {
-			v.addf("auto_submit", "must be a boolean")
+			v.addCodef(CodeInvalidType, "auto_submit", "must be a boolean")
 		}
 	}
 	v.fieldErrors(top["field_errors"])
@@ -522,24 +558,24 @@ func Validate(raw []byte) (Card, []Issue) {
 func (v *validator) component(path string, raw any, depth int, repeater string) {
 	v.nodes++
 	if v.nodes == MaxNodes+1 {
-		v.addf(path, "card has more than %d components; split it into smaller cards", MaxNodes)
+		v.addCodef(CodeLimitExceeded, path, "card has more than %d components; split it into smaller cards", MaxNodes)
 	}
 	if v.nodes > MaxNodes {
 		return
 	}
 	if depth > MaxDepth {
-		v.addf(path, "nested more than %d levels deep", MaxDepth)
+		v.addCodef(CodeLimitExceeded, path, "nested more than %d levels deep", MaxDepth)
 		return
 	}
 	obj, ok := raw.(map[string]any)
 	if !ok {
-		v.addf(path, "a component must be an object with a \"type\"")
+		v.addCodef(CodeInvalidType, path, "a component must be an object with a \"type\"")
 		return
 	}
 	typ, _ := obj["type"].(string)
 	spec, known := components[typ]
 	if !known {
-		v.addf(path, "unknown component type %q (allowed: %s)", typ, strings.Join(ComponentTypes(), ", "))
+		v.addCodef(CodeUnknownComponentType, path, "unknown component type %q (allowed: %s)", typ, strings.Join(ComponentTypes(), ", "))
 		return
 	}
 	path = path + "(" + typ + ")"
@@ -547,12 +583,12 @@ func (v *validator) component(path string, raw any, depth int, repeater string) 
 
 	id, hasID := obj["id"].(string)
 	if _, present := obj["id"]; present && !hasID {
-		v.addf(path+".id", "must be a string")
+		v.addCodef(CodeInvalidType, path+".id", "must be a string")
 	}
 	if spec.input || (typ == "table" && hasID) {
 		if !hasID {
 			if spec.input {
-				v.addf(path+".id", "required: every input needs an id (it becomes the key in the submitted values)")
+				v.addCodef(CodeMissingInputID, path+".id", "required: every input needs an id (it becomes the key in the submitted values)")
 			}
 		} else {
 			v.declare(path, id, typ, repeater)
@@ -564,7 +600,7 @@ func (v *validator) component(path string, raw any, depth int, repeater string) 
 			}
 		}
 	} else if hasID && !idRe.MatchString(id) {
-		v.addf(path+".id", "ids must match %s (letters, digits and '_' only; use '_' instead of '-')", idRe.String())
+		v.addCodef(CodeInvalidID, path+".id", "ids must match %s (letters, digits and '_' only; use '_' instead of '-')", idRe.String())
 	}
 
 	v.componentRules(path, typ, obj, repeater)
@@ -630,15 +666,15 @@ func (v *validator) inputKinds(validating bool) map[string]inputKind {
 
 func (v *validator) declare(path, id, typ, repeater string) {
 	if !idRe.MatchString(id) {
-		v.addf(path+".id", "ids must match %s (letters, digits and '_' only; use '_' instead of '-')", idRe.String())
+		v.addCodef(CodeInvalidID, path+".id", "ids must match %s (letters, digits and '_' only; use '_' instead of '-')", idRe.String())
 		return
 	}
 	if reservedNames[id] {
-		v.addf(path+".id", "%q is reserved (expression keyword or function name); pick another id", id)
+		v.addCodef(CodeInvalidID, path+".id", "%q is reserved (expression keyword or function name); pick another id", id)
 		return
 	}
 	if prev, dup := v.fields[id]; dup {
-		v.addf(path+".id", "duplicate id %q (first used at %s); ids must be unique across the card", id, prev.path)
+		v.addCodef(CodeDuplicateID, path+".id", "duplicate id %q (first used at %s); ids must be unique across the card", id, prev.path)
 		return
 	}
 	v.fields[id] = &field{id: id, typ: typ, path: path, repeater: repeater}
@@ -647,31 +683,31 @@ func (v *validator) declare(path, id, typ, repeater string) {
 func (v *validator) tabs(path string, val any, depth int, repeater string) {
 	arr, ok := val.([]any)
 	if !ok || len(arr) == 0 {
-		v.addf(path+".tabs", "must be a non-empty array of {label, children}")
+		v.addCodef(CodeInvalidType, path+".tabs", "must be a non-empty array of {label, children}")
 		return
 	}
 	if len(arr) > MaxTabs {
-		v.addf(path+".tabs", "at most %d tabs", MaxTabs)
+		v.addCodef(CodeLimitExceeded, path+".tabs", "at most %d tabs", MaxTabs)
 	}
 	for i, t := range arr {
 		tp := fmt.Sprintf("%s.tabs[%d]", path, i)
 		obj, ok := t.(map[string]any)
 		if !ok {
-			v.addf(tp, "must be an object {label, children}")
+			v.addCodef(CodeInvalidType, tp, "must be an object {label, children}")
 			continue
 		}
 		for k := range obj {
 			if k != "label" && k != "children" {
-				v.addf(tp+"."+k, "unknown property (allowed: label, children)")
+				v.addCodef(CodeUnknownProperty, tp+"."+k, "unknown property (allowed: label, children)")
 			}
 		}
 		lbl, _ := obj["label"].(string)
 		if strings.TrimSpace(lbl) == "" {
-			v.addf(tp+".label", "required")
+			v.addCodef(CodeMissingRequiredProperty, tp+".label", "required")
 		}
 		kids, ok := obj["children"].([]any)
 		if !ok || len(kids) == 0 {
-			v.addf(tp+".children", "must be a non-empty array of components")
+			v.addCodef(CodeInvalidType, tp+".children", "must be a non-empty array of components")
 			continue
 		}
 		for j, kid := range kids {
@@ -696,7 +732,7 @@ func propNames(spec compSpec) []string {
 
 func (v *validator) checkString(path, s string) {
 	if utf8.RuneCountInString(s) > MaxStringLen {
-		v.addf(path, "string longer than %d characters", MaxStringLen)
+		v.addCodef(CodeLimitExceeded, path, "string longer than %d characters", MaxStringLen)
 	}
 }
 
@@ -704,21 +740,21 @@ func (v *validator) checkProp(path string, pr prop, val any, repeater string) {
 	switch pr.kind {
 	case kBool:
 		if _, ok := val.(bool); !ok {
-			v.addf(path, "must be true or false")
+			v.addCodef(CodeInvalidType, path, "must be true or false")
 		}
 	case kNumber:
 		if f, ok := val.(float64); !ok || math.IsNaN(f) || math.IsInf(f, 0) {
-			v.addf(path, "must be a number")
+			v.addCodef(CodeInvalidType, path, "must be a number")
 		}
 	case kInt:
 		f, ok := val.(float64)
 		if !ok || f != math.Trunc(f) || f < 0 {
-			v.addf(path, "must be a non-negative whole number")
+			v.addCodef(CodeInvalidType, path, "must be a non-negative whole number")
 		}
 	case kEnum:
 		s, _ := val.(string)
 		if !slices.Contains(pr.enum, s) {
-			v.addf(path, "must be one of: %s", strings.Join(pr.enum, ", "))
+			v.addCodef(CodeInvalidEnum, path, "must be one of: %s", strings.Join(pr.enum, ", "))
 		}
 	case kString, kURL, kDate, kFieldPath, kTemplate, kExpr, kNonBlank:
 		v.checkTextProp(path, pr, val, repeater)
@@ -735,7 +771,7 @@ func (v *validator) checkTextProp(path string, pr prop, val any, repeater string
 	case kString, kURL, kDate:
 		s, ok := val.(string)
 		if !ok {
-			v.addf(path, "must be a string")
+			v.addCodef(CodeInvalidType, path, "must be a string")
 			return
 		}
 		v.checkString(path, s)
@@ -763,20 +799,20 @@ func (v *validator) checkTextProp(path string, pr prop, val any, repeater string
 	case kFieldPath:
 		s, ok := val.(string)
 		if !ok {
-			v.addf(path, "must be a field path string")
+			v.addCodef(CodeInvalidType, path, "must be a field path string")
 			return
 		}
 		v.fieldPaths = append(v.fieldPaths, pathRef{path: path, target: s})
 	case kTemplate:
 		s, ok := val.(string)
 		if !ok {
-			v.addf(path, "must be a string")
+			v.addCodef(CodeInvalidType, path, "must be a string")
 			return
 		}
 		v.checkString(path, s)
 		holes, err := TemplateExprs(s)
 		if err != nil {
-			v.addf(path, "%v", err)
+			v.addCodef(CodeInvalidExpression, path, "%v", err)
 			return
 		}
 		for _, h := range holes {
@@ -785,19 +821,19 @@ func (v *validator) checkTextProp(path string, pr prop, val any, repeater string
 	case kExpr:
 		s, ok := val.(string)
 		if !ok {
-			v.addf(path, "must be an expression string")
+			v.addCodef(CodeInvalidType, path, "must be an expression string")
 			return
 		}
 		v.exprs = append(v.exprs, exprRef{path: path, src: s, repeater: repeater})
 	case kStringList:
 		arr, ok := val.([]any)
 		if !ok {
-			v.addf(path, "must be an array of strings")
+			v.addCodef(CodeInvalidType, path, "must be an array of strings")
 			return
 		}
 		for i, e := range arr {
 			if _, ok := e.(string); !ok {
-				v.addf(fmt.Sprintf("%s[%d]", path, i), "must be a string")
+				v.addCodef(CodeInvalidType, fmt.Sprintf("%s[%d]", path, i), "must be a string")
 				return
 			}
 		}
@@ -813,19 +849,19 @@ func (v *validator) checkListProp(path string, pr prop, val any, repeater string
 	case kStringList:
 		arr, ok := val.([]any)
 		if !ok {
-			v.addf(path, "must be an array of strings")
+			v.addCodef(CodeInvalidType, path, "must be an array of strings")
 			return
 		}
 		for i, e := range arr {
 			if _, ok := e.(string); !ok {
-				v.addf(fmt.Sprintf("%s[%d]", path, i), "must be a string")
+				v.addCodef(CodeInvalidType, fmt.Sprintf("%s[%d]", path, i), "must be a string")
 				return
 			}
 		}
 	case kNumberList:
 		arr, ok := val.([]any)
 		if !ok {
-			v.addf(path, "must be an array of numbers")
+			v.addCodef(CodeInvalidType, path, "must be an array of numbers")
 			return
 		}
 		for i, e := range arr {
@@ -838,18 +874,18 @@ func (v *validator) checkListProp(path string, pr prop, val any, repeater string
 				}
 				v.exprs = append(v.exprs, exprRef{path: fmt.Sprintf("%s[%d]", path, i), src: src, repeater: repeater})
 			default:
-				v.addf(fmt.Sprintf("%s[%d]", path, i), "must be a number, expression string, or null (for a gap)")
+				v.addCodef(CodeInvalidType, fmt.Sprintf("%s[%d]", path, i), "must be a number, expression string, or null (for a gap)")
 				return
 			}
 		}
 	case kObjects:
 		arr, ok := val.([]any)
 		if !ok || len(arr) == 0 {
-			v.addf(path, "must be a non-empty array of objects")
+			v.addCodef(CodeInvalidType, path, "must be a non-empty array of objects")
 			return
 		}
 		if len(arr) > MaxDisplayItems {
-			v.addf(path, "at most %d entries; summarize or paginate across cards", MaxDisplayItems)
+			v.addCodef(CodeLimitExceeded, path, "at most %d entries; summarize or paginate across cards", MaxDisplayItems)
 			return
 		}
 		if pr.entries {
@@ -859,31 +895,31 @@ func (v *validator) checkListProp(path string, pr prop, val any, repeater string
 			ep := fmt.Sprintf("%s[%d]", path, i)
 			obj, ok := e.(map[string]any)
 			if !ok {
-				v.addf(ep, "must be an object")
+				v.addCodef(CodeInvalidType, ep, "must be an object")
 				continue
 			}
 			for k, ev := range obj {
 				ip, ok := pr.items[k]
 				if !ok {
-					v.addf(ep+"."+k, "unknown property (allowed: %s)", strings.Join(slices.Sorted(maps.Keys(pr.items)), ", "))
+					v.addCodef(CodeUnknownProperty, ep+"."+k, "unknown property (allowed: %s)", strings.Join(slices.Sorted(maps.Keys(pr.items)), ", "))
 					continue
 				}
 				v.checkProp(ep+"."+k, ip, ev, repeater)
 			}
 			for k, ip := range pr.items {
 				if _, present := obj[k]; ip.required && !present {
-					v.addf(ep+"."+k, "required")
+					v.addCodef(CodeMissingRequiredProperty, ep+"."+k, "required")
 				}
 			}
 		}
 	case kRows:
 		arr, ok := val.([]any)
 		if !ok {
-			v.addf(path, "must be an array of row objects")
+			v.addCodef(CodeInvalidType, path, "must be an array of row objects")
 			return
 		}
 		if len(arr) > MaxTableRows {
-			v.addf(path, "at most %d rows; summarize or paginate across cards", MaxTableRows)
+			v.addCodef(CodeLimitExceeded, path, "at most %d rows; summarize or paginate across cards", MaxTableRows)
 		}
 		v.countRows(path, len(arr))
 		for i, e := range arr {
@@ -935,11 +971,11 @@ func optionValues(val any) ([]string, bool) {
 func (v *validator) options(path string, val any) {
 	arr, ok := val.([]any)
 	if !ok || len(arr) == 0 {
-		v.addf(path, "must be a non-empty array of strings or {value, label, description} objects")
+		v.addCodef(CodeInvalidType, path, "must be a non-empty array of strings or {value, label, description} objects")
 		return
 	}
 	if len(arr) > MaxOptions {
-		v.addf(path, "at most %d options; narrow the list with what you already know", MaxOptions)
+		v.addCodef(CodeLimitExceeded, path, "at most %d options; narrow the list with what you already know", MaxOptions)
 		return
 	}
 	seen := map[string]bool{}
@@ -952,7 +988,7 @@ func (v *validator) options(path string, val any) {
 		case map[string]any:
 			s, ok := o["value"].(string)
 			if !ok {
-				v.addf(ep+".value", "required string")
+				v.addCodef(CodeMissingRequiredProperty, ep+".value", "required string")
 				continue
 			}
 			value = s
@@ -961,14 +997,14 @@ func (v *validator) options(path string, val any) {
 				case "value":
 				case "label", "description":
 					if _, ok := ov.(string); !ok {
-						v.addf(ep+"."+k, "must be a string")
+						v.addCodef(CodeInvalidType, ep+"."+k, "must be a string")
 					}
 				default:
-					v.addf(ep+"."+k, "unknown option property (allowed: value, label, description)")
+					v.addCodef(CodeUnknownProperty, ep+"."+k, "unknown option property (allowed: value, label, description)")
 				}
 			}
 		default:
-			v.addf(ep, "must be a string or {value, label, description}")
+			v.addCodef(CodeInvalidType, ep, "must be a string or {value, label, description}")
 			continue
 		}
 		if strings.TrimSpace(value) == "" {
@@ -977,7 +1013,7 @@ func (v *validator) options(path string, val any) {
 			v.addf(ep, "option values must be non-empty")
 		}
 		if seen[value] {
-			v.addf(ep, "duplicate option value %q", value)
+			v.addCodef(CodeDuplicateValue, ep, "duplicate option value %q", value)
 		}
 		seen[value] = true
 	}
@@ -999,7 +1035,7 @@ func (v *validator) constantConditions(path string, obj map[string]any) {
 			continue
 		}
 		if len(refs) == 0 {
-			v.addf(path+"."+cond, "names no input, so it never changes; drop it (a component is shown and enabled by default)")
+			v.addCodef(CodeInvalidExpression, path+"."+cond, "names no input, so it never changes; drop it (a component is shown and enabled by default)")
 			continue
 		}
 		v.conds = append(v.conds, condRef{path: path + "." + cond, refs: refs, src: src})
@@ -1014,7 +1050,7 @@ func (v *validator) constantConditions(path string, obj map[string]any) {
 			collectInputs([]any{obj}, owned)
 			for _, r := range refs {
 				if _, mine := owned[r]; mine {
-					v.addf(path+".visible_if", "reads %q, an input it hides; gate visibility on other inputs only", r)
+					v.addCodef(CodeInvalidExpression, path+".visible_if", "reads %q, an input it hides; gate visibility on other inputs only", r)
 					break
 				}
 			}
@@ -1311,7 +1347,7 @@ func (v *validator) countPoints(path string, n int) {
 	before := v.points
 	v.points += n
 	if before <= MaxCardChartPoints && v.points > MaxCardChartPoints {
-		v.addf(path, "the card's charts draw more than %d points in all (points × series); summarize or split it across cards", MaxCardChartPoints)
+		v.addCodef(CodeLimitExceeded, path, "the card's charts draw more than %d points in all (points × series); summarize or split it across cards", MaxCardChartPoints)
 	}
 }
 
@@ -1321,7 +1357,7 @@ func (v *validator) countRows(path string, n int) {
 	before := v.rows
 	v.rows += n
 	if before <= MaxCardRows && v.rows > MaxCardRows {
-		v.addf(path, "the card renders more than %d table rows, list entries and repeater item fields in all (a repeater counts every item it can grow to, so set max_items); summarize or split it across cards", MaxCardRows)
+		v.addCodef(CodeLimitExceeded, path, "the card renders more than %d table rows, list entries and repeater item fields in all (a repeater counts every item it can grow to, so set max_items); summarize or split it across cards", MaxCardRows)
 	}
 }
 
@@ -1335,7 +1371,7 @@ func (v *validator) lengthRules(path string, num func(string) (float64, bool)) {
 		v.addf(path, "min_length must not exceed max_length")
 	}
 	if okLo && lo > MaxStringLen {
-		v.addf(path+".min_length", "at most %d", MaxStringLen)
+		v.addCodef(CodeLimitExceeded, path+".min_length", "at most %d", MaxStringLen)
 	}
 }
 
@@ -1355,7 +1391,7 @@ func (v *validator) componentRules(path, typ string, obj map[string]any, repeate
 		// A collapsed section's header is its only way open; it needs a name.
 		if c, _ := obj["collapsible"].(bool); c {
 			if t, _ := obj["title"].(string); strings.TrimSpace(t) == "" {
-				v.addf(path+".title", "required when collapsible: it is the toggle that opens the section")
+				v.addCodef(CodeMissingRequiredProperty, path+".title", "required when collapsible: it is the toggle that opens the section")
 			}
 		}
 	case "text_input":
@@ -1377,12 +1413,12 @@ func (v *validator) componentRules(path, typ string, obj map[string]any, repeate
 		}
 	case "multi_select", "include_exclude":
 		if hi, ok := num("max_items"); ok && hi > MaxChoiceItems {
-			v.addf(path+".max_items", "at most %d", MaxChoiceItems)
+			v.addCodef(CodeLimitExceeded, path+".max_items", "at most %d", MaxChoiceItems)
 		}
 		_, hasOpts := obj["options"]
 		custom, _ := obj["allow_custom"].(bool)
 		if !hasOpts && !custom {
-			v.addf(path, "needs options, or allow_custom: true for free entry")
+			v.addCodef(CodeMissingRequiredProperty, path, "needs options, or allow_custom: true for free entry")
 		}
 	case "progress":
 		if hi, ok := num("max"); ok && hi <= 0 {
@@ -1393,7 +1429,7 @@ func (v *validator) componentRules(path, typ string, obj map[string]any, repeate
 		// protocol cap but never raise it (the browser enforces the cap even
 		// when max_items is absent).
 		if hi, ok := num("max_items"); ok && hi > MaxListItems {
-			v.addf(path+".max_items", "at most %d", MaxListItems)
+			v.addCodef(CodeLimitExceeded, path+".max_items", "at most %d", MaxListItems)
 		}
 	case "repeater":
 		v.repeaterRules(path, obj, num)
@@ -1408,12 +1444,12 @@ func (v *validator) repeaterRules(path string, obj map[string]any, num func(stri
 	lo, okLo := num("min_items")
 	hi, okHi := num("max_items")
 	if okHi && hi > MaxRepeaterItems {
-		v.addf(path+".max_items", "at most %d", MaxRepeaterItems)
+		v.addCodef(CodeLimitExceeded, path+".max_items", "at most %d", MaxRepeaterItems)
 	}
 	// min_items is materialized eagerly by the browser (one empty item each),
 	// so it is bounded by the same protocol limit.
 	if okLo && lo > MaxRepeaterItems {
-		v.addf(path+".min_items", "at most %d", MaxRepeaterItems)
+		v.addCodef(CodeLimitExceeded, path+".min_items", "at most %d", MaxRepeaterItems)
 	}
 	if okLo && okHi && lo > hi {
 		v.addf(path, "min_items must not exceed max_items")
@@ -1445,7 +1481,7 @@ func (v *validator) repeaterRules(path string, obj map[string]any, num func(stri
 		v.countRows(path, most*weight+max(most-1, 0)*rows)
 		v.countPoints(path, max(most-1, 0)*points)
 		if n := most * defaultEntries(kids); n > MaxListItems {
-			v.addf(path, "its field defaults hold %d list entries across the %d items it can reach, more than %d; shorten the defaults or lower max_items", n, most, MaxListItems)
+			v.addCodef(CodeLimitExceeded, path, "its field defaults hold %d list entries across the %d items it can reach, more than %d; shorten the defaults or lower max_items", n, most, MaxListItems)
 		}
 		v.noNestedRepeater(path+".fields", kids)
 		v.disabledItems(path, obj, kids)
@@ -1544,7 +1580,7 @@ func (v *validator) tableRules(path string, obj map[string]any, repeater string)
 	}
 	cols, _ := obj["columns"].([]any)
 	if len(cols) > MaxTableColumns {
-		v.addf(path+".columns", "at most %d columns", MaxTableColumns)
+		v.addCodef(CodeLimitExceeded, path+".columns", "at most %d columns", MaxTableColumns)
 	}
 	keys := map[string]bool{}
 	for i, c := range cols {
@@ -1555,7 +1591,7 @@ func (v *validator) tableRules(path string, obj map[string]any, repeater string)
 				case strings.TrimSpace(k) == "":
 					v.addf(cp, "column keys must be non-empty")
 				case keys[k]:
-					v.addf(cp, "duplicate column key %q", k)
+					v.addCodef(CodeDuplicateValue, cp, "duplicate column key %q", k)
 				}
 				keys[k] = true
 			}
@@ -1584,7 +1620,7 @@ func (v *validator) tableRules(path string, obj map[string]any, repeater string)
 					if s, ok := m[k].(string); ok {
 						holes, err := TemplateExprs(s)
 						if err != nil {
-							v.addf(cp, "%v", err)
+							v.addCodef(CodeInvalidExpression, cp, "%v", err)
 						} else {
 							for _, h := range holes {
 								v.exprs = append(v.exprs, exprRef{path: cp, src: h, repeater: repeater})
@@ -1598,11 +1634,11 @@ func (v *validator) tableRules(path string, obj map[string]any, repeater string)
 	sel, _ := obj["select"].(string)
 	if sel == "single" || sel == "multi" {
 		if _, ok := obj["id"].(string); !ok {
-			v.addf(path+".id", "required when select is single or multi (the selection is submitted under it)")
+			v.addCodef(CodeMissingInputID, path+".id", "required when select is single or multi (the selection is submitted under it)")
 		}
 		rk, _ := obj["row_key"].(string)
 		if !keys[rk] {
-			v.addf(path+".row_key", "required when selectable: the column key whose value identifies a row")
+			v.addCodef(CodeMissingRequiredProperty, path+".row_key", "required when selectable: the column key whose value identifies a row")
 		} else {
 			v.selectableRowKeys(path, rk, obj)
 		}
@@ -1640,7 +1676,7 @@ func (v *validator) selectableRowKeys(path, rk string, obj map[string]any) {
 		case tmpl && strings.Contains(key, "{{"):
 			v.addf(rp, "row_key %q must be a static string identifier, not a {{ }} template", rk)
 		case seen[key]:
-			v.addf(rp, "duplicate row_key value %q; each row needs its own", key)
+			v.addCodef(CodeDuplicateValue, rp, "duplicate row_key value %q; each row needs its own", key)
 		default:
 			seen[key] = true
 		}
@@ -1668,11 +1704,11 @@ func (v *validator) selectableRowKeys(path, rk string, obj map[string]any) {
 func (v *validator) chartRules(path string, obj map[string]any) {
 	labels, _ := obj["labels"].([]any)
 	if len(labels) > MaxChartPoints {
-		v.addf(path+".labels", "at most %d points", MaxChartPoints)
+		v.addCodef(CodeLimitExceeded, path+".labels", "at most %d points", MaxChartPoints)
 	}
 	series, _ := obj["series"].([]any)
 	if len(series) > MaxChartSeries {
-		v.addf(path+".series", "at most %d series", MaxChartSeries)
+		v.addCodef(CodeLimitExceeded, path+".series", "at most %d series", MaxChartSeries)
 	}
 	v.countPoints(path, len(labels)*max(1, len(series)))
 	for i, s := range series {
@@ -1705,7 +1741,7 @@ func (v *validator) checkValue(path, typ string, obj map[string]any, val any) {
 	switch typ {
 	case "text_input":
 		if s, ok := val.(string); !ok {
-			v.addf(path, "must be a string")
+			v.addCodef(CodeInvalidType, path, "must be a string")
 		} else if strings.TrimSpace(s) != "" {
 			v.textValue(path, obj, s)
 		}
@@ -1726,19 +1762,19 @@ func (v *validator) checkValue(path, typ string, obj map[string]any, val any) {
 	case "number", "slider":
 		n, ok := val.(float64)
 		if !ok && val != nil {
-			v.addf(path, "must be a number")
+			v.addCodef(CodeInvalidType, path, "must be a number")
 		}
 		if ok {
 			v.numberValue(path, obj, n)
 		}
 	case "toggle":
 		if _, ok := val.(bool); !ok {
-			v.addf(path, "must be true or false")
+			v.addCodef(CodeInvalidType, path, "must be true or false")
 		}
 	case "select", "choice":
 		s, ok := val.(string)
 		if !ok {
-			v.addf(path, "must be a string option value")
+			v.addCodef(CodeInvalidType, path, "must be a string option value")
 		} else if s != "" && !inOptions(s) {
 			v.addf(path, "%q is not one of the options", s)
 		}
@@ -1752,7 +1788,7 @@ func (v *validator) checkCollectionValue(path, typ string, obj map[string]any, v
 	switch typ {
 	case "multi_select", "list_input":
 		if !strList(val) {
-			v.addf(path, "must be an array of strings")
+			v.addCodef(CodeInvalidType, path, "must be an array of strings")
 			return
 		}
 		if typ == "multi_select" {
@@ -1774,43 +1810,43 @@ func (v *validator) checkCollectionValue(path, typ string, obj map[string]any, v
 		// The cap binds both the default as written and the entries the
 		// browser keeps from it (a string can split into many lines).
 		if typ == "list_input" && max(len(val.([]any)), n) > MaxListItems {
-			v.addf(path, "at most %d items", MaxListItems)
+			v.addCodef(CodeLimitExceeded, path, "at most %d items", MaxListItems)
 		}
 		v.itemCount(path, obj, n)
 		if typ == "multi_select" && len(val.([]any)) > MaxChoiceItems {
-			v.addf(path, "at most %d items", MaxChoiceItems)
+			v.addCodef(CodeLimitExceeded, path, "at most %d items", MaxChoiceItems)
 		}
 	case "include_exclude":
 		m, ok := val.(map[string]any)
 		if !ok {
-			v.addf(path, "must be {\"include\": [...], \"exclude\": [...]}")
+			v.addCodef(CodeInvalidType, path, "must be {\"include\": [...], \"exclude\": [...]}")
 			return
 		}
 		for k, side := range m {
 			if k != "include" && k != "exclude" {
-				v.addf(path+"."+k, "only include and exclude are allowed")
+				v.addCodef(CodeUnknownProperty, path+"."+k, "only include and exclude are allowed")
 				continue
 			}
 			if !strList(side) {
-				v.addf(path+"."+k, "must be an array of strings")
+				v.addCodef(CodeInvalidType, path+"."+k, "must be an array of strings")
 			}
 		}
 		v.includeExcludeEntries(path, obj, m, inOptions)
 		inc, _ := m["include"].([]any)
 		exc, _ := m["exclude"].([]any)
 		if len(inc)+len(exc) > MaxChoiceItems {
-			v.addf(path, "at most %d entries across include and exclude", MaxChoiceItems)
+			v.addCodef(CodeLimitExceeded, path, "at most %d entries across include and exclude", MaxChoiceItems)
 		}
 	case "table":
 		sel, _ := obj["select"].(string)
 		switch sel {
 		case "single":
 			if _, ok := val.(string); !ok {
-				v.addf(path, "a single-select table's value is one row_key string")
+				v.addCodef(CodeInvalidType, path, "a single-select table's value is one row_key string")
 			}
 		case "multi":
 			if !strList(val) {
-				v.addf(path, "a multi-select table's value is an array of row_key strings")
+				v.addCodef(CodeInvalidType, path, "a multi-select table's value is an array of row_key strings")
 			}
 		default:
 			v.addf(path, "only a selectable table takes a value")
@@ -1818,11 +1854,11 @@ func (v *validator) checkCollectionValue(path, typ string, obj map[string]any, v
 	case "repeater":
 		arr, ok := val.([]any)
 		if !ok {
-			v.addf(path, "must be an array of item objects keyed by the repeater's field ids")
+			v.addCodef(CodeInvalidType, path, "must be an array of item objects keyed by the repeater's field ids")
 			return
 		}
 		if len(arr) > MaxRepeaterItems {
-			v.addf(path, "at most %d items", MaxRepeaterItems)
+			v.addCodef(CodeLimitExceeded, path, "at most %d items", MaxRepeaterItems)
 		}
 		n := 0
 		for _, item := range arr {
@@ -1838,7 +1874,7 @@ func (v *validator) checkCollectionValue(path, typ string, obj map[string]any, v
 		for i, item := range arr {
 			m, ok := item.(map[string]any)
 			if !ok {
-				v.addf(fmt.Sprintf("%s[%d]", path, i), "must be an object")
+				v.addCodef(CodeInvalidType, fmt.Sprintf("%s[%d]", path, i), "must be an object")
 				continue
 			}
 			for k, fv := range m {
@@ -1970,17 +2006,17 @@ func collectInputs(kids []any, into map[string]map[string]any) {
 func (v *validator) actions(raw any, hasInput bool) {
 	if raw == nil {
 		if hasInput && !v.allInputsReadByExprs() {
-			v.addf("actions", "the card has inputs but no actions; add one with kind \"submit\" so the user can send their answers")
+			v.addCodef(CodeMissingSubmitAction, "actions", "the card has inputs but no actions; add one with kind \"submit\" so the user can send their answers")
 		}
 		return
 	}
 	arr, ok := raw.([]any)
 	if !ok {
-		v.addf("actions", "must be an array of {id, label, kind, ...}")
+		v.addCodef(CodeInvalidType, "actions", "must be an array of {id, label, kind, ...}")
 		return
 	}
 	if len(arr) > MaxActions {
-		v.addf("actions", "at most %d actions", MaxActions)
+		v.addCodef(CodeLimitExceeded, "actions", "at most %d actions", MaxActions)
 	}
 	seen := map[string]bool{}
 	submit := false
@@ -1988,28 +2024,28 @@ func (v *validator) actions(raw any, hasInput bool) {
 		ap := fmt.Sprintf("actions[%d]", i)
 		obj, ok := a.(map[string]any)
 		if !ok {
-			v.addf(ap, "must be an object")
+			v.addCodef(CodeInvalidType, ap, "must be an object")
 			continue
 		}
 		for k, val := range obj {
 			pr, ok := actionProps[k]
 			if !ok {
-				v.addf(ap+"."+k, "unknown action property (allowed: %s)", strings.Join(slices.Sorted(maps.Keys(actionProps)), ", "))
+				v.addCodef(CodeUnknownProperty, ap+"."+k, "unknown action property (allowed: %s)", strings.Join(slices.Sorted(maps.Keys(actionProps)), ", "))
 				continue
 			}
 			v.checkProp(ap+"."+k, pr, val, "")
 		}
 		for k, pr := range actionProps {
 			if _, present := obj[k]; pr.required && !present {
-				v.addf(ap+"."+k, "required")
+				v.addCodef(CodeMissingRequiredProperty, ap+"."+k, "required")
 			}
 		}
 		id, _ := obj["id"].(string)
 		if !idRe.MatchString(id) {
-			v.addf(ap+".id", "ids must match %s (letters, digits and '_' only; use '_' instead of '-')", idRe.String())
+			v.addCodef(CodeInvalidID, ap+".id", "ids must match %s (letters, digits and '_' only; use '_' instead of '-')", idRe.String())
 		}
 		if seen[id] {
-			v.addf(ap+".id", "duplicate action id %q", id)
+			v.addCodef(CodeDuplicateID, ap+".id", "duplicate action id %q", id)
 		}
 		seen[id] = true
 		if lbl, ok := obj["label"].(string); ok && strings.TrimSpace(lbl) == "" {
@@ -2029,9 +2065,9 @@ func (v *validator) actions(raw any, hasInput bool) {
 				continue
 			}
 			if len(refs) == 0 {
-				v.addf(ap+"."+cond, "names no input, so it never changes; drop it (an action is shown and enabled by default)")
+				v.addCodef(CodeInvalidExpression, ap+"."+cond, "names no input, so it never changes; drop it (an action is shown and enabled by default)")
 			} else if v.unreachable(refs) {
-				v.addf(ap+"."+cond, "%s", unreachableMsg)
+				v.addCodef(CodeInvalidExpression, ap+"."+cond, "%s", unreachableMsg)
 			}
 		}
 		// A button disabled in every state where it is shown (or never shown)
@@ -2041,17 +2077,17 @@ func (v *validator) actions(raw any, hasInput bool) {
 		actKind, _ := obj["kind"].(string)
 		validating := (actKind == "" || actKind == "submit") && obj["validate"] != false
 		if (vis != "" || dis != "") && neverUsable(vis, dis, v.inputKinds(validating)) {
-			v.addf(ap, "can never be pressed: whatever the inputs are, it is hidden or disabled (check visible_if and disabled_if together)")
+			v.addCodef(CodeInvalidExpression, ap, "can never be pressed: whatever the inputs are, it is hidden or disabled (check visible_if and disabled_if together)")
 		}
 		if n := v.requiredMinBytes(); validating && n > MaxSubmissionBytes {
-			v.addf(ap, "the card's inputs (each key, the required fields' min_length and shortest options) add up to an answer of at least %d bytes, more than one answer carries (%d bytes); lower min_length, shorten the options or split the card", n, MaxSubmissionBytes)
+			v.addCodef(CodeLimitExceeded, ap, "the card's inputs (each key, the required fields' min_length and shortest options) add up to an answer of at least %d bytes, more than one answer carries (%d bytes); lower min_length, shorten the options or split the card", n, MaxSubmissionBytes)
 		}
 		if v.checkActionKind(ap, obj) {
 			submit = true
 		}
 	}
 	if hasInput && !submit && !v.allInputsReadByExprs() {
-		v.addf("actions", "the card has inputs but no submit action; add one with kind \"submit\"")
+		v.addCodef(CodeMissingSubmitAction, "actions", "the card has inputs but no submit action; add one with kind \"submit\"")
 	}
 }
 
@@ -2063,15 +2099,15 @@ func (v *validator) checkActionKind(ap string, obj map[string]any) (isSubmit boo
 	switch kind {
 	case "message":
 		if m, _ := obj["message"].(string); strings.TrimSpace(m) == "" {
-			v.addf(ap+".message", "required for kind %q: the text sent as the user's reply", kind)
+			v.addCodef(CodeMissingRequiredProperty, ap+".message", "required for kind %q: the text sent as the user's reply", kind)
 		}
 		return false
 	case "copy":
 		m, _ := obj["message"].(string)
 		if strings.TrimSpace(m) == "" {
-			v.addf(ap+".message", "required for kind %q: the text copied to the clipboard", kind)
+			v.addCodef(CodeMissingRequiredProperty, ap+".message", "required for kind %q: the text copied to the clipboard", kind)
 		} else if holes, err := TemplateExprs(m); err != nil {
-			v.addf(ap+".message", "%v", err)
+			v.addCodef(CodeInvalidExpression, ap+".message", "%v", err)
 		} else {
 			for _, h := range holes {
 				v.exprs = append(v.exprs, exprRef{path: ap + ".message", src: h})
@@ -2492,31 +2528,31 @@ func (v *validator) fieldErrors(raw any) {
 	}
 	arr, ok := raw.([]any)
 	if !ok {
-		v.addf("field_errors", "must be an array of {field, message}")
+		v.addCodef(CodeInvalidType, "field_errors", "must be an array of {field, message}")
 		return
 	}
 	if len(arr) > MaxFieldErrors {
-		v.addf("field_errors", "at most %d", MaxFieldErrors)
+		v.addCodef(CodeLimitExceeded, "field_errors", "at most %d", MaxFieldErrors)
 		return
 	}
 	for i, e := range arr {
 		ep := fmt.Sprintf("field_errors[%d]", i)
 		obj, ok := e.(map[string]any)
 		if !ok {
-			v.addf(ep, "must be {field, message}")
+			v.addCodef(CodeInvalidType, ep, "must be {field, message}")
 			continue
 		}
 		for k, val := range obj {
 			pr, ok := fieldErrorProps[k]
 			if !ok {
-				v.addf(ep+"."+k, "unknown property (allowed: field, message)")
+				v.addCodef(CodeUnknownProperty, ep+"."+k, "unknown property (allowed: field, message)")
 				continue
 			}
 			v.checkProp(ep+"."+k, pr, val, "")
 		}
 		for k, pr := range fieldErrorProps {
 			if _, present := obj[k]; pr.required && !present {
-				v.addf(ep+"."+k, "required")
+				v.addCodef(CodeMissingRequiredProperty, ep+"."+k, "required")
 			}
 		}
 	}
@@ -2591,29 +2627,29 @@ func (v *validator) resolveExprs() {
 	for _, e := range v.exprs {
 		refs, paths, err := parseExprPaths(e.src)
 		if err != nil {
-			v.addf(e.path, "expression %q: %v", truncate.Runes(e.src, 120, "…"), err)
+			v.addCodef(CodeInvalidExpression, e.path, "expression %q: %v", truncate.Runes(e.src, 120, "…"), err)
 			continue
 		}
 		for _, r := range refs {
 			if r == "index" {
 				if e.repeater == "" {
-					v.addf(e.path, "expression %q: index is only defined inside a repeater's fields", truncate.Runes(e.src, 120, "…"))
+					v.addCodef(CodeInvalidExpression, e.path, "expression %q: index is only defined inside a repeater's fields", truncate.Runes(e.src, 120, "…"))
 				}
 				continue
 			}
 			f, ok := v.fields[r]
 			if !ok {
-				v.addf(e.path, "expression %q reads %q, which is not an input id on this card (inputs: %s)", truncate.Runes(e.src, 120, "…"), r, v.inputNames())
+				v.addCodef(CodeInvalidExpression, e.path, "expression %q reads %q, which is not an input id on this card (inputs: %s)", truncate.Runes(e.src, 120, "…"), r, v.inputNames())
 				continue
 			}
 			if f.repeater != "" && f.repeater != e.repeater {
-				v.addf(e.path, "expression %q reads %q, a field of repeater %q; outside that repeater use %s.%s (an array) with sum/count/join", truncate.Runes(e.src, 120, "…"), r, f.repeater, f.repeater, r)
+				v.addCodef(CodeInvalidExpression, e.path, "expression %q reads %q, a field of repeater %q; outside that repeater use %s.%s (an array) with sum/count/join", truncate.Runes(e.src, 120, "…"), r, f.repeater, f.repeater, r)
 			}
 		}
 		for _, mp := range paths {
 			if f, ok := v.fields[mp[0]]; ok && len(mp) > 1 {
 				if msg := v.memberError(f, mp[1:]); msg != "" {
-					v.addf(e.path, "expression %q reads %s: %s", truncate.Runes(e.src, 120, "…"), strings.Join(mp, "."), msg)
+					v.addCodef(CodeInvalidExpression, e.path, "expression %q reads %s: %s", truncate.Runes(e.src, 120, "…"), strings.Join(mp, "."), msg)
 				}
 			}
 		}
@@ -2702,7 +2738,7 @@ func (v *validator) componentProps(path, typ string, spec compSpec, obj map[stri
 			pr, ok = commonProps[k]
 		}
 		if !ok {
-			v.addf(path+"."+k, "unknown property for %s (allowed: %s)", typ, strings.Join(propNames(spec), ", "))
+			v.addCodef(CodeUnknownProperty, path+"."+k, "unknown property for %s (allowed: %s)", typ, strings.Join(propNames(spec), ", "))
 			continue
 		}
 		if k == "type" || k == "id" {
@@ -2714,11 +2750,11 @@ func (v *validator) componentProps(path, typ string, spec compSpec, obj map[stri
 		if pr.kind == kChildren {
 			kids, ok := val.([]any)
 			if !ok || len(kids) == 0 {
-				v.addf(path+"."+k, "must be a non-empty array of components")
+				v.addCodef(CodeInvalidType, path+"."+k, "must be a non-empty array of components")
 				continue
 			}
 			if typ == "columns" && len(kids) > MaxColumns {
-				v.addf(path+"."+k, "at most %d columns", MaxColumns)
+				v.addCodef(CodeLimitExceeded, path+"."+k, "at most %d columns", MaxColumns)
 			}
 			inner := repeater
 			if spec.scope {
@@ -2741,7 +2777,7 @@ func (v *validator) componentProps(path, typ string, spec compSpec, obj map[stri
 	}
 	for k, pr := range spec.props {
 		if _, present := obj[k]; pr.required && !present {
-			v.addf(path+"."+k, "required for %s", typ)
+			v.addCodef(CodeMissingRequiredProperty, path+"."+k, "required for %s", typ)
 		}
 	}
 }

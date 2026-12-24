@@ -58,6 +58,22 @@ the user could not see what would be lost before clicking Approve.
   its prompt, to use `prompt_edits` / `prompt_append` for an adjustment, and to
   send a full `prompt` only when the user asked for a rewrite.
 
+- **A selector over the cap is answered, not just refused.** One call still
+  reads or changes at most 25 tasks. Above that, `show` returns an `overview`
+  in place of prompts: how many tasks matched, a breakdown by status, owner,
+  kind (`recurring`, `one_time`, `run_now`), schedule, tag and model (the ten
+  most common values each, the rest folded into one entry), and the first 25
+  names with their ids. An `update` over the cap changes nothing and fails with
+  the same facts in its message. `match` selects by query, tag and model only;
+  a group seen by status, kind or schedule is named by `task_ids`. The counts
+  cover only tasks the person created, so `by_owner` is always `you`: tasks of
+  other people are neither counted nor named. The overview carries no prompts,
+  but a task with no title or name is listed by its prompt's first line (up to
+  60 characters), as in every `manage_tasks` report. The update's selector is
+  resolved when the user approves, not before the card, so an over-wide update
+  is found out at approval unless the model ran `show` first, which the tool
+  description asks for.
+
 The approval gate for every write is unchanged: `update` and `stop` still
 stage a card, and nothing is written until the user clicks Approve.
 

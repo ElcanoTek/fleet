@@ -672,13 +672,13 @@ func TestDownloadURL_HTTPErrorPreviewIsRuneSafe(t *testing.T) {
 	if !utf8.ValidString(res.Error) {
 		t.Fatalf("error preview is invalid UTF-8: %q", res.Error)
 	}
-	if !strings.HasSuffix(res.Error, strings.Repeat("x", 199)+"...") {
+	if !strings.HasPrefix(res.Error, "HTTP 403: "+strings.Repeat("x", 199)+"...\n") {
 		t.Fatalf("preview should stop before the straddling rune, got %q", res.Error)
 	}
 }
 
 func TestDownloadURL_FollowsAnInterstitialToTheFile(t *testing.T) {
-	var srvURL string
+	var srvURL, fileQuery string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/track":
@@ -688,6 +688,7 @@ func TestDownloadURL_FollowsAnInterstitialToTheFile(t *testing.T) {
 			w.Header().Set("Content-Type", "text/html")
 			fmt.Fprint(w, `<p>Your report is ready. <a href="/files/report.csv?sig=a&amp;x=1">Download</a> <a href="/help">Help</a></p>`)
 		case "/files/report.csv":
+			fileQuery = r.URL.RawQuery
 			w.Header().Set("Content-Type", "text/csv")
 			fmt.Fprint(w, "a,b\n1,2\n")
 		}
@@ -704,8 +705,9 @@ func TestDownloadURL_FollowsAnInterstitialToTheFile(t *testing.T) {
 	if string(got) != "a,b\n1,2\n" || res.SHA256 != hex.EncodeToString(sum[:]) {
 		t.Fatalf("saved %q sha %q", got, res.SHA256)
 	}
-	if !strings.Contains(res.HTMLChase[1], "sig=a&x=1") {
-		t.Fatalf("entity-decoded target: %v", res.HTMLChase)
+	// The server got the entity-decoded query; the model sees no signature.
+	if fileQuery != "sig=a&x=1" || !strings.HasSuffix(res.HTMLChase[1], "?sig=REDACTED&x=1") {
+		t.Fatalf("fetched ?%s, reported %v", fileQuery, res.HTMLChase)
 	}
 }
 
