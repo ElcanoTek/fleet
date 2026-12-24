@@ -1550,9 +1550,9 @@ Alerts addressed to individual people go only to accounts that can currently
 open the chat: a missing or disabled account (including the chat owner's) is
 skipped. When a rule alerts Multiplayer **participants**, listed participants
 are notified only if their accounts are enabled, are not Viewers, and have not
-been removed from the chat (being on the chat's team is not required); if the chat is archived or in **Lockdown** — including when the
-deployment enforces server-wide Lockdown — Multiplayer participants are not
-alerted and only the owner and acting user are eligible. Shared-channel rules
+been removed from the chat (being on the chat's team is not required). If the
+chat is archived or in **Lockdown** (including when the deployment enforces
+server-wide Lockdown), Multiplayer participants are not alerted and only the owner and acting user are eligible. Shared-channel rules
 that deliver once per conversation are unaffected by individual account status.
 
 You can mute all approval alerts — or turn off individual channels such as email
