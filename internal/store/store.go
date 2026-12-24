@@ -2034,15 +2034,24 @@ func (s *Store) ListFiltered(ctx context.Context, userEmail string, f ListFilter
 	return list, nil
 }
 
+// notDisplayOnlyCardSQL leaves out of a count of waiting cards the ones that
+// ask for no decision. A preview_email card shows a draft: Dismiss is its only
+// action and it never expires, so counted as waiting it would keep a chat
+// "waiting for your approval" for good. Its row is kept (the audit trail, and
+// the card on reload), and send_email, which does wait for a person, counts.
+// Reads the approvals row as "a".
+const notDisplayOnlyCardSQL = `a.tool_name <> 'preview_email'`
+
 // conversationsWithPendingApprovals returns the count of non-expired pending
-// approval cards awaiting userEmail per conversation id.
+// approval cards awaiting userEmail's decision per conversation id
+// (display-only cards left out: notDisplayOnlyCardSQL).
 func (s *Store) conversationsWithPendingApprovals(ctx context.Context, userEmail string) (map[string]int, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT a.conversation_id, COUNT(*)
 		   FROM approvals a
 		   JOIN conversations c ON c.id = a.conversation_id
 		  WHERE a.user_email = $1
-		    AND a.status = 'pending'
+		    AND a.status = 'pending' AND `+notDisplayOnlyCardSQL+`
 		    AND (a.expires_at IS NULL OR a.expires_at = 0 OR a.expires_at > $2)
 		    AND c.deleted_at IS NULL
 		  GROUP BY a.conversation_id`,

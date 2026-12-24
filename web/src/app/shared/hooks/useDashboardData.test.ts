@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderHook, act, waitFor, cleanup } from "@testing-library/react";
 
 // #126: a slower EARLIER reload (e.g. the prior search term) must not overwrite
@@ -394,5 +394,108 @@ describe("useDashboardData tag catalogue freshness", () => {
     await waitFor(() => expect(tagCatalogueMock).toHaveBeenCalledTimes(2));
 
     now.mockRestore();
+  });
+});
+
+// Every answer slower than the 5s cadence used to be superseded by the next
+// tick before it landed, so the board never updated.
+describe("useDashboardData automatic refresh", () => {
+  const flush = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  const tick = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  const busy = { running_tasks: 1 };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    statsMock.mockReset().mockResolvedValue(busy);
+    tasksMock.mockReset().mockResolvedValue({ data: [], total: 0 });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("keeps one refresh in flight, applies it, and queues at most one more", async () => {
+    const { result } = renderHook(() => useDashboardData(true));
+    await flush();
+    expect(result.current.refreshSeconds).toBe(5);
+
+    const slow = deferred();
+    tasksMock.mockReset().mockReturnValueOnce(slow.promise).mockResolvedValue({ data: [{ id: "second" }], total: 1 });
+    await tick(5_000);
+    expect(tasksMock).toHaveBeenCalledTimes(1);
+    await tick(15_000); // three more ticks come due while it is out
+    expect(tasksMock).toHaveBeenCalledTimes(1);
+
+    slow.resolve({ data: [{ id: "slow" }], total: 1 });
+    await flush();
+    // The slow answer was applied (nonce), then the one queued refresh ran.
+    expect(result.current.refreshNonce).toBe(3);
+    expect(tasksMock).toHaveBeenCalledTimes(2);
+    expect(result.current.tasks).toEqual([{ id: "second" }]);
+  });
+
+  it("a filter change runs at once, replacing the refresh in flight", async () => {
+    const { result } = renderHook(() => useDashboardData(true));
+    await flush();
+    const slow = deferred();
+    tasksMock.mockReset().mockReturnValueOnce(slow.promise).mockResolvedValue({ data: [{ id: "filtered" }], total: 1 });
+    await tick(5_000);
+    act(() => result.current.setFilters({ query: "x" }));
+    await flush();
+    expect(tasksMock).toHaveBeenCalledTimes(2);
+    expect(result.current.tasks).toEqual([{ id: "filtered" }]);
+    slow.resolve({ data: [{ id: "stale" }], total: 1 });
+    await flush();
+    expect(result.current.tasks).toEqual([{ id: "filtered" }]);
+  });
+
+  it("a load that never answers stops holding the refresh back", async () => {
+    renderHook(() => useDashboardData(true));
+    await flush();
+    tasksMock.mockReset().mockReturnValueOnce(new Promise(() => {})).mockResolvedValue({ data: [], total: 0 });
+    await tick(5_000);
+    await tick(25_000);
+    expect(tasksMock).toHaveBeenCalledTimes(1);
+    await tick(5_000);
+    expect(tasksMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("backs off after failures and recovers with the first good answer", async () => {
+    const { result } = renderHook(() => useDashboardData(true));
+    await flush();
+    tasksMock.mockReset().mockRejectedValue(new Error("down"));
+    await tick(5_000);
+    expect(result.current.refreshSeconds).toBe(10);
+    await tick(5_000);
+    expect(tasksMock).toHaveBeenCalledTimes(1);
+    await tick(5_000);
+    expect(tasksMock).toHaveBeenCalledTimes(2);
+    expect(result.current.refreshSeconds).toBe(20);
+    tasksMock.mockResolvedValue({ data: [], total: 0 });
+    await tick(20_000);
+    expect(result.current.refreshSeconds).toBe(5);
+    expect(result.current.error).toBeNull();
+  });
+
+  it("reports a failed stats read although the tasks loaded", async () => {
+    const { result } = renderHook(() => useDashboardData(true));
+    await flush();
+    statsMock.mockRejectedValue(new Error("stats down"));
+    await act(async () => {
+      await result.current.reload();
+    });
+    expect(result.current.error).toBeNull();
+    expect(result.current.statsError).toBe("stats down");
+    expect(result.current.stats).toEqual(busy); // the last good counters stay
+    statsMock.mockResolvedValue(busy);
+    await act(async () => {
+      await result.current.reload();
+    });
+    expect(result.current.statsError).toBeNull();
   });
 });

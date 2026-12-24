@@ -29,6 +29,10 @@ type OptionalServerInfo struct {
 	Description string   `json:"description"`
 	ToolCount   int      `json:"tool_count"`
 	Tools       []string `json:"tools"`
+	// MutatingTools are the Tools whose own server says they make changes
+	// (toolSaysItMutates). Server-side only: the connector approval card's
+	// access level reads it (httpapi connectorAccess).
+	MutatingTools []string `json:"-"`
 	// Beta surfaces a "BETA" badge in the settings UI next to the
 	// server name. Set per-spec by the catalog wiring; carries no
 	// runtime semantics — the gate is purely cosmetic + expectation-
@@ -140,6 +144,9 @@ func buildOptionalServerMetadataFromCatalog(
 				continue
 			}
 			info.Tools = append(info.Tools, st.Tool.Name)
+			if toolSaysItMutates(st.Tool) {
+				info.MutatingTools = append(info.MutatingTools, st.Tool.Name)
+			}
 		}
 		info.ToolCount = len(info.Tools)
 		sort.Strings(info.Tools)
@@ -150,6 +157,19 @@ func buildOptionalServerMetadataFromCatalog(
 	out = append(out, optionalNativeImageGenInfo())
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// toolSaysItMutates reports whether the tool is marked critical or its
+// server's annotations say it changes something: destructiveHint true, or
+// readOnlyHint explicitly false. The hints are advisory, so only this
+// direction is used, where a wrong one costs a more cautious label.
+func toolSaysItMutates(t mcp.Tool) bool {
+	if t.Critical {
+		return true
+	}
+	ann := t.Annotations
+	return ann != nil &&
+		((ann.DestructiveHint != nil && *ann.DestructiveHint) || (ann.ReadOnlyHint != nil && !*ann.ReadOnlyHint))
 }
 
 func (m *Manager) buildAlwaysOnServerMetadata(specs map[string]MCPServerSpec) []AlwaysOnServerInfo {

@@ -17,7 +17,7 @@
 // choices — removed panels, pins, order, width — are a per-browser overlay
 // (BoardPrefs, stored by useBoardPrefs), never written to the transcript.
 
-import type { Message, ToolCall } from "../history";
+import { awaitsDecision, type Message, type ToolCall } from "../history";
 import { isInput, walkInputs, type CardSpec, type Component } from "../genui/model";
 import { cardSpecOf, isRenderableCardCall, type GenUiState } from "../genui/transcript";
 
@@ -293,7 +293,7 @@ export type BoardStatus =
 /** What the HUD's status light shows: approvals first, then a live turn. */
 export function boardStatus(messages: Message[], isStreaming: boolean): BoardStatus {
   let pending = 0;
-  for (const m of messages) for (const a of m.approvals ?? []) if (a.status === "pending") pending++;
+  for (const m of messages) for (const a of m.approvals ?? []) if (awaitsDecision(a)) pending++;
   if (pending > 0) return { kind: "approval", count: pending };
   if (!isStreaming) return { kind: "standby" };
   const last = messages[messages.length - 1];

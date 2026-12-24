@@ -295,6 +295,19 @@ func TestAdminChats_AttentionSignals(t *testing.T) {
 	seedAccount(t, s, "dana@client.example", "li@client.example", "sam@client.example")
 	ctx := context.Background()
 	f := seedAttentionChats(t, s)
+	// A display-only preview waits for nobody: it makes no chat need
+	// attention and is not listed or counted among the cards.
+	for conv, owner := range map[string]string{f.stuck.ID: f.stuck.UserEmail, f.fine.ID: f.fine.UserEmail} {
+		if _, err := s.CreateApproval(ctx, conv, owner, "preview_email", "call-preview", `{}`, 0, ApprovalSeat{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if attention, err := s.AdminListChats(ctx, AdminChatFilter{State: AdminChatStateAttention}); err != nil || len(attention) != 2 {
+		t.Fatalf("chats needing attention = %d, %v, want 2", len(attention), err)
+	}
+	if o, err := s.AdminChatOverview(ctx, AdminChatFilter{}); err != nil || o.CardsWaiting != 1 {
+		t.Fatalf("cards waiting = %+v, %v, want 1", o, err)
+	}
 	got, err := s.AdminGetChat(ctx, f.stuck.ID)
 	if err != nil {
 		t.Fatal(err)

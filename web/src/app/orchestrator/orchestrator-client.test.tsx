@@ -80,6 +80,7 @@ vi.mock("@/app/shared/hooks/useDashboardData", () => ({
     setPageSize: () => {},
     loading: false,
     error: null,
+    statsError: null,
     reload,
     refreshSeconds: 5,
     refreshNonce: 0,
