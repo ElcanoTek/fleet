@@ -636,3 +636,66 @@ test("config-driven empty-state cards render from a stubbed /api/client-config",
   // came from the stubbed config rather than the hardcoded default.
   await expect(page.getByRole("button", { name: /analyze a dataset/i })).toHaveCount(0);
 });
+
+// A follow-up the server refused before taking it (here a 429) is never
+// stored, yet its failed turn still offers Retry and its bubble Edit. Both
+// re-send it without /truncate?mode=edit_last: that deletes the chat's LAST
+// STORED user turn, which is the earlier, completed one, so the truncate
+// would erase that turn and its reply from Postgres (F-110).
+for (const action of ["Retry", "Edit"] as const) {
+  test(`${action} on a refused follow-up re-sends it and deletes nothing`, async ({ page }) => {
+    const conversation = { id: "conv-refused", title: "Report" };
+    await mockChatBoot(page, { conversations: [conversation] });
+    await page.route(/\/api\/conversations\/conv-refused(?:\?|$)/, (r: Route) => {
+      if (r.request().method() !== "GET") return r.fulfill({ json: {} });
+      return r.fulfill({
+        json: {
+          conversation: { ...conversation, persona: "default", model: "test-model", pinned: false },
+          history: [
+            { id: 1, role: "user", type: "text", content: { text: "Summarize the report" } },
+            { id: 2, role: "assistant", type: "text", content: { text: "Here is the summary." } },
+            { id: 3, role: "assistant", type: "turn_summary", content: { cost_usd: 0.001 } },
+          ],
+          pending_approvals: [],
+          resolved_approvals: [],
+          pending_memory_proposals: [],
+        },
+      });
+    });
+    await page.route(/\/api\/conversations\/conv-refused\/truncate/, (r: Route) => r.fulfill({ status: 204 }));
+    await page.route("**/api/chat", (r: Route) =>
+      r.fulfill({ status: 429, headers: { "Retry-After": "30" }, body: "rate limit exceeded" }),
+    );
+    const deletesAndSends: string[] = [];
+    page.on("request", (req) => {
+      const url = new URL(req.url());
+      if (req.method() === "POST" && (url.pathname.endsWith("/truncate") || url.pathname === "/api/chat")) {
+        deletesAndSends.push(url.pathname);
+      }
+    });
+
+    await page.goto("/chat");
+    await expect(page.getByText("Here is the summary.")).toBeVisible({ timeout: 15_000 });
+    const composer = page.getByRole("textbox").last();
+    await composer.fill("Now in French");
+    await composer.press("Enter");
+    await expect(page.getByText(/rate limit/i).first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+
+    if (action === "Retry") {
+      await page.getByRole("button", { name: "Retry" }).click();
+    } else {
+      await page.getByRole("button", { name: "Edit", exact: true }).last().click();
+      const editBox = page.locator("textarea").first();
+      await expect(editBox).toHaveValue("Now in French");
+      await editBox.fill("Now in German");
+      await editBox.press("Enter");
+    }
+
+    // The re-send went out (and was refused again); nothing was truncated.
+    await expect.poll(() => deletesAndSends.length).toBe(2);
+    await page.waitForTimeout(500);
+    expect(deletesAndSends).toEqual(["/api/chat", "/api/chat"]);
+    await expect(page.getByText("Here is the summary.")).toBeVisible();
+  });
+}

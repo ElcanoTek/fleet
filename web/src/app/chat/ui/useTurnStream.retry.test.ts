@@ -6,8 +6,8 @@ import { createTurnStreamHarness } from "./turnStreamTestHarness";
 
 // Retry, Regenerate, "Retry with <model>" and Switch & retry all run
 // retryLastUserMessage, and Edit runs resendUserMessage. Both delete the last
-// turn (locally and with /truncate?mode=edit_last) and post its text to
-// /api/chat as an ordinary turn from the chat's owner.
+// turn (locally, and with /truncate?mode=edit_last when the server stored it)
+// and post its text to /api/chat as an ordinary turn from the chat's owner.
 //
 // A turn fleet started itself (an approval resume, an in-chat patrol) or a
 // message an administrator sent (ADR-0115) is not the owner's prompt. Re-sent
@@ -251,5 +251,86 @@ describe("editing a prompt that is no longer the last one", () => {
 
     expect(resends(calls)).toEqual([]);
     expect(h.store.get(CONV)).toEqual(turns);
+  });
+});
+
+// A follow-up the server refused before taking it (a 429 rate limit, a spend
+// limit, a payload too large) is never written to the conversation: its
+// bubble reads "not sent" (notSent) and its slot "Turn failed.", and both
+// still offer Retry and Edit. /truncate?mode=edit_last deletes the
+// conversation's LAST STORED user turn, which for an unsent prompt is the
+// previous, completed one. So a re-send of an unsent prompt only replaces it
+// on screen and posts it again: asking the server to truncate would delete
+// that earlier turn and its reply from Postgres for good.
+describe("retrying or editing a prompt the server refused", () => {
+  const earlier: Message[] = [{ id: 1, role: "user", content: "Summarize the report", state: "done" }, reply];
+
+  // /api/chat refuses every post with 429; the conversation has no turn in
+  // flight, so the client settles the follow-up as failed and unsent.
+  function refuseChat(): string[] {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        calls.push(url);
+        if (url === "/api/chat") {
+          return new Response(JSON.stringify({ error: "rate limited" }), {
+            status: 429,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url.includes("/truncate")) return new Response(null, { status: 204 });
+        if (url.includes("/inflight")) {
+          return new Response(JSON.stringify({ inflight: false }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response("{}", { status: 404 });
+      }),
+    );
+    return calls;
+  }
+
+  async function refusedFollowUp() {
+    const h = createTurnStreamHarness({ conversationId: CONV, initial: earlier });
+    const calls = refuseChat();
+    const hook = renderHook(() => useTurnStream(h.deps));
+    await act(async () => {
+      await hook.result.current.submitPrompt("Now in French");
+    });
+    const unsent = h.store.get(CONV)?.find((m) => m.role === "user" && m.content === "Now in French");
+    // The precondition the bug needs: the refused prompt is on screen,
+    // marked unsent, after the earlier turn, which is untouched.
+    expect(unsent?.notSent).toBe(true);
+    expect(h.store.get(CONV)?.slice(0, 2)).toEqual(earlier);
+    calls.length = 0;
+    return { h, calls, hook, unsent: unsent! };
+  }
+
+  it("Retry re-sends the refused prompt without deleting the earlier turn", async () => {
+    const { h, calls, hook } = await refusedFollowUp();
+
+    await act(async () => {
+      await hook.result.current.retryLastUserMessage();
+    });
+
+    expect(resends(calls)).toEqual(["/api/chat"]);
+    expect(h.store.get(CONV)?.slice(0, 2)).toEqual(earlier);
+    expect(h.store.get(CONV)?.filter((m) => m.content === "Now in French")).toHaveLength(1);
+  });
+
+  it("Edit re-sends the edited prompt without deleting the earlier turn", async () => {
+    const { h, calls, hook, unsent } = await refusedFollowUp();
+
+    await act(async () => {
+      await hook.result.current.resendUserMessage(unsent.id, "Now in German");
+    });
+
+    expect(resends(calls)).toEqual(["/api/chat"]);
+    expect(h.store.get(CONV)?.slice(0, 2)).toEqual(earlier);
+    const prompts = h.store.get(CONV)?.filter((m) => m.role === "user").map((m) => m.content);
+    expect(prompts).toEqual(["Summarize the report", "Now in German"]);
   });
 });

@@ -4498,6 +4498,21 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   // function then drops (F-225).
   const resendBlocked = isStreaming || sendBlocked();
 
+  // The /truncate?mode=edit_last URL that deletes, on the server, the turn
+  // Edit or Retry is about to re-send, or null when there is nothing there to
+  // delete. edit_last deletes the conversation's LAST STORED user turn, so it
+  // is right only when that turn is this prompt. A prompt the server refused
+  // before taking it (notSent: a 429, a spend limit, a payload too large) was
+  // never stored, and the last stored user turn is the one BEFORE it:
+  // truncating would delete that earlier turn and its reply for good
+  // (F-110). Its re-send only replaces it on screen and posts it again. A
+  // chat the server has not created yet (no id) has nothing stored either.
+  const storedTurnTruncateUrl = (prompt: Message): string | null => {
+    const convId = activeConversationIdRef.current;
+    if (!convId || prompt.notSent) return null;
+    return conversationApiUrl(convId, "/truncate?mode=edit_last");
+  };
+
   const resendUserMessage = async (
     userMessageId: number,
     editedContent: string,
@@ -4523,10 +4538,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     const trimmed = history.slice(0, idx);
     setConvMessages(targetKey, trimmed);
 
-    const convId = activeConversationIdRef.current;
-    const truncateUrl = convId
-      ? conversationApiUrl(convId, "/truncate?mode=edit_last")
-      : null;
+    const truncateUrl = storedTurnTruncateUrl(history[idx]);
     if (truncateUrl) {
       try {
         // mode=edit_last drops the previous user turn AND its assistant
@@ -4576,10 +4588,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     const trimmed = history.slice(0, idx);
     setConvMessages(targetKey, trimmed);
 
-    const convId = activeConversationIdRef.current;
-    const truncateUrl = convId
-      ? conversationApiUrl(convId, "/truncate?mode=edit_last")
-      : null;
+    const truncateUrl = storedTurnTruncateUrl(lastUser);
     if (truncateUrl) {
       try {
         // mode=edit_last drops the last user turn AND its assistant tail
