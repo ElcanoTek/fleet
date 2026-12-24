@@ -4696,20 +4696,29 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     onLanded?: () => void,
     bySubmission?: boolean,
   ) => {
+    const nextW: HeldCardSend = {
+      convId,
+      onUnsent,
+      stillHeld,
+      onLanded,
+      onQueued: () => void followQueueDrain(convId, { unseen: true }),
+    };
     // One watch per send at a time: every remount of the card (a
-    // virtualized transcript) would otherwise start another. Once the watch
-    // settles it is gone, so a later hold under the same id (Try again of
-    // that send) is watched again.
-    if (heldCardSendsRef.current.has(submissionId) || resolvingHeldSendsRef.current.has(submissionId)) return;
+    // virtualized transcript) would otherwise start another. If a watch is
+    // already live under this id (e.g. a card mounting to take over an
+    // off-screen retry hold after takeRetryHold removed the retry entry, or a
+    // virtualized remount with fresh state callbacks), transfer the watch's
+    // callbacks in place instead of ignoring the caller.
+    const existing = heldCardSendsRef.current.get(submissionId);
+    if (existing) {
+      existing.w = nextW;
+      return;
+    }
+    if (resolvingHeldSendsRef.current.has(submissionId)) return;
     // A tab that did not send it (another tab's hold, a reload) may have no
     // stream to show its turn: while it is still waiting, the queue follower
     // shows the turn when it drains.
-    const watch = (inputId: string) =>
-      watchHeldSend(
-        inputId,
-        { convId, onUnsent, stillHeld, onLanded, onQueued: () => void followQueueDrain(convId, { unseen: true }) },
-        true,
-      );
+    const watch = (inputId: string) => watchHeldSend(inputId, nextW, true);
     if (!bySubmission) {
       watch(submissionId);
       return;

@@ -693,3 +693,40 @@ describe("a card send held while recovery owned the chat", () => {
     await vi.waitFor(() => expect(onUnsent).toHaveBeenCalledTimes(1), { timeout: 8000, interval: 20 });
   }, 20000);
 });
+
+describe("a mounted card taking over an existing retry watch", () => {
+  it("transfers the live watch callbacks so cancellation releases the mounted card", async () => {
+    inputs.set("sub-takeover", "queued");
+    const h = createTurnStreamHarness({ conversationId: CONV, initial: prior(), persisted: priorHistory() });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        const known = lookup(url);
+        if (known) return known;
+        if (url.includes("/queue")) return json({ items: [] });
+        if (url.includes("/api/conversations/")) return json({ history: priorHistory() });
+        return new Response("{}", { status: 404 });
+      }),
+    );
+    const { result } = renderHook(() => useTurnStream(h.deps));
+    let retryHeld = true;
+    const retryUnsent = vi.fn();
+    const retryLanded = vi.fn();
+    act(() =>
+      result.current.resumeHeldCardSend(CONV, "sub-takeover", retryUnsent, () => retryHeld, retryLanded),
+    );
+    // Card mounts, calls takeRetryHold (so the old retry hold is gone), and takes over the watch.
+    retryHeld = false;
+    const cardUnsent = vi.fn();
+    const cardLanded = vi.fn();
+    act(() =>
+      result.current.resumeHeldCardSend(CONV, "sub-takeover", cardUnsent, () => true, cardLanded),
+    );
+    // Queued item is cancelled before running: the mounted card must be notified, not the old retry entry.
+    inputs.set("sub-takeover", "cancelled");
+    await vi.waitFor(() => expect(cardUnsent).toHaveBeenCalledTimes(1), { timeout: 5000, interval: 10 });
+    expect(retryUnsent).not.toHaveBeenCalled();
+    expect(cardLanded).not.toHaveBeenCalled();
+  });
+});
