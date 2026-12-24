@@ -80,6 +80,27 @@ lands in the conversation workspace through the sandbox FileOp seam.
   existing file was kept, and a
   `warning` when a link naming a data file (the requested URL, an interstitial
   target, or the final URL) returned HTML — usually a login page or an expired link.
+- **No URL secrets in the result.** `url`, `final_url`, `redirect_chain`,
+  `html_chase` and `error` show the scheme, host, path and parameter names of
+  each URL, with the value of a credential-looking parameter (`token`, `sig`,
+  `signature`, `key`, `auth`, `code`, `session`, `ticket`, `X-Amz-Signature`,
+  …), any `user:password@` and the same in a fragment or in a URL nested in
+  another parameter replaced by `REDACTED`. The rule goes by parameter name: a
+  secret in a URL's **path**, or under a name that does not say so, is still
+  shown. Only the report changes: the request is made with the real URL, and
+  the file name still hashes it. A `fleet-download://` handle is returned as it
+  is, and its URLs are not reported at all, as before.
+- **Relative links.** A relative `url` (`report-download?id=…`) needs
+  `base_url`, the full address of the page, email link or response it came
+  from. It is resolved as a browser would, without the base's
+  `user:password@`, and the result goes through the same egress policy and SSRF
+  guard, on every hop, as any other URL. Without `base_url` the call is refused
+  with what to pass; Fleet never guesses a host.
+- **Refusals say what to do.** HTTP 401, 403, 407, 404 and 410 add that the
+  link needs a sign-in, was used or has expired, and that a fresh link is
+  needed. An HTML page whose title reads like a sign-in or expired-link page
+  gets a `warning` saying so (recognised in English titles only), and so does
+  any HTML page a relative link led to.
 - **Timeout** covers the whole download: 300 s by default, 1800 s at most.
 
 ## The download record

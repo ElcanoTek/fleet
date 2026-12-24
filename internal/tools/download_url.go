@@ -41,12 +41,13 @@ var downloadURLDialContext = newSSRFGuardedDialer().DialContext
 // land a fast.io signed URL, an email attachment or report link an email
 // connector hands out, a public asset, or any other URL that just needs to be
 // on disk. Client connector names stay out of it: they live in bundles.
-const downloadURLDescription = "Downloads any HTTP(S) URL, or a `fleet-download://` handle a connector returned, straight into the workspace. Handles keep the signed URL out of your context; pass them on as they are. Fetch short-lived links (email attachments, reports) right away. To read a web page, use `web_fetch`.\n\n" +
-	"It follows redirects and HTML interstitials (\"your download will start\" pages, up to 3), names the file from the response or URL plus a short hash, and refuses private addresses and files over 512 MB. The result has the path, `sha256`, and a `warning` when a link to a data file returned an HTML page, usually a login page or an expired link."
+const downloadURLDescription = "Downloads any HTTP(S) URL, or a `fleet-download://` handle a connector returned, straight into the workspace. Handles keep the signed URL out of your context; pass them on as they are. Fetch short-lived links (email attachments, reports) right away. For a relative link (`report-download?id=…`), pass `base_url`: the address of the page, email link or response it came from; never guess a host. To read a web page, use `web_fetch`.\n\n" +
+	"It follows redirects and HTML interstitials (\"your download will start\" pages, up to 3), names the file from the response or URL plus a short hash, and refuses private addresses and files over 512 MB. The result has the path, `sha256`, and a `warning` when a link to a data file returned an HTML page, usually a login page or an expired link. Secret values in the URLs it reports are shown as `REDACTED`; those URLs are for reading, not for fetching."
 
 // DownloadURLParams is the typed tool surface.
 type DownloadURLParams struct {
-	URL            string `json:"url" description:"HTTP/HTTPS URL, or an opaque fleet-download:// handle returned by a connector. Required."`
+	URL            string `json:"url" description:"HTTP/HTTPS URL, or an opaque fleet-download:// handle returned by a connector. Required. A relative URL also needs base_url."`
+	BaseURL        string `json:"base_url,omitempty" description:"Only for a relative url: the full http(s) address of the page, email link or API response the url was found in, used to resolve it. Must be a real address you were given, never a guess."`
 	OutputDir      string `json:"output_dir,omitempty" description:"Directory to save the file in. Defaults to the per-conversation workspace (same dir bash/run_python land files in). A relative path is interpreted against the workspace; an absolute path must be inside the chat-server's allowed dirs."`
 	Filename       string `json:"filename,omitempty" description:"Override the auto-detected filename. The collision-suffix is still appended so repeated downloads of the same URL don't overwrite each other."`
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty" description:"Timeout in seconds for the whole download. Defaults to 300. Capped at 1800."`
@@ -103,6 +104,10 @@ type downloadURLResult struct {
 	Note    string `json:"note,omitempty"`
 	Warning string `json:"warning,omitempty"`
 	Error   string `json:"error,omitempty"`
+
+	// interstitial is what the last HTML page looked like ("" = an ordinary
+	// page); it only words the warning.
+	interstitial string
 }
 
 // NewDownloadURLTool returns the native download_url tool, bound to the
@@ -137,8 +142,13 @@ func NewDownloadURLTool(sb *sandbox.Sandbox, egress HostEgress) fantasy.AgentToo
 // sandboxed write. allowURL is the run's network posture as a per-URL check
 // (HostEgress.urlPolicy; nil when egress is open), applied to every URL but a
 // fleet-download handle's. It always returns a populated downloadURLResult —
-// the caller decides how to surface success vs error.
+// the caller decides how to surface success vs error — with the secrets in its
+// URLs already replaced (redactForModel).
 func runDownloadURLWithEgress(ctx context.Context, sb *sandbox.Sandbox, allowURL func(*url.URL) error, params DownloadURLParams) downloadURLResult {
+	return downloadURL(ctx, sb, allowURL, params).redactForModel()
+}
+
+func downloadURL(ctx context.Context, sb *sandbox.Sandbox, allowURL func(*url.URL) error, params DownloadURLParams) downloadURLResult {
 	displayURL := strings.TrimSpace(params.URL)
 	res := downloadURLResult{URL: displayURL}
 
@@ -152,6 +162,14 @@ func runDownloadURLWithEgress(ctx context.Context, sb *sandbox.Sandbox, allowURL
 		res.Error = "url is required"
 		return res
 	}
+	displayURL, err := absoluteDownloadURL(displayURL, params.BaseURL)
+	if err != nil {
+		res.Status = downloadStatusError
+		res.Error = err.Error()
+		return res
+	}
+	relative := displayURL != res.URL
+	res.URL = displayURL
 	raw, handleMeta, protected, err := resolveDownloadURLHandleMeta(displayURL)
 	if err != nil {
 		res.Status = downloadStatusError
@@ -260,40 +278,21 @@ func runDownloadURLWithEgress(ctx context.Context, sb *sandbox.Sandbox, allowURL
 	res.HTTPStatus = resp.StatusCode
 	res.ContentType = resp.Header.Get("Content-Type")
 
-	switch {
-	case protected:
-		// Redirect targets can contain fresh bearer credentials too. The opaque
-		// handle is all the model needs, so keep the entire resolved chain inside
-		// the host process.
-		chain = nil
-	case len(chain) == 0:
-		// No redirects fired; chain is just the initial → final URL.
-		// Keep one entry when start == final (no actual redirect).
-		if finalURL != raw {
-			chain = []string{raw, finalURL}
-		} else {
-			chain = []string{raw}
-		}
-	default:
-		// CheckRedirect captured the chain mid-flight; prepend the
-		// initial URL and append the final hop's resolved URL.
-		// (chain currently holds the redirect *targets*, not the
-		// initial URL.)
-		out := append([]string{raw}, chain...)
-		if last := out[len(out)-1]; last != finalURL {
-			out = append(out, finalURL)
-		}
-		chain = out
-	}
+	chain = reportedRedirectChain(raw, finalURL, chain, protected)
 	res.RedirectChain = chain
 
 	if resp.StatusCode >= 400 {
 		// Preserve a snippet of the error body so the model can react
 		// to e.g. "Token expired" without an extra fetch.
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		preview := truncate.Clamp(strings.TrimSpace(string(errBody)), 200, "...")
+		// Redacted before the cut, which could otherwise split a parameter's
+		// name from its value.
+		preview := truncate.Clamp(redactURLsInText(strings.TrimSpace(string(errBody))), 200, "...")
 		res.Status = downloadStatusError
 		res.Error = fmt.Sprintf("HTTP %d: %s", resp.StatusCode, preview)
+		if hint := downloadRefusedHint(resp.StatusCode, relative); hint != "" {
+			res.Error += "\n" + hint
+		}
 		return res
 	}
 
@@ -309,8 +308,8 @@ func runDownloadURLWithEgress(ctx context.Context, sb *sandbox.Sandbox, allowURL
 		// CheckRedirect kept appending the chased requests' redirects.
 		res.RedirectChain = chain
 	}
-	if isHTMLResponse(resp) && namedADataFile(parsed.Path, resp.Request.URL.Path, res.HTMLChase) {
-		res.Warning = "the server returned an HTML page, not the file the link names: often a login page or an expired link. Check the saved page before parsing it."
+	if isHTMLResponse(resp) {
+		res.Warning = htmlPageWarning(res, namedADataFile(parsed.Path, resp.Request.URL.Path, res.HTMLChase), relative)
 	}
 
 	if resp.ContentLength > downloadURLMaxBytes {
@@ -374,6 +373,36 @@ func runDownloadURLWithEgress(ctx context.Context, sb *sandbox.Sandbox, allowURL
 	return res
 }
 
+// reportedRedirectChain is the chain a result reports: the initial URL, the
+// redirect targets CheckRedirect captured, and the URL the request ended on.
+func reportedRedirectChain(raw, finalURL string, captured []string, protected bool) []string {
+	if protected {
+		// Redirect targets can contain fresh bearer credentials too. The opaque
+		// handle is all the model needs, so keep the entire resolved chain inside
+		// the host process.
+		return nil
+	}
+	out := append([]string{raw}, captured...)
+	if out[len(out)-1] != finalURL {
+		out = append(out, finalURL)
+	}
+	return out
+}
+
+// htmlPageWarning words the warning for a download that ended on an HTML page,
+// or "" when nothing suggests a file was expected.
+func htmlPageWarning(res downloadURLResult, namesDataFile, relative bool) string {
+	switch {
+	case res.interstitial != "":
+		return fmt.Sprintf("the server returned what looks like %s, not a file. Get a fresh link from where this one came from; repeating this call will not help.", res.interstitial)
+	case namesDataFile:
+		return "the server returned an HTML page, not the file the link names: often a login page or an expired link. Check the saved page before parsing it."
+	case relative:
+		return "the server returned an HTML page. If you expected a file, check that base_url is the page the relative url came from."
+	}
+	return ""
+}
+
 // downloadHopPolicy is the check download_url applies before every request it
 // makes: none for a fleet-download handle (the connector chose that URL and
 // its redirects, not the model) or under open egress, else the run's
@@ -415,6 +444,7 @@ func followInterstitials(resp *http.Response, get func(string) (*http.Response, 
 			return resp, nil, closeAll, fmt.Errorf("read response body: %w", err)
 		}
 		body = io.MultiReader(bytes.NewReader(peek), resp.Body)
+		res.interstitial = interstitialKind(peek)
 		target := ""
 		if hops < downloadURLMaxInterstitials {
 			target = interstitialTarget(peek, resp.Request.URL)

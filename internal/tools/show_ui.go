@@ -38,10 +38,10 @@ type ShowUIParams struct {
 	// it, the card's own fields come from that result, so title and
 	// components are not required by the schema; genui.Validate still
 	// requires them of an inline card.
-	FromResult  *ShowUIRef `json:"from_result,omitempty" description:"Show the card a tool already returned instead of writing it out: {call_id or tool, path?}. Fleet loads it from that tool result, checks it and shows it as built. Use this whenever a tool result contains a ready-made card; then give no title/components/actions (replaces and field_errors may be added)."`
-	Title       string     `json:"title,omitempty" description:"Short card title (a few words). Required unless from_result is given."`
+	FromResult  *ShowUIRef `json:"from_result,omitempty" description:"Show the card a tool already returned instead of writing it out: {call_id or tool, path?}. Fleet loads it from that tool result, checks it and shows it as built. Use this whenever a tool result contains a ready-made card; then give no title/description/components/actions (replaces, field_errors, panel and auto_submit: false may be added). Leave it out when you write the card yourself."`
+	Title       string     `json:"title,omitempty" description:"Short card title (a few words). Required for an inline card; never with from_result."`
 	Description string     `json:"description,omitempty" description:"Optional one-line subtitle. May contain {{ expr }} templates."`
-	Components  []any      `json:"components,omitempty" description:"The card body: an array of component objects, each with a \"type\" from the catalog in the tool description. Required unless from_result is given."`
+	Components  []any      `json:"components,omitempty" description:"The card body: an array of component objects, each with a \"type\" from the catalog in the tool description. Required and non-empty for an inline card; never with from_result."`
 	Actions     []any      `json:"actions,omitempty" description:"Footer buttons: [{id, label, kind: submit|message|copy|reset, style: primary|secondary|danger, message, validate, confirm, visible_if, disabled_if}]. Required (with at least one kind=submit) when the card collects answers, optional on live calculators/checklists where every input drives an expression."`
 	Replaces    string     `json:"replaces,omitempty" description:"card_id of an earlier card this one updates. The old card collapses to a 'replaced' note so only the newest version is interactive."`
 	Panel       string     `json:"panel,omitempty" description:"Optional dashboard panel key (1-40 chars of a-z, 0-9, '-', '_'; e.g. \"revenue\"). The card becomes that panel on the user's dashboard board, and a later card with the same panel key updates it in place. Use for numbers, charts and tables the user will keep watching."`
@@ -81,6 +81,8 @@ HOW IT FLOWS
 - To refine (e.g. after validating the answers against a live system), call show_ui again with replaces=<old card_id>, the user's values prefilled via "value", and field_errors for what needs fixing.
 - NEVER invent option values that come from an external system (ids, accounts, catalog names). Fetch them with your tools first, then offer them as options; if you cannot fetch them, use a text_input and say so.
 
+TWO WAYS TO CALL IT — exactly one of: (1) INLINE, a card you write: "title" and a non-empty "components" array, both required, plus "actions" when it collects answers; (2) "from_result", a card a tool already returned: no title, description, components or actions of your own. Never mix the two. The arguments ARE the card: do not wrap them in "card", "spec" or "show_ui".
+
 A CARD A TOOL BUILT — when a tool result already contains a ready-made card (for example {"show_ui": {...}}), do NOT copy it out. Call show_ui with only {"from_result": {"tool": "<that tool's name>"}} (or "call_id": "<its call id>" instead of tool; "path" defaults to "show_ui"). Fleet loads the card from that result, checks it and shows it exactly as the tool built it. It is the card to show: do not rebuild it, redraw it, or describe how it was made. To refine it, add "replaces" and/or "field_errors" beside from_result.
 
 COMPONENTS — every component is {"type": ..., ...props}; any component may also take "visible_if": "<expr>" (a condition must read an editable input and be able to hold; a constant or self-contradictory one is refused).
@@ -96,7 +98,7 @@ ACTIONS — {id, label, kind: "submit" (default; sends the values) | "message" (
 
 DASHBOARD PANELS — add "panel": "<key>" (1-40 chars of a-z, 0-9, '-', '_') to make a card a living tile on the user's dashboard board instead of a one-off message. A later show_ui with the SAME panel key updates that tile in place (no replaces needed); a new key adds a tile. A tile with no key (a card the user pinned to the board) is updated with replaces=<its card_id>, which keeps its place; add a panel key then if you like. In dashboard view the user's message lists the panels on their board with each one's card_id and key, so "update this chart" can be matched to a panel. Use panels for what the user will keep watching — KPIs (stat), trends (chart), lists to triage (table, status_list) — one topic per panel, a few components each, and refresh a panel when its numbers change rather than restating them in prose. A panel may also hold inputs (a filter, a what-if slider); the usual submit flow applies. Without a panel key a display-only card still appears on the board while the user is in dashboard view.
 
-The spec is validated: a mistake comes back as a tool error naming the path — fix it and call again. Keep cards focused (one task per card); limits: 128 KiB per card, 800 components, 500 table rows (and 500 entries per badges / facts / status_list / diff list; 2000 rows, entries and repeater item fields across the card, each repeater counted at its max_items (200 when unset); 3200 chart points × series), 2000 options per input.`
+The spec is validated: a mistake comes back as a tool error with a [code] and the path — fix it and call again. Keep cards focused (one task per card); limits: 128 KiB per card, 800 components, 500 table rows (and 500 entries per badges / facts / status_list / diff list; 2000 rows, entries and repeater item fields across the card, each repeater counted at its max_items (200 when unset); 3200 chart points × series), 2000 options per input.`
 
 // NewShowUITool returns the show_ui tool. Its Run validates the spec and
 // reports the outcome to the model; the card itself is drawn by the web
@@ -115,8 +117,20 @@ func NewShowUITool() fantasy.AgentTool {
 func showUI(ctx context.Context, callID string, input []byte) fantasy.ToolResponse {
 	var top map[string]json.RawMessage
 	if json.Unmarshal(input, &top) != nil || top["from_result"] == nil {
+		// The browser draws an inline card from the call's own arguments, so
+		// a normalized spec must travel with the result to be what the user
+		// sees. A run that cannot carry one gets the arguments judged as they
+		// are.
+		seam, ok := showUISeamFrom(ctx)
+		normalized := false
+		if ok {
+			input, normalized = genui.Normalize(input)
+		}
 		resp := ShowUIResult(callID, input)
 		if !resp.IsError {
+			if normalized {
+				seam.ShowCard(callID, resp.Content, string(input))
+			}
 			if h := showUIDisplayedHandlerFrom(ctx); h != nil {
 				h(ctx, callID, input)
 			}
@@ -127,6 +141,7 @@ func showUI(ctx context.Context, callID string, input []byte) fantasy.ToolRespon
 	if refusal != nil {
 		return *refusal
 	}
+	spec, _ = genui.Normalize(spec)
 	resp := ShowUIResult(callID, spec)
 	if resp.IsError {
 		// The tool's card itself is invalid: say so, and that it was the

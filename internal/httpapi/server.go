@@ -520,6 +520,10 @@ type TaskMutationResult struct {
 	// Shown carries the current definition of each selected task the
 	// requester owns, for action "show" only.
 	Shown []TaskSnapshot
+	// Overview describes a "show" selection over tools.MaxManagedTasks, in
+	// place of Shown. An update over the cap is an error instead
+	// (tools.TooManyTasksError).
+	Overview *tools.ManageTasksOverview
 }
 
 // TaskSnapshot is one task's current definition as action "show" reads it.

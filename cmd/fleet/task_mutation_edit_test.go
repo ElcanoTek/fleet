@@ -11,6 +11,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -258,7 +260,7 @@ func TestResolveManagedTasksModelPagesThroughAllRows(t *testing.T) {
 
 	add("old/model", tools.MaxManagedTasks)
 	if _, err := resolveManagedTasks(store, httpapi.TaskMutationRequest{Match: &httpapi.TaskMutationMatch{Model: "old/model"}}, &owner.ID); err == nil ||
-		!strings.Contains(err.Error(), "more than") {
+		!strings.Contains(err.Error(), fmt.Sprintf("matches %d tasks, above the %d-task limit", tools.MaxManagedTasks+3, tools.MaxManagedTasks)) {
 		t.Fatalf("err = %v, want the cap refusal", err)
 	}
 }
@@ -432,5 +434,92 @@ func TestTaskManagerProviderShow(t *testing.T) {
 		if got, _ := store.GetTask(task.ID); got == nil || got.Prompt != task.Prompt {
 			t.Fatalf("show wrote to a task: %+v", got)
 		}
+	}
+}
+
+// A selector over the cap is answered with what it matched. show returns the
+// overview, update is refused with the same facts and changes nothing, and
+// neither counts or names a task somebody else created.
+func TestManageTasksOverTheCapReturnsAnOverview(t *testing.T) {
+	t.Parallel()
+
+	store := storage.New()
+	store.SetDatabase(fleetdb.SchedDB(t))
+	ctx := context.Background()
+	account := func(email string) uuid.UUID {
+		a, err := store.Identity().CreateAccount(ctx, identity.NewAccount{Email: email, Role: identity.RoleMember})
+		if err != nil {
+			t.Fatalf("CreateAccount: %v", err)
+		}
+		return a.ID
+	}
+	me, them := account("me@example.com"), account("them@example.com")
+	add := func(owner uuid.UUID, name, cron, tag string, at *time.Time, n int) {
+		for i := range n {
+			model := "test/model"
+			task := &schedmodels.Task{ID: uuid.New(), Title: fmt.Sprintf("%s %d", name, i), Prompt: "report: never pass a country filter",
+				Status: schedmodels.TaskStatusPending, Recurrence: cron, Timezone: "UTC", ScheduledFor: at, Tags: []string{tag}, Model: &model,
+				Priority: schedmodels.PriorityNormal, CreatedAt: time.Now().UTC(), CreatedBy: &owner}
+			if at != nil {
+				task.Status = schedmodels.TaskStatusScheduled
+			}
+			if _, err := store.AddTask(task); err != nil {
+				t.Fatalf("AddTask: %v", err)
+			}
+		}
+	}
+	later := time.Now().UTC().Add(24 * time.Hour)
+	add(me, "Hourly", "0 * * * *", "ops", &later, 20)
+	add(me, "Once", "", "ops", &later, 4)
+	add(me, "Now", "", "adhoc", nil, 1)
+	add(them, "Private", "5 5 * * *", "secret", &later, 7)
+
+	run := taskManagerProvider(store)
+	show := httpapi.TaskMutationRequest{Action: tools.ManageTasksActionShow, RequestedBy: "me@example.com", Match: &httpapi.TaskMutationMatch{Query: "report"}}
+	res, err := run(ctx, show)
+	if err != nil || res.Overview != nil || len(res.Shown) != tools.MaxManagedTasks {
+		t.Fatalf("exactly at the cap: %+v, %v", res, err)
+	}
+
+	add(me, "Now again", "", "adhoc", nil, 2)
+	res, err = run(ctx, show)
+	if err != nil {
+		t.Fatalf("show over the cap: %v", err)
+	}
+	o := res.Overview
+	if o == nil || res.Matched != 27 || o.Matched != 27 || len(res.Shown) != 0 || len(o.Sample) != tools.MaxManagedTasks {
+		t.Fatalf("overview = %+v (matched %d, shown %d)", o, res.Matched, len(res.Shown))
+	}
+	for name, got := range map[string][2][]tools.TaskFacet{
+		"status":   {o.ByStatus, {{Value: "scheduled", Tasks: 24}, {Value: "pending", Tasks: 3}}},
+		"owner":    {o.ByOwner, {{Value: "you", Tasks: 27}}},
+		"kind":     {o.ByKind, {{Value: "recurring", Tasks: 20}, {Value: "one_time", Tasks: 4}, {Value: "run_now", Tasks: 3}}},
+		"schedule": {o.BySchedule, {{Value: "0 * * * *", Tasks: 20}}},
+		"tag":      {o.ByTag, {{Value: "ops", Tasks: 24}, {Value: "adhoc", Tasks: 3}}},
+		"model":    {o.ByModel, {{Value: "test/model", Tasks: 27}}},
+	} {
+		if fmt.Sprint(got[0]) != fmt.Sprint(got[1]) {
+			t.Errorf("by %s = %v, want %v", name, got[0], got[1])
+		}
+	}
+
+	update := show
+	update.Action, update.AddTags = tools.ManageTasksActionUpdate, []string{"touched"}
+	_, err = run(ctx, update)
+	var tooMany *tools.TooManyTasksError
+	if !errors.As(err, &tooMany) || !strings.Contains(err.Error(), "matches 27 tasks, above the 25-task limit") {
+		t.Fatalf("update over the cap: %v", err)
+	}
+	if text := err.Error() + fmt.Sprint(*o); strings.Contains(text, "Private") || strings.Contains(text, "secret") || strings.Contains(text, "country filter") {
+		t.Errorf("another person's task or a prompt leaked: %s", text)
+	}
+	touched, err := resolveManagedTasks(store, httpapi.TaskMutationRequest{Match: &httpapi.TaskMutationMatch{Tag: "touched"}}, &me)
+	if err != nil || len(touched) != 0 {
+		t.Errorf("a refused update changed %d tasks (%v)", len(touched), err)
+	}
+	// The overview is enough to narrow in one step.
+	update.Match = &httpapi.TaskMutationMatch{Query: "report", Tag: o.ByTag[1].Value}
+	if res, err := run(ctx, update); err != nil || len(res.Changed) != 3 {
+		t.Errorf("narrowed update: %+v, %v", res, err)
 	}
 }

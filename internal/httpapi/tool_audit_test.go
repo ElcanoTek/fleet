@@ -41,7 +41,7 @@ func TestDeriveToolCallEntries(t *testing.T) {
 	// c1 was timed; c3 has no timing (an un-dispatched call); c4 has a stray
 	// duration but no result, which must not be attached to an unpaired row.
 	durations := map[string]int64{"c1": 1234, "c2": 0, "c4": 99}
-	got := deriveToolCallEntries(history, "conv-1", "turn-1", "u@x.com", 1000, durations)
+	got := deriveToolCallEntries(history, "conv-1", "turn-1", "u@x.com", 1000, durations, nil)
 	if len(got) != 4 {
 		t.Fatalf("expected 4 entries, got %d", len(got))
 	}
@@ -87,6 +87,56 @@ func TestDeriveToolCallEntries(t *testing.T) {
 	}
 	if got[3].DurationMS != nil {
 		t.Errorf("c4 (unpaired) duration = %v, want nil", *got[3].DurationMS)
+	}
+}
+
+// TestToolAuditIsErrorFollowsOutcome: a gated call that staged its card is not a
+// failure in the ledger, and the same words without a card of this turn are.
+// The buffer's own record is the proof, and survives the window's eviction.
+func TestToolAuditIsErrorFollowsOutcome(t *testing.T) {
+	t.Parallel()
+
+	b := newTurnBuffer("conv", "turn")
+	b.maxBytes = 1
+	b.Emit("tool.approval_required", map[string]any{"approval_id": "a1", "tool": "schedule_task"})
+	b.Emit("tool.approval_required", map[string]any{"approval_id": "p1", "tool": "preview_email"})
+	b.Emit("tool.approval_required", map[string]any{"tool": "x"}) // no id proves nothing
+	b.Emit("text.delta", map[string]any{"approval_id": "z9"})
+
+	const staged = "APPROVAL_REQUIRED: the change has been staged for explicit user approval (approval_id=%s). Do NOT retry."
+	cases := []struct {
+		tool, text string
+		isErr      bool
+		notRun     bool
+		want       bool
+	}{
+		{tool: "schedule_task", text: strings.ReplaceAll(staged, "%s", "a1"), isErr: true, want: false},
+		{tool: "manage_tasks", text: strings.ReplaceAll(staged, "%s", "z9"), isErr: true, want: true},
+		{tool: "manage_tasks", text: strings.ReplaceAll(staged, "%s", ""), isErr: true, want: true},
+		{tool: "preview_email", text: "PREVIEW_DISPLAYED: shown (preview_id=p1).", isErr: true, want: false},
+		{tool: "preview_email", text: "PREVIEW_FAILED: could not render (down).", isErr: true, want: true},
+		{tool: "mcp_mail_send", text: `{"error":"EI003: Image src is a data: URI"}`, isErr: true, want: true},
+		{tool: "bash", text: "", notRun: true, want: true},
+		{tool: "bash", text: "APPROVAL_REQUIRED: printed by a command that worked", want: false},
+	}
+	var history []agent.HistoryEntry
+	add := func(role, typ string, content any) {
+		raw, _ := json.Marshal(content)
+		history = append(history, agent.HistoryEntry{Role: role, Type: typ, Content: raw})
+	}
+	for i, tc := range cases {
+		id := string(rune('a' + i))
+		add("assistant", "tool_call", agent.ToolCallContent{ID: id, Name: tc.tool, Input: "{}"})
+		add("tool", "tool_result", agent.ToolResultContent{ID: id, Name: tc.tool, Text: tc.text, IsErr: tc.isErr, NotRun: tc.notRun})
+	}
+	got := deriveToolCallEntries(history, "conv", "turn", "u@x.com", 1, nil, b.cardStaged)
+	if len(got) != len(cases) {
+		t.Fatalf("got %d rows, want %d", len(got), len(cases))
+	}
+	for i, tc := range cases {
+		if got[i].IsError != tc.want {
+			t.Errorf("%s %q: is_error = %v, want %v", tc.tool, tc.text, got[i].IsError, tc.want)
+		}
 	}
 }
 

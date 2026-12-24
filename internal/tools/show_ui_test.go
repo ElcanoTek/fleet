@@ -165,3 +165,29 @@ func TestShowUISelfContainedCalculatorCard(t *testing.T) {
 		t.Fatalf("self-contained calculator card failed: %+v", resp)
 	}
 }
+
+// A padded enum or a null label is repaired, and the repaired spec is what the
+// browser and the auto-submit handler get. An ordinary card carries no copy.
+func TestShowUI_NormalizedInlineCard(t *testing.T) {
+	const ok = `{"title":"T","components":[{"type":"callout","text":"x","tone":"info"}]}`
+	const sloppy = `{"title":"T","components":[{"type":"callout","text":"x","tone":" info ","title":null}]}`
+	shown := shownCards{}
+	seam := refSeam(nil, shown)
+	if resp := runShowUIWith(t, &seam, ok); resp.IsError || len(shown) != 0 {
+		t.Fatalf("ordinary card: %+v, carried %v", resp, shown)
+	}
+	if resp := runShowUIWith(t, &seam, sloppy); resp.IsError || mustCompact(t, shown["ui_1"]) != mustCompact(t, `{"components":[{"text":"x","tone":"info","type":"callout"}],"title":"T"}`) {
+		t.Fatalf("sloppy card: %+v, carried %v", resp, shown)
+	}
+	// Nowhere to carry the repair: the browser would draw the arguments, so
+	// they are judged as they are.
+	if resp := runShowUIWith(t, nil, sloppy); !resp.IsError || !strings.Contains(resp.Content, "[invalid_enum]") {
+		t.Fatalf("without a seam: %+v", resp)
+	}
+	// An action is never repaired.
+	delete(shown, "ui_1")
+	resp := runShowUIWith(t, &seam, `{"title":"T","components":[{"type":"toggle","id":"a","label":null}],"actions":[{"id":"go","label":"Go","kind":"submit "}]}`)
+	if !resp.IsError || !strings.Contains(resp.Content, "[invalid_enum] actions[0].kind") || len(shown) != 0 {
+		t.Fatalf("padded action kind: %+v, carried %v", resp, shown)
+	}
+}

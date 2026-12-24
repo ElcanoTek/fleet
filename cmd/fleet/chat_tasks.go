@@ -44,6 +44,11 @@ func taskManagerProvider(schedStorage *storage.Storage) func(context.Context, ht
 		}
 
 		candidates, err := resolveManagedTasks(schedStorage, req, owner)
+		if tooMany := (*tools.TooManyTasksError)(nil); req.Action == tools.ManageTasksActionShow && errors.As(err, &tooMany) {
+			// Reading is how a selector gets narrowed: answer with what it
+			// matched. A change over the cap stays refused.
+			return &httpapi.TaskMutationResult{Matched: tooMany.Overview.Matched, Overview: tooMany.Overview}, nil
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -100,7 +105,9 @@ func taskManagerProvider(schedStorage *storage.Storage) func(context.Context, ht
 // An explicit id list is fetched one by one so a bad id is reported as a bad id;
 // a match runs through the same filter the task list uses, narrowed to tasks
 // that have not finished (managedTaskMatchStatuses) and bounded so a mistyped
-// filter is refused with its own match count rather than executed.
+// filter is refused with an overview of what it matched (tools.TooManyTasksError)
+// rather than executed. The query itself holds only the owner's tasks, so the
+// overview counts and names nobody else's.
 //
 // No context parameter: both reads it makes are the non-context storage
 // variants, and taking a ctx it cannot honor would advertise a cancellation
@@ -131,43 +138,58 @@ func resolveManagedTasks(schedStorage *storage.Storage, req httpapi.TaskMutation
 	if tag := strings.TrimSpace(req.Match.Tag); tag != "" {
 		filter.Tags = []string{tag}
 	}
-	model := strings.TrimSpace(req.Match.Model)
-	if model == "" {
-		// One over the cap, so "you matched too many" is honest about there
-		// being more rather than reporting exactly the ceiling.
-		tasks, total, err := schedStorage.GetTasksFiltered(filter, tools.MaxManagedTasks+1, 0)
-		if err != nil {
-			return nil, err
-		}
-		if len(tasks) > tools.MaxManagedTasks {
-			return nil, fmt.Errorf("that selector matches %d tasks, above the %d-task limit for one approved change; narrow it (add a tag, or name the tasks explicitly)", total, tools.MaxManagedTasks)
-		}
-		return tasks, nil
-	}
 	// The model predicate is applied here, not in SQL, so it must see every
 	// row the storage filter matches: filtering only the first page would
 	// silently drop later matches (and report the short list as complete).
-	// Page through the requester's own tasks until the matches pass the cap.
+	// Past the cap the scan goes on, counting only: the refusal says how many
+	// tasks matched and how they divide.
+	model := strings.TrimSpace(req.Match.Model)
 	var tasks []*schedmodels.Task
+	var overview tools.ManageTasksOverviewBuilder
+	matched := 0
 	for offset := 0; ; {
 		page, total, err := schedStorage.GetTasksFiltered(filter, managedTasksScanPage, offset)
 		if err != nil {
 			return nil, err
 		}
 		for _, t := range page {
-			if t.Model != nil && strings.EqualFold(strings.TrimSpace(*t.Model), model) {
+			if model != "" && (t.Model == nil || !strings.EqualFold(strings.TrimSpace(*t.Model), model)) {
+				continue
+			}
+			matched++
+			overview.Add(overviewTask(t))
+			if matched <= tools.MaxManagedTasks {
 				tasks = append(tasks, t)
 			}
 		}
 		offset += len(page)
-		if len(page) == 0 || offset >= total || len(tasks) > tools.MaxManagedTasks {
+		if len(page) == 0 || offset >= total {
 			break
 		}
 	}
-	if len(tasks) > tools.MaxManagedTasks {
-		return nil, fmt.Errorf("that selector matches more than %d tasks, the limit for one approved change; narrow it (add a tag, or name the tasks explicitly)", tools.MaxManagedTasks)
+	if matched > tools.MaxManagedTasks {
+		return nil, &tools.TooManyTasksError{Overview: overview.Overview()}
 	}
 	return tasks, nil
+}
+
+// overviewTask is what the over-the-cap overview counts of one of the
+// requester's own tasks.
+func overviewTask(t *schedmodels.Task) tools.OverviewTask {
+	o := tools.OverviewTask{
+		TaskOverviewEntry: tools.TaskOverviewEntry{ID: t.ID.String(), Name: taskMutationLabel(t), Status: string(t.Status), Cron: t.Recurrence},
+		Owner:             "you", Kind: "run_now", Tags: t.Tags,
+	}
+	switch {
+	case strings.TrimSpace(t.Recurrence) != "":
+		o.Kind = "recurring"
+	case t.ScheduledFor != nil:
+		o.Kind = "one_time"
+	}
+	if t.Model != nil {
+		o.Model = *t.Model
+	}
+	return o
 }
 
 // managedTasksScanPage is the page size resolveManagedTasks reads with while
