@@ -174,21 +174,7 @@ func (s *Server) runStagedTool(ctx context.Context, approval *store.Approval) (t
 			err = fmt.Errorf("%w (preparing it had failed too: %w)", errStoppedBeforeSend, err)
 		}()
 	}
-	// A Stop pressed while the call is being prepared also ends its waits for
-	// the conversation's workspace (the email attachment copies and the
-	// file-reference reads below): it must not wait out someone else's turn,
-	// swap the approver's files in and read them, only to be refused at the
-	// send. prepare derives such a context; the call itself keeps its own
-	// and observes the Stop through mcp.WithStop, so its server is asked to
-	// stop rather than cut off.
-	prepare := func(c context.Context) (context.Context, context.CancelFunc) { return c, func() {} }
-	if approvalStoppable(approval.ToolName) {
-		if h := s.approvalStopFor(approval.ID); h != nil {
-			prepare = func(c context.Context) (context.Context, context.CancelFunc) {
-				return stopCancelsContext(c, h.ch)
-			}
-		}
-	}
+	prepare := s.approvalPreparation(approval)
 	// The staged arguments, with the narrowed argument replaced when the
 	// person approved only some of its values (approval_narrowing.go). A
 	// narrowing record that does not match the staged call refuses the run.
@@ -207,8 +193,7 @@ func (s *Server) runStagedTool(ctx context.Context, approval *store.Approval) (t
 	if agentcore.HasEmailFileArguments(approval.ToolName) {
 		prepCtx, endPrep := prepare(ctx)
 		cleanup, err := s.snapshotApprovalEmailAttachments(prepCtx, approval, args)
-		endPrep()
-		if err != nil {
+		if err = stoppedPreparation(err, endPrep()); err != nil {
 			return "", err
 		}
 		releaseAttachments = cleanup
@@ -233,8 +218,7 @@ func (s *Server) runStagedTool(ctx context.Context, approval *store.Approval) (t
 	openCtx, cancelOpen := context.WithTimeout(stopCtx, approvalScopeOpenTimeout)
 	broker, catalog, release, err := s.approvalMCPScope(openCtx, approval)
 	cancelOpen()
-	endStop()
-	if err != nil {
+	if err = stoppedPreparation(err, endStop()); err != nil {
 		return "", err
 	}
 	defer release()
@@ -297,8 +281,7 @@ func (s *Server) runStagedTool(ctx context.Context, approval *store.Approval) (t
 	// (mcp.RetainArguments). The hold runs both releases then.
 	refCtx, endRefs := prepare(callCtx)
 	resolved, err := s.resolveStagedFileReferences(refCtx, approval, catalogInputSchema(catalog, server, tool), args)
-	endRefs()
-	if err != nil {
+	if err = stoppedPreparation(err, endRefs()); err != nil {
 		return "", err
 	}
 	attachmentsHeld = true
@@ -339,6 +322,51 @@ func (s *Server) runStagedTool(ctx context.Context, approval *store.Approval) (t
 		return "", fmt.Errorf("MCP tool reported an error: %s", strings.TrimSpace(text))
 	}
 	return strings.TrimSpace(text), nil
+}
+
+// approvalPreparation returns how approval's preparation steps derive their
+// context. A Stop pressed while the call is being prepared also ends its
+// waits for the conversation's workspace (the email attachment copies, the
+// seat's open and the file-reference reads): it must not wait out someone
+// else's turn, swap the approver's files in and read them, only to be
+// refused at the send. The call itself keeps its own context and observes
+// the Stop through mcp.WithStop, so its server is asked to stop rather than
+// cut off. A card with no Stop prepares under the context it is given.
+//
+// end releases the derived context and reports whether the Stop ended it (it
+// is done while the context it came from is not); see stoppedPreparation.
+func (s *Server) approvalPreparation(approval *store.Approval) func(context.Context) (context.Context, func() (stopped bool)) {
+	unstoppable := func(c context.Context) (context.Context, func() bool) {
+		return c, func() bool { return false }
+	}
+	if !approvalStoppable(approval.ToolName) {
+		return unstoppable
+	}
+	h := s.approvalStopFor(approval.ID)
+	if h == nil {
+		return unstoppable
+	}
+	return func(c context.Context) (context.Context, func() bool) {
+		prep, cancel := stopCancelsContext(c, h.ch)
+		return prep, func() bool {
+			stopped := prep.Err() != nil && c.Err() == nil
+			cancel()
+			return stopped
+		}
+	}
+}
+
+// stoppedPreparation is the outcome of a preparation step that returned err:
+// a step the Stop ended failed because of the Stop, whatever error it
+// surfaced (a hosted connection's lookup, say, turns the cancel into
+// "unknown server"), so it is plainly stopped before send, never reported as
+// a setup failure. A step that succeeded returns nil either way: the Stop is
+// then caught before the send.
+func stoppedPreparation(err error, stopped bool) error {
+	if err != nil && stopped {
+		return errStoppedBeforeSend
+	}
+	return err
 }
 
 // stopCancelsContext derives a context from ctx that is also cancelled when

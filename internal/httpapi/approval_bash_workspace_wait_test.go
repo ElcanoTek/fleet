@@ -322,9 +322,7 @@ func TestStoppedFileReferenceApprovalStopsWaitingForTheWorkspace(t *testing.T) {
 	h.stop()
 	select {
 	case err := <-done:
-		if !errors.Is(err, errStoppedBeforeSend) {
-			t.Fatalf("approval err = %v, want errStoppedBeforeSend", err)
-		}
+		assertPlainlyStoppedBeforeSend(t, err)
 	case <-time.After(5 * time.Second):
 		release()
 		<-done
@@ -336,59 +334,73 @@ func TestStoppedFileReferenceApprovalStopsWaitingForTheWorkspace(t *testing.T) {
 }
 
 // blockingScopeEngine holds every approval scope open until its context ends,
-// as a seat server that is slow to spawn does.
+// as a seat server that is slow to spawn does, then fails with failure (or
+// the context's error when failure is nil): a hosted connection's lookup, for
+// one, turns the cancel into an unrelated error.
 type blockingScopeEngine struct {
 	*approvalEngine
 	entered chan struct{}
 	once    sync.Once
+	failure error
 }
 
 func (e *blockingScopeEngine) OpenApprovalMCPScope(ctx context.Context, _ agentcore.MCPSelection, _ string, _ agentcore.MCPUserIdentity) (*agent.MCPScope, error) {
 	e.once.Do(func() { close(e.entered) })
 	<-ctx.Done()
+	if e.failure != nil {
+		return nil, e.failure
+	}
 	return nil, ctx.Err()
 }
 
 // A Stop pressed while a stoppable card's seat server is still being opened
-// ends the open: nothing was sent, and it does not wait out the open's own
-// allowance (approvalScopeOpenTimeout, 30 s) first.
+// ends the open: nothing was sent, it does not wait out the open's own
+// allowance (approvalScopeOpenTimeout, 30 s) first, and the outcome is plainly
+// stopped before send, whatever error the interrupted open surfaced.
 func TestStoppedApprovalStopsWaitingForItsScopeToOpen(t *testing.T) {
-	f := newFileReferenceFixture(t)
-	t.Cleanup(func() { agentcore.ConfigureAgentPolicy(agentcore.AgentPolicy{}) })
-	agentcore.ConfigureAgentPolicy(agentcore.AgentPolicy{
-		CriticalToolSuffixes: []string{"create_job"},
-		CriticalToolStop:     []string{"create_job"},
-	})
-	engine := &blockingScopeEngine{approvalEngine: f.srv.agent.(*sandboxApprovalEngine).approvalEngine, entered: make(chan struct{})}
-	f.srv.agent = engine
-	approval := f.approval(t, 0, len(f.data))
-	approval.ID = "appr-stop-open"
-	approval.MCPServer = "lens"
-	h := f.srv.armApprovalStop(approval.ID)
-	defer f.srv.disarmApprovalStop(approval.ID)
+	for _, tc := range []struct {
+		name    string
+		failure error
+	}{
+		{"the open returns the cancel", nil},
+		{"the open turns the cancel into another error", errors.New(`unknown MCP server "lens"`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFileReferenceFixture(t)
+			t.Cleanup(func() { agentcore.ConfigureAgentPolicy(agentcore.AgentPolicy{}) })
+			agentcore.ConfigureAgentPolicy(agentcore.AgentPolicy{
+				CriticalToolSuffixes: []string{"create_job"},
+				CriticalToolStop:     []string{"create_job"},
+			})
+			engine := &blockingScopeEngine{approvalEngine: f.srv.agent.(*sandboxApprovalEngine).approvalEngine, entered: make(chan struct{}), failure: tc.failure}
+			f.srv.agent = engine
+			approval := f.approval(t, 0, len(f.data))
+			approval.ID = "appr-stop-open"
+			approval.MCPServer = "lens"
+			h := f.srv.armApprovalStop(approval.ID)
+			defer f.srv.disarmApprovalStop(approval.ID)
 
-	done := make(chan error, 1)
-	go func() {
-		_, err := f.srv.runStagedTool(context.Background(), approval)
-		done <- err
-	}()
-	select {
-	case <-engine.entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the approval never began opening its scope")
-	}
-	h.stop()
-	select {
-	case err := <-done:
-		if !errors.Is(err, errStoppedBeforeSend) {
-			t.Fatalf("approval err = %v, want errStoppedBeforeSend", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the stopped approval kept waiting for its scope to open")
-		<-done
-	}
-	if f.broker.tool != "" {
-		t.Fatalf("the stopped call was sent to %s", f.broker.tool)
+			done := make(chan error, 1)
+			go func() {
+				_, err := f.srv.runStagedTool(context.Background(), approval)
+				done <- err
+			}()
+			select {
+			case <-engine.entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the approval never began opening its scope")
+			}
+			h.stop()
+			select {
+			case err := <-done:
+				assertPlainlyStoppedBeforeSend(t, err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("the stopped approval kept waiting for its scope to open")
+			}
+			if f.broker.tool != "" {
+				t.Fatalf("the stopped call was sent to %s", f.broker.tool)
+			}
+		})
 	}
 }
 
@@ -462,4 +474,59 @@ func TestPassApprovalWorkspaceError(t *testing.T) {
 			t.Errorf("passApprovalWorkspaceError(%v) = %v, want %v", tc.err, got, tc.pass)
 		}
 	}
+}
+
+// assertPlainlyStoppedBeforeSend: the outcome of a call stopped before it was
+// sent says so and nothing else; a preparation step the Stop itself ended is
+// not reported as a setup failure ("preparing it had failed too").
+func assertPlainlyStoppedBeforeSend(t *testing.T, err error) {
+	t.Helper()
+	if !errors.Is(err, errStoppedBeforeSend) || err.Error() != errStoppedBeforeSend.Error() {
+		t.Fatalf("approval err = %v, want exactly %q", err, errStoppedBeforeSend)
+	}
+}
+
+// A Stop pressed while a stoppable email card copies its attachments, waiting
+// for another person's turn to free the workspace, ends the wait and is
+// reported plainly as stopped before send.
+func TestStoppedEmailApprovalStopsWaitingToCopyItsAttachments(t *testing.T) {
+	f := newMultiplayerApprovalFixture(t)
+	t.Cleanup(func() { agentcore.ConfigureAgentPolicy(agentcore.AgentPolicy{}) })
+	agentcore.ConfigureAgentPolicy(agentcore.AgentPolicy{
+		CriticalToolSuffixes: []string{"send_email"},
+		CriticalToolStop:     []string{"send_email"},
+	})
+	approval := f.emailApproval(t, "bob@reklaim.com", f.bobFile)
+	approval.ID = "appr-stop-email"
+	if !approvalStoppable(approval.ToolName) {
+		t.Fatal("fixture: send_email is not stoppable")
+	}
+	h := f.srv.armApprovalStop(approval.ID)
+	defer f.srv.disarmApprovalStop(approval.ID)
+	if err := f.srv.activateTurnPrivateWorkspace(f.conv, "alice@reklaim.com"); err != nil {
+		t.Fatalf("activateTurnPrivateWorkspace: %v", err)
+	}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { f.srv.restoreTurnPrivateWorkspace(f.conv, "alice@reklaim.com") }) }
+	t.Cleanup(release)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.srv.runStagedTool(context.Background(), approval)
+		done <- err
+	}()
+	waitForWorkspaceWaiter(t, f.srv, f.conv.ID)
+	h.stop()
+	select {
+	case err := <-done:
+		assertPlainlyStoppedBeforeSend(t, err)
+	case <-time.After(5 * time.Second):
+		release()
+		<-done
+		t.Fatal("the stopped email kept waiting for the turn holding the workspace")
+	}
+	if f.broker.calls != 0 {
+		t.Fatalf("connector called %d times, want none", f.broker.calls)
+	}
+	f.assertOwnerView(t)
 }
