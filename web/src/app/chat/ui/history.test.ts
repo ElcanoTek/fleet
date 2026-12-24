@@ -441,6 +441,13 @@ describe("historyToMessages — a stopped turn replayed from history", () => {
     },
   });
 
+  it("marks the reply of a patrol run that saved notes for the next one", () => {
+    const text: HistoryEntry = { id: 43, role: "assistant", type: "text", content: { text: "At 91%." } };
+    const reply = (extra?: Record<string, unknown>) => historyToMessages([text, summary(extra)]).at(-1);
+    expect(reply({ carry_forward: { text: "[context compaction] notes" } })?.carryForward).toBe(true);
+    expect(reply()?.carryForward).toBeUndefined();
+  });
+
   it("marks the message cancelled, as the live turn.cancelled does", () => {
     const msgs = historyToMessages([
       prompt,

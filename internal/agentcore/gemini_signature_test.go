@@ -252,7 +252,7 @@ func TestNewTurnRequestsGetNoGeminiSignatures(t *testing.T) {
 	}
 
 	e := newMockEngine(t, openRouterModel("google/gemini-x"))
-	if got := reasoningParts(e.compactionSummarizeInput(carried).Droppable); len(got) != 0 {
+	if got := reasoningParts(e.compactionSummarizeInput(carried, carried).Droppable); len(got) != 0 {
 		t.Errorf("compaction summary input kept %d reasoning parts", len(got))
 	}
 

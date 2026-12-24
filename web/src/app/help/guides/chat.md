@@ -255,8 +255,9 @@ patrols yet, the page offers **Set up your first patrol** (the Launchpad) and
 You can also run a recurring **patrol** or a one-shot **timer** directly inside
 a chat conversation, without leaving the thread or promoting it to a separate
 background task. Each time a patrol or timer fires, the assistant wakes up
-in the same conversation with its full message history, workspace files, and
-enabled connectors intact.
+in the same conversation, with its workspace files and enabled connectors.
+What it rereads of the chat depends on how long the chat was idle (see
+[What a patrol run rereads](#what-a-patrol-run-rereads)).
 
 Start a patrol or timer in either of two ways:
 
@@ -388,6 +389,29 @@ A patrol runs as the chat's persona, so a persona of your own — a digital twin
 say — can keep watch for you: press **Start patrol** on one of its suggested
 patrols in **Settings → Personas** (see
 [Your own personas and digital twin](#your-own-personas-and-digital-twin)).
+
+### What a patrol run rereads
+
+Rereading a long chat costs the most when the chat has been idle for more than
+an hour. So by default a run that starts more than an hour after the last turn
+does not reread everything:
+
+- When a run finishes, the next one is more than about an hour away and the chat
+  is long enough, the assistant saves notes for that next run: open issues, the
+  values to compare against, what was ruled out, and which files matter. The
+  platform adds, from its own records, the important actions taken and the
+  approval cards settled or still waiting. A line under the reply says **Notes
+  saved for the next run**. The next run starts from the patrol's instructions,
+  those notes, the recent messages people sent and the last report.
+- Without such notes, the run gets the whole chat with large tool results from
+  before the previous run shortened. The assistant can read that data again.
+
+You still see the whole chat; nothing is deleted. Notes can leave something out,
+so if a run misses a detail from long ago, tell it, or turn this off for that
+patrol: open **Patrols & timers**, expand the patrol, press **Edit schedule &
+task** and turn on **Reread the whole chat on every run** (or ask the assistant
+to do it). Its next run gets the earlier messages back too. That costs more. A patrol that runs every hour or more often is not
+affected while it keeps running.
 
 ### ACP clients (Zed, Neovim, Emacs, JetBrains, Buzz)
 
@@ -1435,7 +1459,7 @@ rules below are about the first kind.
 | Run "Connector studio"? · Run "Playwright browser"? | The assistant wants its built-in browser to type, click, press a key or choose an option on a page, usually while building a connection. The card lists each step in words, names where a password comes from (the form field you filled in) instead of showing it, and when the steps run in a live browser session shows the site the session started on and the site its page is on now, with a note when they differ. The call's own arguments, with the same values hidden, are under **Details**. | **Approve & run** · **Cancel** |
 | Schedule a task | The assistant proposes a scheduled task, usually because you chose **Make a background task…**. See [From chat to a task](#10-from-chat-to-a-task). The card says the schedule in words with its cron, and a schedule at a time of day names the time zone the task will run in: the workspace's default zone for tasks (UTC by default; the Operations Center clock's tooltip names it beside **New tasks default to** when it differs from the server's zone), or the zone a `CRON_TZ=` prefix on its cron names. | **Approve & schedule** · **Edit** · **Cancel** |
 | Change a task | The assistant wants to stop or update an existing scheduled task. Approving a stop does what **Stop** does in Background tasks: a task that is already running stops at its next checkpoint and keeps what it has done so far. A prompt change shows each edit as the text it replaces and the text it becomes, or text added at the end; the rest of the prompt is kept. A full rewrite shows the new prompt (a very long one is shortened on the card, and says so) under a warning that it replaces everything. (The assistant can read a task's current prompt without a card.) | **Approve & stop** or **Approve & update** · **Cancel** |
-| Start a patrol · Set a timer · Change a patrol | The assistant wants to set up a patrol or timer in this chat, or change one (see [In-chat patrols and timers](#in-chat-patrols-and-timers)). The card says it in words: the patrol or timer by name, how often it repeats and in which time zone (for a timer, how long after you approve it goes off), its run limit, and the instructions each run is given. A change names the patrol or timer and shows each setting it changes as before → after. Its instructions are marked unchanged when they are the ones it already has, and as new instructions when they differ. A change does not resume a paused patrol or timer, and the card says so. Unless the assistant asks for a second patrol, a new one takes the place of your patrol in this chat if you have one: approving gives it the new name, instructions, schedule, time zone and run limit, and resumes it if it is paused, so the card shows it as a change of that patrol. The call's own arguments are under **Details**. | **Approve** · **Cancel** |
+| Start a patrol · Set a timer · Change a patrol | The assistant wants to set up a patrol or timer in this chat, or change one (see [In-chat patrols and timers](#in-chat-patrols-and-timers)). The card says it in words: the patrol or timer by name, how often it repeats and in which time zone (for a timer, how long after you approve it goes off), its run limit, whether each run rereads the whole chat (when the assistant sets that), and the instructions each run is given. A change names the patrol or timer and shows each setting it changes as before → after. Its instructions are marked unchanged when they are the ones it already has, and as new instructions when they differ. A change does not resume a paused patrol or timer, and the card says so. Unless the assistant asks for a second patrol, a new one takes the place of your patrol in this chat if you have one: approving gives it the new name, instructions, schedule, time zone and run limit, and resumes it if it is paused, so the card shows it as a change of that patrol. The call's own arguments are under **Details**. | **Approve** · **Cancel** |
 | Enable MCP connector? | The assistant needs one or more connected bundled optional MCP connectors that are not yet turned on in this conversation. The card marks each one **Read-only**, **Write-capable**, **Read and write**, or **Access not declared** (not every tool is marked read-only, so assume it can make changes), says that it applies to this conversation only, and names any requested connector that was already on. Approving turns them on for this conversation and continues the reply with their tools mounted (unless the conversation's hourly auto-resume cap or input queue limit has been reached, in which case a notice is posted and the newly enabled tools take effect on your next message); when **Auto-approve** is active in the conversation, the assistant enables connected bundled optional connectors without stopping on a card and continues automatically when within those limits. | **Approve & continue** · **Decline** |
 | Run an action | Any other connector action that changes something, such as updating a record in an external system. The card names the action, the system it runs against, and the arguments it was called with. A deployment can make it read in plain words instead: **APPROVAL NEEDED** with the countdown, a title, the record with its id and a link (**Open in …**), each change as before → after, and warnings such as "Deal is Active" as badges, with the raw arguments under **Details**. Long lists show the first 10 with **Show N more**, and a search box when there are more than 25. | **Approve & run** (**Approve** on a plain-words card) · **Cancel** |
 

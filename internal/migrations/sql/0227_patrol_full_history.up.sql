@@ -1,0 +1,12 @@
+-- 0227_patrol_full_history: a patrol's opt-out from cheaper wakes.
+--
+-- A patrol that wakes after the provider's prompt cache has expired starts from
+-- a carry-forward record, or from a history with its old bulky tool results
+-- shortened, instead of being sent the whole conversation at the full input
+-- price (docs/PATROL-COST-CONTROLS.md). full_history = true keeps the old
+-- behaviour for that patrol. False for every existing patrol: the change is on
+-- by default, nothing stored is altered by it, and it can be turned off at any
+-- time.
+--
+-- A constant default is stored in the catalog, so the table is not rewritten.
+ALTER TABLE sched.chat_schedules ADD COLUMN IF NOT EXISTS full_history BOOLEAN NOT NULL DEFAULT FALSE;

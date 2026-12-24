@@ -1027,7 +1027,9 @@ func TestInteractiveFinalize_EmptyTurnRetryRecoversFromContextOverflow(t *testin
 			mu.Lock()
 			calls++
 			n := calls
-			if n == 4 {
+			// Call 4 is the compaction summary, asked for behind the run's
+			// own prompt; the last call is the resumed round.
+			if n >= 4 {
 				afterPrompt = append([]fantasy.Message(nil), call.Prompt...)
 			}
 			mu.Unlock()

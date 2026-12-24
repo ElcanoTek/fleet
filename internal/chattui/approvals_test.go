@@ -285,9 +285,9 @@ func TestApprovalSummaryLine(t *testing.T) {
 			name: "chat_patrol update lists its changes",
 			tool: "chat_patrol",
 			summary: map[string]any{"tool": "chat_patrol", "patrol": map[string]any{
-				"action": "update", "schedule_id": "cs-1", "title": "Pacing", "cron": "0 */2 * * *", "max_runs": float64(0), "prompt": "New task.",
+				"action": "update", "schedule_id": "cs-1", "title": "Pacing", "cron": "0 */2 * * *", "max_runs": float64(0), "full_history": true, "prompt": "New task.",
 			}},
-			want: `change cs-1 — title "Pacing", cron 0 */2 * * *, no run limit, task`,
+			want: `change cs-1 — title "Pacing", cron 0 */2 * * *, no run limit, rereads the whole chat on every run, task`,
 		},
 		{
 			// An update keeps a paused schedule paused, so a timer it sets

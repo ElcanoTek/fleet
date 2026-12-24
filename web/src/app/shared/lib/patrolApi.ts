@@ -53,6 +53,8 @@ export type UpdateScheduleBody = {
   cron?: string;
   timezone?: string;
   duration_seconds?: number;
+  /** Send every run the whole chat (docs/PATROL-COST-CONTROLS.md). */
+  full_history?: boolean;
 };
 
 export class PatrolApiError extends Error {

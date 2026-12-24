@@ -192,6 +192,13 @@ type TurnInput struct {
 	// auto-submitted card or a resume must not stop to ask nobody.
 	Attended bool
 
+	// PatrolFullHistory is the waking patrol's full_history setting: it is sent
+	// the whole history however long it slept.
+	PatrolFullHistory bool
+	// PatrolSleep lets a finishing patrol run leave a carry-forward record for
+	// the next one (carry_forward.go). nil = never.
+	PatrolSleep *PatrolSleep
+
 	// SenderEmail, when non-empty (multiplayer conversations), is persisted
 	// on the user entry (TextContent.SenderEmail) so every participant in the
 	// shared thread can see who sent which message.
@@ -1907,10 +1914,30 @@ func (m *Manager) composeTurnSystemPrompt(ctx context.Context, in TurnInput, per
 // loop's accumulated entries follow. Persisting the day exactly when the note
 // was sent is what lets the next turn replay it in place
 // (agentcore.RuntimeDateMessage), so this request is a prefix of the next.
-func assembleTurnMessages(ctx context.Context, in TurnInput, now time.Time) ([]fantasy.Message, HistoryEntry, error) {
-	history, err := replayHistory(ctx, in.History, in.UploadsRoot)
+//
+// A patrol that wakes on an expired cache gets a rewritten history (planWake),
+// and one set to reread the whole chat gets earlier rewrites undone; either is
+// recorded on the same entry. The returned calibration is what earlier turns
+// measured of this history's size on modelSlug.
+func assembleTurnMessages(ctx context.Context, in TurnInput, modelSlug string, now time.Time) ([]fantasy.Message, HistoryEntry, *agentcore.TokenCalibration, error) {
+	history, state, err := replayHistoryState(ctx, in.History, in.UploadsRoot, false)
 	if err != nil {
-		return nil, HistoryEntry{}, fmt.Errorf("replay history: %w", err)
+		return nil, HistoryEntry{}, nil, fmt.Errorf("replay history: %w", err)
+	}
+	calibration := storedCalibration(in.History, history, modelSlug)
+	wake := planWake(in, history, state, now)
+	switch {
+	case wake == nil:
+	case wake.FullHistory:
+		// The measured rate is kept as it is: it cannot say how dense the
+		// restored results are, and the first step measures them.
+		if history, _, err = replayHistoryState(ctx, in.History, in.UploadsRoot, true); err != nil {
+			return nil, HistoryEntry{}, nil, fmt.Errorf("restore full history: %w", err)
+		}
+	default:
+		before := history
+		history = state.apply(history, *wake, state.end, state.sel, map[int][][]fantasy.Message{})
+		calibration.Rewrite = agentcore.MeasureRewrite(before, history, modelSlug)
 	}
 	imageParts, imageRefs := loadImageAttachments(ctx, in.ImageAttachments, in.UploadsRoot)
 	messages := make([]fantasy.Message, 0, len(history)+2)
@@ -1929,9 +1956,44 @@ func assembleTurnMessages(ctx context.Context, in TurnInput, now time.Time) ([]f
 		Text: in.UserMessage, Images: imageRefs, Kind: in.InputKind,
 		RuntimeToday: noteDay, TurnStart: noteDay == "",
 		SenderEmail: in.SenderEmail, AdminEmail: in.AdminEmail,
+		Wake: wake,
 	})
 	userEntry.InjectedContext = in.InjectedContext
-	return messages, userEntry, nil
+	return messages, userEntry, calibration, nil
+}
+
+// storedCalibration is what the latest measured turn says about the size of
+// the replayed history: its stored rate, or, for a turn stored before rates
+// were, the input size of its last call next to the history that call carried
+// (all but the answer it wrote). A turn on another model says nothing.
+func storedCalibration(entries []HistoryEntry, history []fantasy.Message, modelSlug string) *agentcore.TokenCalibration {
+	cal := &agentcore.TokenCalibration{Model: modelSlug}
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].Type == "summary" {
+			break // the measured history is gone
+		}
+		if entries[i].Type != "turn_summary" {
+			continue
+		}
+		var c TurnSummaryContent
+		if json.Unmarshal(entries[i].Content, &c) != nil || c.Model != modelSlug {
+			break
+		}
+		if c.TokenRate <= 0 && c.PromptTokensLastStep <= 0 {
+			continue // stopped or failed before a call was measured
+		}
+		cal.Rate = c.TokenRate
+		sent := len(history)
+		for sent > 0 && history[sent-1].Role != fantasy.MessageRoleAssistant {
+			sent--
+		}
+		if cal.Rate <= 0 && sent > 0 {
+			cal.PromptTokens = c.PromptTokensLastStep
+			cal.HistoryTokens = agentcore.EstimateHistoryTokens(history[:sent-1], modelSlug)
+		}
+		break
+	}
+	return cal
 }
 
 // interactiveRunSelection maps the conversation's opt-in list to the per-run
@@ -2187,7 +2249,7 @@ func (m *Manager) RunTurn(ctx context.Context, in TurnInput, sink EventSink) (*T
 		return nil, err
 	}
 
-	messages, userEntry, err := assembleTurnMessages(ctx, in, startedAt)
+	messages, userEntry, calibration, err := assembleTurnMessages(ctx, in, modelSlug, startedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -2266,6 +2328,9 @@ func (m *Manager) RunTurn(ctx context.Context, in TurnInput, sink EventSink) (*T
 		SteerSource:      in.SteerSource,
 	}
 	tc.Overlay = overlay
+	tc.TokenCalibration = calibration
+	sleepSummarizer, carry := in.sleepSummarizer(model)
+	tc.SleepSummarizer = sleepSummarizer
 
 	res, runErr := RunInteractiveTurn(ctx, tc, turnSink{sink: sink, senderEmail: in.SenderEmail})
 	effectiveModelSlug := defaultIfEmpty(strings.TrimSpace(res.ModelSlug), modelSlug)
@@ -2280,7 +2345,10 @@ func (m *Manager) RunTurn(ctx context.Context, in TurnInput, sink EventSink) (*T
 	case res.Cancelled:
 		tr, trErr = m.cancelledTurnResult(res, userEntry, in.SenderEmail, effectiveModelSlug, startedAt, ctx.Err(), sink, in.CommitTerminal)
 	default:
-		tr, trErr = m.completedTurnResult(res, userEntry, in.SenderEmail, effectiveModelSlug, startedAt, sink, in.CommitTerminal)
+		if carry != nil && (res.SleepNotes == "" || carry.Text == "") {
+			carry = nil
+		}
+		tr, trErr = m.completedTurnResult(res, userEntry, in.SenderEmail, effectiveModelSlug, startedAt, carry, sink, in.CommitTerminal)
 	}
 	if tr != nil {
 		tr.FellBack = effectiveModelSlug != modelSlug
@@ -2359,6 +2427,7 @@ func (m *Manager) cancelledTurnResult(res agentcore.Result, userEntry HistoryEnt
 		Model:                modelSlug,
 		SwappedToFallback:    res.SwappedToFallback,
 		Compactions:          res.Compactions,
+		TokenRate:            res.TokenRate,
 	}
 	newHistory = append(newHistory, mustEntry("assistant", "turn_summary", summary))
 	// Same terminal gate as the completed path (#798): partial work commits
@@ -2438,6 +2507,7 @@ func (m *Manager) failedTurnResult(ctx context.Context, runErr error, res agentc
 		Model:                modelSlug,
 		SwappedToFallback:    res.SwappedToFallback,
 		Compactions:          res.Compactions,
+		TokenRate:            res.TokenRate,
 	}, commitTerminal)
 	// modelSlug is a user-selected string and runErr can embed provider
 	// response text — CR/LF-strip both so neither can forge a log entry
@@ -2454,7 +2524,7 @@ func (m *Manager) failedTurnResult(ctx context.Context, runErr error, res agentc
 // accumulated transcript to history entries, appends the turn_summary, commits
 // canonical history behind the terminal gate, emits turn.completed, and builds
 // the TurnResult. Mirrors cancelledTurnResult for the completed path.
-func (m *Manager) completedTurnResult(res agentcore.Result, userEntry HistoryEntry, senderEmail, modelSlug string, startedAt time.Time, sink EventSink, commitTerminal func([]HistoryEntry, bool) error) (*TurnResult, error) {
+func (m *Manager) completedTurnResult(res agentcore.Result, userEntry HistoryEntry, senderEmail, modelSlug string, startedAt time.Time, carry *CarryForward, sink EventSink, commitTerminal func([]HistoryEntry, bool) error) (*TurnResult, error) {
 	newHistory := make([]HistoryEntry, 0, len(res.Entries)+2)
 	newHistory = append(newHistory, userEntry)
 	newHistory = append(newHistory, mapRunEntriesWithSender(res.Entries, resolveTurnSender(userEntry, senderEmail))...)
@@ -2473,6 +2543,8 @@ func (m *Manager) completedTurnResult(res agentcore.Result, userEntry HistoryEnt
 		Model:                modelSlug,
 		SwappedToFallback:    res.SwappedToFallback,
 		Compactions:          res.Compactions,
+		TokenRate:            res.TokenRate,
+		CarryForward:         carry,
 	}
 	newHistory = append(newHistory, mustEntry("assistant", "turn_summary", summary))
 
@@ -2488,7 +2560,7 @@ func (m *Manager) completedTurnResult(res agentcore.Result, userEntry HistoryEnt
 		}
 	}
 
-	sink.Emit("turn.completed", map[string]any{
+	completed := map[string]any{
 		"cost_usd":                usage.CostUSD,
 		"prompt_tokens":           usage.PromptTokens,
 		"prompt_tokens_last_step": usage.LastStepInputTokens,
@@ -2498,7 +2570,12 @@ func (m *Manager) completedTurnResult(res agentcore.Result, userEntry HistoryEnt
 		"reasoning_tokens":        usage.ReasoningTokens,
 		"duration_ms":             summary.DurationMs,
 		"model":                   modelSlug,
-	})
+	}
+	if carry != nil {
+		// The reply says so where it happened (docs/PATROL-COST-CONTROLS.md).
+		completed["carry_forward"] = true
+	}
+	sink.Emit("turn.completed", completed)
 
 	return &TurnResult{
 		FinalText:           finalText,

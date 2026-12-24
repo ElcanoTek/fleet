@@ -34,6 +34,7 @@ export type ChatPatrolSummary = {
   duration_seconds?: number;
   max_runs?: number;
   allow_multiple?: boolean;
+  full_history?: boolean;
   /** The sha256 of the call's whole name and instructions: the card shows long ones cut. */
   title_sha256?: string;
   prompt_sha256?: string;
@@ -67,6 +68,7 @@ export function parseChatPatrolSummary(v: unknown): ChatPatrolSummary | null {
     if (n !== undefined) out[k] = n;
   }
   if (r.allow_multiple === true) out.allow_multiple = true;
+  if (typeof r.full_history === "boolean") out.full_history = r.full_history;
   for (const k of ["title_sha256", "prompt_sha256"] as const) {
     const s = r[k];
     if (typeof s === "string" && SHA256_HEX.test(s)) out[k] = s;
@@ -111,6 +113,10 @@ function timerWords(seconds: number): string {
 function runLimitWords(n: number): string {
   if (n <= 0) return tr("None: it runs until you stop it");
   return tCount(n, "Stops after 1 run", "Stops after {0} runs");
+}
+
+function historyWords(full: boolean): string {
+  return full ? tr("Reread in full on every run") : tr("Shortened after an idle hour");
 }
 
 /** Live: armed or paused. */
@@ -190,6 +196,7 @@ export function chatPatrolCard(p: ChatPatrolSummary, schedules: readonly ChatSch
       if (p.timezone) settings.push({ label: tr("Time zone"), value: p.timezone });
       if ((p.max_runs ?? 0) > 0) settings.push({ label: tr("Run limit"), value: runLimitWords(p.max_runs ?? 0) });
     }
+    if (p.full_history !== undefined) settings.push({ label: tr("Chat history"), value: historyWords(p.full_history) });
     // Settled, a create that could have changed the person's patrol in
     // place no longer says which it did: its title names the patrol only.
     const unknown = !schedules && !timer && !p.allow_multiple;
@@ -250,6 +257,9 @@ export function chatPatrolCard(p: ChatPatrolSummary, schedules: readonly ChatSch
   } else if (p.max_runs === undefined && toPatrol && targetTimer) {
     change(tr("Run limit"), runLimitWords(0));
   }
+  if (p.full_history !== undefined) {
+    change(tr("Chat history"), historyWords(p.full_history), target ? historyWords(target.full_history === true) : undefined);
+  }
   const title = target
     ? target.kind === "timer"
       ? tr("Change the timer “{0}”", [target.title])
@@ -300,6 +310,8 @@ function replaceCard(p: ChatPatrolSummary, target: ChatSchedule): ChatPatrolCard
   change(tr("Repeats"), cadenceWords({ kind: "patrol", cron: p.cron }), cadenceWords(target));
   change(tr("Time zone"), p.timezone ?? "UTC", target.timezone ?? "UTC");
   change(tr("Run limit"), runLimitWords(p.max_runs ?? 0), runLimitWords(target.max_runs ?? 0));
+  // Left out, the patrol keeps the setting it has.
+  if (p.full_history !== undefined) change(tr("Chat history"), historyWords(p.full_history), historyWords(target.full_history === true));
   const footer = [tr("Approving changes your patrol “{0}” instead of adding a second one.", [target.title])];
   if (target.status === "paused") footer.push(tr("It is paused, and approving resumes it."));
   const prompt = p.prompt ?? "";

@@ -697,6 +697,13 @@ func TestAllLLMCallSitesWirePromptCachingAndRouting_ASTGuard(t *testing.T) {
 			requireCacheSymbol:   "PromptCachingStep",
 			requireRoutingSymbol: "RoutingProviderOptions",
 		},
+		// A summary behind the run's own prompt: it repeats the run's provider
+		// options (CompactionSummarizeInput.ProviderOptions, the engine's
+		// providerOptions with its routing) because others would miss its cache.
+		"internal/agent/cached_summary.go": {
+			requireCacheSymbol:   "PromptCachingStep",
+			requireRoutingSymbol: "ProviderOptions: in.ProviderOptions",
+		},
 		"internal/agent/verifier.go": {
 			requireCacheSymbol:      "PromptCachingStep",
 			requireRoutingSymbol:    "RoutingProviderOptions",

@@ -90,6 +90,7 @@ func (e *engine) setModelContextPrefix(systemPrompt string, registeredTools []fa
 		return
 	}
 	e.modelContextPrefix = buildModelContextPrefixBudget(systemPrompt, registeredTools)
+	e.systemPrompt, e.tools = systemPrompt, registeredTools
 }
 
 // ModelContextBudgetStep exposes the shared aggregate guard for auxiliary

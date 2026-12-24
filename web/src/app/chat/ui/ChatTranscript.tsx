@@ -1340,6 +1340,13 @@ export function ChatTranscript({
                                 </div>
                               ) : null}
 
+                              {message.carryForward ? (
+                                <div className="flex items-center gap-2 rounded-[0.75rem] border border-[var(--color-border-strong)] bg-[var(--color-overlay-soft)] px-3 py-2 text-[0.75rem] text-[var(--color-text-secondary)]">
+                                  <span className="inline-block size-1.5 shrink-0 rounded-full bg-[var(--color-accent)]" />
+                                  {tr("Notes saved for the next run. If it starts after more than an hour, it reads them instead of the whole chat. To turn this off, edit the patrol.")}
+                                </div>
+                              ) : null}
+
                               {message.cancelled ? (
                                 <div className="flex items-center gap-2 text-[0.75rem] text-[var(--color-text-muted)]">
                                   <span className="inline-block size-1.5 rounded-full bg-[var(--color-text-muted)]" />

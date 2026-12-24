@@ -22,7 +22,7 @@ func TestTurnRequestIsAPrefixOfTheNext(t *testing.T) {
 	day1 := time.Date(2026, 8, 12, 23, 58, 0, 0, time.UTC)
 	day2 := day1.Add(5 * time.Minute) // past midnight: 2026-08-13
 
-	turn1, entry1, err := assembleTurnMessages(context.Background(), TurnInput{UserMessage: "pull yesterday's report"}, day1)
+	turn1, entry1, _, err := assembleTurnMessages(context.Background(), TurnInput{UserMessage: "pull yesterday's report"}, "", day1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestTurnRequestIsAPrefixOfTheNext(t *testing.T) {
 	}
 
 	history := []HistoryEntry{entry1, mustEntry("assistant", "text", TextContent{Text: "Here it is."})}
-	turn2, _, err := assembleTurnMessages(context.Background(), TurnInput{UserMessage: "check again", History: history}, day2)
+	turn2, _, _, err := assembleTurnMessages(context.Background(), TurnInput{UserMessage: "check again", History: history}, "", day2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestSameDayTurnsSendOneRuntimeNote(t *testing.T) {
 		{now.Add(24 * time.Hour), "2026-08-13", 1, 1},
 		{now.Add(25 * time.Hour), "", 1, 1},
 	} {
-		got, entry, err := assembleTurnMessages(context.Background(), TurnInput{UserMessage: "check again", History: history}, tc.at)
+		got, entry, _, err := assembleTurnMessages(context.Background(), TurnInput{UserMessage: "check again", History: history}, "", tc.at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -159,9 +159,9 @@ func TestSameDayTurnsSendOneRuntimeNote(t *testing.T) {
 func TestRuntimeNoteSentWhenHistoryHasNone(t *testing.T) {
 	now := time.Date(2026, 8, 12, 9, 0, 0, 0, time.UTC)
 	for _, text := range []string{"hello", "## Runtime today (authoritative)\n\n- runtime_today: 2026-08-12\n"} {
-		got, entry, err := assembleTurnMessages(context.Background(), TurnInput{UserMessage: "go", History: []HistoryEntry{
+		got, entry, _, err := assembleTurnMessages(context.Background(), TurnInput{UserMessage: "go", History: []HistoryEntry{
 			mustEntry("user", "text", TextContent{Text: text}), mustEntry("assistant", "text", TextContent{Text: "hi"}),
-		}}, now)
+		}}, "", now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -175,7 +175,7 @@ func TestRuntimeNoteSentWhenHistoryHasNone(t *testing.T) {
 // what the model sees, the next turn states the date again.
 func TestRuntimeNoteReturnsAfterCompaction(t *testing.T) {
 	now := time.Date(2026, 8, 12, 9, 0, 0, 0, time.UTC)
-	_, first, err := assembleTurnMessages(context.Background(), TurnInput{UserMessage: "pull the report"}, now)
+	_, first, _, err := assembleTurnMessages(context.Background(), TurnInput{UserMessage: "pull the report"}, "", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func TestRuntimeNoteReturnsAfterCompaction(t *testing.T) {
 		if got := agentcore.LastRuntimeDate(replayed); got != "" {
 			t.Fatalf("%s: the note is still in the replay (%s); the case tests nothing", name, got)
 		}
-		got, entry, err := assembleTurnMessages(context.Background(), TurnInput{UserMessage: "check again", History: history}, now.Add(time.Hour))
+		got, entry, _, err := assembleTurnMessages(context.Background(), TurnInput{UserMessage: "check again", History: history}, "", now.Add(time.Hour))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -227,7 +227,7 @@ func TestReplay_TurnWithoutNoteAfterAnUnfinishedTurn(t *testing.T) {
 			history = append(history, e)
 		}
 	}
-	sent, second, err := assembleTurnMessages(context.Background(), TurnInput{UserMessage: "go on", History: history}, now)
+	sent, second, _, err := assembleTurnMessages(context.Background(), TurnInput{UserMessage: "go on", History: history}, "", now)
 	if err != nil {
 		t.Fatal(err)
 	}

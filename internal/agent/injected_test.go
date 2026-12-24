@@ -93,10 +93,10 @@ func TestReplayHistoryRecomposesInjectedContext(t *testing.T) {
 // injected suffix beside them — while the model message is composed. This is
 // the write that makes a branch copy clean.
 func TestAssembleTurnMessagesSplitsThePersistedEntry(t *testing.T) {
-	msgs, entry, err := assembleTurnMessages(context.Background(), TurnInput{
+	msgs, entry, _, err := assembleTurnMessages(context.Background(), TurnInput{
 		UserMessage:     "what is the CPM?",
 		InjectedContext: injectedAttachmentBlock,
-	}, time.Now())
+	}, "", time.Now())
 	if err != nil {
 		t.Fatalf("assembleTurnMessages: %v", err)
 	}

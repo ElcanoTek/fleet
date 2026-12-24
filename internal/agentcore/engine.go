@@ -86,6 +86,11 @@ type engine struct {
 	// ceiling information — the pre-#1118 behavior.
 	runOrch *orchestrationState
 
+	// stepMessages is the latest step's history as sent, reasoning blocks
+	// included, ahead of the request-local notices and reducers. sleepNotes
+	// repeats it to stay behind the cached prompt.
+	stepMessages []fantasy.Message
+
 	// consecutiveCompactions counts CONSECUTIVE ROUNDS that needed a
 	// force-compaction. It increments (at most once per round) when
 	// forceCompactMessageHistory actually compacts, is reset only by a round
@@ -198,6 +203,17 @@ type engine struct {
 	// the active model window, completion allowance, provider headroom, and the
 	// live inner-step messages before every Fantasy provider call (#793).
 	modelContextPrefix modelContextPrefixBudget
+
+	// systemPrompt and tools are what every call of the run is sent before its
+	// history (setModelContextPrefix), kept so a summary can be asked for
+	// behind the same cached prefix (CompactionSummarizeInput.SystemPrompt).
+	systemPrompt string
+	tools        []fantasy.AgentTool
+	// calibration is the run's token calibration (token_calibration.go), nil
+	// when the driver did not ask for one. sentHistoryTokens is the estimated
+	// size of the history the step in flight was sent.
+	calibration       *TokenCalibration
+	sentHistoryTokens int
 }
 
 // ErrContextBudgetExhausted is returned when a force-compaction has fired on
@@ -353,6 +369,23 @@ type CompactionSummarizeInput struct {
 	// turn's task (a previous patrol run, an older question) for the goal in
 	// progress. Empty when the run noted none.
 	CurrentRequest string
+
+	// Prefix, SystemPrompt, Tools, ProviderOptions, MaxCompletionTokens and
+	// Temperature are the request the run has been sending, up to and including
+	// the messages to summarize: the pinned head and Droppable exactly as they
+	// were sent (Droppable itself has signatures and re-attached skill text
+	// taken out). A summary asked for as one more user message after Prefix
+	// reads it from the provider's prompt cache instead of paying the full
+	// input price for it again. Tools carries the governed tools; a summarizer
+	// must offer them only through DeclareOnlyTools, which refuses to run any.
+	// Prefix is nil when the engine does not know the run's prompt (engines
+	// built directly in tests).
+	Prefix              []fantasy.Message
+	SystemPrompt        string
+	Tools               []fantasy.AgentTool
+	ProviderOptions     fantasy.ProviderOptions
+	MaxCompletionTokens int64
+	Temperature         float64
 }
 
 // bindRunUsage gives the engine the run's orchestration state so the
@@ -366,7 +399,10 @@ func (e *engine) bindRunUsage(orch *orchestrationState) { e.runOrch = orch }
 // closing over the bound run state when present. The usage is attributed to
 // the engine's primary model slug — the model the interactive summarizer
 // calls (tc.Model) — which is what selects a per-model price override (#297).
-func (e *engine) compactionSummarizeInput(droppable []fantasy.Message) CompactionSummarizeInput {
+//
+// prefix is the history as sent up to the end of droppable (see
+// CompactionSummarizeInput.Prefix).
+func (e *engine) compactionSummarizeInput(prefix, droppable []fantasy.Message) CompactionSummarizeInput {
 	// The summary is asked for in a user message of its own, so no Gemini
 	// signature is needed, and the summarizer may be another model.
 	//
@@ -374,6 +410,15 @@ func (e *engine) compactionSummarizeInput(droppable []fantasy.Message) Compactio
 	// (withSkillsReattached), so the summarizer sees only a line naming it:
 	// it neither pays for the text nor restates it.
 	in := CompactionSummarizeInput{Droppable: withoutSkillReattachBlocks(withoutGeminiSignatures(droppable)), Model: e.currentModel(), CurrentRequest: e.turnRequest}
+	if e.systemPrompt != "" {
+		slug := slugOf(e.currentModel())
+		in.Prefix = slices.Clone(prefix)
+		in.SystemPrompt = e.systemPrompt
+		in.Tools = e.tools
+		in.ProviderOptions = e.providerOptions(slug)
+		in.MaxCompletionTokens = completionTokensForModel(slug, int64(e.maxCompletionTokens))
+		in.Temperature = e.temperature
+	}
 	orch := e.runOrch
 	if orch == nil {
 		return in
@@ -461,7 +506,7 @@ func (e *engine) forceCompactMessageHistory(ctx context.Context, messages []fant
 		return messages
 	}
 
-	summary := e.compactionSummary(ctx, middle, tail,
+	summary := e.compactionSummary(ctx, messages[:tailStart], middle, tail,
 		"dropped to fit the model's context window after the provider rejected the prompt size.")
 
 	e.logCompactionSummary(summary)
@@ -481,10 +526,13 @@ func (e *engine) forceCompactMessageHistory(ctx context.Context, messages []fant
 // with the full text of the skill files dropped read or carried and kept no
 // longer shows (skill_reattach.go), so a skill's instructions outlive the
 // messages that read them.
-func (e *engine) compactionSummary(ctx context.Context, dropped, kept []fantasy.Message, reason string) fantasy.Message {
+//
+// prefix is the history as sent up to the end of dropped, for a summarizer
+// that asks behind the run's cached prompt.
+func (e *engine) compactionSummary(ctx context.Context, prefix, dropped, kept []fantasy.Message, reason string) fantasy.Message {
 	var summary fantasy.Message
 	if e.compactionSummarizer != nil {
-		summary = e.compactionSummarizer(ctx, e.compactionSummarizeInput(dropped))
+		summary = e.compactionSummarizer(ctx, e.compactionSummarizeInput(prefix, dropped))
 	} else {
 		summary = fantasy.NewUserMessage(fmt.Sprintf("%s] %s %s %s",
 			compactionSummaryPrefix, plural.Count(len(dropped), "earlier message", "earlier messages"), plural.Word(len(dropped), "was", "were"), reason))
@@ -771,7 +819,7 @@ func (e *engine) proactiveCompactKeeping(ctx context.Context, source, kept []fan
 	droppable := source[head : head+midpoint]
 	keep := messages[head+midpoint:]
 
-	summary := e.compactionSummary(ctx, droppable, keep,
+	summary := e.compactionSummary(ctx, source[:head+midpoint], droppable, keep,
 		"summarized to relieve context-window pressure before the prompt overflowed.")
 
 	out, record := e.spliceCompaction(messages[:head], droppable, keep, summary)
@@ -907,7 +955,15 @@ func (e *engine) estimateRequestTokens(messages []fantasy.Message) int {
 
 func (e *engine) estimateRequestTokensForSlug(messages []fantasy.Message, modelSlug string) int {
 	prefix := e.modelContextPrefix
-	return estimateBudgetMessagesTokensForModel(messages, prefix, modelSlug) + prefix.systemTokens + prefix.toolTokens
+	reserved := prefix.systemTokens + prefix.toolTokens
+	plain := estimateBudgetMessagesTokensForModel(messages, prefix, modelSlug) + reserved
+	rate := e.calibratedRate(modelSlug)
+	if rate <= minTokenCalibration {
+		return plain
+	}
+	// Scaled from the size the messages are sent at, which is what the rate
+	// was measured on.
+	return max(plain, reserved+int(rate*float64(EstimateHistoryTokens(messages, modelSlug))))
 }
 
 // contextPressureResult carries a pre-round context-pressure check's outcome
@@ -1334,6 +1390,9 @@ type roundState struct {
 
 func (r *roundState) checkpointStep(ctx context.Context, opts fantasy.PrepareStepFunctionOptions) (context.Context, fantasy.PrepareStepResult, error) {
 	r.recoveryMessages = messagesForReplay(opts.Messages[r.systemPrefix:])
+	if r.engine != nil {
+		r.engine.stepMessages = slices.Clone(opts.Messages[r.systemPrefix:])
+	}
 	r.recoveryMark = r.sink.mark()
 	r.recoverySteps = opts.StepNumber
 	return ctx, fantasy.PrepareStepResult{}, nil
@@ -2170,6 +2229,7 @@ func (r *roundState) stream(ctx context.Context, ag fantasy.Agent, activeModel f
 			sink.onStepFinish()
 			meterPending()
 			r.engine.noteResendFloor(step.Usage)
+			r.engine.noteTokenCalibration(modelSlug, step.Usage)
 			return nil
 		},
 		PrepareStep: budgetGuardedStep(r.orch, chainPrepareStepFunctions(
@@ -2224,6 +2284,8 @@ func (r *roundState) stream(ctx context.Context, ag fantasy.Agent, activeModel f
 				// prompt; the tool definitions are cached with the prefix.
 				WithStablePrefixTokens(r.engine.modelContextPrefix.toolTokens),
 			),
+			// Last, so it sizes exactly what is sent.
+			r.engine.calibrationProbeStep(modelSlug),
 		)),
 	})
 	if exhaustedErr := creditsExhaustedRetry.Load(); exhaustedErr != nil && ctx.Err() == nil {

@@ -3219,6 +3219,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         cache_creation_tokens?: number;
         duration_ms?: number;
         model?: string;
+        carry_forward?: boolean;
       };
       // Settle first: a turn that ended without text.replace keeps its
       // narration as part of the answer (turnNarration.ts).
@@ -3235,6 +3236,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           m.content ||
           (m.reasoning || ctx.gap || m.cancelled ? "" : tr("No response returned.")),
         state: "done",
+        ...(p.carry_forward ? { carryForward: true } : {}),
         summary: {
           costUsd: p.cost_usd ?? 0,
           promptTokens: p.prompt_tokens ?? 0,

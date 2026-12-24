@@ -43,8 +43,8 @@ func TestSummarizeChatPatrolInput(t *testing.T) {
 		},
 		{
 			name:  "no zone is UTC, as the store saves it",
-			input: `{"action":"start","prompt":"p","cron":"*/30 * * * *","allow_multiple":true}`,
-			want:  map[string]any{"action": "create", "kind": "patrol", "prompt": "p", "prompt_sha256": wholeSHA("p"), "cron": "*/30 * * * *", "timezone": "UTC", "allow_multiple": true},
+			input: `{"action":"start","prompt":"p","cron":"*/30 * * * *","allow_multiple":true,"full_history":true}`,
+			want:  map[string]any{"action": "create", "kind": "patrol", "prompt": "p", "prompt_sha256": wholeSHA("p"), "cron": "*/30 * * * *", "timezone": "UTC", "allow_multiple": true, "full_history": true},
 		},
 		{
 			name:  "an inline zone becomes the zone",
@@ -70,8 +70,8 @@ func TestSummarizeChatPatrolInput(t *testing.T) {
 		},
 		{
 			name:  "update carries only its changes",
-			input: `{"action":"update","schedule_id":"cs-1","cron":" 0 */2 * * * ","max_runs":0,"title":"  "}`,
-			want:  map[string]any{"action": "update", "schedule_id": "cs-1", "kind": "patrol", "cron": "0 */2 * * *", "max_runs": float64(0)},
+			input: `{"action":"update","schedule_id":"cs-1","cron":" 0 */2 * * * ","max_runs":0,"title":"  ","full_history":false}`,
+			want:  map[string]any{"action": "update", "schedule_id": "cs-1", "kind": "patrol", "cron": "0 */2 * * *", "max_runs": float64(0), "full_history": false},
 		},
 		{
 			name:  "an update's timer length wins over a cadence and a run limit",

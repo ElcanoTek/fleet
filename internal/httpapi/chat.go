@@ -126,6 +126,8 @@ type chatRequest struct {
 	// (docs/RESUME-AFTER-APPROVAL.md). Message is then fleet's labelled
 	// notice, not the user's words.
 	inputKind string
+	// patrolFullHistory is the firing schedule's full_history.
+	patrolFullHistory bool
 	// adminSender is the administrator whose message the turn carries out
 	// (ADR-0115): who wrote an admin message (a queue row of mode 'admin'),
 	// or whose message a resume turn carries on (a 'resume' row naming them).
@@ -1096,6 +1098,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, user string, 
 		// and sent this turn, so their identity reaches the turn's MCP scope
 		// for ${FLEET_USER_EMAIL} (ADR-0087). Conversations have exactly one
 		// owner and store.Get is owner-scoped, so this is also the owner.
+		buf.patrolFullHistory = req.patrolFullHistory
 		s.runTurnAsync(turnCtx, turnCancel, buf, turnToken, convSnapshot, user, req.Message, injected, req.inputKind, req.typedByUser(), req.attended(), req.showsAutoSaveNotice, history, memories, projectInstructions, toAgentImageAttachments(imageAttachments), steer, agentcore.NewMCPUserIdentity(user))
 		// The turn (and its deferred finishTurn) is done: settle this turn's
 		// queue rows against the durable #798 record — the drained row
@@ -1508,9 +1511,13 @@ func (s *Server) runTurnAsync(
 		SteerSource:    steerSourceOrNil(steer),
 		InputKind:      inputKind,
 		Attended:       attended,
-		SenderEmail:    senderEmail,
-		AdminEmail:     adminEmailForTurn(turnCtx, inputKind),
-		MCPUser:        mcpUser,
+		// A patrol run leaves a record for the next one, and is sent the whole
+		// chat when its schedule says so (patrol_sleep.go).
+		PatrolFullHistory: buf.patrolFullHistory,
+		PatrolSleep:       s.patrolSleep(user, conv.ID, inputKind, journal),
+		SenderEmail:       senderEmail,
+		AdminEmail:        adminEmailForTurn(turnCtx, inputKind),
+		MCPUser:           mcpUser,
 	}, buf)
 	s.cancelAutoSubmitsIfTurnStopped(turnCtx, conv.ID)
 	// The turn's spend is recorded exactly once, whichever way it ended: a

@@ -328,6 +328,13 @@ func (s *fakeChatStore) GetBranchOrigin(_ context.Context, _, _ string) (*store.
 func (s *fakeChatStore) ListPendingApprovals(context.Context, string, string) ([]store.Approval, error) {
 	return nil, nil
 }
+func (s *fakeChatStore) ListConversationResolvedApprovals(context.Context, string) ([]store.Approval, error) {
+	return nil, nil
+}
+func (s *fakeChatStore) LoadConversationJournal(context.Context, string, time.Time) ([]store.TurnJournalRow, error) {
+	return nil, nil
+}
+
 func (s *fakeChatStore) ListResolvedApprovals(context.Context, string, string) ([]store.Approval, error) {
 	return nil, nil
 }

@@ -810,3 +810,40 @@ func TestRecovery_InjectedSteerRowCompletesWithTextPreserved(t *testing.T) {
 		t.Fatal("queue row completed as 'durably in history' but the steered text is not in history")
 	}
 }
+
+// LoadConversationJournal spans the chat's turns, keeps to its chat and to the
+// time asked for, and cuts results only.
+func TestLoadConversationJournal(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	ctx := context.Background()
+	convID := seedConvAndTurn(t, s, "t1")
+	other := seedConvAndTurn(t, s, "elsewhere")
+	if err := s.CreateTurn(ctx, "t2", convID, time.Now().Unix()+10); err != nil {
+		t.Fatal(err)
+	}
+	long := strings.Repeat("é", conversationJournalResultRunes+50)
+	for _, r := range []TurnJournalRow{
+		{TurnID: "t2", Seq: 1, Kind: TurnJournalIntent, CallID: "c", ToolName: "w", Content: long, CreatedAt: 200},
+		{TurnID: "t2", Seq: 2, Kind: TurnJournalResult, CallID: "c", ToolName: "w", Content: long, CreatedAt: 201},
+		{TurnID: "t1", Seq: 1, Kind: TurnJournalIntent, CallID: "c", ToolName: "w", Content: "{}", CreatedAt: 100},
+		{TurnID: "elsewhere", Seq: 1, Kind: TurnJournalIntent, CallID: "c", ToolName: "w", Content: "{}", CreatedAt: 200},
+	} {
+		if err := s.InsertTurnJournal(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := s.LoadConversationJournal(ctx, convID, time.Time{})
+	if err != nil || len(rows) != 3 || rows[0].TurnID != "t1" || rows[1].Seq != 1 {
+		t.Fatalf("whole chat: %d rows, %v", len(rows), err)
+	}
+	if rows[1].Content != long || len([]rune(rows[2].Content)) != conversationJournalResultRunes {
+		t.Error("want the call's arguments whole and its result cut")
+	}
+	if rows, err := s.LoadConversationJournal(ctx, convID, time.Unix(200, 0)); err != nil || len(rows) != 2 || rows[0].TurnID != "t2" {
+		t.Errorf("since turn 2: %d rows, %v", len(rows), err)
+	}
+	if rows, err := s.LoadConversationJournal(ctx, other, time.Time{}); err != nil || len(rows) != 1 {
+		t.Errorf("the other chat: %d rows, %v", len(rows), err)
+	}
+}
