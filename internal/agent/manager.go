@@ -186,6 +186,12 @@ type TurnInput struct {
 	// notice; the model sees the labelled text either way.
 	InputKind string
 
+	// Attended reports that a person sent this turn and can answer a question
+	// about it. It enables the spend checkpoint, which ends the turn by asking
+	// whether to go on. The zero value is unattended: a patrol, a webhook, an
+	// auto-submitted card or a resume must not stop to ask nobody.
+	Attended bool
+
 	// SenderEmail, when non-empty (multiplayer conversations), is persisted
 	// on the user entry (TextContent.SenderEmail) so every participant in the
 	// shared thread can see who sent which message.
@@ -220,7 +226,9 @@ type TurnResult struct {
 	CompletionTokens    int
 	CachedTokens        int
 	CacheCreationTokens int
-	CostUSD             float64
+	// ReasoningTokens is the hidden-thinking subset of CompletionTokens.
+	ReasoningTokens int
+	CostUSD         float64
 	// Model is the resolved OpenRouter slug this turn actually ran against.
 	Model string
 	// FellBack is true when the turn finished on another model than the one
@@ -251,6 +259,7 @@ func spentTurnResult(usage agentcore.RunUsage, modelSlug string, cancelled bool)
 		CompletionTokens:    usage.CompletionTokens,
 		CachedTokens:        usage.CachedTokens,
 		CacheCreationTokens: usage.CacheCreationTokens,
+		ReasoningTokens:     usage.ReasoningTokens,
 		CostUSD:             usage.CostUSD,
 		Model:               modelSlug,
 		Cancelled:           cancelled,
@@ -2205,6 +2214,7 @@ func (m *Manager) RunTurn(ctx context.Context, in TurnInput, sink EventSink) (*T
 		// runtime_today note; Run must not add a request-local one.
 		RuntimeDateInMessages: true,
 		EnableResendBudget:    in.InputKind == InputKindChatPatrol,
+		SpendCheckpoint:       in.Attended,
 		Label:                 in.ConversationID,
 		ConversationID:        in.ConversationID,
 		Model:                 model,
@@ -2332,6 +2342,7 @@ func (m *Manager) cancelledTurnResult(res agentcore.Result, userEntry HistoryEnt
 		CompletionTokens:     usage.CompletionTokens,
 		CachedTokens:         usage.CachedTokens,
 		CacheCreationTokens:  usage.CacheCreationTokens,
+		ReasoningTokens:      usage.ReasoningTokens,
 		DurationMs:           int(time.Since(startedAt).Milliseconds()),
 		Cancelled:            true,
 		Model:                modelSlug,
@@ -2365,6 +2376,7 @@ func (m *Manager) cancelledTurnResult(res agentcore.Result, userEntry HistoryEnt
 		"completion_tokens":       usage.CompletionTokens,
 		"cached_tokens":           usage.CachedTokens,
 		"cache_creation_tokens":   usage.CacheCreationTokens,
+		"reasoning_tokens":        usage.ReasoningTokens,
 		"duration_ms":             summary.DurationMs,
 		"model":                   modelSlug,
 	})
@@ -2375,6 +2387,7 @@ func (m *Manager) cancelledTurnResult(res agentcore.Result, userEntry HistoryEnt
 		CompletionTokens:    usage.CompletionTokens,
 		CachedTokens:        usage.CachedTokens,
 		CacheCreationTokens: usage.CacheCreationTokens,
+		ReasoningTokens:     usage.ReasoningTokens,
 		CostUSD:             usage.CostUSD,
 		Model:               modelSlug,
 		Cancelled:           true,
@@ -2408,6 +2421,7 @@ func (m *Manager) failedTurnResult(ctx context.Context, runErr error, res agentc
 		CompletionTokens:     usage.CompletionTokens,
 		CachedTokens:         usage.CachedTokens,
 		CacheCreationTokens:  usage.CacheCreationTokens,
+		ReasoningTokens:      usage.ReasoningTokens,
 		DurationMs:           int(time.Since(startedAt).Milliseconds()),
 		Failure:              &failure,
 		Model:                modelSlug,
@@ -2443,6 +2457,7 @@ func (m *Manager) completedTurnResult(res agentcore.Result, userEntry HistoryEnt
 		CompletionTokens:     usage.CompletionTokens,
 		CachedTokens:         usage.CachedTokens,
 		CacheCreationTokens:  usage.CacheCreationTokens,
+		ReasoningTokens:      usage.ReasoningTokens,
 		DurationMs:           int(time.Since(startedAt).Milliseconds()),
 		Model:                modelSlug,
 		SwappedToFallback:    res.SwappedToFallback,
@@ -2469,6 +2484,7 @@ func (m *Manager) completedTurnResult(res agentcore.Result, userEntry HistoryEnt
 		"completion_tokens":       usage.CompletionTokens,
 		"cached_tokens":           usage.CachedTokens,
 		"cache_creation_tokens":   usage.CacheCreationTokens,
+		"reasoning_tokens":        usage.ReasoningTokens,
 		"duration_ms":             summary.DurationMs,
 		"model":                   modelSlug,
 	})
@@ -2480,6 +2496,7 @@ func (m *Manager) completedTurnResult(res agentcore.Result, userEntry HistoryEnt
 		CompletionTokens:    usage.CompletionTokens,
 		CachedTokens:        usage.CachedTokens,
 		CacheCreationTokens: usage.CacheCreationTokens,
+		ReasoningTokens:     usage.ReasoningTokens,
 		CostUSD:             usage.CostUSD,
 		Model:               modelSlug,
 	}, nil

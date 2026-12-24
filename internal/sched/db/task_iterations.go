@@ -11,7 +11,7 @@ import (
 
 // ── task_iterations (per-iteration telemetry, #179, and the task-side spend record) ──
 
-const taskIterationColumns = "id, task_id, iteration_number, started_at, completed_at, worker_session_id, exit_condition_result, cost_usd, prompt_tokens, completion_tokens, status"
+const taskIterationColumns = "id, task_id, iteration_number, started_at, completed_at, worker_session_id, exit_condition_result, cost_usd, prompt_tokens, completion_tokens, reasoning_tokens, status"
 
 // AddTaskIteration inserts or updates a per-iteration telemetry row (upsert on
 // id, so a row created at iteration start can be finalized at iteration end).
@@ -55,12 +55,12 @@ func (db *Database) AddTaskIteration(ctx context.Context, it *models.TaskIterati
 		)
 		INSERT INTO task_iterations (
 			id, task_id, iteration_number, started_at, completed_at, worker_session_id,
-			exit_condition_result, cost_usd, prompt_tokens, completion_tokens, status,
+			exit_condition_result, cost_usd, prompt_tokens, completion_tokens, reasoning_tokens, status,
 			created_by, created_by_key_id, model
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
-			CASE WHEN EXISTS (SELECT 1 FROM task) THEN (SELECT created_by FROM task) ELSE $12::uuid END,
-			CASE WHEN EXISTS (SELECT 1 FROM task) THEN (SELECT created_by_key_id FROM task) ELSE $13::text END,
-			CASE WHEN EXISTS (SELECT 1 FROM task) THEN (SELECT model FROM task) ELSE $14::text END)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+			CASE WHEN EXISTS (SELECT 1 FROM task) THEN (SELECT created_by FROM task) ELSE $13::uuid END,
+			CASE WHEN EXISTS (SELECT 1 FROM task) THEN (SELECT created_by_key_id FROM task) ELSE $14::text END,
+			CASE WHEN EXISTS (SELECT 1 FROM task) THEN (SELECT model FROM task) ELSE $15::text END)
 		ON CONFLICT (id) DO UPDATE SET
 			completed_at = EXCLUDED.completed_at,
 			worker_session_id = EXCLUDED.worker_session_id,
@@ -68,6 +68,7 @@ func (db *Database) AddTaskIteration(ctx context.Context, it *models.TaskIterati
 			cost_usd = EXCLUDED.cost_usd,
 			prompt_tokens = EXCLUDED.prompt_tokens,
 			completion_tokens = EXCLUDED.completion_tokens,
+			reasoning_tokens = EXCLUDED.reasoning_tokens,
 			status = EXCLUDED.status`,
 		it.ID,
 		it.TaskID,
@@ -79,6 +80,7 @@ func (db *Database) AddTaskIteration(ctx context.Context, it *models.TaskIterati
 		it.CostUSD,
 		it.PromptTokens,
 		it.CompletionTokens,
+		it.ReasoningTokens,
 		it.Status,
 		it.CreatedBy,
 		it.CreatedByKeyID,
@@ -116,10 +118,11 @@ func scanTaskIteration(scanner interface{ Scan(...interface{}) error }) (*models
 		costUSD             sql.NullFloat64
 		promptTokens        sql.NullInt64
 		completionTokens    sql.NullInt64
+		reasoningTokens     sql.NullInt64
 	)
 	if err := scanner.Scan(
 		&it.ID, &it.TaskID, &it.IterationNumber, &it.StartedAt, &completedAt,
-		&workerSessionID, &exitConditionResult, &costUSD, &promptTokens, &completionTokens, &it.Status,
+		&workerSessionID, &exitConditionResult, &costUSD, &promptTokens, &completionTokens, &reasoningTokens, &it.Status,
 	); err != nil {
 		return nil, err
 	}
@@ -132,5 +135,6 @@ func scanTaskIteration(scanner interface{ Scan(...interface{}) error }) (*models
 	it.CostUSD = costUSD.Float64
 	it.PromptTokens = promptTokens.Int64
 	it.CompletionTokens = completionTokens.Int64
+	it.ReasoningTokens = reasoningTokens.Int64
 	return &it, nil
 }

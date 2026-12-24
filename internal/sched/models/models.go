@@ -536,7 +536,10 @@ type TaskIteration struct {
 	CostUSD             float64    `json:"cost_usd"`
 	PromptTokens        int64      `json:"prompt_tokens"`
 	CompletionTokens    int64      `json:"completion_tokens"`
-	Status              string     `json:"status"`
+	// ReasoningTokens is the hidden-thinking subset of CompletionTokens
+	// (migration 0226; 0 for an iteration recorded before it).
+	ReasoningTokens int64  `json:"reasoning_tokens,omitempty"`
+	Status          string `json:"status"`
 
 	// CreatedBy, CreatedByKeyID and Model are the runner's copy of the task's
 	// attribution (the task it is running). db.AddTaskIteration records the
@@ -1898,6 +1901,7 @@ type LogSession struct {
 	CompletionTokens    int          `json:"completion_tokens"`
 	CachedTokens        int          `json:"cached_tokens,omitempty"`
 	CacheCreationTokens int          `json:"cache_creation_tokens,omitempty"`
+	ReasoningTokens     int          `json:"reasoning_tokens,omitempty"`
 	Cost                float64      `json:"cost"`
 	CreatedAt           int64        `json:"created_at"`
 	UpdatedAt           int64        `json:"updated_at"`

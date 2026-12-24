@@ -246,7 +246,7 @@ func writeLogFile(ctx context.Context, session *LogSession, logFile string) {
 		logging.From(ctx).Warn("Warning: Failed to write log file", "err", err)
 		return
 	}
-	logging.From(ctx).Info("Session summary", "prompt_tokens", session.PromptTokens, "completion_tokens", session.CompletionTokens, "cost_usd", fmt.Sprintf("%.4f", session.Cost), "cached_tokens", session.CachedTokens, "cache_creation_tokens", session.CacheCreationTokens, "cache_hit_pct", fmt.Sprintf("%.1f", session.CumulativeCacheHitRate()))
+	logging.From(ctx).Info("Session summary", "prompt_tokens", session.PromptTokens, "completion_tokens", session.CompletionTokens, "cost_usd", fmt.Sprintf("%.4f", session.Cost), "cached_tokens", session.CachedTokens, "cache_creation_tokens", session.CacheCreationTokens, "reasoning_tokens", session.ReasoningTokens, "cache_hit_pct", fmt.Sprintf("%.1f", session.CumulativeCacheHitRate()))
 	logging.From(ctx).Info("Session log written", "path", logFile, "size_bytes", len(data))
 }
 

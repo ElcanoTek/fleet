@@ -141,6 +141,11 @@ const (
 // Informational — the hard stop is still budgetGuardedStep at the ceiling.
 const evtBudgetWindDown = "fleet.budget_winddown"
 
+// evtSpendCheckpoint is emitted once, when an attended chat turn's spend
+// crosses FLEET_CHAT_TURN_CHECKPOINT_USD and the model is told to pause and ask
+// the user (spendCheckpointStep). Informational: nothing is stopped.
+const evtSpendCheckpoint = "fleet.spend_checkpoint"
+
 // evtTextReplace tells live clients that the assistant's visible text is now
 // exactly payload["text"]. Enforcement rounds stream every draft via
 // text.delta; completeRun persists only the last completed response, and
@@ -150,10 +155,11 @@ const evtTextReplace = "text.replace"
 
 // Budget wind-down event payload fields.
 const (
-	evtFieldSpentCostUSD = "spent_cost_usd"
-	evtFieldMaxCostUSD   = "max_cost_usd"
-	evtFieldSpentTokens  = "spent_tokens"
-	evtFieldMaxTokens    = "max_tokens"
+	evtFieldSpentCostUSD  = "spent_cost_usd"
+	evtFieldMaxCostUSD    = "max_cost_usd"
+	evtFieldCheckpointUSD = "checkpoint_usd"
+	evtFieldSpentTokens   = "spent_tokens"
+	evtFieldMaxTokens     = "max_tokens"
 )
 
 // toolResultMaxStreamBytes bounds the tool-result text forwarded to the

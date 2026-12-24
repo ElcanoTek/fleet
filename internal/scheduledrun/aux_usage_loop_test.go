@@ -87,9 +87,14 @@ func TestConvertLogSession_CarriesAuxUsage(t *testing.T) {
 		PromptTokens: 30, CompletionTokens: 9, CostUSD: 0.01,
 	})
 
+	ls.ReasoningTokens = 42
+
 	out := convertLogSession(ls)
 	if out == nil {
 		t.Fatal("convertLogSession returned nil")
+	}
+	if out.ReasoningTokens != 42 {
+		t.Errorf("converted reasoning tokens = %d, want 42", out.ReasoningTokens)
 	}
 	if len(out.AuxUsage) != 2 {
 		t.Fatalf("converted aux usage records = %d, want 2", len(out.AuxUsage))

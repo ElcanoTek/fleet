@@ -242,8 +242,8 @@ func PromptCachingStep(model string, opts ...CacheOption) fantasy.PrepareStepFun
 		// Breakpoints 3 & 4: the last two non-system messages, skipping the
 		// summary index so we don't waste the rolling budget on a message that
 		// already carries a breakpoint, and skipping the request-local budget
-		// wind-down notice, whose live spend figures change every step — a
-		// breakpoint there can never hit (see isBudgetWindDownNotice).
+		// notices (wind-down, spend checkpoint), which the next call does not
+		// repeat — a breakpoint there can never hit (see isBudgetNotice).
 		rolling := 2
 		if cfg.stablePrefixOnly || stablePrefixOnly(model) {
 			rolling = 0
@@ -253,7 +253,7 @@ func PromptCachingStep(model string, opts ...CacheOption) fantasy.PrepareStepFun
 			if msgs[i].Role == fantasy.MessageRoleSystem {
 				continue
 			}
-			if i == summaryIdx || isBudgetWindDownNotice(msgs[i]) {
+			if i == summaryIdx || isBudgetNotice(msgs[i]) {
 				continue
 			}
 			msgs[i] = withAssistantTextCoalesced(msgs[i])
@@ -399,7 +399,7 @@ func isRuntimeDateMessage(m fantasy.Message) bool {
 // ended on a tool result is not recognized; the breakpoint then falls back to an
 // earlier turn start, which costs cache reads and nothing else.
 func isTurnStart(msgs []fantasy.Message, i int) bool {
-	if msgs[i].Role != fantasy.MessageRoleUser || isBudgetWindDownNotice(msgs[i]) {
+	if msgs[i].Role != fantasy.MessageRoleUser || isBudgetNotice(msgs[i]) {
 		return false
 	}
 	return i == 0 || msgs[i-1].Role != fantasy.MessageRoleTool

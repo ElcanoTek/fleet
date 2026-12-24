@@ -262,7 +262,7 @@ func TestSinglePassIteration(t *testing.T) {
 	task := &models.Task{ID: taskID, CreatedBy: &owner, CreatedByKeyID: &key, Model: &model}
 	start := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
 	end := start.Add(90 * time.Second)
-	sess := &models.LogSession{ID: "s-1", Cost: 0.42, PromptTokens: 1200, CompletionTokens: 300}
+	sess := &models.LogSession{ID: "s-1", Cost: 0.42, PromptTokens: 1200, CompletionTokens: 300, ReasoningTokens: 250}
 
 	ok := singlePassIteration(task, start, end, sess, nil)
 	if ok.TaskID != taskID || ok.IterationNumber != 1 || ok.Status != models.IterationStatusPassed {
@@ -273,7 +273,7 @@ func TestSinglePassIteration(t *testing.T) {
 	if ok.CreatedBy != &owner || ok.CreatedByKeyID != &key || ok.Model != &model {
 		t.Fatalf("attribution not carried: %v %v %v", ok.CreatedBy, ok.CreatedByKeyID, ok.Model)
 	}
-	if ok.WorkerSessionID != "s-1" || ok.CostUSD != 0.42 || ok.PromptTokens != 1200 || ok.CompletionTokens != 300 {
+	if ok.WorkerSessionID != "s-1" || ok.CostUSD != 0.42 || ok.PromptTokens != 1200 || ok.CompletionTokens != 300 || ok.ReasoningTokens != 250 {
 		t.Fatalf("spend not carried: %+v", ok)
 	}
 	if !ok.StartedAt.Equal(start) || ok.CompletedAt == nil || !ok.CompletedAt.Equal(end) {

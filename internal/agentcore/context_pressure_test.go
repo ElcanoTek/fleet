@@ -629,28 +629,31 @@ func TestCheckContextPressure_LargeWindowInteractiveDefaultCapsAndOverrides(t *t
 	if got := e.windowCheckpointLimit(model); got != defaultInteractiveContextCompactionMaxTokens {
 		t.Fatalf("interactive 1M windowCheckpointLimit = %d, want %d", got, defaultInteractiveContextCompactionMaxTokens)
 	}
-
-	// Below 250K tokens on a 1M model: no warning or compaction.
-	obs := &captureObserver{}
-	e.logSession.LastStepPromptTokens = 240_000
-	if res := e.checkContextPressure(context.Background(), msgs, model, newStreamSink(obs), false); res.warned || len(obs.events) != 0 {
-		t.Fatalf("240K on 1M window must stay silent, events=%v warned=%v", obs.events, res.warned)
+	if defaultInteractiveContextPressureWarnMaxTokens != 150_000 || defaultInteractiveContextCompactionMaxTokens != 200_000 {
+		t.Fatalf("default caps = %d/%d, want 150000/200000", defaultInteractiveContextPressureWarnMaxTokens, defaultInteractiveContextCompactionMaxTokens)
 	}
 
-	// At 260K tokens on a 1M model: emits fleet.context_pressure without compacting.
+	// Below 150K tokens on a 1M model: no warning or compaction.
+	obs := &captureObserver{}
+	e.logSession.LastStepPromptTokens = 140_000
+	if res := e.checkContextPressure(context.Background(), msgs, model, newStreamSink(obs), false); res.warned || len(obs.events) != 0 {
+		t.Fatalf("140K on 1M window must stay silent, events=%v warned=%v", obs.events, res.warned)
+	}
+
+	// At 160K tokens on a 1M model: emits fleet.context_pressure without compacting.
 	obs = &captureObserver{}
-	e.logSession.LastStepPromptTokens = 260_000
+	e.logSession.LastStepPromptTokens = 160_000
 	res := e.checkContextPressure(context.Background(), msgs, model, newStreamSink(obs), false)
 	if !res.warned || !hasEvent(obs.events, evtContextPressure) || hasEvent(obs.events, evtContextCompacted) {
-		t.Fatalf("260K on 1M window must warn without compacting, events=%v warned=%v", obs.events, res.warned)
+		t.Fatalf("160K on 1M window must warn without compacting, events=%v warned=%v", obs.events, res.warned)
 	}
 
-	// At 360K tokens on a 1M model: proactively compacts.
+	// At 210K tokens on a 1M model: proactively compacts.
 	obs = &captureObserver{}
-	e.logSession.LastStepPromptTokens = 360_000
+	e.logSession.LastStepPromptTokens = 210_000
 	res = e.checkContextPressure(context.Background(), msgs, model, newStreamSink(obs), false)
 	if !hasEvent(obs.events, evtContextCompacted) || len(res.messages) >= len(msgs) {
-		t.Fatalf("360K on 1M window must compact, events=%v len=%d", obs.events, len(res.messages))
+		t.Fatalf("210K on 1M window must compact, events=%v len=%d", obs.events, len(res.messages))
 	}
 
 	// Explicit fractional env vars override the default interactive token caps.
@@ -688,28 +691,89 @@ func TestCheckContextPressure_PatrolWithResendBudgetOffTakesInteractiveCaps(t *t
 	}
 
 	obs := &captureObserver{}
-	patrol.logSession.LastStepPromptTokens = 260_000
+	patrol.logSession.LastStepPromptTokens = 160_000
 	res := patrol.checkContextPressure(context.Background(), msgs, model, newStreamSink(obs), false)
 	if !res.warned || !hasEvent(obs.events, evtContextPressure) || hasEvent(obs.events, evtContextCompacted) {
-		t.Fatalf("patrol, budget off: 260K on 1M window must warn without compacting, events=%v warned=%v", obs.events, res.warned)
+		t.Fatalf("patrol, budget off: 160K on 1M window must warn without compacting, events=%v warned=%v", obs.events, res.warned)
 	}
 
 	obs = &captureObserver{}
-	patrol.logSession.LastStepPromptTokens = 360_000
+	patrol.logSession.LastStepPromptTokens = 210_000
 	res = patrol.checkContextPressure(context.Background(), msgs, model, newStreamSink(obs), false)
 	if !hasEvent(obs.events, evtContextCompacted) || len(res.messages) >= len(msgs) {
-		t.Fatalf("patrol, budget off: 360K on 1M window must compact, events=%v len=%d", obs.events, len(res.messages))
+		t.Fatalf("patrol, budget off: 210K on 1M window must compact, events=%v len=%d", obs.events, len(res.messages))
 	}
 
 	scheduled := newMockEngine(t, model)
 	scheduled.requireCompactionOptIn = true
-	if got := scheduled.windowCompactionTokens(1_000_000); got != 900_000 {
+	if got := scheduled.windowCompactionTokens(1_000_000, slug); got != 900_000 {
 		t.Fatalf("scheduled, budget off: windowCompactionTokens = %d, want 900000", got)
 	}
 
 	t.Setenv("FLEET_CONTEXT_RESEND_BUDGET_TOKENS", "80000")
-	if got := patrol.windowCompactionTokens(1_000_000); got != 900_000 {
+	if got := patrol.windowCompactionTokens(1_000_000, slug); got != 900_000 {
 		t.Fatalf("patrol, budget on: windowCompactionTokens = %d, want 900000", got)
+	}
+}
+
+// Haiku 5.5 costs 5x from 100K prompt tokens, so a chat on it warns at 70K and
+// compacts at 90K, below the price step; an explicit operator threshold still
+// wins, and an engine that takes no chat caps is not affected.
+func TestCheckContextPressure_Haiku55CompactsBelowItsPriceStep(t *testing.T) {
+	const slug = "anthropic/claude-haiku-5.5"
+	recordContextMaxForModel(context.Background(), &namedMockModel{name: slug}, 1_000_000)
+	model := &namedMockModel{name: slug}
+	e := newMockEngine(t, model)
+	msgs := fillerMessages(8, 200)
+
+	if got := e.windowCheckpointLimit(model); got != 90_000 {
+		t.Fatalf("windowCheckpointLimit = %d, want 90000", got)
+	}
+	for _, tc := range []struct {
+		used               int
+		warned, compaction bool
+	}{{69_000, false, false}, {71_000, true, false}, {91_000, false, true}} {
+		obs := &captureObserver{}
+		e.logSession.LastStepPromptTokens = tc.used
+		res := e.checkContextPressure(context.Background(), msgs, model, newStreamSink(obs), false)
+		if res.warned != tc.warned || hasEvent(obs.events, evtContextCompacted) != tc.compaction {
+			t.Errorf("used=%d: warned=%v events=%v, want warned=%v compaction=%v", tc.used, res.warned, obs.events, tc.warned, tc.compaction)
+		}
+	}
+
+	scheduled := newMockEngine(t, model)
+	scheduled.requireCompactionOptIn = true
+	if got := scheduled.windowCompactionTokens(1_000_000, slug); got != 900_000 {
+		t.Errorf("scheduled windowCompactionTokens = %d, want 900000", got)
+	}
+
+	t.Setenv("FLEET_CONTEXT_PRESSURE_WARN_THRESHOLD", "0.20")
+	t.Setenv("FLEET_CONTEXT_COMPACTION_THRESHOLD", "0.30")
+	if got := e.windowCheckpointLimit(model); got != 300_000 {
+		t.Errorf("explicit 0.30: windowCheckpointLimit = %d, want 300000", got)
+	}
+	if e.atWindowPressureWarn(199_000, 1_000_000, slug) || !e.atWindowPressureWarn(200_000, 1_000_000, slug) {
+		t.Error("explicit 0.20 warning threshold must replace the 70K cap")
+	}
+}
+
+func TestInteractiveContextCaps(t *testing.T) {
+	for slug, want := range map[string][2]int{
+		"anthropic/claude-haiku-5.5":            {70_000, 90_000},
+		"openrouter/Anthropic/Claude-Haiku-5.5": {70_000, 90_000},
+		"anthropic/claude-haiku-5.5:nitro":      {70_000, 90_000},
+		"anthropic/claude-haiku-4.5":            {150_000, 200_000},
+		"google/gemini-helium":                  {150_000, 200_000},
+		"":                                      {150_000, 200_000},
+	} {
+		if warn, compact := interactiveContextCaps(slug); warn != want[0] || compact != want[1] {
+			t.Errorf("%q: caps = %d/%d, want %d/%d", slug, warn, compact, want[0], want[1])
+		}
+	}
+	// A window smaller than the cap keeps its own fraction.
+	e := newMockEngine(t, &namedMockModel{name: "small"})
+	if got := e.windowCompactionTokens(100_000, "small"); got != 90_000 {
+		t.Errorf("100K window: windowCompactionTokens = %d, want 90000", got)
 	}
 }
 
