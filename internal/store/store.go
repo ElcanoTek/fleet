@@ -2791,25 +2791,85 @@ func (s *Store) MaxMessageIDForRole(ctx context.Context, convID, role string) (i
 	return id, nil
 }
 
-// SecondMaxMessageIDForRole returns the DB row id of the SECOND-to-last
-// message for this conversation + role. Used by the edit flow: to replace
-// the latest user message, we truncate after the user BEFORE it (if any)
-// so both the old user text and its assistant tail are removed.
-func (s *Store) SecondMaxMessageIDForRole(ctx context.Context, convID, role string) (int64, error) {
-	row := s.db.QueryRowContext(ctx,
-		`SELECT id FROM messages
-		 WHERE conversation_id = $1 AND role = $2
-		 ORDER BY id DESC LIMIT 1 OFFSET 1`,
-		convID, role,
-	)
-	var id int64
-	if err := row.Scan(&id); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return 0, nil
-		}
-		return 0, err
+// TruncateUserTurn deletes one stored user turn, named by one of its user
+// rows: that row (unless keepRow) and the turn's rows after it, up to (not
+// including) the user row that starts the next turn. It is what Edit and
+// Retry replace with the prompt they re-send: the prompt's own row, or, for
+// a message steered into a running turn, the turn's opening prompt with
+// keepRow (the steered message is re-sent as a turn of its own after it, and
+// the rest of the turn it was steered into goes, pre-steer tool calls
+// included, as the client drops it on screen). A row id that is not a user
+// row of this conversation (the prompt was never stored, or is already gone)
+// deletes nothing.
+//
+// The turn is named, never found by position. "The latest user turn" is the
+// wrong one whenever the prompt being re-sent was not stored (the server
+// refused it, or its turn failed before committing its input: then it is the
+// turn BEFORE it, F-110), and position-based deletes also reach turns the
+// client has not loaded (a patrol run, an administrator's message, a
+// teammate's or another tab's turn, possibly still running). Stopping at the
+// next turn's user row leaves those alone; a turn still running keeps the
+// user row its reply will be written under. Rows of one committed turn share
+// its turn_id, and a steered message says so in its content, so a message
+// steered into the turn mid-run is part of it, not the next turn, with or
+// without a turn_id (branched and imported chats have none).
+//
+// The lookup and the delete run under the conversation row lock
+// (lockConversationForAppend), so no turn commits in between.
+func (s *Store) TruncateUserTurn(ctx context.Context, userEmail, convID string, userRowID int64, keepRow bool) error {
+	owned, err := s.Get(ctx, userEmail, convID)
+	if err != nil {
+		return err
 	}
-	return id, nil
+	if owned == nil {
+		return ErrConversationNotFound
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockConversationForAppend(ctx, tx, convID, time.Now().Unix()); err != nil {
+		return err
+	}
+	var turnID sql.NullString
+	err = tx.QueryRowContext(ctx,
+		`SELECT turn_id FROM messages WHERE conversation_id = $1 AND id = $2 AND role = 'user'`,
+		convID, userRowID,
+	).Scan(&turnID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return tx.Commit()
+	}
+	if err != nil {
+		return fmt.Errorf("truncate: user turn: %w", err)
+	}
+	// The next turn starts at the next user row that is neither part of this
+	// turn (same turn_id) nor a message steered into a running turn (its
+	// content says steered: true). The second test is what keeps a steered
+	// message with its turn where rows carry no turn_id: a branched or
+	// imported chat copies its rows without one. strpos guards the cast as
+	// the approvals queries do (a NUL is valid in JSON text, not in jsonb).
+	var next int64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(MIN(id), 0) FROM messages
+		 WHERE conversation_id = $1 AND id > $2 AND role = 'user'
+		   AND ($3::text IS NULL OR turn_id IS DISTINCT FROM $3::text)
+		   AND COALESCE(CASE WHEN strpos(content, '\u0000') = 0 THEN content::jsonb->>'steered' END, '') <> 'true'`,
+		convID, userRowID, turnID,
+	).Scan(&next); err != nil {
+		return fmt.Errorf("truncate: next turn: %w", err)
+	}
+	from := userRowID
+	if keepRow {
+		from = userRowID + 1
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM messages WHERE conversation_id = $1 AND id >= $2 AND ($3 = 0 OR id < $3)`,
+		convID, from, next,
+	); err != nil {
+		return fmt.Errorf("truncate: %w", err)
+	}
+	return tx.Commit()
 }
 
 // TurnMetric is a single completed-turn row for the admin dashboard.

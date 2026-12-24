@@ -505,6 +505,48 @@ for (const [kind, text, notice] of [
   });
 }
 
+// The owner may steer a message into a turn fleet started or an
+// administrator sent. Re-sending that steer would replace the rest of the
+// turn, its reply included, and leave the turn's prompt unanswered ahead of an
+// ordinary owner turn without the limits its kind carries, so the steer
+// offers no Edit and its reply no Regenerate.
+for (const kind of ["admin_message", "chat_patrol", "approval_resume"] as const) {
+  test(`a steer into a ${kind} turn offers no Edit or Regenerate`, async ({ page }) => {
+    const conversation = { id: `conv-steer-${kind}`, title: `Steer into ${kind}` };
+    await mockChatBoot(page, { conversations: [conversation] });
+    const truncates: string[] = [];
+    await page.route(/\/api\/conversations\/[^/]+\/truncate/, (r: Route) => {
+      truncates.push(r.request().url());
+      return r.fulfill({ status: 204 });
+    });
+    await page.route(new RegExp(`/api/conversations/${conversation.id}(?:\\?|$)`), (r: Route) => {
+      if (r.request().method() !== "GET") return r.fulfill({ json: {} });
+      return r.fulfill({
+        json: {
+          conversation: { ...conversation, persona: "default", model: "test-model", pinned: false },
+          history: [
+            { id: 1, role: "user", type: "text", content: { text: "Publish the log.", kind, ...(kind === "admin_message" ? { admin_email: "robbie@ops" } : {}) } },
+            { id: 2, role: "user", type: "text", content: { text: "also attach the CSV", steered: true } },
+            { id: 3, role: "assistant", type: "text", content: { text: "Published with the CSV." } },
+            { id: 4, role: "assistant", type: "turn_summary", content: { cost_usd: 0.001 } },
+          ],
+          pending_approvals: [],
+          resolved_approvals: [],
+          pending_memory_proposals: [],
+        },
+      });
+    });
+
+    await page.goto("/chat");
+    await expect(page.getByText("Published with the CSV.")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("also attach the CSV")).toBeVisible();
+    await expect(page.locator(".reply-actions").last().getByRole("button", { name: "Copy" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Regenerate", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
+    expect(truncates).toEqual([]);
+  });
+}
+
 // In a Multiplayer chat the latest message may be a teammate's. Edit, Retry
 // and Regenerate delete it and post its words again as the viewer's own turn,
 // which would then run with the owner's connections and approval mode under
@@ -636,3 +678,67 @@ test("config-driven empty-state cards render from a stubbed /api/client-config",
   // came from the stubbed config rather than the hardcoded default.
   await expect(page.getByRole("button", { name: /analyze a dataset/i })).toHaveCount(0);
 });
+
+// A follow-up the server refused before taking it (here a 429) is never
+// stored, yet its failed turn still offers Retry and its bubble Edit. A
+// re-send deletes a stored turn by naming its row
+// (/truncate?mode=edit_last&row=<id>), and this prompt has none, so both
+// re-send it and delete nothing: deleting "the latest user turn" by position
+// erased the earlier, completed turn and its reply for good (F-110).
+for (const action of ["Retry", "Edit"] as const) {
+  test(`${action} on a refused follow-up re-sends it and deletes nothing`, async ({ page }) => {
+    const conversation = { id: "conv-refused", title: "Report" };
+    await mockChatBoot(page, { conversations: [conversation] });
+    await page.route(/\/api\/conversations\/conv-refused(?:\?|$)/, (r: Route) => {
+      if (r.request().method() !== "GET") return r.fulfill({ json: {} });
+      return r.fulfill({
+        json: {
+          conversation: { ...conversation, persona: "default", model: "test-model", pinned: false },
+          history: [
+            { id: 1, role: "user", type: "text", content: { text: "Summarize the report" } },
+            { id: 2, role: "assistant", type: "text", content: { text: "Here is the summary." } },
+            { id: 3, role: "assistant", type: "turn_summary", content: { cost_usd: 0.001 } },
+          ],
+          pending_approvals: [],
+          resolved_approvals: [],
+          pending_memory_proposals: [],
+        },
+      });
+    });
+    await page.route(/\/api\/conversations\/conv-refused\/truncate/, (r: Route) => r.fulfill({ status: 204 }));
+    await page.route("**/api/chat", (r: Route) =>
+      r.fulfill({ status: 429, headers: { "Retry-After": "30" }, body: "rate limit exceeded" }),
+    );
+    const deletesAndSends: string[] = [];
+    page.on("request", (req) => {
+      const url = new URL(req.url());
+      if (req.method() === "POST" && (url.pathname.endsWith("/truncate") || url.pathname === "/api/chat")) {
+        deletesAndSends.push(`${url.pathname}${url.search}`);
+      }
+    });
+
+    await page.goto("/chat");
+    await expect(page.getByText("Here is the summary.")).toBeVisible({ timeout: 15_000 });
+    const composer = page.getByRole("textbox").last();
+    await composer.fill("Now in French");
+    await composer.press("Enter");
+    await expect(page.getByText(/rate limit/i).first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+
+    if (action === "Retry") {
+      await page.getByRole("button", { name: "Retry" }).click();
+    } else {
+      await page.getByRole("button", { name: "Edit", exact: true }).last().click();
+      const editBox = page.locator("textarea").first();
+      await expect(editBox).toHaveValue("Now in French");
+      await editBox.fill("Now in German");
+      await editBox.press("Enter");
+    }
+
+    // The re-send went out (and was refused again); nothing was truncated.
+    await expect.poll(() => deletesAndSends.length).toBe(2);
+    await page.waitForTimeout(500);
+    expect(deletesAndSends).toEqual(["/api/chat", "/api/chat"]);
+    await expect(page.getByText("Here is the summary.")).toBeVisible();
+  });
+}

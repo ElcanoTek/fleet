@@ -104,11 +104,11 @@ var chatQueryReads = map[string]chatQueryRead{
 	}},
 	"Server.handleConversationGet approval_index":  terminalReviewFlag,
 	"Server.handleConversationGet settlement_only": terminalReviewFlag,
-	"Server.handleConversationTruncate mode": {routes: map[string]string{
-		"POST /api/conversations/{id}/truncate": "POST /conversations/{id}/truncate",
-	}},
-	"Server.handleConversationExport format":  {routes: chatExport},
-	"Server.handleConversationExport include": {routes: chatExport},
+	"Server.handleConversationTruncate mode":       {routes: chatTruncate},
+	"Server.handleConversationTruncate row":        {routes: chatTruncate},
+	"Server.handleConversationTruncate after":      {routes: chatTruncate},
+	"Server.handleConversationExport format":       {routes: chatExport},
+	"Server.handleConversationExport include":      {routes: chatExport},
 	"Server.handleScheduleList all": {routes: map[string]string{
 		"GET /api/conversations/{id}/schedules": "GET /conversations/{id}/schedules",
 	}},
@@ -176,6 +176,7 @@ var (
 	chatList       = map[string]string{"GET /api/conversations": "GET /conversations"}
 	chatRead       = map[string]string{"GET /api/conversations/{id}": "GET /conversations/{id}"}
 	chatExport     = map[string]string{"GET /api/conversations/{id}/export": "GET /conversations/{id}/export"}
+	chatTruncate   = map[string]string{"POST /api/conversations/{id}/truncate": "POST /conversations/{id}/truncate"}
 	chatStream     = map[string]string{"GET /api/conversations/{id}/stream": "GET /conversations/{id}/stream"}
 	search         = map[string]string{"GET /api/search": "GET /search"}
 	connectorPrefs = map[string]string{"DELETE /api/connector-prefs": "DELETE /connector-prefs"}

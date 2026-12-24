@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -469,8 +470,16 @@ func (s *Server) handleConversationDelete(w http.ResponseWriter, r *http.Request
 //
 // Retry/regenerate: drop every message after the latest user turn
 // so the next turn regenerates the assistant tail from scratch.
-// With ?mode=edit_last we drop the latest user turn too, which is
-// what the edit-and-resend flow needs.
+// With ?mode=edit_last&row=<id> the user turn whose user row is <id> goes
+// too, up to the next turn (store.TruncateUserTurn): Edit and Retry re-send
+// that prompt as a new turn. With &after=<id> instead, row <id> stays and the
+// rest of its turn goes: a message steered into a running turn is re-sent as
+// a turn of its own after the turn's opening prompt <id>. The client names
+// the row because only a stored prompt has one; a prompt the server never
+// stored (refused, or failed before it committed its input) has none, so the
+// client sends no truncate for it. Deleting "the latest user turn" by
+// position instead deleted the turn before an unstored prompt for good
+// (F-110). Exactly one of row and after is required in this mode.
 //
 // Only the chat's owner may truncate it, as only the owner is offered Edit
 // and Retry (docs/MULTIPLAYER-CHAT.md, "No re-send of a teammate's turn"); a
@@ -478,23 +487,36 @@ func (s *Server) handleConversationDelete(w http.ResponseWriter, r *http.Request
 // check comes first, because the truncate looks up the chat's user messages
 // and cancels its auto-submit countdowns before it deletes anything: a caller
 // who may not truncate the chat gets the 404 and changes nothing in it.
-// TruncateAfter checks ownership again before it deletes, for a chat handed
-// to someone else in between.
+// TruncateAfter and TruncateUserTurn check ownership again before they
+// delete, for a chat handed to someone else in between.
 func (s *Server) handleConversationTruncate(w http.ResponseWriter, r *http.Request, user, id string) {
 	if _, ok := s.conversationOr404(w, r, user, id, false, "conversation not found"); !ok {
 		return
 	}
-	mode := r.URL.Query().Get("mode")
-	var pivot int64
-	var err error
-	if mode == "edit_last" {
-		// Truncate after the SECOND-to-last user so the latest user
-		// turn (and its assistant tail) are both removed. If no prior
-		// user exists, zero is fine — everything gets wiped.
-		pivot, err = s.store.SecondMaxMessageIDForRole(r.Context(), id, "user")
-	} else {
-		pivot, err = s.store.MaxMessageIDForRole(r.Context(), id, "user")
+	q := r.URL.Query()
+	if q.Get("mode") == "edit_last" {
+		rawRow, rawAfter := q.Get("row"), q.Get("after")
+		keepRow := rawAfter != ""
+		raw := rawRow
+		if keepRow {
+			raw = rawAfter
+		}
+		row, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || row <= 0 || (rawRow != "" && rawAfter != "") {
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		if !s.cancelAutoSubmitsOrFail(r.Context(), w, id) {
+			return
+		}
+		if err := s.store.TruncateUserTurn(r.Context(), user, id, row, keepRow); err != nil {
+			writeConversationMutationError(w, r, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
 	}
+	pivot, err := s.store.MaxMessageIDForRole(r.Context(), id, "user")
 	if err != nil {
 		writeInternalError(w, r, err)
 		return

@@ -155,7 +155,7 @@ type chatStore interface {
 	ReplaceSummary(ctx context.Context, userEmail, convID string, entry agent.HistoryEntry, snap store.SummarySnapshot) error
 	TruncateAfter(ctx context.Context, userEmail, convID string, afterMessageID int64) error
 	MaxMessageIDForRole(ctx context.Context, convID, role string) (int64, error)
-	SecondMaxMessageIDForRole(ctx context.Context, convID, role string) (int64, error)
+	TruncateUserTurn(ctx context.Context, userEmail, convID string, userRowID int64, keepRow bool) error
 
 	// Turn metrics + the incremental turn-event persistence the buffer uses
 	// (the eventSinkPersister subset: CreateTurn / InsertTurnEvents / FinishTurn).

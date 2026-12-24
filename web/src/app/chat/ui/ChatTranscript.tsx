@@ -83,7 +83,7 @@ import {
   approvalMayHaveChangedSchedules,
   recentSteps,
   toolActivityLabel,
-  isResendablePrompt,
+  isResendableAt,
   shortModelName,
   truncateUserPreview,
   USER_BUBBLE_COLLAPSE_CHARS,
@@ -467,7 +467,12 @@ export function ChatTranscript({
     () => (lastUserMessageId === null ? undefined : messages.find((m) => m.id === lastUserMessageId)),
     [messages, lastUserMessageId],
   );
-  const lastPromptResendable = lastUserMessage !== undefined && isResendablePrompt(lastUserMessage, viewerEmail);
+  // A steered message's re-send also replaces the rest of the turn it was
+  // steered into, so that turn must be the viewer's own too (isResendableAt).
+  const lastPromptResendable = useMemo(() => {
+    if (lastUserMessage === undefined) return false;
+    return isResendableAt(messages, messages.indexOf(lastUserMessage), viewerEmail);
+  }, [messages, lastUserMessage, viewerEmail]);
 
   const animatedIdsRef = useRef<Set<number>>(new Set());
   useEffect(() => {
@@ -997,6 +1002,7 @@ export function ChatTranscript({
                     // to the conversation owner (truncation is owner-scoped).
                     const canRetry =
                       isConversationOwner &&
+                      lastPromptResendable &&
                       canRetryTurn(message, lastAssistantMessageId, isStreaming, lastUserMessage, viewerEmail);
                     // Two signals feed the thinking indicator:
                     //

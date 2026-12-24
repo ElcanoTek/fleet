@@ -19,7 +19,8 @@ import {
   clearRetryNotice,
   historyToMessages,
   isAssistantReply,
-  isResendablePrompt,
+  isResendableAt,
+  turnOpeningIndex,
   parseApprovalCardData,
   parseApprovalCardSha256,
   parseApprovalNarrowable,
@@ -4498,6 +4499,43 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   // function then drops (F-225).
   const resendBlocked = isStreaming || sendBlocked();
 
+  // What Edit or Retry of history[idx] removes before it re-sends that
+  // prompt: `kept` is the transcript left on screen, and `truncateUrl` the
+  // /truncate?mode=edit_last request that removes the same thing on the
+  // server (null when nothing of it is stored). Both name the turn by a
+  // stored user row (Message.dbId), never by position: the server stamps that
+  // id on a prompt the moment it stores it (history.persisted, sent even by a
+  // turn that then fails), and a prompt it never stored (refused before
+  // acceptance, or its turn failed before it committed its input) has none,
+  // so its re-send deletes nothing. Deleting "the latest user turn" by
+  // position instead removed the turn BEFORE an unstored prompt for good
+  // (F-110), and could reach turns this tab has not loaded.
+  //
+  // A message steered into a running turn is part of that turn, not one of
+  // its own: live it shows above the turn's one reply, after a reload between
+  // the reply's parts. Its re-send becomes a turn of its own after the turn's
+  // opening prompt, so the opening prompt stays and the rest of its turn goes,
+  // pre-steer tool calls included, here and on the server (&after=<opening
+  // row>). That does not need the steered row's own id, which a turn stopped
+  // or failed after the steer never sends.
+  const resendPlan = (history: Message[], idx: number): { kept: Message[]; truncateUrl: string | null } => {
+    let cut = idx;
+    let param = "row";
+    const opening = history[idx].steered ? turnOpeningIndex(history, idx) : -1;
+    if (opening >= 0) {
+      cut = opening + 1;
+      param = "after";
+    }
+    const named = param === "after" ? history[cut - 1] : history[idx];
+    const convId = activeConversationIdRef.current;
+    const rowId = named.dbId;
+    const truncateUrl =
+      convId && Number.isSafeInteger(rowId) && (rowId as number) > 0
+        ? conversationApiUrl(convId, `/truncate?mode=edit_last&${param}=${encodeURIComponent(String(rowId))}`)
+        : null;
+    return { kept: history.slice(0, cut), truncateUrl };
+  };
+
   const resendUserMessage = async (
     userMessageId: number,
     editedContent: string,
@@ -4511,27 +4549,24 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // Only the owner's own prompt is theirs to edit and re-send: fleet's
     // turns, an administrator's message and a teammate's message keep their
     // row (isResendablePrompt).
-    if (idx < 0 || !isResendablePrompt(history[idx], userEmail)) return;
+    if (idx < 0 || !isResendableAt(history, idx, userEmail)) return;
     // Only the LAST user turn: mode=edit_last deletes the conversation's last
     // user turn on the server, so editing an older one (an editor held open
     // while a newer turn ran) would drop it and everything after it here
     // while the server deleted the newer turn instead.
     if (history.slice(idx + 1).some((m) => m.role === "user")) return;
 
-    // Drop the edited user bubble and everything after it client-side;
-    // submitPrompt will re-add the user bubble with the edited content.
-    const trimmed = history.slice(0, idx);
+    // Drop the edited user bubble and everything after it client-side (for a
+    // steered message, from its turn's reply on: resendPlan); submitPrompt
+    // will re-add the user bubble with the edited content.
+    const { kept: trimmed, truncateUrl } = resendPlan(history, idx);
     setConvMessages(targetKey, trimmed);
 
-    const convId = activeConversationIdRef.current;
-    const truncateUrl = convId
-      ? conversationApiUrl(convId, "/truncate?mode=edit_last")
-      : null;
     if (truncateUrl) {
       try {
-        // mode=edit_last drops the previous user turn AND its assistant
-        // tail, so submitPrompt below can start fresh with the edit as the
-        // current-last user message.
+        // mode=edit_last drops the edited prompt's stored turn AND its
+        // assistant tail, so submitPrompt below can start fresh with the
+        // edit as the current-last user message.
         const res = await fetch(truncateUrl, { method: "POST" });
         if (res.status === 401) {
           notifySessionExpired();
@@ -4564,7 +4599,11 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // Refuse before anything is deleted: the re-send would post it as an
     // ordinary owner turn, without its kind or the person who sent it, and
     // run it with the owner's connections and approval mode.
-    if (!lastUser || !isResendablePrompt(lastUser, userEmail)) return;
+    if (!lastUser) return;
+    const idx = history.findIndex((m) => m.id === lastUser.id);
+    // A steered message's re-send replaces the rest of the turn it was
+    // steered into, so that turn must be the owner's own too (isResendableAt).
+    if (!isResendableAt(history, idx, userEmail)) return;
 
     // Drop the user bubble and everything after it client-side —
     // submitPrompt re-adds it. Keeping the bubble AND re-submitting (the
@@ -4572,18 +4611,14 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // the default truncate keeps the latest user row server-side too,
     // persisted the prompt twice so the model was fed it twice. Mirrors
     // resendUserMessage, which is the same flow with edited content.
-    const idx = history.findIndex((m) => m.id === lastUser.id);
-    const trimmed = history.slice(0, idx);
+    const { kept: trimmed, truncateUrl } = resendPlan(history, idx);
     setConvMessages(targetKey, trimmed);
 
-    const convId = activeConversationIdRef.current;
-    const truncateUrl = convId
-      ? conversationApiUrl(convId, "/truncate?mode=edit_last")
-      : null;
     if (truncateUrl) {
       try {
-        // mode=edit_last drops the last user turn AND its assistant tail
-        // server-side, so the re-submit below starts from a clean point.
+        // mode=edit_last drops the retried prompt's stored turn AND its
+        // assistant tail server-side, so the re-submit below starts from a
+        // clean point.
         const res = await fetch(truncateUrl, { method: "POST" });
         if (res.status === 401) {
           notifySessionExpired();

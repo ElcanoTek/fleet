@@ -1472,7 +1472,17 @@ func (s *Server) runTurnAsync(
 	}()
 
 	journal := newTurnJournalWriter(s.store, buf.turnID)
-	commits := &turnCommits{store: s.turnStore(buf), convID: conv.ID, turnID: buf.turnID, journal: journal}
+	commits := &turnCommits{store: s.turnStore(buf), convID: conv.ID, turnID: buf.turnID, journal: journal,
+		// The user row's id the moment it is stored, in the same frame the
+		// finished turn sends with every row (below). A turn that fails after
+		// this sends no other, and without the id its prompt could not be
+		// named for Edit or Retry to delete.
+		onUserCommitted: func(id int64) {
+			buf.Emit("history.persisted", map[string]any{
+				"entries": []map[string]any{{"id": id, "role": "user"}},
+			})
+		},
+	}
 	turnCtx, turnPersona, personaLayer, turnStager, availableOptional, senderEmail, injectedContext := s.prepareTurnExecutionContext(
 		turnCtx, conv, user, inputKind, userInput, injectedContext, buf, commits.hasCommittedUser,
 	)

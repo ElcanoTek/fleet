@@ -1608,6 +1608,38 @@ export function isResendablePrompt(message: Message, viewerEmail: string | undef
   const sender = (message.senderEmail ?? "").trim().toLowerCase();
   return sender === "" || sender === (viewerEmail ?? "").trim().toLowerCase();
 }
+
+/**
+ * turnOpeningIndex answers, for a message steered into a running turn
+ * (Message.steered), where the turn it was steered into starts: the index of
+ * the nearest earlier user message that was not itself steered, or -1 when
+ * the transcript does not hold it. Edit and Retry of a steered message keep
+ * that opening prompt and replace the rest of its turn (resendPlan in
+ * useTurnStream).
+ */
+export function turnOpeningIndex(messages: readonly Message[], idx: number): number {
+  for (let i = idx - 1; i >= 0; i--) {
+    if (messages[i].role === "user" && !messages[i].steered) return i;
+  }
+  return -1;
+}
+
+/**
+ * isResendableAt answers isResendablePrompt for messages[idx] in its place in
+ * the transcript. A steered message's re-send also replaces the rest of the
+ * turn it was steered into, so that turn must be the viewer's own prompt too:
+ * a turn fleet started (a patrol run, an approval resume), an administrator's
+ * message or a teammate's turn would lose its reply and be left unanswered
+ * ahead of an ordinary owner turn, without the limits its kind carries. A
+ * steered message whose turn is not in the transcript is refused.
+ */
+export function isResendableAt(messages: readonly Message[], idx: number, viewerEmail: string | undefined): boolean {
+  const message = messages[idx];
+  if (!message || !isResendablePrompt(message, viewerEmail)) return false;
+  if (!message.steered) return true;
+  const opening = turnOpeningIndex(messages, idx);
+  return opening >= 0 && isResendablePrompt(messages[opening], viewerEmail);
+}
 /** agent.EntryTypeNotice: a UI-only note fleet wrote into the conversation. */
 export const NOTICE_ENTRY_TYPE = "notice";
 
