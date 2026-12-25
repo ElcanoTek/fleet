@@ -953,12 +953,8 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, user string, 
 	// a report downloaded on turn 1 gets forgotten by turn 4 even though
 	// it's still on disk. Empty workspaces (first turn) skip the block, and
 	// follow-up turns skip re-injecting an identical post-compaction inventory
-	// (cold-waking patrols pass nil history so they always see current files).
-	wsHistory := history
-	if req.inputKind == agent.InputKindChatPatrol {
-		wsHistory = nil
-	}
-	injected = appendWorkspaceInventoryBlockIfChanged(injected, tools.WorkspaceDirForConversation(conv.ID), wsHistory)
+	// (patrol wakes always re-announce).
+	injected = appendWorkspaceInventoryBlockIfChanged(injected, tools.WorkspaceDirForConversation(conv.ID), req.inputKind, history)
 	// A teammate's branch, on its first turn only: which shared files came
 	// with it, and that the copied transcript's other file mentions did not
 	// (ADR-0079). Without it the agent tries to open a withheld file the

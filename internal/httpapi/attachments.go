@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base32"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -776,20 +777,39 @@ func extractWorkspaceInventoryBlock(injected string) string {
 	return strings.TrimRight(rest[:end], "\n")
 }
 
+// hasTurnSummaryCompactions reports whether a turn_summary history entry
+// recorded any automatic context-window compactions (which drop earlier user
+// messages during replay without creating a standalone "summary" entry).
+func hasTurnSummaryCompactions(entry agent.HistoryEntry) bool {
+	if entry.Type != "turn_summary" || len(entry.Content) == 0 {
+		return false
+	}
+	var ts agent.TurnSummaryContent
+	if err := json.Unmarshal(entry.Content, &ts); err != nil {
+		// Fail open on re-announcing if a summary payload is unreadable.
+		return true
+	}
+	return len(ts.Compactions) > 0
+}
+
 // appendWorkspaceInventoryBlockIfChanged appends the workspace inventory block
 // only when the active post-compaction history does not already carry the exact
-// same inventory on its most recent workspace-inventory turn. This avoids
-// re-injecting identical file lists on every follow-up turn while immediately
-// re-announcing whenever files are added, modified, removed, or compacted away.
-func appendWorkspaceInventoryBlockIfChanged(message, workspaceDir string, history []agent.HistoryEntry) string {
+// same inventory on its most recent workspace-inventory turn. Cold-waking
+// patrols always re-announce (carry-forward wakes may omit older turns), and
+// both manual ("summary") and automatic ("turn_summary" with Compactions)
+// compactions stop the scan so the inventory is re-announced afterward.
+func appendWorkspaceInventoryBlockIfChanged(message, workspaceDir, inputKind string, history []agent.HistoryEntry) string {
 	block := workspaceInventoryBlock(workspaceDir)
 	if block == "" {
 		return message
 	}
+	if inputKind == agent.InputKindChatPatrol {
+		return strings.TrimRight(message, "\n") + block
+	}
 	want := strings.TrimRight(block, "\n")
 	for i := len(history) - 1; i >= 0; i-- {
-		if history[i].Type == "summary" {
-			break // earlier turns were summarized away; re-announce
+		if history[i].Type == "summary" || hasTurnSummaryCompactions(history[i]) {
+			break // earlier turns were compacted away; re-announce
 		}
 		if history[i].Role != "user" || history[i].Type != "text" || history[i].InjectedContext == "" {
 			continue
