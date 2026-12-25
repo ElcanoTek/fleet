@@ -228,7 +228,8 @@ func TestPromptBlockCollapsesBigFolders(t *testing.T) {
 	small := chatRow("s1", "notes", "a.md", "x")
 	files = append(files, small)
 	block := PromptBlockWith(files, PromptOptions{ChatWrites: true})
-	want := fmt.Sprintf("- `shared/optimizations/` — %d files written by chats (27 B); start with `shared/optimizations/CampaignRegistry.yaml` — Index of every campaign's optimization files\n", CollapseFolderOver+3)
+	wantBytes := (CollapseFolderOver + 3) * 3
+	want := fmt.Sprintf("- `shared/optimizations/` — %d files written by chats (%d B); start with `shared/optimizations/CampaignRegistry.yaml` — Index of every campaign's optimization files\n", CollapseFolderOver+3, wantBytes)
 	if !strings.Contains(block, want) {
 		t.Errorf("collapsed line missing:\n%s", block)
 	}
@@ -240,8 +241,78 @@ func TestPromptBlockCollapsesBigFolders(t *testing.T) {
 	}
 	// Without an index the line says how to list the folder.
 	files[2].FolderIndex = false
-	if block := PromptBlockWith(files, PromptOptions{}); !strings.Contains(block, "files written by chats (27 B); list that folder to see them") || strings.Contains(block, "bash ls") {
+	if block := PromptBlockWith(files, PromptOptions{}); !strings.Contains(block, fmt.Sprintf("files written by chats (%d B); list that folder to see them", wantBytes)) || strings.Contains(block, "bash ls") {
 		t.Errorf("no-index collapsed line:\n%s", block)
+	}
+}
+
+func TestPromptBlockCollapsesBigAdminFolders(t *testing.T) {
+	var files []store.SharedFile
+	for i := 0; i < CollapseFolderOver+1; i++ {
+		files = append(files, store.SharedFile{
+			Folder:    "demo-northpeak",
+			Name:      fmt.Sprintf("table_%02d.csv", i),
+			SizeBytes: 100,
+		})
+	}
+	files = append(files, store.SharedFile{
+		Folder:      "demo-northpeak",
+		Name:        "README.md",
+		SizeBytes:   50,
+		Description: "Dataset for demo purposes.",
+	})
+	// Small folder (<= CollapseFolderOver) stays expanded.
+	files = append(files, store.SharedFile{
+		Folder:      "reference",
+		Name:        "glossary.md",
+		SizeBytes:   20,
+		Description: "Terms",
+	})
+	block := PromptBlock(files)
+	wantCount := CollapseFolderOver + 2
+	wantBytes := (CollapseFolderOver+1)*100 + 50
+	want := fmt.Sprintf("- `shared/demo-northpeak/` — %d read-only files (%d B); start with `shared/demo-northpeak/README.md` — Dataset for demo purposes.\n", wantCount, wantBytes)
+	if !strings.Contains(block, want) {
+		t.Errorf("collapsed admin folder missing %q:\n%s", want, block)
+	}
+	if strings.Contains(block, "table_00.csv") {
+		t.Errorf("collapsed admin folder still lists individual files:\n%s", block)
+	}
+	if !strings.Contains(block, "- `shared/reference/glossary.md` (20 B) — Terms\n") {
+		t.Errorf("small admin folder not listed:\n%s", block)
+	}
+	// Without a README or FolderIndex, the line says to list the folder.
+	files[len(files)-2].Name = "notes.md"
+	if noReadme := PromptBlock(files); !strings.Contains(noReadme, fmt.Sprintf("- `shared/demo-northpeak/` — %d read-only files (%d B); list that folder to see them\n", wantCount, wantBytes)) {
+		t.Errorf("no-readme collapsed admin folder:\n%s", noReadme)
+	}
+}
+
+func TestPromptBlockCapsLongDescriptions(t *testing.T) {
+	longAdmin := strings.Repeat("é", MaxPromptDescriptionRunes+40)
+	longChat := strings.Repeat("x", MaxPromptDescriptionRunes+30)
+	files := []store.SharedFile{
+		{Folder: "ref", Name: "guide.md", SizeBytes: 10, Description: "line1\n\tline2 " + longAdmin},
+		{Folder: "logs", Name: "opt.csv", Origin: store.SharedFileOriginChat, SizeBytes: 10, Description: longChat},
+	}
+	block := PromptBlock(files)
+	for _, line := range strings.Split(strings.TrimSpace(block), "\n") {
+		if !strings.HasPrefix(line, "- `shared/") {
+			continue
+		}
+		_, desc, ok := strings.Cut(line, " — ")
+		if !ok {
+			t.Fatalf("missing description on line: %s", line)
+		}
+		if n := len([]rune(desc)); n > MaxPromptDescriptionRunes {
+			t.Errorf("prompt description length = %d runes (> %d): %s", n, MaxPromptDescriptionRunes, desc)
+		}
+		if !strings.HasSuffix(desc, "…") {
+			t.Errorf("truncated description should end with ellipsis: %s", desc)
+		}
+		if strings.ContainsAny(desc, "\n\r\t") {
+			t.Errorf("description should be single-line: %q", desc)
+		}
 	}
 }
 

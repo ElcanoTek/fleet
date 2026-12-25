@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/config"
 
 	"github.com/ElcanoTek/fleet/internal/tools"
@@ -395,6 +396,75 @@ func TestAppendWorkspaceInventory_CapsLongListings(t *testing.T) {
 	got := appendWorkspaceInventoryBlock("hi", dir)
 	if !strings.Contains(got, "and 5 more") {
 		t.Errorf("expected overflow marker for 5 truncated entries, got:\n%s", got)
+	}
+}
+
+func TestAppendWorkspaceInventoryIfChanged_DedupsUnchangedAndReemitsOnChangeOrCompaction(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "report.csv"), []byte("a,b\n1,2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Turn 2 (first time workspace has files): emits the inventory block.
+	turn2 := appendWorkspaceInventoryBlockIfChanged("", dir, "", nil)
+	if !strings.Contains(turn2, "`report.csv`") {
+		t.Fatalf("turn 2 missing report.csv: %q", turn2)
+	}
+
+	// Turn 3 (no file changes): skips duplicate inventory block.
+	hist := make([]agent.HistoryEntry, 0, 8)
+	hist = append(hist,
+		agent.HistoryEntry{Role: "user", Type: "text", InjectedContext: turn2 + "\n\n[Multiplayer chat: message sent by a@x]"},
+		agent.HistoryEntry{Role: "assistant", Type: "text"},
+	)
+	if turn3 := appendWorkspaceInventoryBlockIfChanged("", dir, "", hist); turn3 != "" {
+		t.Fatalf("turn 3 should skip unchanged inventory, got: %q", turn3)
+	}
+
+	// Patrol wake always re-announces even when history carries the same inventory.
+	if patrol := appendWorkspaceInventoryBlockIfChanged("", dir, agent.InputKindChatPatrol, hist); !strings.Contains(patrol, "`report.csv`") {
+		t.Fatalf("patrol wake should re-announce workspace inventory, got: %q", patrol)
+	}
+
+	// Turn 4 (new file written): re-emits updated inventory.
+	if err := os.WriteFile(filepath.Join(dir, "chart.png"), []byte("pngdata"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	turn4 := appendWorkspaceInventoryBlockIfChanged("", dir, "", hist)
+	if !strings.Contains(turn4, "`chart.png`") || !strings.Contains(turn4, "`report.csv`") {
+		t.Fatalf("turn 4 should re-emit updated inventory, got: %q", turn4)
+	}
+
+	// Turn 5 (file removed, returning to Turn 2's state): compares against MOST
+	// RECENT inventory (Turn 4), sees a difference, and re-emits.
+	hist = append(hist, agent.HistoryEntry{Role: "user", Type: "text", InjectedContext: turn4})
+	if err := os.Remove(filepath.Join(dir, "chart.png")); err != nil {
+		t.Fatal(err)
+	}
+	turn5 := appendWorkspaceInventoryBlockIfChanged("", dir, "", hist)
+	if !strings.Contains(turn5, "`report.csv`") || strings.Contains(turn5, "chart.png") {
+		t.Fatalf("turn 5 should re-emit after removal, got: %q", turn5)
+	}
+
+	// Turn 6 (automatic context compaction recorded on turn_summary): stops at
+	// the compacted turn_summary and re-emits.
+	hist = append(hist,
+		agent.HistoryEntry{Role: "user", Type: "text", InjectedContext: turn5},
+		agent.HistoryEntry{Role: "assistant", Type: "turn_summary", Content: json.RawMessage(`{"compactions":[{"before_index":1,"summary_text":"compacted"}]}`)},
+	)
+	if turn6 := appendWorkspaceInventoryBlockIfChanged("", dir, "", hist); !strings.Contains(turn6, "`report.csv`") {
+		t.Fatalf("turn 6 should re-emit after turn_summary compaction, got: %q", turn6)
+	}
+
+	// Turn 7 (manual compaction summary after Turn 5): stops at summary and re-emits.
+	hist = append(hist,
+		agent.HistoryEntry{Role: "user", Type: "text", InjectedContext: turn5},
+		agent.HistoryEntry{Role: "assistant", Type: "summary"},
+	)
+	if turn7 := appendWorkspaceInventoryBlockIfChanged("", dir, "", hist); !strings.Contains(turn7, "`report.csv`") {
+		t.Fatalf("turn 7 should re-emit after compaction summary, got: %q", turn7)
 	}
 }
 

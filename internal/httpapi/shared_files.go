@@ -488,24 +488,18 @@ func (s *Server) SyncSharedFiles(ctx context.Context) error {
 	})
 }
 
-// appendSharedFilesBlock announces the library at the top of a turn, mirroring
-// appendWorkspaceInventoryBlock: paths the agent can read RIGHT NOW, relative
-// to its cwd (through the per-conversation "shared" symlink), instead of state
-// it must remember or rediscover. Empty library (or a read error — the turn
-// must proceed) appends nothing. The block text itself lives in
-// sharedfiles.PromptBlock, the one renderer both the chat and scheduled
-// drivers announce the library through (#1301).
-func (s *Server) appendSharedFilesBlock(ctx context.Context, message string) string {
+// sharedFilesPromptBlock renders the shared-file-library announcement from
+// this server's store and live config flags (used by tests to verify the
+// rendered listing matches live settings; interactive chat and scheduled runs
+// both inject it into the system prompt via cmd/fleet's sharedFilesPrompt
+// closure rather than appending it to each user turn).
+func (s *Server) sharedFilesPromptBlock(ctx context.Context) string {
 	files, err := s.store.ListSharedFiles(ctx)
 	if err != nil {
 		logging.From(ctx).Error("shared files: list for prompt block failed", "err", err)
-		return message
+		return ""
 	}
-	block := sharedfiles.PromptBlockWith(files, sharedfiles.PromptOptions{
+	return sharedfiles.PromptBlockWith(files, sharedfiles.PromptOptions{
 		ChatWrites: s.cfg == nil || s.cfg.LiveSharedFilesChatWritesEnabled(),
 	})
-	if block == "" {
-		return message
-	}
-	return strings.TrimRight(message, "\n") + "\n\n" + block
 }

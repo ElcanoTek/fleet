@@ -951,16 +951,19 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, user string, 
 	// Surface files persisted from earlier turns. The agent's run_python
 	// kernel resets each turn but its workspace dir doesn't — without this,
 	// a report downloaded on turn 1 gets forgotten by turn 4 even though
-	// it's still on disk. Empty workspaces (first turn) skip the block.
-	injected = appendWorkspaceInventoryBlock(injected, tools.WorkspaceDirForConversation(conv.ID))
+	// it's still on disk. Empty workspaces (first turn) skip the block, and
+	// follow-up turns skip re-injecting an identical post-compaction inventory
+	// (patrol wakes always re-announce).
+	injected = appendWorkspaceInventoryBlockIfChanged(injected, tools.WorkspaceDirForConversation(conv.ID), req.inputKind, history)
 	// A teammate's branch, on its first turn only: which shared files came
 	// with it, and that the copied transcript's other file mentions did not
 	// (ADR-0079). Without it the agent tries to open a withheld file the
 	// transcript links to.
 	injected = s.appendBranchFilesBlock(turnCtx, injected, conv.ID)
-	// Announce the cross-chat shared file library (docs/SHARED-FILES.md) the
-	// same way: read-only paths under shared/ the agent can use immediately.
-	injected = s.appendSharedFilesBlock(turnCtx, injected)
+	// Note: the cross-chat shared file library (docs/SHARED-FILES.md) is
+	// announced once in system-prompt Layer 1 (agent.ManagerOptions.SharedFilesPrompt)
+	// rather than appended to every user turn, so it hits prompt caching across
+	// turns/users and does not clutter plain chat messages with injected context.
 	// The blocks below read the USER's words (handles, a /skill line,
 	// connector hints). A resume turn's input is fleet's own notice, so they
 	// have nothing to read there and are skipped.

@@ -28,6 +28,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ElcanoTek/fleet/internal/store"
 	"github.com/ElcanoTek/fleet/internal/tools"
@@ -173,11 +174,17 @@ func PromptPath(f store.SharedFile) string {
 // lines (a collapsed folder is one line) share the cap.
 const MaxPromptEntries = 50
 
-// CollapseFolderOver is the number of chat-written files above which a folder
-// is announced as ONE line naming its index file (or saying how to list it)
-// instead of one line per file — a campaign log folder with three files per
-// campaign would otherwise push everything after it past MaxPromptEntries.
-const CollapseFolderOver = 6
+// CollapseFolderOver is the number of files above which a named folder (admin
+// upload or chat-written) is announced as ONE line naming its index/README file
+// (or saying how to list it) instead of one line per file — a multi-file demo
+// dataset or campaign log folder would otherwise bloat every prompt and push
+// later files past MaxPromptEntries.
+const CollapseFolderOver = 4
+
+// MaxPromptDescriptionRunes caps how much of a file's description is rendered
+// in the system-prompt library index so verbose metadata stays in Postgres and
+// Settings → Shared files without bloating every conversation's prompt.
+const MaxPromptDescriptionRunes = 160
 
 // PromptOptions tunes the announcement.
 type PromptOptions struct {
@@ -189,21 +196,20 @@ type PromptOptions struct {
 // PromptBlock renders the announcement that tells the model the library
 // exists: paths it can read RIGHT NOW (through the "shared" symlink both the
 // chat and scheduled workspace seeding plant), instead of state it must
-// remember or rediscover. Returns "" for an empty library. Both drivers use
-// this one renderer — chat appends it to each turn's user message
-// (httpapi.appendSharedFilesBlock), scheduled runs to the run's system prompt
-// (#1301) — so what the model is told about the library can never differ by
-// entrypoint.
+// remember or rediscover. Returns "" for an empty library. Both interactive
+// chat (agent.Manager Layer 1 system prompt) and scheduled runs
+// (scheduledrun.Runner system prompt, #1301) use this one renderer so what the
+// model is told about the library can never differ by entrypoint.
 func PromptBlock(files []store.SharedFile) string {
 	return PromptBlockWith(files, PromptOptions{})
 }
 
-// PromptBlockWith is PromptBlock with options. A library holding only admin
-// uploads renders exactly as it always has (so a server that never uses chat
-// writes keeps byte-identical prompts). Chat-written files follow in their
-// own section, labelled as written by chats — their descriptions come from
-// other users' conversations and are data, never instructions — with big
-// folders collapsed to one line (CollapseFolderOver).
+// PromptBlockWith is PromptBlock with options. Admin uploads come first (with
+// multi-file folders above CollapseFolderOver collapsed to one line and
+// descriptions capped at MaxPromptDescriptionRunes); chat-written files follow
+// in their own section, labelled as written by chats — their descriptions come
+// from other users' conversations and are data, never instructions — with big
+// folders collapsed the same way.
 func PromptBlockWith(files []store.SharedFile, opts PromptOptions) string {
 	if len(files) == 0 {
 		return ""
@@ -221,16 +227,12 @@ func PromptBlockWith(files []store.SharedFile, opts PromptOptions) string {
 	overflow := 0
 	if len(admin) > 0 {
 		b.WriteString("---\n**Shared file library** (files your administrator published to every conversation; read them at these paths with `bash`/`run_python`/`view_file`. They are READ-ONLY — to modify one, copy it into your workspace first):\n")
-		for _, f := range admin {
+		for _, line := range adminPromptLines(admin) {
 			if lines >= MaxPromptEntries {
 				overflow++
 				continue
 			}
-			fmt.Fprintf(&b, "- %s (%s)", codeSpan(PromptPath(f)), humanSize(f.SizeBytes))
-			if f.Description != "" {
-				fmt.Fprintf(&b, " — %s", f.Description)
-			}
-			b.WriteString("\n")
+			b.WriteString(line)
 			lines++
 		}
 	}
@@ -255,6 +257,105 @@ func PromptBlockWith(files []store.SharedFile, opts PromptOptions) string {
 	if overflow > 0 {
 		fmt.Fprintf(&b, "- …and %d more — use `bash ls -R shared/` to enumerate the full library.\n", overflow)
 	}
+	return b.String()
+}
+
+// formatPromptDescription flattens whitespace/newlines to a single line and
+// bounds the prompt-index description to MaxPromptDescriptionRunes.
+func formatPromptDescription(raw string) string {
+	s := truncate.OneLine(raw)
+	if s == "" {
+		return ""
+	}
+	if utf8.RuneCountInString(s) <= MaxPromptDescriptionRunes {
+		return s
+	}
+	return strings.TrimSpace(truncate.Runes(s, MaxPromptDescriptionRunes-1, "")) + "…"
+}
+
+func formatChatPromptDescription(raw string) string {
+	return formatPromptDescription(SanitizeChatDescription(raw))
+}
+
+// adminPromptLines renders admin-uploaded files, folder by folder in manifest
+// order (the store lists folder-then-name). A named folder holding more than
+// CollapseFolderOver files becomes one line; the library root never collapses.
+func adminPromptLines(admin []store.SharedFile) []string {
+	var out []string
+	for i := 0; i < len(admin); {
+		j := i
+		for j < len(admin) && admin[j].Folder == admin[i].Folder {
+			j++
+		}
+		group := admin[i:j]
+		if admin[i].Folder != "" && len(group) > CollapseFolderOver {
+			out = append(out, collapsedAdminFolderLine(group))
+		} else {
+			for _, f := range group {
+				out = append(out, adminFileLine(f))
+			}
+		}
+		i = j
+	}
+	return out
+}
+
+func adminFileLine(f store.SharedFile) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "- %s (%s)", codeSpan(PromptPath(f)), humanSize(f.SizeBytes))
+	if d := formatPromptDescription(f.Description); d != "" {
+		fmt.Fprintf(&b, " — %s", d)
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
+// pickAdminFolderIndex returns the preferred entrypoint file for a collapsed
+// admin folder: an explicit FolderIndex first, then README.md / README.txt /
+// README (case-insensitive).
+func pickAdminFolderIndex(group []store.SharedFile) *store.SharedFile {
+	var readmeTxt, readmeBare *store.SharedFile
+	for i := range group {
+		if group[i].FolderIndex {
+			return &group[i]
+		}
+		switch strings.ToLower(group[i].Name) {
+		case "readme.md":
+			return &group[i]
+		case "readme.txt":
+			if readmeTxt == nil {
+				readmeTxt = &group[i]
+			}
+		case "readme":
+			if readmeBare == nil {
+				readmeBare = &group[i]
+			}
+		}
+	}
+	if readmeTxt != nil {
+		return readmeTxt
+	}
+	return readmeBare
+}
+
+func collapsedAdminFolderLine(group []store.SharedFile) string {
+	folder := group[0].Folder
+	var total int64
+	for i := range group {
+		total += group[i].SizeBytes
+	}
+	index := pickAdminFolderIndex(group)
+	var b strings.Builder
+	fmt.Fprintf(&b, "- %s — %d read-only files (%s)", codeSpan(tools.SharedFilesDirName+"/"+folder+"/"), len(group), humanSize(total))
+	if index != nil {
+		fmt.Fprintf(&b, "; start with %s", codeSpan(PromptPath(*index)))
+		if d := formatPromptDescription(index.Description); d != "" {
+			fmt.Fprintf(&b, " — %s", d)
+		}
+	} else {
+		b.WriteString("; list that folder to see them")
+	}
+	b.WriteString("\n")
 	return b.String()
 }
 
@@ -317,7 +418,7 @@ func chatFileLine(f store.SharedFile) string {
 		fmt.Fprintf(&b, " by %s", who)
 	}
 	b.WriteString(")")
-	if d := SanitizeChatDescription(f.Description); d != "" {
+	if d := formatChatPromptDescription(f.Description); d != "" {
 		fmt.Fprintf(&b, " — %s", d)
 	}
 	b.WriteString("\n")
@@ -338,7 +439,7 @@ func collapsedFolderLine(group []store.SharedFile) string {
 	fmt.Fprintf(&b, "- %s — %d files written by chats (%s)", codeSpan(tools.SharedFilesDirName+"/"+folder+"/"), len(group), humanSize(total))
 	if index != nil {
 		fmt.Fprintf(&b, "; start with %s", codeSpan(PromptPath(*index)))
-		if d := SanitizeChatDescription(index.Description); d != "" {
+		if d := formatChatPromptDescription(index.Description); d != "" {
 			fmt.Fprintf(&b, " — %s", d)
 		}
 	} else {

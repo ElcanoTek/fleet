@@ -331,6 +331,12 @@ type ManagerOptions struct {
 	// sets it: see NoteProposer).
 	NotesProvider agentcore.NotesProvider
 
+	// SharedFilesPrompt returns the cross-chat shared file library announcement
+	// placed at the end of system-prompt Layer 1. Nil or "" omits the section.
+	// Mirrors scheduledrun.Options.SharedFilesPrompt so interactive chat and
+	// scheduled runs render the library through one shared provider.
+	SharedFilesPrompt func(ctx context.Context) string
+
 	// NoteProposer would stage agent-proposed admin-notes edits (propose_note)
 	// for every interactive turn: GLOBAL proposals (author "agent", un-scoped),
 	// unlike per-conversation/user memory proposals. Like NotesProvider it is
@@ -687,6 +693,7 @@ func New(opts ManagerOptions) (*Manager, error) {
 		resolver:             resolver,
 		sandboxPool:          pool,
 		notesProvider:        opts.NotesProvider,
+		sharedFilesPrompt:    opts.SharedFilesPrompt,
 		noteProposer:         opts.NoteProposer,
 		optionalServers:      optional,
 		enabledMCPServers:    enabledServers,
@@ -1930,7 +1937,11 @@ func (m *Manager) composeTurnSystemPrompt(ctx context.Context, in TurnInput, per
 			notes = got
 		}
 	}
-	systemPrompt, err := m.buildSystemPrompt(persona, in.UserPersona, in.ConversationID, in.Memories, in.ProjectInstructions, notes, in.OptionalMCPServersEnabled, in.UserSkills, hosted, hidden)
+	var sharedFilesBlock string
+	if m.sharedFilesPrompt != nil {
+		sharedFilesBlock = m.sharedFilesPrompt(ctx)
+	}
+	systemPrompt, err := m.buildSystemPromptWithSharedFiles(persona, in.UserPersona, in.ConversationID, in.Memories, in.ProjectInstructions, notes, sharedFilesBlock, in.OptionalMCPServersEnabled, in.UserSkills, hosted, hidden)
 	if err != nil {
 		return "", fmt.Errorf("compose system prompt: %w", err)
 	}

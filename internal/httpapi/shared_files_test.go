@@ -140,7 +140,7 @@ func TestSharedFilesLifecycle(t *testing.T) {
 	}
 
 	// The prompt block advertises the shared/ path and the description.
-	block := srv.appendSharedFilesBlock(context.Background(), "hello")
+	block := srv.sharedFilesPromptBlock(context.Background())
 	if !strings.Contains(block, "`shared/renamed.csv`") || !strings.Contains(block, "moved") {
 		t.Fatalf("prompt block = %q", block)
 	}
@@ -156,8 +156,8 @@ func TestSharedFilesLifecycle(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(srv.sharedFilesLibrary().CanonicalDir, f.ID)); !os.IsNotExist(err) {
 		t.Fatalf("canonical bytes survived delete: %v", err)
 	}
-	// An empty library appends no block.
-	if got := srv.appendSharedFilesBlock(context.Background(), "hello"); got != "hello" {
+	// An empty library renders no block.
+	if got := srv.sharedFilesPromptBlock(context.Background()); got != "" {
 		t.Fatalf("empty-library prompt block = %q", got)
 	}
 }
@@ -600,5 +600,33 @@ func TestSharedFilesSyncKeepsAFileAddedWhileItWaited(t *testing.T) {
 	}
 	if _, err := os.Stat(staged); err != nil {
 		t.Errorf("the staged copy of a file added while the sync waited was removed: %v", err)
+	}
+}
+
+// TestChatTurnDoesNotInjectSharedFilesIntoUserContext guards against repeating
+// the shared file library in per-turn user injected_context: the library is
+// announced once in system-prompt Layer 1 instead so plain check-in chats stay
+// clean and cacheable across turns and users.
+func TestChatTurnDoesNotInjectSharedFilesIntoUserContext(t *testing.T) {
+	t.Parallel()
+
+	srv, h := sharedFilesFixture(t)
+	if w := uploadShared(t, h, "admin@x", "reference", "Handbook", map[string]string{
+		"handbook.md": "# Guide\n",
+	}); w.Code != http.StatusOK {
+		t.Fatalf("upload: status %d body %s", w.Code, w.Body.String())
+	}
+	eng := &noteEngine{}
+	srv.agent = eng
+
+	postChatJSON(t, srv, "member@x", map[string]any{"message": "Hey you there?"})
+
+	eng.mu2.Lock()
+	defer eng.mu2.Unlock()
+	if len(eng.injected) != 1 {
+		t.Fatalf("recorded %d turns, want 1", len(eng.injected))
+	}
+	if eng.injected[0] != "" {
+		t.Errorf("plain check-in turn received unexpected InjectedContext: %q", eng.injected[0])
 	}
 }
