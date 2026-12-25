@@ -674,22 +674,14 @@ func copyAttachment(workspace *os.Root, src, dst string) error {
 // the block well under a kilobyte of text.
 const maxWorkspaceInventoryEntries = 50
 
-// appendWorkspaceInventoryBlock lists files currently sitting in the
-// per-conversation workspace and appends them to the user message. Surfaces
-// state the agent would otherwise have to remember turn-to-turn — the
-// run_python kernel resets each turn, so a report downloaded on turn 1 is
-// often forgotten by turn 4 even though the file is still on disk. Naming
-// these files in-context turns "what did I download earlier?" into a
-// look-don't-recall question.
-//
-// Only lists top-level regular files. Skips symlinks (the protocols/,
-// personas/, system_prompts/ symlinks installed by EnsureWorkspaceDir are
-// structural, not state), dotfiles, and zero-byte files. Newest first by
-// modtime so a long-running chat surfaces the most relevant files; tail
-// with a "+N more" marker when the cap is hit.
-func appendWorkspaceInventoryBlock(message, workspaceDir string) string {
+const workspaceInventoryHeader = "\n\n---\n**Workspace files persisted from earlier turns**"
+
+// workspaceInventoryBlock renders the workspace inventory block for
+// workspaceDir, or "" when the workspace does not exist or holds no regular
+// non-empty files.
+func workspaceInventoryBlock(workspaceDir string) string {
 	if workspaceDir == "" {
-		return message
+		return ""
 	}
 	// Listed through the directory opened without following a symbolic link
 	// at its own name: the sandbox can replace the conversation directory
@@ -700,12 +692,12 @@ func appendWorkspaceInventoryBlock(message, workspaceDir string) string {
 		// First turn of a brand-new conversation: the dir doesn't exist
 		// yet. Stay silent — there's nothing to surface. (A directory that
 		// is a symbolic link is refused and logged by the opener.)
-		return message
+		return ""
 	}
 	defer dir.Close()
 	entries, err := fs.ReadDir(dir.FS(), ".")
 	if err != nil {
-		return message
+		return ""
 	}
 
 	files := make([]workspaceFile, 0, len(entries))
@@ -728,7 +720,7 @@ func appendWorkspaceInventoryBlock(message, workspaceDir string) string {
 		files = append(files, workspaceFile{name: name, size: info.Size(), modTime: info.ModTime()})
 	}
 	if len(files) == 0 {
-		return message
+		return ""
 	}
 
 	// Newest first — a long chat's recent downloads matter more to the
@@ -738,8 +730,8 @@ func appendWorkspaceInventoryBlock(message, workspaceDir string) string {
 	})
 
 	var b strings.Builder
-	b.WriteString(strings.TrimRight(message, "\n"))
-	b.WriteString("\n\n---\n**Workspace files persisted from earlier turns** (still on disk in this chat's scratch dir; reference them by name in `bash`/`run_python` without re-downloading; to give the user a download link, write a markdown link to the bare filename — `[name](name)` — never a `sandbox:` or absolute path):\n")
+	b.WriteString(workspaceInventoryHeader)
+	b.WriteString(" (still on disk in this chat's scratch dir; reference them by name in `bash`/`run_python` without re-downloading; to give the user a download link, write a markdown link to the bare filename — `[name](name)` — never a `sandbox:` or absolute path):\n")
 	overflow := 0
 	if len(files) > maxWorkspaceInventoryEntries {
 		overflow = len(files) - maxWorkspaceInventoryEntries
@@ -752,6 +744,64 @@ func appendWorkspaceInventoryBlock(message, workspaceDir string) string {
 		fmt.Fprintf(&b, "- …and %d more — use `bash ls` to enumerate the full list.\n", overflow)
 	}
 	return b.String()
+}
+
+// appendWorkspaceInventoryBlock lists files currently sitting in the
+// per-conversation workspace and appends them to the user message.
+func appendWorkspaceInventoryBlock(message, workspaceDir string) string {
+	block := workspaceInventoryBlock(workspaceDir)
+	if block == "" {
+		return message
+	}
+	return strings.TrimRight(message, "\n") + block
+}
+
+// extractWorkspaceInventoryBlock extracts the workspace-inventory section from
+// an earlier turn's InjectedContext, or "" when none is present.
+func extractWorkspaceInventoryBlock(injected string) string {
+	idx := strings.Index(injected, workspaceInventoryHeader)
+	if idx < 0 {
+		return ""
+	}
+	rest := injected[idx:]
+	// The next appended block starts with "\n\n---\n" or "\n\n[". Search after
+	// workspaceInventoryHeader itself so we don't match its own leading marker.
+	search := rest[len(workspaceInventoryHeader):]
+	end := len(rest)
+	for _, sep := range []string{"\n\n---\n", "\n\n["} {
+		if i := strings.Index(search, sep); i >= 0 && len(workspaceInventoryHeader)+i < end {
+			end = len(workspaceInventoryHeader) + i
+		}
+	}
+	return strings.TrimRight(rest[:end], "\n")
+}
+
+// appendWorkspaceInventoryBlockIfChanged appends the workspace inventory block
+// only when the active post-compaction history does not already carry the exact
+// same inventory on its most recent workspace-inventory turn. This avoids
+// re-injecting identical file lists on every follow-up turn while immediately
+// re-announcing whenever files are added, modified, removed, or compacted away.
+func appendWorkspaceInventoryBlockIfChanged(message, workspaceDir string, history []agent.HistoryEntry) string {
+	block := workspaceInventoryBlock(workspaceDir)
+	if block == "" {
+		return message
+	}
+	want := strings.TrimRight(block, "\n")
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i].Type == "summary" {
+			break // earlier turns were summarized away; re-announce
+		}
+		if history[i].Role != "user" || history[i].Type != "text" || history[i].InjectedContext == "" {
+			continue
+		}
+		if prev := extractWorkspaceInventoryBlock(history[i].InjectedContext); prev != "" {
+			if prev == want {
+				return message
+			}
+			break // most recent inventory differed; re-announce
+		}
+	}
+	return strings.TrimRight(message, "\n") + block
 }
 
 type workspaceFile struct {

@@ -92,7 +92,7 @@ interactive prompt from what changes least to what changes most:
 
 | Layer | Sections, in order | Changes when |
 |---|---|---|
-| 1. Deployment-wide | base prompt (`chat.md`), `# Persona`, Agent Notes, Memory Proposal Tool, In-Chat Patrols & Timers, Connectors not set up, Protocols, Skills | the bundle, the admin notes or the server's connectors change |
+| 1. Deployment-wide | base prompt (`chat.md`), `# Persona`, Agent Notes, Memory Proposal Tool, In-Chat Patrols & Timers, Connectors not set up, Protocols, Skills, Shared File Library | the bundle, the admin notes, the server's connectors, or the shared file library change |
 | 2. Day, user, project, conversation | Runtime Date Context, `# Personal persona`, Project Instructions, Your user's skills, Image Generation, Available Optional MCP Connectors, Hosted connectors not mounted, Working directory | UTC midnight, or one of those settings changes |
 | 3. Memories | User Memories | a memory is saved, edited or expires, or (above 50 memories) the message changes which are chosen |
 

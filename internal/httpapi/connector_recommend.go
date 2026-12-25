@@ -28,16 +28,50 @@ const maxConnectorRecommendations = 2
 // setOptionalMCPServers) while catalog names keep their bundle spelling, so a
 // case-sensitive lookup would let a connector the chat already has through as
 // "NOT connected".
+// connectorQueryStopWords filters high-frequency English function words out of
+// connector recommendation queries so generic sentences ("check this on the
+// list for one") do not falsely match connector descriptions ("Turn this on,
+// then ask for an image...").
+var connectorQueryStopWords = map[string]bool{
+	"a": true, "an": true, "and": true, "are": true, "as": true, "at": true,
+	"be": true, "by": true, "can": true, "could": true, "do": true, "does": true,
+	"for": true, "from": true, "get": true, "has": true, "have": true, "hey": true,
+	"hi": true, "how": true, "i": true, "if": true, "in": true, "into": true,
+	"is": true, "it": true, "its": true, "just": true, "let": true, "make": true,
+	"me": true, "my": true, "no": true, "not": true, "now": true, "of": true,
+	"on": true, "one": true, "or": true, "our": true, "out": true, "please": true,
+	"see": true, "so": true, "some": true, "still": true, "that": true, "the": true,
+	"their": true, "them": true, "then": true, "there": true, "these": true, "they": true,
+	"this": true, "to": true, "too": true, "turn": true, "up": true, "us": true,
+	"use": true, "was": true, "we": true, "what": true, "when": true, "where": true,
+	"which": true, "who": true, "will": true, "with": true, "would": true, "yes": true,
+	"you": true, "your": true,
+}
+
+func stripConnectorStopWords(msg string) string {
+	fields := strings.Fields(msg)
+	kept := make([]string, 0, len(fields))
+	for _, f := range fields {
+		clean := strings.Trim(strings.ToLower(f), ".,!?;:\"'()[]{}")
+		if len(clean) < 2 || connectorQueryStopWords[clean] {
+			continue
+		}
+		kept = append(kept, f)
+	}
+	return strings.Join(kept, " ")
+}
+
 func recommendConnectors(userMessage string, catalog []agent.OptionalServerInfo, enabled map[string]bool, limit int) []agent.OptionalServerInfo {
-	msg := strings.TrimSpace(userMessage)
+	msg := stripConnectorStopWords(strings.TrimSpace(userMessage))
 	if msg == "" || len(catalog) == 0 || limit <= 0 {
 		return nil
 	}
 	byName := make(map[string]agent.OptionalServerInfo, len(catalog))
 	docs := make([]tools.BM25Doc, 0, len(catalog))
 	for _, srv := range catalog {
-		if enabled[strings.ToLower(strings.TrimSpace(srv.Name))] {
-			continue // already enabled/connected — nothing to recommend
+		lower := strings.ToLower(strings.TrimSpace(srv.Name))
+		if lower == "" || lower == agent.OptionalNativeImageGenName || enabled[lower] {
+			continue // native toggle or already enabled — nothing to recommend
 		}
 		byName[srv.Name] = srv
 		docs = append(docs, tools.BM25Doc{
@@ -115,11 +149,21 @@ func (s *Server) applyConnectorRecommendations(userMessage, rawMessage string, p
 	if !s.cfg.LiveConnectorRecommendationsEnabled() || s.agent == nil {
 		return userMessage
 	}
+	hidden := agentcore.InteractiveHiddenTools()
+	// When enable_mcp_connectors is available (the default), every connected
+	// bundled optional connector is already listed in system-prompt Layer 2
+	// ("Available Optional MCP Connectors") with instructions to call
+	// enable_mcp_connectors directly. Appending this legacy per-turn
+	// "/settings/connections" note would duplicate the system prompt, pollute
+	// user injected_context, and contradict enable_mcp_connectors.
+	if !agentcore.InteractiveHiddenIn(hidden, tools.EnableMCPConnectorsToolName) {
+		return userMessage
+	}
 	enabled := enabledConnectorSet(persistedEnabled, requestEnabled)
 	// A connector whose every tool interactive_hidden_tools keeps out of chat
 	// is not recommended: connecting it would give this chat no tool, and the
 	// picker does not list it (mcp_servers_hidden.go).
-	catalog := chatVisibleConnectors(s.agent.MCPServerCatalog(), agentcore.InteractiveHiddenTools())
+	catalog := chatVisibleConnectors(s.agent.MCPServerCatalog(), hidden)
 	recs := recommendConnectors(rawMessage, catalog, enabled, maxConnectorRecommendations)
 	return appendConnectorRecommendationBlock(userMessage, recs)
 }

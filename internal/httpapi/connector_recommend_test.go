@@ -140,3 +140,37 @@ func TestEnabledConnectorSet_UnionsPersistedAndRequest(t *testing.T) {
 		}
 	}
 }
+
+func TestRecommendConnectors_SkipsImageGenAndStopWords(t *testing.T) {
+	t.Parallel()
+
+	catalog := append(testCatalog(), agent.OptionalServerInfo{
+		Name:        agent.OptionalNativeImageGenName,
+		DisplayName: "Image generation",
+		Description: "Turn this on, then ask for an image (e.g., make me a banner) and the agent will generate one.",
+	})
+	// Stop words alone ("can you check this on the list for one") must not
+	// trigger bogus recommendations.
+	if recs := recommendConnectors("hey can you check this on the list for one?", catalog, nil, 2); len(recs) != 0 {
+		t.Errorf("stop words triggered connector recommendation: %+v", recs)
+	}
+	// Native image_generation toggle is never recommended as a /settings/connections connector.
+	if recs := recommendConnectors("generate an image banner for me", catalog, nil, 2); len(recs) != 0 {
+		t.Errorf("native image_generation should not be recommended: %+v", recs)
+	}
+}
+
+func TestApplyConnectorRecommendations_SkipsWhenEnableToolAvailable(t *testing.T) {
+	t.Parallel()
+
+	srv := serverFixture(t)
+	srv.cfg.SetConnectorRecommendationsEnabled(true)
+	srv.agent = &catalogEngine{catalog: testCatalog()}
+
+	// Default: enable_mcp_connectors is available and System Prompt Layer 2
+	// already advertises every connected optional connector, so per-turn
+	// injected_context must stay clean (no duplicate or contradictory note).
+	if got := srv.applyConnectorRecommendations("", "please post to our slack channel", nil, nil); got != "" {
+		t.Errorf("expected no per-turn recommendation while enable_mcp_connectors is available, got:\n%s", got)
+	}
+}

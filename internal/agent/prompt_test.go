@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -854,10 +855,12 @@ func TestBuildSystemPrompt_SectionOrder(t *testing.T) {
 		skipped:           []skippedConnector{{name: "linear", reason: SkipReasonUnreachable}},
 		availableOptional: []OptionalServerInfo{{Name: "crm", Tools: []string{"find"}}},
 	}
-	got, err := m.buildSystemPrompt("victoria",
+	got, err := m.buildSystemPromptWithSharedFiles("victoria",
 		&UserPersonaLayer{Ref: "user:mine", DisplayName: "Mine", Instructions: "Lead with the number."},
 		"conv-order", []string{"likes tables"}, "Cite sources.",
-		[]agentcore.Note{{Slug: "n", Title: "N", Body: "b"}}, []string{OptionalNativeImageGenName},
+		[]agentcore.Note{{Slug: "n", Title: "N", Body: "b"}},
+		"---\n**Shared file library** (files your administrator published):\n- `shared/ref/prices.csv` (2.0 KB)\n",
+		[]string{OptionalNativeImageGenName},
 		[]UserSkillPromptEntry{{Name: "mine", Description: "d", Path: "user-skills/mine/SKILL.md"}}, hosted, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -866,6 +869,7 @@ func TestBuildSystemPrompt_SectionOrder(t *testing.T) {
 	for _, section := range []string{
 		"Chat System Prompt", "# Persona: victoria", "## Agent Notes (Admin-Maintained Knowledge Base)", "## Memory Proposal Tool",
 		"## In-Chat Patrols & Timers", "## Connectors not set up on this server", "## Protocols", "## Skills\n",
+		"## Shared File Library",
 		"## Runtime Date Context", "# Personal persona: Mine", "## Project Instructions", "## Your user's skills",
 		"## Image Generation", "## Available Optional MCP Connectors", "## Hosted connectors not mounted this turn",
 		"## Working directory", "## User Memories",
@@ -882,5 +886,72 @@ func TestBuildSystemPrompt_SectionOrder(t *testing.T) {
 	}
 	if !strings.HasSuffix(got, "- likes tables\n\n") {
 		t.Error("the memories must be the last thing in the prompt")
+	}
+}
+
+func TestBuildSystemPrompt_SharedFilesInStaticLayer(t *testing.T) {
+	m := fixtureManager(t)
+	adminBlock := "---\n**Shared file library** (files your administrator published to every conversation; read them at these paths with `bash`/`run_python`/`view_file`. They are READ-ONLY — to modify one, copy it into your workspace first):\n- `shared/ref/prices.csv` (2.0 KB) — 2026 price list\n"
+	chatOnlyBlock := "---\n**Shared file library**\nWritten by chats on this server (shared with everyone who uses it):\n- `shared/logs/opt.csv` (10 B) — Opt log\n"
+
+	// Empty block omits the section completely.
+	empty, err := m.buildSystemPromptWithSharedFiles("victoria", nil, "conv-a", nil, "", nil, "", nil, nil, hostedMCPRoster{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(empty, "## Shared File Library") {
+		t.Errorf("empty shared files block should omit section:\n%s", empty)
+	}
+
+	// Admin block is promoted to ## Shared File Library inside Layer 1 (before Runtime Date Context),
+	// and stays byte-identical across memory/conversation changes.
+	p1, err := m.buildSystemPromptWithSharedFiles("victoria", nil, "conv-a", []string{"mem 1"}, "proj 1", nil, adminBlock, nil, nil, hostedMCPRoster{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2, err := m.buildSystemPromptWithSharedFiles("victoria", nil, "conv-b", []string{"mem 2"}, "proj 2", nil, adminBlock, nil, nil, hostedMCPRoster{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	layer1 := staticPromptLayer(t, p1)
+	if layer1 != staticPromptLayer(t, p2) {
+		t.Error("shared files Layer 1 prefix differed across conversations/memories")
+	}
+	for _, want := range []string{
+		"## Shared File Library\n\nFiles your administrator published to every conversation",
+		"- `shared/ref/prices.csv` (2.0 KB) — 2026 price list",
+	} {
+		if !strings.Contains(layer1, want) {
+			t.Errorf("Layer 1 missing %q:\n%s", want, layer1)
+		}
+	}
+	if strings.Contains(layer1, "**Shared file library**") {
+		t.Errorf("legacy user-message banner leaked into Layer 1:\n%s", layer1)
+	}
+
+	// Chat-only block promotes cleanly too.
+	chatPrompt, err := m.buildSystemPromptWithSharedFiles("victoria", nil, "conv-a", nil, "", nil, chatOnlyBlock, nil, nil, hostedMCPRoster{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(staticPromptLayer(t, chatPrompt), "## Shared File Library\n\nWritten by chats on this server") {
+		t.Errorf("chat-only block did not promote cleanly:\n%s", staticPromptLayer(t, chatPrompt))
+	}
+
+	// Changing the shared library leaves everything ahead of ## Shared File Library byte-identical.
+	beforeAdmin, _, _ := strings.Cut(p1, "## Shared File Library")
+	beforeChat, _, _ := strings.Cut(chatPrompt, "## Shared File Library")
+	if beforeAdmin != beforeChat {
+		t.Error("changing shared files shifted bytes ahead of ## Shared File Library")
+	}
+
+	// composeTurnSystemPrompt pulls from Manager.sharedFilesPrompt.
+	m.sharedFilesPrompt = func(context.Context) string { return adminBlock }
+	composed, err := m.composeTurnSystemPrompt(context.Background(), TurnInput{ConversationID: "conv-a"}, "victoria", hostedMCPRoster{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(staticPromptLayer(t, composed), "`shared/ref/prices.csv`") {
+		t.Errorf("composeTurnSystemPrompt omitted shared files:\n%s", composed)
 	}
 }

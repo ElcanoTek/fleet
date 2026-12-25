@@ -619,6 +619,21 @@ func run() error {
 	remoteMCPSvc := setupRemoteMCP(cfg, chatStore)
 	openRemoteMCPOverlay := productionRemoteMCPOverlayOpener(remoteMCPSvc, mcpRuntime)
 
+	// Shared file library announcement: rendered once at the end of Layer 1 of
+	// the interactive system prompt and once in the scheduled run's system
+	// prompt, through the same renderer over the same chat store manifest.
+	// Best-effort: a list error logs and the turn/run proceeds unannounced.
+	sharedFilesPrompt := func(ctx context.Context) string {
+		files, err := chatStore.ListSharedFiles(ctx)
+		if err != nil {
+			logging.From(ctx).Error("shared files: list for prompt block failed", "err", err)
+			return ""
+		}
+		return sharedfiles.PromptBlockWith(files, sharedfiles.PromptOptions{
+			ChatWrites: cfg.LiveSharedFilesChatWritesEnabled(),
+		})
+	}
+
 	// ── interactive engine (the concrete turnEngine) ──
 	bundleProviders := toAgentcoreProviders(bundle)
 	mgr, err := buildInteractiveEngine(agent.ManagerOptions{
@@ -630,6 +645,7 @@ func run() error {
 		SystemPromptsDir:     systemPromptsDir,
 		ChatSystemPromptFile: "chat.md",
 		Limiter:              agentLimiter, // shared box-wide cap; interactive turns admitted through it
+		SharedFilesPrompt:    sharedFilesPrompt,
 		PersonaPolicies:      personaPolicies,
 		OpenRemoteMCPOverlay: openRemoteMCPOverlay,
 		// The overlay opener above still owns per-turn MCP binding in its
@@ -923,19 +939,8 @@ func run() error {
 		// Shared file library announcement (#1301): scheduled workspaces already
 		// carry the readable shared/ tree (#1290 seeds the symlink; the staged
 		// copy is mounted on both backends) — announce it in the run's system
-		// prompt through the SAME renderer chat turns use, over the same chat
-		// store manifest. Best-effort: a list error logs and the run proceeds
-		// unannounced, mirroring the chat path.
-		SharedFilesPrompt: func(ctx context.Context) string {
-			files, err := chatStore.ListSharedFiles(ctx)
-			if err != nil {
-				logging.From(ctx).Error("shared files: list for scheduled prompt block failed", "err", err)
-				return ""
-			}
-			return sharedfiles.PromptBlockWith(files, sharedfiles.PromptOptions{
-				ChatWrites: cfg.LiveSharedFilesChatWritesEnabled(),
-			})
-		},
+		// prompt through the SAME provider interactive chat uses.
+		SharedFilesPrompt: sharedFilesPrompt,
 		// shared_file_write in scheduled runs (ADR-0114): the chat server's
 		// handler, bound to the task owner, so both drivers write through one
 		// path and one staging lock.

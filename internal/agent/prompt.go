@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -100,6 +101,12 @@ type Manager struct {
 	// notesProvider supplies the admin-curated knowledge base injected into the
 	// system prompt every turn (nil = no notes section).
 	notesProvider agentcore.NotesProvider
+
+	// sharedFilesPrompt returns the cross-chat shared file library index placed
+	// at the end of system-prompt Layer 1 so every user and conversation shares
+	// the cached prefix instead of repeating the listing on every user turn
+	// (docs/SHARED-FILES.md, docs/PROMPT-CACHE-CONTRACT.md). Nil = no section.
+	sharedFilesPrompt func(ctx context.Context) string
 
 	// noteProposer would stage agent-proposed admin-notes edits (propose_note)
 	// for every interactive RunTurn. It is inert since ADR-0111: nothing wires
@@ -547,8 +554,12 @@ type UserSkillPromptEntry struct {
 // layer (docs/USER-PERSONAS.md): persona is then the bundle persona the layer
 // builds on. nil means a plain bundle persona.
 func (m *Manager) buildSystemPrompt(persona string, layer *UserPersonaLayer, conversationID string, memories []string, projectInstructions string, notes []agentcore.Note, enabledOptionalMCPServers []string, userSkills []UserSkillPromptEntry, hosted hostedMCPRoster, hidden []string) (string, error) {
+	return m.buildSystemPromptWithSharedFiles(persona, layer, conversationID, memories, projectInstructions, notes, "", enabledOptionalMCPServers, userSkills, hosted, hidden)
+}
+
+func (m *Manager) buildSystemPromptWithSharedFiles(persona string, layer *UserPersonaLayer, conversationID string, memories []string, projectInstructions string, notes []agentcore.Note, sharedFilesBlock string, enabledOptionalMCPServers []string, userSkills []UserSkillPromptEntry, hosted hostedMCPRoster, hidden []string) (string, error) {
 	var sb strings.Builder
-	if err := m.writeStaticPromptLayer(&sb, persona, notes, enabledOptionalMCPServers, userSkills, hidden); err != nil {
+	if err := m.writeStaticPromptLayer(&sb, persona, notes, sharedFilesBlock, enabledOptionalMCPServers, userSkills, hidden); err != nil {
 		return "", err
 	}
 	m.writeContextPromptLayer(&sb, persona, layer, conversationID, projectInstructions, enabledOptionalMCPServers, userSkills, hosted, hidden)
@@ -558,11 +569,11 @@ func (m *Manager) buildSystemPrompt(persona string, layer *UserPersonaLayer, con
 
 // writeStaticPromptLayer writes layer 1. Nothing here may depend on the date,
 // the project, the memories or the user's personal persona
-// (TestBuildSystemPrompt_StaticPrefixInvariantAcrossMemoryChanges). Two lines
-// near its end do follow per-chat choices, and are last for that reason: the
-// fast.io protocol entry needs that connector switched on, and a bundle skill
-// is left out when the user has their own skill of the same name.
-func (m *Manager) writeStaticPromptLayer(sb *strings.Builder, persona string, notes []agentcore.Note, enabledOptIns []string, userSkills []UserSkillPromptEntry, hidden []string) error {
+// (TestBuildSystemPrompt_StaticPrefixInvariantAcrossMemoryChanges). The shared
+// file library sits at the very end of layer 1 so a library upload or chat
+// write only invalidates from here forward, never the base prompt, persona,
+// notes, protocols or skills ahead of it.
+func (m *Manager) writeStaticPromptLayer(sb *strings.Builder, persona string, notes []agentcore.Note, sharedFilesBlock string, enabledOptIns []string, userSkills []UserSkillPromptEntry, hidden []string) error {
 	if err := m.writeBasePrompt(sb); err != nil {
 		return err
 	}
@@ -579,6 +590,7 @@ func (m *Manager) writeStaticPromptLayer(sb *strings.Builder, persona string, no
 	m.appendNeedsSetupConnectors(sb, persona, hidden)
 	m.writeProtocolRoster(sb, m.fastIOEnabledForTurn(enabledOptIns, hidden))
 	m.writeBundleSkillRoster(sb, userSkills)
+	writeSharedFilesSection(sb, sharedFilesBlock)
 	return nil
 }
 
@@ -731,6 +743,43 @@ func (m *Manager) writeBundleSkillRoster(sb *strings.Builder, userSkills []UserS
 		fmt.Fprintf(sb, "- **%s** (`%s`): %s\n", sk.Name, sk.Path, sk.Description)
 	}
 	sb.WriteString("\n")
+}
+
+// writeSharedFilesSection writes the cross-chat shared file library index at
+// the end of system-prompt Layer 1 (docs/SHARED-FILES.md). Placing it here
+// instead of appending it to every user turn lets providers cache the library
+// across turns, users and conversations and keeps per-turn transcripts free of
+// repeated server-injected listings.
+func writeSharedFilesSection(sb *strings.Builder, block string) {
+	block = strings.TrimSpace(block)
+	if block == "" {
+		return
+	}
+	if strings.HasPrefix(block, "## ") {
+		sb.WriteString(block)
+		sb.WriteString("\n\n")
+		return
+	}
+	// sharedfiles.PromptBlockWith opens with "---\n**Shared file library**"
+	// (the historical user-message divider); promote it to a Layer 1 heading so
+	// it matches ## Protocols and ## Skills above it.
+	const legacyPrefix = "---\n**Shared file library**"
+	body := block
+	if rest, ok := strings.CutPrefix(block, legacyPrefix); ok {
+		rest = strings.TrimLeft(rest, " \n")
+		if inner, after, hasParen := strings.Cut(rest, "):\n"); hasParen && strings.HasPrefix(inner, "(") {
+			lead := strings.TrimPrefix(inner, "(")
+			if len(lead) > 0 {
+				lead = strings.ToUpper(lead[:1]) + lead[1:]
+			}
+			body = lead + ":\n" + after
+		} else {
+			body = rest
+		}
+	}
+	sb.WriteString("## Shared File Library\n\n")
+	sb.WriteString(strings.TrimSpace(body))
+	sb.WriteString("\n\n")
 }
 
 // writeUserSkillRoster lists the user's own skills (docs/SKILLS.md phase 2):
