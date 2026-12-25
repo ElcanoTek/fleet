@@ -13,7 +13,8 @@ Two halves of one feature, split by privilege:
    fixed** — `podman system migrate` would delete a live fleet's sandbox pool,
    see OPERATORS.md "Stale podman pause process"), systemd unit drift vs `deploy/`, the `/usr/local/bin/fleet`
    symlink, env-file shape/permissions, the fleet-managed
-   `/etc/caddy/Caddyfile`'s layout (the `/v1` API + inbound webhooks must
+   `/etc/caddy/Caddyfile`'s layout (an `email` that is not an address, which
+   Let's Encrypt refuses, is reported and dropped; the `/v1` API + inbound webhooks must
    route to the Go backends, not 404 at the web tier — a drifted
    fleet-managed file is rewritten from `scripts/lib/caddyfile.sh` with a
    timestamped backup, `caddy validate` and `systemctl reload caddy`; an
@@ -25,7 +26,12 @@ Two halves of one feature, split by privilege:
    `/livez` + `/readyz` probes (a model whose circuit breaker is open, read
    from `/healthz`, is advised, not failed) **and** `https://<domain>/api-info` fetched
    *through* Caddy (`--resolve` pinned to this box, so it tests the proxy's
-   routing rather than DNS), the scheduled-backup timer, and a sandbox smoke run **as
+   routing rather than DNS), the TLS certificate Caddy serves for a public
+   hostname (read from the loopback handshake, else Caddy's stored file: an
+   advisory under 21 days left, a failure once expired) and ACME errors in
+   Caddy's last 24 hours of journal with no success since (an advisory;
+   read-only, doctor never forces a renewal; it reads the Caddyfile's first
+   site block only, and skips `tls internal`), the scheduled-backup timer, and a sandbox smoke run **as
    the `fleet` user** (fixing
    `fleet status`'s documented root-runs-podman false negative). Modes:
    repair (default, root), `--check` (read-only diagnosis, exit 1 on drift),

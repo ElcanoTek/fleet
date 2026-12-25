@@ -117,8 +117,9 @@ value is left alone), APP_SESSION_SECRET for the web UI fleet serves, the
 retired Next.js fleet-web tier (retired when still installed), service health
 (postgresql, fleet, caddy), the /livez + /readyz probes (a model whose circuit
 breaker is open, read from /healthz, is advised) and https://<domain>/api-info THROUGH
-caddy, the scheduled-backup and host-maintenance
-timers, free disk on the data dir + image store, and a sandbox smoke (podman run
+caddy, the TLS certificate caddy serves (advised under 21 days left, a problem
+once expired) and recent ACME errors in its journal, the scheduled-backup and
+host-maintenance timers, free disk on the data dir + image store, and a sandbox smoke (podman run
 as the fleet user), the operator files at /usr/local/lib/fleet (rewritten from
 the installed binary when they differ from it), and that the box is binary-only
 (no leftover fleet source checkout, no Go or Node). Reports when a newer release
@@ -237,6 +238,88 @@ stale_pause_hint() {
   printf '%s' "when it is safe (nothing running), stop ${SERVICE_NAME}, run podman system migrate as ${SERVICE_USER}, and start ${SERVICE_NAME} again — see docs/OPERATORS.md, \"Stale podman pause process\""
 }
 
+# caddy_acme_errors HOST — filter caddy's journal (stdin) down to the ACME
+# failures that still stand: errors for HOST, or a rejected account contact
+# (invalidContact, which blocks every site), logged after HOST's last
+# successful issuance or renewal.
+caddy_acme_errors() {
+  _cae_host="\"$1\"" awk '
+    BEGIN { host = ENVIRON["_cae_host"]; n = 0 }
+    index($0, host) && /certificate (obtained|renewed) successfully/ { n = 0; next }
+    /invalidContact/ { line[n++] = $0; next }
+    index($0, host) && /could not get certificate from issuer|"logger": ?"tls\.(obtain|renew)".*"error"/ { line[n++] = $0 }
+    END { for (i = 0; i < n; i++) print line[i] }
+  '
+}
+
+# check_caddy_tls FILE [CERT_ROOT] — is the certificate caddy serves for FILE's
+# public hostname about to lapse, and is renewal failing? Caddy renews at a
+# third of the lifetime left, so a certificate that gets low means renewals
+# have been failing quietly for days while every other check stays green.
+# Read-only in every mode: caddy owns issuance, and forcing a retry spends
+# Let's Encrypt rate limit. Reads the live handshake on loopback first (what
+# clients get), then caddy's stored file. Each probe is capped at 0.9s, and
+# whatever cannot be read here (no openssl, no journal) is skipped, not failed.
+check_caddy_tls() {
+  local file="$1" cert_root="${2:-/var/lib/caddy/.local/share/caddy/certificates}"
+  local site host port pem="" src="" crt="" c end end_s left journal errs
+  site="$(caddyfile_public_site "$file")"
+  [[ -n "$site" ]] || return 0
+  host="${site% *}"; port="${site#* }"
+  # A stopped caddy is step 6's service finding; its stored certificate may be
+  # a leftover nobody serves.
+  if command -v systemctl >/dev/null 2>&1 && ! systemctl is-active --quiet caddy.service 2>/dev/null; then
+    info "TLS certificate check for ${host} skipped (caddy is not active)"
+    return 0
+  fi
+
+  if ! command -v openssl >/dev/null 2>&1; then
+    info "TLS certificate expiry check for ${host} skipped (needs openssl)"
+  else
+    pem="$(timeout 0.9 openssl s_client -connect "127.0.0.1:${port}" -servername "$host" </dev/null 2>/dev/null | openssl x509 2>/dev/null || true)"
+    src="served on 127.0.0.1:${port}"
+    if [[ -z "$pem" ]]; then
+      # One directory per issuer; the newest file is the one caddy last wrote.
+      for c in "$cert_root"/*/"$host/$host.crt"; do
+        [[ -r "$c" ]] || continue
+        [[ -z "$crt" || "$c" -nt "$crt" ]] && crt="$c"
+      done
+      if [[ -n "$crt" ]]; then
+        pem="$(openssl x509 -in "$crt" 2>/dev/null || true)"
+        src="$crt"
+      fi
+    fi
+    end="$(openssl x509 -noout -enddate 2>/dev/null <<<"$pem" | cut -d= -f2- || true)"
+    end_s=""
+    [[ -z "$end" ]] || end_s="$(date -d "$end" +%s 2>/dev/null || true)"
+    if [[ -z "$end_s" ]]; then
+      advise "could not read a TLS certificate for ${host} (127.0.0.1:${port} or ${cert_root}) — caddy may not have one yet: journalctl -u caddy -n 50"
+    else
+      left=$(( end_s - $(date +%s) ))
+      if (( left <= 0 )); then
+        fail "TLS certificate for ${host} EXPIRED on ${end} (${src}) — browsers and API clients refuse the site: journalctl -u caddy -n 50"
+      elif (( left < 21 * 86400 )); then
+        advise "TLS certificate for ${host} expires in $(plural "$(( left / 86400 ))" day days) (${end}; ${src}) — caddy should have renewed it by now: journalctl -u caddy -n 50"
+      else
+        pass "TLS certificate for ${host} valid for $(plural "$(( left / 86400 ))" day days) (${src})"
+      fi
+    fi
+  fi
+
+  if ! command -v journalctl >/dev/null 2>&1; then
+    info "caddy ACME error check skipped (needs journalctl)"
+  elif ! journal="$(timeout 0.9 journalctl -u caddy.service --since=-24h -n 2000 -o cat -q --no-pager 2>/dev/null)"; then
+    info "caddy ACME error check skipped (could not read caddy's journal within a second)"
+  else
+    errs="$(caddy_acme_errors "$host" <<<"$journal")"
+    if [[ "$errs" == *invalidContact* ]]; then
+      advise "Let's Encrypt rejected caddy's ACME contact email (invalidContact) in the last 24h, so certificates cannot be issued or renewed — the 'email' line in ${file} must be a real address or absent, then: systemctl reload caddy (this clears once caddy next gets a certificate)"
+    elif [[ -n "$errs" ]]; then
+      advise "caddy logged ACME issuance/renewal errors for ${host} in the last 24h, with no success since — check DNS and inbound 80/443: journalctl -u caddy --since=-24h | grep -i acme"
+    fi
+  fi
+}
+
 # ── dry-run: print the checklist and exit ────────────────────────────────────
 # Doctor's real run is condition-driven (it probes, then fixes what the probe
 # found), so --dry-run enumerates the plan instead of half-executing it. This
@@ -248,7 +331,7 @@ if [[ "$DRY_RUN" == "1" ]]; then
   info "[dry-run] 3/9 Rootless podman: ${SERVICE_USER} user + subuid/subgid ranges, ${SERVICE_HOME} + ~/.config/containers ownership, the client bundle service-owned and outside fleet's own files (a bare install runs on the staged copy under ${SERVICE_HOME}/bundle), containers.conf (cgroupfs), /run/${SERVICE_USER}, podman info as ${SERVICE_USER} (a stale pause process is reported with what to do — doctor never runs podman system migrate, which deletes a live fleet's sandbox pool)"
   info "[dry-run] 4/9 Installed artifacts: the operator files at ${FLEET_DEPLOY_ROOT} match the installed binary (fleet extract-deploy --check; rewritten from it when they do not), ${SERVICE_NAME}.service + the fleet-backup and fleet-maintenance service/timer pairs' functional drift vs ${SRC_DIR}/deploy (reinstall + daemon-reload), the retired Next.js tier (fleet-web.service, its drop-in, start shim and /opt/fleet/web — stopped, disabled and removed when present; ADR-0091), /etc/profile.d/fleet-motd.sh (login banner hook), removal of the retired fleet-admin shim, /usr/local/bin/fleet symlink → ${INSTALL_DIR}/fleet, the binary present with no host executor and a web bundle (fleet version --build-info), fleet.prev kept for \`fleet release rollback\`"
   info "[dry-run] 5/9 Configuration: ${ENV_FILE} exists root-owned 0600 with OPENROUTER_API_KEY + DB DSNs; APP_SESSION_SECRET set (carried over from ${WEB_ENV_FILE}, else generated, when absent and the web UI is on); ${FLEET_CADDYFILE:-/etc/caddy/Caddyfile} (when fleet-managed) matches scripts/lib/caddyfile.sh — /v1/*, /api-info, agent card, /triggers/* → orchestrator, /webhooks/* → chat (rewrite from the renderer, backup kept, caddy reload) and FLEET_TRUSTED_PROXIES in ${ENV_FILE} (added as ${CADDY_TRUSTED_PROXIES} when absent behind that front and both backends are on loopback; an advisory otherwise; an operator's value is left alone); an operator-managed Caddyfile only gets an advisory when it routes no /v1; an advisory when sshd -T says passwordauthentication/permitrootlogin yes (never edits sshd)"
-  info "[dry-run] 6/9 Services: ${SERVICE_NAME} active; postgresql/caddy active when enabled (systemctl start), then /livez + /readyz respond (a model with an open circuit breaker on /healthz is advised, not failed), then https://<caddy domain>/api-info answers THROUGH caddy (--resolve pinned to 127.0.0.1) when caddy is active, then the running server's record of MCP tool schema findings (fleet mcp schema-issues: invalid = withheld from the model, rewritten = older JSON Schema draft translated) is read and each finding advised"
+  info "[dry-run] 6/9 Services: ${SERVICE_NAME} active; postgresql/caddy active when enabled (systemctl start), then /livez + /readyz respond (a model with an open circuit breaker on /healthz is advised, not failed), then https://<caddy domain>/api-info answers THROUGH caddy (--resolve pinned to 127.0.0.1) when caddy is active, then the TLS certificate for a public Caddyfile hostname (advised under 21 days left, failed once expired) and ACME issuance/renewal errors in caddy's last 24h of journal, then the running server's record of MCP tool schema findings (fleet mcp schema-issues: invalid = withheld from the model, rewritten = older JSON Schema draft translated) is read and each finding advised"
   info "[dry-run] 7/9 Scheduled maintenance: ${BACKUP_TIMER} installed + enabled + active (advisory when absent) and ${BACKUP_SERVICE}'s last run succeeded; ${MAINT_TIMER} likewise; free space on the data dir + the podman image store above the disk floor; disk hygiene: the root package cache (dnf — filled as root, never reached by the maintenance timer) reclaimed above 1 GiB, the journal capped at 1G via journald.conf.d/60-fleet-journal-cap.conf (persistent + volatile) unless the operator set a limit in journald's merged config, and images left in root's podman store reported"
   info "[dry-run] 8/9 Sandbox smoke: podman run --rm --network=none <sandbox image> true as ${SERVICE_USER}"
   info "[dry-run] 9/9 Release + binary-only box: the installed release vs the newest published one (fleet release latest; fix stays 'fleet update' — doctor never installs one), no leftover source checkout at ${INSTALL_DIR}/src and no go/node on the box (advisories — doctor removes neither)"
@@ -800,6 +883,11 @@ if [[ -f "$CADDYFILE" ]]; then
     if [[ -z "$caddy_domain" ]]; then
       fail "$CADDYFILE is fleet-managed but has no site block — rerun: sudo fleet bootstrap --enable-web --domain <fqdn>"
     else
+      # Named on its own: the drift finding below talks about API routes.
+      caddy_email_raw="$(caddyfile_acme_email_raw "$CADDYFILE")"
+      if [[ -n "$caddy_email_raw" ]] && ! caddy_acme_email_valid "$caddy_email_raw"; then
+        advise "$CADDYFILE has 'email ${caddy_email_raw}', which is not an email address — Let's Encrypt refuses it (invalidContact) and certificates stop renewing; the rewrite drops it (to set a contact, put a real address on that line and reload caddy)"
+      fi
       caddy_rendered="$(render_fleet_caddyfile "$caddy_domain" "$(caddyfile_acme_email "$CADDYFILE")" \
         "$(env_get FLEET_SERVER_ADDR)" "$(env_get FLEET_ORCHESTRATOR_ADDR)" \
         "$(caddy_web_upstream "$(env_get FLEET_WEB_ADDR)")")"
@@ -1010,6 +1098,9 @@ if [[ -n "$caddy_domain" ]] && command -v systemctl >/dev/null 2>&1 && systemctl
     fail "https://${caddy_domain}/api-info does not answer through caddy — API clients get the web tier's 404 (or there is no cert yet): journalctl -u caddy -n 50; curl -sv --resolve ${caddy_domain}:443:127.0.0.1 https://${caddy_domain}/api-info"
   fi
 fi
+
+# The certificate behind that front, and whether caddy can still renew it.
+check_caddy_tls "$CADDYFILE"
 
 # ── MCP tool schemas (read from the running server) ──────────────────────────
 # Model providers validate every tool's input schema as JSON Schema draft

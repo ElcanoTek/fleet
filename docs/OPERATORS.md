@@ -599,7 +599,11 @@ production-only bug. The pass covers, in order:
    circuit breaker is open, read from `/healthz`, is advised, not failed), and
    `https://<domain>/api-info` fetched **through** Caddy (pinned to this box
    with `--resolve`) — the proof that the API is routed, not just that the
-   process is up.
+   process is up. Then the TLS certificate for the Caddyfile's public hostname:
+   an advisory under 21 days left, a failure once expired, and an advisory
+   when Caddy's journal shows ACME errors in the last 24 hours with no success
+   since (`invalidContact` means the Caddyfile's `email` is not a usable
+   address). Doctor only reads; Caddy does the renewing.
 7. **Scheduled backups** — `fleet-backup.timer` installed, enabled *and
    active*, and its last run succeeded. A missing timer is an *advisory*, never
    a failure (an operator who backs up at the volume or hypervisor layer is not

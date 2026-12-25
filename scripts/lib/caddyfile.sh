@@ -200,13 +200,63 @@ caddyfile_domain() {
     | head -n1 | sed -E 's/[[:space:]]*\{[[:space:]]*$//' || true
 }
 
-# caddyfile_acme_email [FILE] — the `email` global option bootstrap writes from
-# FLEET_ACME_EMAIL, or empty. Read back so a re-render keeps the operator's
-# Let's Encrypt contact rather than silently dropping it.
-caddyfile_acme_email() {
+# caddy_acme_email_valid VALUE — true when VALUE is shaped like an email
+# address: local@domain, one @, a dot inside the domain, no whitespace. Not RFC
+# 5322; it exists to stop a stray value ("email 8080") that Let's Encrypt
+# answers with invalidContact, which fails every issuance AND renewal until the
+# certificate expires. No contact at all is fine for ACME.
+caddy_acme_email_valid() {
+  [[ "$1" =~ ^[^[:space:]@]+@[^[:space:]@.]+(\.[^[:space:]@.]+)+$ ]]
+}
+
+# caddyfile_acme_email_raw [FILE] — the first `email` option's value exactly as
+# written, valid or not, or empty. For reporting; re-renders use
+# caddyfile_acme_email.
+caddyfile_acme_email_raw() {
   local f="${1:-/etc/caddy/Caddyfile}"
   [[ -r "$f" ]] || return 0
   grep -E '^[[:space:]]*email[[:space:]]+' "$f" 2>/dev/null | head -n1 | awk '{print $2}' || true
+}
+
+# caddyfile_acme_email [FILE] — the `email` global option bootstrap writes from
+# FLEET_ACME_EMAIL, or empty. Read back so a re-render keeps the operator's
+# Let's Encrypt contact rather than silently dropping it. A value that is not
+# an email address reads as empty, so a re-render drops it instead of copying
+# it forward.
+caddyfile_acme_email() {
+  local email
+  email="$(caddyfile_acme_email_raw "$@")"
+  if caddy_acme_email_valid "$email"; then
+    printf '%s\n' "$email"
+  fi
+}
+
+# caddyfile_public_site [FILE] — "HOST PORT" of the first site block when Caddy
+# gets a publicly trusted certificate for it, else empty: a plain-HTTP, bare
+# port, IP or wildcard address, a name Caddy signs with its own CA (.localhost,
+# .local, .internal, .home.arpa), and a file that selects the internal issuer
+# all have no public certificate to watch.
+caddyfile_public_site() {
+  local f="${1:-/etc/caddy/Caddyfile}" site port=443
+  [[ -r "$f" ]] || return 0
+  if grep -qE '^[[:space:]]*(tls[[:space:]]+internal|issuer[[:space:]]+internal|local_certs)([[:space:]]|$)' "$f"; then
+    return 0
+  fi
+  site="$(caddyfile_domain "$f")"
+  [[ "$site" != http://* ]] || return 0
+  site="${site#https://}"
+  site="${site%%/*}"
+  if [[ "$site" == *:* ]]; then
+    port="${site##*:}"
+    site="${site%:*}"
+  fi
+  site="${site,,}"
+  [[ "$port" =~ ^[0-9]+$ && "$port" != "80" ]] || return 0
+  [[ "$site" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*$ ]] || return 0
+  case "$site" in
+    *.localhost|*.local|*.internal|*.home.arpa) return 0 ;;
+  esac
+  printf '%s %s\n' "$site" "$port"
 }
 
 # caddyfile_functional_body [FILE] — the file (or stdin when FILE is "-" or
@@ -248,7 +298,8 @@ caddy_web_upstream() {
 }
 
 # render_fleet_caddyfile DOMAIN [ACME_EMAIL] [CHAT_ADDR] [ORCH_ADDR] [WEB_ADDR]
-# Print the complete fleet-managed Caddyfile (marker first) to stdout. Keep the
+# Print the complete fleet-managed Caddyfile (marker first) to stdout. An
+# ACME_EMAIL that is not an email address is left out, with a warning. Keep the
 # body in lockstep with deploy/Caddyfile — the test compares their functional
 # bodies, so a change here without the matching reference edit fails CI.
 render_fleet_caddyfile() {
@@ -256,6 +307,11 @@ render_fleet_caddyfile() {
   local chat="${3:-$CADDY_DEFAULT_CHAT_ADDR}" orch="${4:-$CADDY_DEFAULT_ORCH_ADDR}" web="${5:-$CADDY_DEFAULT_WEB_ADDR}"
   [[ -n "$domain" ]] || { echo "render_fleet_caddyfile: DOMAIN is required" >&2; return 1; }
   chat="${chat:-$CADDY_DEFAULT_CHAT_ADDR}"; orch="${orch:-$CADDY_DEFAULT_ORCH_ADDR}"; web="${web:-$CADDY_DEFAULT_WEB_ADDR}"
+
+  if [[ -n "$email" ]] && ! caddy_acme_email_valid "$email"; then
+    echo "render_fleet_caddyfile: ignoring ACME email '${email}': not an email address" >&2
+    email=""
+  fi
 
   printf '%s\n' "$CADDY_MARKER"
   # Global options. HTTP/1.1 and HTTP/2 only: Caddy otherwise advertises
