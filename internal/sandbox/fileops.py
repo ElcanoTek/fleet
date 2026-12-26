@@ -510,9 +510,10 @@ def _read_lines_window(fd, before, start_line, end_line, limit, max_size):
     ret_start = 0
     ret_end = 0
     truncated = False
+    partial_line = False
 
     def _consider_line(line_bytes):
-        nonlocal line_num, collected_bytes, ret_start, ret_end, truncated
+        nonlocal line_num, collected_bytes, ret_start, ret_end, truncated, partial_line
         line_num += 1
         if line_num < start_line:
             return
@@ -522,11 +523,13 @@ def _read_lines_window(fd, before, start_line, end_line, limit, max_size):
             return
         if limit > 0 and collected_bytes + len(line_bytes) > limit:
             if collected_bytes == 0:
-                # Single line longer than limit: return a prefix so caller makes progress.
+                # Single line longer than limit: return a prefix so caller makes progress,
+                # and flag partial_line so the caller does not skip the unread suffix.
                 collected.append(line_bytes[:limit])
                 collected_bytes = limit
                 ret_start = line_num
                 ret_end = line_num
+                partial_line = True
             truncated = True
             return
         collected.append(line_bytes)
@@ -548,10 +551,7 @@ def _read_lines_window(fd, before, start_line, end_line, limit, max_size):
             raise FileTooLarge("more than %d" % max_size, max_size)
         buf = pending + chunk
         parts = buf.splitlines(keepends=True)
-        if parts and not parts[-1].endswith(b"\n"):
-            pending = parts.pop()
-        else:
-            pending = b""
+        pending = parts.pop() if parts and not parts[-1].endswith(b"\n") else b""
         for ln in parts:
             _consider_line(ln)
     if pending:
@@ -566,9 +566,6 @@ def _read_lines_window(fd, before, start_line, end_line, limit, max_size):
     ):
         raise StaleContent("file changed while it was being read")
 
-    if end_line > 0 and ret_end > 0 and line_num > ret_end:
-        # Caller requested an explicit window; mark truncated only if byte limit hit
-        pass
     data = b"".join(collected)
     return {
         "ok": True,
@@ -582,6 +579,7 @@ def _read_lines_window(fd, before, start_line, end_line, limit, max_size):
         "returned_start_line": ret_start,
         "returned_end_line": ret_end,
         "truncated": truncated,
+        "partial_line": partial_line,
     }
 
 
@@ -1419,6 +1417,9 @@ _DEFAULT_SKIP_DIRS = frozenset(
 _SEARCH_MAX_FILE_BYTES = 2 * 1024 * 1024
 _SEARCH_MAX_SCANNED_FILES = 5000
 _SEARCH_MAX_LINE_CHARS = 400
+# Keep encoded list/search JSON well below Go's 1 MiB fileOpListSearchMaxOutput
+# ceiling even when context lines and JSON-escaped non-ASCII text expand bytes.
+_MAX_ENCODED_RESPONSE_BYTES = 768 * 1024
 
 
 class _FixedReadStream:
@@ -1453,15 +1454,15 @@ def _open_dir_target(req):
 def _glob_matches(rel_path, name, pattern):
     if not pattern:
         return True
-    norm_pat = pattern.replace("\\", "/").lstrip("./")
+    norm_pat = pattern.replace("\\", "/")
+    while norm_pat.startswith("./"):
+        norm_pat = norm_pat[2:]
     if "/" not in norm_pat:
         return fnmatch.fnmatch(name, norm_pat)
     if fnmatch.fnmatch(rel_path, norm_pat):
         return True
     # Allow "**/*.ext" to also match top-level "foo.ext".
-    if norm_pat.startswith("**/") and fnmatch.fnmatch(rel_path, norm_pat[3:]):
-        return True
-    return False
+    return bool(norm_pat.startswith("**/") and fnmatch.fnmatch(rel_path, norm_pat[3:]))
 
 
 def _should_skip_name(name, include_hidden, is_dir):
@@ -1471,9 +1472,11 @@ def _should_skip_name(name, include_hidden, is_dir):
         return True
     if is_dir and name in _DEFAULT_SKIP_DIRS:
         return True
-    if not include_hidden and name.startswith("."):
-        return True
-    return False
+    return bool(not include_hidden and name.startswith("."))
+
+
+def _encoded_item_bytes(item):
+    return len(json.dumps(item).encode("utf-8")) + 2
 
 
 def do_list(req):
@@ -1493,12 +1496,26 @@ def do_list(req):
         recursive = bool(pattern)
 
         entries = []
+        encoded_bytes = 0
         truncated = False
         scanned = 0
 
+        def _append_entry(entry):
+            nonlocal encoded_bytes, truncated
+            if len(entries) >= max_results:
+                truncated = True
+                return False
+            cost = _encoded_item_bytes(entry)
+            if encoded_bytes + cost > _MAX_ENCODED_RESPONSE_BYTES:
+                truncated = True
+                return False
+            entries.append(entry)
+            encoded_bytes += cost
+            return True
+
         def _walk(cur_fd, prefix, depth):
             nonlocal truncated, scanned
-            if depth > 24 or len(entries) >= max_results:
+            if depth > 24 or truncated or len(entries) >= max_results:
                 return
             try:
                 names = sorted(os.listdir(cur_fd))
@@ -1519,45 +1536,39 @@ def do_list(req):
                     # never follow symlinks during traversal.
                     if depth == 0 and name in supporting_dirs:
                         rel = name
-                        if not pattern or _glob_matches(rel, name, pattern):
-                            if len(entries) >= max_results:
-                                truncated = True
-                                return
-                            entries.append({"path": rel, "type": "dir"})
+                        if (not pattern or _glob_matches(rel, name, pattern)) and not _append_entry(
+                            {"path": rel, "type": "dir"}
+                        ):
+                            return
                     continue
                 if _should_skip_name(name, include_hidden, is_dir):
                     continue
                 rel = name if not prefix else (prefix + "/" + name)
                 if is_dir:
                     if not recursive:
-                        if len(entries) >= max_results:
-                            truncated = True
-                            return
-                        entries.append(
+                        if not _append_entry(
                             {
                                 "path": rel,
                                 "type": "dir",
                                 "mtime_unix": int(st.st_mtime),
                             }
-                        )
+                        ):
+                            return
                     else:
                         subdirs.append((name, rel))
                 elif is_reg:
                     scanned += 1
-                    if _glob_matches(rel, name, pattern):
-                        if len(entries) >= max_results:
-                            truncated = True
-                            return
-                        entries.append(
-                            {
-                                "path": rel,
-                                "type": "file",
-                                "size": st.st_size,
-                                "mtime_unix": int(st.st_mtime),
-                            }
-                        )
+                    if _glob_matches(rel, name, pattern) and not _append_entry(
+                        {
+                            "path": rel,
+                            "type": "file",
+                            "size": st.st_size,
+                            "mtime_unix": int(st.st_mtime),
+                        }
+                    ):
+                        return
             for name, rel in subdirs:
-                if len(entries) >= max_results:
+                if truncated or len(entries) >= max_results:
                     truncated = True
                     return
                 sub_fd = -1
@@ -1601,7 +1612,9 @@ def _clip_line(text):
     return text[:_SEARCH_MAX_LINE_CHARS] + "..."
 
 
-def _search_file_fd(fd, rel_path, matcher, context_lines, matches, max_matches):
+def _search_file_fd(
+    fd, rel_path, matcher, context_lines, matches, max_matches, budget
+):
     """Search one already-opened regular file fd. Returns True if truncated."""
     raw = b""
     try:
@@ -1637,10 +1650,14 @@ def _search_file_fd(fd, rel_path, matcher, context_lines, matches, max_matches):
                 start = max(0, idx - context_lines)
                 end = min(len(lines), idx + 1 + context_lines)
                 if start < idx:
-                    entry["before"] = [_clip_line(l) for l in lines[start:idx]]
+                    entry["before"] = [_clip_line(ctx_line) for ctx_line in lines[start:idx]]
                 if idx + 1 < end:
-                    entry["after"] = [_clip_line(l) for l in lines[idx + 1 : end]]
+                    entry["after"] = [_clip_line(ctx_line) for ctx_line in lines[idx + 1 : end]]
+            cost = _encoded_item_bytes(entry)
+            if budget[0] + cost > _MAX_ENCODED_RESPONSE_BYTES:
+                return True
             matches.append(entry)
+            budget[0] += cost
     return False
 
 
@@ -1667,18 +1684,18 @@ def do_search(req):
 
         if literal:
             needle = pattern.lower() if case_insensitive else pattern
-            matcher = (
-                (lambda s: needle in s.lower())
-                if case_insensitive
-                else (lambda s: needle in s)
-            )
+
+            def matcher(s):
+                return needle in (s.lower() if case_insensitive else s)
         else:
             flags = re.IGNORECASE if case_insensitive else 0
             try:
                 rx = re.compile(pattern, flags)
             except re.error as exc:
                 return fail("", "invalid regex pattern %r: %s" % (pattern, exc))
-            matcher = lambda s: rx.search(s) is not None
+
+            def matcher(s):
+                return rx.search(s) is not None
 
         root = os.path.normpath(req["root"])
         target = os.path.normpath(req["path"])
@@ -1686,6 +1703,7 @@ def do_search(req):
         root_fd = _open_root(req)
 
         matches = []
+        budget = [0]
         truncated = False
         scanned = 0
         skipped_large = 0
@@ -1711,6 +1729,7 @@ def do_search(req):
                                 context_lines,
                                 matches,
                                 max_matches,
+                                budget,
                             )
                         finally:
                             os.close(file_fd)
@@ -1769,7 +1788,13 @@ def do_search(req):
                     try:
                         file_fd, _ = _open_file(cur_fd, name)
                         if _search_file_fd(
-                            file_fd, rel, matcher, context_lines, matches, max_matches
+                            file_fd,
+                            rel,
+                            matcher,
+                            context_lines,
+                            matches,
+                            max_matches,
+                            budget,
                         ):
                             truncated = True
                             return

@@ -416,7 +416,9 @@ func formatLineRangeView(params ViewFileParams, res sandbox.FileOpResult, limit 
 		line = strings.TrimSuffix(line, "\r")
 		fmt.Fprintf(&b, "L%d: %s\n", startNum+i, line)
 	}
-	if res.Truncated {
+	if res.PartialLine {
+		fmt.Fprintf(&b, "... (line %d of %d exceeded the %d-byte reading limit and was partially returned; re-read line %d with a larger limit, use byte offset/limit to read the rest of this line, or use start_line=%d to skip to the next line)", res.ReturnedEndLine, res.TotalLines, limit, res.ReturnedEndLine, res.ReturnedEndLine+1)
+	} else if res.Truncated {
 		nextLine := res.ReturnedEndLine + 1
 		fmt.Fprintf(&b, "... (reading limit of %d bytes reached at line %d of %d. Use start_line=%d to read more)", limit, res.ReturnedEndLine, res.TotalLines, nextLine)
 	} else if res.ReturnedEndLine > 0 && res.ReturnedEndLine < res.TotalLines {

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ElcanoTek/fleet/internal/sandbox"
 )
 
 func TestFindFilesTool_ListAndGlob(t *testing.T) {
@@ -67,6 +69,23 @@ func TestFindFilesTool_ListAndGlob(t *testing.T) {
 	}
 	if !strings.Contains(hiddenOut, ".hidden.txt") || strings.Contains(hiddenOut, ".git") {
 		t.Fatalf("unexpected hidden listing:\n%s", hiddenOut)
+	}
+
+	// Leading-dot glob patterns must preserve the dot (not strip it via lstrip("./")).
+	mustWrite(".config/settings.json", `{"ok":true}`)
+	dotExact, err := runFindFiles(ctx, sb, FindFilesParams{Pattern: ".hidden.txt"})
+	if err != nil {
+		t.Fatalf("runFindFiles .hidden.txt: %v", err)
+	}
+	if !strings.Contains(dotExact, ".hidden.txt") {
+		t.Fatalf("expected .hidden.txt match, got:\n%s", dotExact)
+	}
+	dotNested, err := runFindFiles(ctx, sb, FindFilesParams{Pattern: ".config/*.json"})
+	if err != nil {
+		t.Fatalf("runFindFiles .config/*.json: %v", err)
+	}
+	if !strings.Contains(dotNested, ".config/settings.json") {
+		t.Fatalf("expected .config/settings.json match, got:\n%s", dotNested)
 	}
 
 	// MaxResults caps output and annotates truncation.
@@ -214,6 +233,32 @@ func TestSearchFilesTool_RegexLiteralContextAndBinarySkip(t *testing.T) {
 		t.Fatalf("expected single-file match:\n%s", singleOut)
 	}
 
+	// Encoded-byte budget: CJK lines with context_lines=5 must truncate cleanly
+	// instead of exceeding the 1 MiB helper stdout cap.
+	var cjk strings.Builder
+	cjkLine := strings.Repeat("漢", 380)
+	for i := 0; i < 260; i++ {
+		cjk.WriteString("MATCH ")
+		cjk.WriteString(cjkLine)
+		cjk.WriteByte('\n')
+	}
+	if err := os.WriteFile(filepath.Join(convDir, "cjk_big.txt"), []byte(cjk.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cjkOut, err := runSearchFiles(ctx, sb, SearchFilesParams{
+		Path:         "cjk_big.txt",
+		Pattern:      "MATCH",
+		Literal:      true,
+		ContextLines: 5,
+		MaxMatches:   200,
+	})
+	if err != nil {
+		t.Fatalf("runSearchFiles CJK encoded-byte budget failed: %v", err)
+	}
+	if !strings.Contains(cjkOut, "truncated at") {
+		t.Fatalf("expected CJK search to truncate cleanly within encoded-byte budget, got len=%d", len(cjkOut))
+	}
+
 	// Invalid regex surfaces a clean error.
 	if _, err := runSearchFiles(ctx, sb, SearchFilesParams{Pattern: "[unclosed"}); err == nil || !strings.Contains(err.Error(), "invalid regex") {
 		t.Fatalf("invalid regex err = %v", err)
@@ -259,6 +304,28 @@ func TestViewFileTool_LineRangeAndHashRoundTrip(t *testing.T) {
 		ExpectedHash: sha,
 	}); err != nil {
 		t.Fatalf("edit_file with line-range sha256 failed: %v", err)
+	}
+
+	// Partial-line truncation: a single line exceeding limit must NOT tell the
+	// caller to skip straight to start_line=2 without warning about the rest of line 1.
+	if err := os.WriteFile(filepath.Join(convDir, "longline.txt"), []byte("0123456789abcdef\nsecond\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	partOut, err := runViewFile(ctx, sb, ViewFileParams{Path: "longline.txt", StartLine: 1, Limit: 8})
+	if err != nil {
+		t.Fatalf("runViewFile partial line: %v", err)
+	}
+	if !strings.Contains(partOut, "partially returned") || !strings.Contains(partOut, "re-read line 1 with a larger limit") {
+		t.Fatalf("expected partial-line warning, got:\n%s", partOut)
+	}
+
+	// Incomplete zero-match search must surface the truncation warning.
+	zeroTrunc := formatSearchFilesResult(".", "needle", sandbox.FileOpResult{
+		ScannedFiles: 5000,
+		Truncated:    true,
+	})
+	if !strings.Contains(zeroTrunc, "stopped early") || !strings.Contains(zeroTrunc, "additional files remain unsearched") {
+		t.Fatalf("expected incomplete-search warning for 0 matches, got:\n%s", zeroTrunc)
 	}
 
 	// Validation errors.

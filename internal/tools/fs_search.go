@@ -224,11 +224,16 @@ func formatFindFilesResult(target, pattern string, res sandbox.FileOpResult) str
 
 func formatSearchFilesResult(target, pattern string, res sandbox.FileOpResult) string {
 	if len(res.SearchMatches) == 0 {
-		note := fmt.Sprintf("No matches for %q in %s (scanned %d files", pattern, target, res.ScannedFiles)
-		if res.SkippedLarge > 0 {
-			note += fmt.Sprintf(", skipped %d files >2 MiB", res.SkippedLarge)
+		var details []string
+		if res.Truncated {
+			details = append(details, fmt.Sprintf("search stopped early after scanning %d files — additional files remain unsearched; narrow with path or include glob", res.ScannedFiles))
+		} else {
+			details = append(details, fmt.Sprintf("scanned %d files", res.ScannedFiles))
 		}
-		return note + ")."
+		if res.SkippedLarge > 0 {
+			details = append(details, fmt.Sprintf("skipped %d files >2 MiB", res.SkippedLarge))
+		}
+		return fmt.Sprintf("No matches for %q in %s (%s).", pattern, target, strings.Join(details, "; "))
 	}
 	var b strings.Builder
 	for i, m := range res.SearchMatches {

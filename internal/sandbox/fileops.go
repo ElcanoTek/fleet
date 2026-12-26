@@ -192,6 +192,7 @@ type FileOpResult struct {
 	ReturnedStartLine int
 	ReturnedEndLine   int
 	Truncated         bool
+	PartialLine       bool
 	// List and search results.
 	ListEntries   []FileOpListEntry
 	SearchMatches []FileOpSearchMatch
@@ -665,6 +666,7 @@ type fileOpResponse struct {
 	ReturnedStartLine int                 `json:"returned_start_line"`
 	ReturnedEndLine   int                 `json:"returned_end_line"`
 	Truncated         bool                `json:"truncated"`
+	PartialLine       bool                `json:"partial_line"`
 	Entries           []FileOpListEntry   `json:"entries"`
 	Matches           []FileOpSearchMatch `json:"matches"`
 	ScannedFiles      int                 `json:"scanned_files"`
@@ -793,6 +795,7 @@ func decodeFileOpResponse(out []byte) (FileOpResult, error) {
 		ReturnedStartLine: resp.ReturnedStartLine,
 		ReturnedEndLine:   resp.ReturnedEndLine,
 		Truncated:         resp.Truncated,
+		PartialLine:       resp.PartialLine,
 		ListEntries:       resp.Entries,
 		SearchMatches:     resp.Matches,
 		ScannedFiles:      resp.ScannedFiles,

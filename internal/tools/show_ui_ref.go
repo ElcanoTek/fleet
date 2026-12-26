@@ -231,7 +231,11 @@ func truncatedEnvelopeError(raw json.RawMessage) error {
 		OriginalBytes int    `json:"original_bytes"`
 		ShownBytes    int    `json:"shown_bytes"`
 	}
-	if json.Unmarshal(raw, &env) != nil || env.FleetEnvelope == "" || !env.Truncated {
+	if err := json.Unmarshal(raw, &env); err != nil {
+		// Not a JSON truncation envelope; let the caller's key walk handle it.
+		return nil //nolint:nilerr // intentional: non-envelope JSON is handled by cardAtPath's regular error path
+	}
+	if env.FleetEnvelope == "" || !env.Truncated {
 		return nil
 	}
 	return fmt.Errorf("the tool result was truncated to a preview envelope (%d bytes -> %d bytes), so the complete card is no longer available in this result — pass a smaller card or emit it in the current turn", env.OriginalBytes, env.ShownBytes)
