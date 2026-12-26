@@ -160,7 +160,7 @@ type BashParams struct {
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty" description:"Maximum time in seconds to wait for command completion. Defaults to 300 (5 minutes)."`
 }
 
-const bashDescription = "Runs a bash command inside the sandbox container.\n\n" +
+const bashDescription = "Runs a bash command inside the sandbox container. Prefer find_files, search_files and view_file over ls/find/rg/cat (they run in parallel and stay structured).\n\n" +
 	"Besides coreutils it has git, `rg`, jq, awk, sed, pandoc (markdown, html, docx), ImageMagick and `python3` (use run_python for anything beyond a one-liner).\n\n" +
 	"STATE: each call is independent. The working directory, env vars and shell variables do NOT carry over, so chain steps with `&&`. Files do persist: the cwd is this conversation's private workspace, shared with run_python and the file tools. `protocols/`, `personas/`, `system_prompts/` and `skills/` are readable there.\n\n" +
 	"NETWORK: normal chats reach the public internet (`git clone`, `pip install`). Lockdown chats and sealed runs have no network at all.\n\n" +

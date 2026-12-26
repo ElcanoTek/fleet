@@ -7750,5 +7750,7 @@
   "Downloading from {0}": "{0} からダウンロード中",
   "Searching inbox for “{0}”": "受信トレイで「{0}」を検索中",
   "Searching the web for “{0}”": "ウェブで「{0}」を検索中",
-  "Searching Fast.io for “{0}”": "Fast.io で「{0}」を検索中"
+  "Searching Fast.io for “{0}”": "Fast.io で「{0}」を検索中",
+  "Finding files": "ファイルを検索中",
+  "Searching files": "ファイル内を検索中"
 }

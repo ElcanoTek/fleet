@@ -97,6 +97,11 @@ func (s *Server) newManageTasksShowHandler(user string) tools.ManageTasksShowHan
 				Tag:   strings.TrimSpace(p.Match.Tag),
 				Model: strings.TrimSpace(p.Match.Model),
 			}
+		} else if len(req.TaskIDs) == 0 {
+			// Read-only show with neither task_ids nor match lists all active
+			// tasks owned by the caller (capped at MaxManagedTasks, returning
+			// an overview above the cap).
+			req.Match = &TaskMutationMatch{}
 		}
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()

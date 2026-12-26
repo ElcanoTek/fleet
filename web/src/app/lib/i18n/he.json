@@ -7750,5 +7750,7 @@
   "Downloading from {0}": "מוריד מ-{0}",
   "Searching inbox for “{0}”": "מחפש “{0}” בתיבת הדואר הנכנס",
   "Searching the web for “{0}”": "מחפש “{0}” באינטרנט",
-  "Searching Fast.io for “{0}”": "מחפש “{0}” ב-Fast.io"
+  "Searching Fast.io for “{0}”": "מחפש “{0}” ב-Fast.io",
+  "Finding files": "מחפש קבצים",
+  "Searching files": "מחפש בתוך קבצים"
 }

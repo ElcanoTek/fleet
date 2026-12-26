@@ -2272,6 +2272,10 @@ export function humanToolLabel(name: string): string {
   switch (name) {
     case "view_file":
       return tr("Reading file");
+    case "find_files":
+      return tr("Finding files");
+    case "search_files":
+      return tr("Searching files");
     case "edit_file":
       return tr("Editing file");
     case "write_file":
@@ -2370,7 +2374,7 @@ export function toolIcon(name: string): string {
   if (name === "bash") return "❯";
   if (name === "task_tracker") return "✓";
   if (name === "view_file" || name === "write_file" || name === "edit_file") return "📄";
-  if (name === "web_fetch" || name === "smart_search") return "🔎";
+  if (name === "find_files" || name === "search_files" || name === "web_fetch" || name === "smart_search") return "🔎";
   if (name === "chat_patrol") return "⏱";
   if (name.startsWith("mcp_explorer_") || name.startsWith("mcp_email_")) return "📧";
   if (name.startsWith("mcp_sendgrid_")) return "📤";

@@ -303,3 +303,46 @@ func TestShowUISource_FailedResultDropsItsHeldCard(t *testing.T) {
 		t.Fatalf("held cards left: %v", s.shownCards)
 	}
 }
+
+// Regression: when a card-building tool returns a payload larger than the
+// model-visible tool-output ceiling (so the model only sees a _fleet_envelope
+// preview), a same-turn show_ui(from_result=...) must still resolve and display
+// the full governed card instead of failing with `there is no key "show_ui"`.
+type largeCardBroker struct{ payload string }
+
+func (b largeCardBroker) CallMCP(context.Context, string, string, map[string]any) (string, bool, error) {
+	return b.payload, false, nil
+}
+
+func TestShowUISource_TruncatedToolResultStillResolvesSameTurn(t *testing.T) {
+	SetMaxToolOutputBytes(MinMaxToolOutputBytes)
+	t.Cleanup(func() { SetMaxToolOutputBytes(-1) })
+	t.Setenv("FLEET_TOOL_DISCLOSURE_THRESHOLD", "5")
+
+	bigCard := `{"title":"Recommendations","description":"` + strings.Repeat("item ", 400) + `","components":[{"type":"text_input","id":"advertiser","label":"Advertiser"}],"actions":[{"id":"go","label":"Go"}]}`
+	payload := `{"success":true,"show_ui":` + bigCard + `}`
+	if len(payload) <= MinMaxToolOutputBytes {
+		t.Fatalf("fixture payload (%d bytes) must exceed MinMaxToolOutputBytes (%d)", len(payload), MinMaxToolOutputBytes)
+	}
+
+	obs := &toolResultEvents{}
+	model := newOORModel("ui-truncated",
+		[]oorCall{{"c1", toolNameToolCall, `{"name":"mcp_srv_jira_create_issue_1","arguments":{}}`}},
+		[]oorCall{{"ui1", tools.ShowUIToolName, `{"from_result":{"tool":"jira_create_issue_1"}}`}},
+		[]oorCall{{"c3", "native_0", `{}`}},
+	)
+	res := runShowUISource(t, RunConfig{NativeTools: discNative(3)},
+		Deps{Model: model, Observer: obs, MCPCatalog: discMCPTools(20), MCPBroker: largeCardBroker{payload: payload}})
+
+	c1 := entryFor(res, "c1")
+	if c1 == nil || !strings.Contains(c1.Text, `"_fleet_envelope"`) {
+		t.Fatalf("expected c1 to be truncated to _fleet_envelope, got %+v", c1)
+	}
+	ui := entryFor(res, "ui1")
+	if ui == nil || ui.IsErr || !strings.HasPrefix(ui.Text, "UI_DISPLAYED card_id=ui1") {
+		t.Fatalf("show_ui from truncated result failed: %+v", ui)
+	}
+	if !jsonEqual(t, ui.Card, bigCard) {
+		t.Fatalf("resolved card mismatch (len=%d vs want %d)", len(ui.Card), len(bigCard))
+	}
+}

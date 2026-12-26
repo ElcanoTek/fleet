@@ -233,6 +233,10 @@ type streamSink struct {
 	// cards resolved to until their results are recorded, one per occurrence
 	// of the id (show_ui_source.go).
 	shownCards map[string][]shownCard
+	// fullToolOutputs retains a bounded ring of pre-truncation governed tool
+	// outputs from this turn so show_ui(from_result=...) can still resolve a
+	// card whose tool output exceeded the model-visible truncation ceiling.
+	fullToolOutputs []fullToolOutput
 	// notRun counts, per call id, the calls refuseAfterRunEnded answered whose
 	// results are not recorded yet: those results carry the not-run flag
 	// (markNotRun). A provider may reuse a call id, so each occurrence is

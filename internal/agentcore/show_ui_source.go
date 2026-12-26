@@ -26,11 +26,40 @@ import (
 // The seam only reads what this run already holds; it opens no scope, calls
 // no tool and reads no other conversation.
 
+// maxCapturedShowUISourceBytes bounds the pre-truncation governed tool output
+// retained in memory for same-turn show_ui(from_result=...) resolution. It is
+// large enough for a full 128 KiB card plus wrapper JSON (e.g. MCP card tools
+// or run_python output) while keeping per-turn memory strictly capped.
+const (
+	maxCapturedShowUISourceBytes = 512 * 1024
+	maxCapturedShowUISources     = 8
+)
+
+type fullToolOutput struct {
+	callID    string
+	truncated string
+	governed  string
+}
+
+type governedToolOutputRecorderKey struct{}
+
+type governedToolOutputRecorder func(callID, truncated, governed string)
+
+func recordGovernedToolOutput(ctx context.Context, callID, truncated, governed string) {
+	if ctx == nil || callID == "" || governed == "" || len(governed) > maxCapturedShowUISourceBytes {
+		return
+	}
+	if rec, ok := ctx.Value(governedToolOutputRecorderKey{}).(governedToolOutputRecorder); ok && rec != nil {
+		rec(callID, truncated, governed)
+	}
+}
+
 // withShowUISeam installs the seam for this run on ctx.
 func withShowUISeam(ctx context.Context, sink *streamSink, seed []fantasy.Message) context.Context {
 	if sink == nil {
 		return ctx
 	}
+	ctx = context.WithValue(ctx, governedToolOutputRecorderKey{}, governedToolOutputRecorder(sink.noteFullToolOutput))
 	seedResults := priorToolResultsFromMessages(seed)
 	return tools.WithShowUISeam(ctx, tools.ShowUISeam{
 		Results: func(callID string) []tools.PriorToolResult {
@@ -194,10 +223,51 @@ func (s *streamSink) priorToolResults(before string) []tools.PriorToolResult {
 		case "tool_call":
 			c.call(e.ToolCallID, e.ToolName, e.ToolInput)
 		case "tool_result":
-			c.result(tools.PriorToolResult{CallID: e.ToolCallID, Tool: e.ToolName, Text: e.Text, IsErr: e.IsErr})
+			text := e.Text
+			if !e.IsErr {
+				if full, ok := s.lookupFullToolOutputLocked(e.ToolCallID, text); ok {
+					text = full
+				}
+			}
+			c.result(tools.PriorToolResult{CallID: e.ToolCallID, Tool: e.ToolName, Text: text, IsErr: e.IsErr})
 		}
 	}
 	return c.oldestFirst()
+}
+
+// noteFullToolOutput remembers the pre-truncation governed text of a truncated
+// tool result for same-turn show_ui(from_result=...) resolution, bounded in
+// both per-entry byte size and total entry count.
+func (s *streamSink) noteFullToolOutput(callID, truncated, governed string) {
+	if callID == "" || governed == "" || len(governed) > maxCapturedShowUISourceBytes {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.fullToolOutputs) >= maxCapturedShowUISources {
+		s.fullToolOutputs = s.fullToolOutputs[1:]
+	}
+	s.fullToolOutputs = append(s.fullToolOutputs, fullToolOutput{
+		callID:    callID,
+		truncated: truncated,
+		governed:  governed,
+	})
+}
+
+// lookupFullToolOutputLocked returns the pre-truncation governed text matching
+// (callID, displayedText), tolerating a post_tool_use hook fragment appended
+// after the truncated envelope. Caller holds s.mu.
+func (s *streamSink) lookupFullToolOutputLocked(callID, displayedText string) (string, bool) {
+	for i := len(s.fullToolOutputs) - 1; i >= 0; i-- {
+		entry := s.fullToolOutputs[i]
+		if entry.callID != callID {
+			continue
+		}
+		if displayedText == entry.truncated || strings.HasPrefix(displayedText, entry.truncated+"\n\n") {
+			return entry.governed, true
+		}
+	}
+	return "", false
 }
 
 // shownCard is one validated spec waiting for its show_ui result: the

@@ -1140,7 +1140,7 @@ func (k *k8sImpl) runFileOp(ctx context.Context, req FileOpRequest) (FileOpResul
 	if err != nil {
 		return FileOpResult{}, err
 	}
-	if readOnly && req.Op != FileOpRead {
+	if readOnly && !req.Op.IsReadOnly() {
 		return FileOpResult{}, fmt.Errorf("fileop write requested beneath a read-only mount: %w", ErrFileOpUnsafePath)
 	}
 	if !readOnly && !req.rootBound {

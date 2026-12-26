@@ -82,7 +82,7 @@ type PromptEdit struct {
 // must read exactly the tasks the update would touch.
 type ManageTasksParams struct {
 	Action        string       `json:"action" description:"'show' to read the current prompt and settings of existing tasks (read-only, runs at once with no approval card), 'update' to change them, or 'stop' to cancel them (a recurring job stops recurring). Required."`
-	TaskIDs       []string     `json:"task_ids,omitempty" description:"Explicit task ids to act on. REQUIRED for action='stop'. For 'show' and 'update', supply either this or match."`
+	TaskIDs       []string     `json:"task_ids,omitempty" description:"Explicit task ids to act on. REQUIRED for action='stop'. For 'update', supply either this or a non-empty match. For 'show', omit both task_ids and match to list all active tasks you own."`
 	Match         *TaskMatch   `json:"match,omitempty" description:"Select tasks by property instead of by id. Valid for 'show' and 'update' — stopping always requires explicit ids, because it cannot be undone from chat. Matches only tasks that have not finished (waiting, running or paused), so a recurring job's past runs are never matched. Name a finished task by its id."`
 	Prompt        string       `json:"prompt,omitempty" description:"FULL replacement prompt (update only): anything in a task's current prompt that is not in this text is deleted. Only for a deliberate rewrite the user asked for; to adjust a prompt use prompt_edits or prompt_append instead. Omit to leave each task's prompt alone."`
 	PromptEdits   []PromptEdit `json:"prompt_edits,omitempty" description:"Exact-text edits applied in order to each task's CURRENT stored prompt when the user approves (update only). Everything the edits do not name is kept word for word. A task whose prompt does not contain an edit's old text exactly once is skipped, unchanged, with the reason. Cannot be combined with prompt."`
@@ -96,7 +96,7 @@ type ManageTasksParams struct {
 
 const manageTasksDescription = `Reads, changes or stops EXISTING scheduled tasks (the Background tasks page). Use schedule_task to create one.
 
-- "show" (no approval card): the current prompt, schedule, model and tags of tasks selected by task_ids or match. ALWAYS show a task before changing its prompt; what you remember of it is not the stored prompt. Over 25 matches it returns no prompts but an overview instead: the count, a breakdown by status, kind, schedule, tag and model, and sample names with ids to narrow by.
+- "show" (no approval card): the current prompt, schedule, model and tags of tasks selected by task_ids or match (or omit both to list all active tasks you own). ALWAYS show a task before changing its prompt; what you remember of it is not the stored prompt. Over 25 matches it returns no prompts but an overview instead: the count, a breakdown by status, kind, schedule, tag and model, and sample names with ids to narrow by.
 - "update": change the prompt, schedule, model, step cap or tags of tasks selected by task_ids or match, many in one call. Pick the narrowest prompt change: prompt_edits ([{old, new}], old copied verbatim from "show") for any adjustment, prompt_append to add a section, and prompt, which deletes everything not in it, only when the user asked for a rewrite.
 - "stop": cancel tasks. A recurring one stops recurring; a running one halts at its next checkpoint. It cannot be undone from chat, so it needs explicit task_ids.
 
@@ -241,9 +241,6 @@ func (p ManageTasksParams) Validate() error {
 	ids := p.CleanTaskIDs()
 	switch action {
 	case ManageTasksActionShow:
-		if len(ids) == 0 && p.Match.IsEmpty() {
-			return fmt.Errorf("manage_tasks: supply task_ids or a non-empty match naming which tasks to show")
-		}
 		if len(ids) > 0 && !p.Match.IsEmpty() {
 			return fmt.Errorf("manage_tasks: supply EITHER task_ids OR match, not both")
 		}

@@ -307,6 +307,23 @@ func TestSkillFilesToReattach_NewestFirstCaps(t *testing.T) {
 	if len(got) != 1 || got[0].text != testSkillText {
 		t.Fatalf("a whole copy must survive a later partial read: %+v", got)
 	}
+
+	// A line-range view_file read is a partial read: alone it retains only a
+	// reread reference, and after a whole read it must not overwrite the full copy.
+	lineRangeInput := `{"path":"` + testSkillPath + `","start_line":1,"end_line":2}`
+	partialOnly := skillExchange("p1", "view_file", lineRangeInput, "L1: rule 1\nL2: rule 2\n... (showing lines 1-2 of 20. Use start_line=3 to read more)")
+	got = skillFilesToReattach(partialOnly, nil, maxReattachedSkillsBytes)
+	if len(got) != 1 || got[0].path != testSkillPath || got[0].text != "" {
+		t.Fatalf("line-range skill read must retain reread reference only: %+v", got)
+	}
+	wholeThenLineRange := append(
+		skillExchange("w1", "view_file", viewFileInput(testSkillPath), testSkillText),
+		partialOnly...,
+	)
+	got = skillFilesToReattach(wholeThenLineRange, nil, maxReattachedSkillsBytes)
+	if len(got) != 1 || got[0].text != testSkillText {
+		t.Fatalf("whole skill copy must survive a later line-range read: %+v", got)
+	}
 }
 
 func TestParseSkillReattachBlock_RoundTrip(t *testing.T) {

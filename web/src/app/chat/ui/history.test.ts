@@ -652,6 +652,8 @@ describe("prettyToolName", () => {
 describe("humanToolLabel", () => {
   it.each([
     ["view_file", "Reading file"],
+    ["find_files", "Finding files"],
+    ["search_files", "Searching files"],
     ["edit_file", "Editing file"],
     ["write_file", "Writing file"],
     ["run_python", "Running Python"],
@@ -852,6 +854,8 @@ describe("toolIcon", () => {
     expect(toolIcon("view_file")).toBe("📄");
     expect(toolIcon("write_file")).toBe("📄");
     expect(toolIcon("edit_file")).toBe("📄");
+    expect(toolIcon("find_files")).toBe("🔎");
+    expect(toolIcon("search_files")).toBe("🔎");
     expect(toolIcon("web_fetch")).toBe("🔎");
     expect(toolIcon("smart_search")).toBe("🔎");
     expect(toolIcon("mcp_explorer_search_emails")).toBe("📧");

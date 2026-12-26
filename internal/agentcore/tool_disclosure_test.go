@@ -598,3 +598,31 @@ func TestDisclosureSchemaBudgetAndSearch(t *testing.T) {
 		t.Fatal(r.Content)
 	}
 }
+
+func TestToolCall_DispatchesToolSearchAndToolDescribe(t *testing.T) {
+	reg := newDeferredToolRegistry(mcpToolsFrom(discMCPTools(5), &fakeBroker{}))
+
+	sresp, err := reg.callTool().Run(t.Context(), fantasy.ToolCall{
+		ID:    "tc-search",
+		Name:  toolNameToolCall,
+		Input: `{"name":"tool_search","arguments":{"query":"slack"}}`,
+	})
+	if err != nil {
+		t.Fatalf("tool_call(tool_search) error: %v", err)
+	}
+	if sresp.IsError || !strings.Contains(sresp.Content, "mcp_srv_slack_send_message_0") {
+		t.Fatalf("tool_call(tool_search) = %+v, want matching slack tool", sresp)
+	}
+
+	dresp, err := reg.callTool().Run(t.Context(), fantasy.ToolCall{
+		ID:    "tc-describe",
+		Name:  toolNameToolCall,
+		Input: `{"name":"tool_describe","arguments":{"name":"mcp_srv_slack_send_message_0"}}`,
+	})
+	if err != nil {
+		t.Fatalf("tool_call(tool_describe) error: %v", err)
+	}
+	if dresp.IsError || !strings.Contains(dresp.Content, "Parameters (JSON Schema):") {
+		t.Fatalf("tool_call(tool_describe) = %+v, want tool schema", dresp)
+	}
+}

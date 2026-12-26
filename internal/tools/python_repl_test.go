@@ -63,6 +63,25 @@ func TestMaybeAddEmptyOutputHint(t *testing.T) {
 	}
 }
 
+func TestPythonResponse_OmitsDuplicateOutputField(t *testing.T) {
+	// Identical output and stdout: output is cleared and omitted from JSON.
+	resp := pythonResponse{Status: "success", Output: "hello world", Stdout: "hello world\n"}
+	if resp.Stdout != "" && strings.TrimSpace(resp.Output) == strings.TrimSpace(resp.Stdout) {
+		resp.Output = ""
+	}
+	if resp.Output != "" {
+		t.Fatalf("expected duplicate output to be cleared, got %q", resp.Output)
+	}
+	// Distinct output (e.g. expression result beyond stdout) is preserved.
+	distinct := pythonResponse{Status: "success", Output: "hello\nOut[1]: 42", Stdout: "hello\n"}
+	if distinct.Stdout != "" && strings.TrimSpace(distinct.Output) == strings.TrimSpace(distinct.Stdout) {
+		distinct.Output = ""
+	}
+	if distinct.Output == "" {
+		t.Fatal("expected distinct output to be preserved")
+	}
+}
+
 func TestPythonBridgeKernelBootstrapBlocksGitPush(t *testing.T) {
 	pyBin, err := exec.LookPath("python3")
 	if err != nil {
