@@ -203,6 +203,9 @@ func registeredSupportingDocNames() []string {
 
 func formatFindFilesResult(target, pattern string, res sandbox.FileOpResult) string {
 	if len(res.ListEntries) == 0 {
+		if res.Truncated {
+			return fmt.Sprintf("No files matching %q found in %s before traversal stopped early (depth or result limit reached; narrow with a more specific path).", pattern, target)
+		}
 		if strings.TrimSpace(pattern) != "" {
 			return fmt.Sprintf("No files matching %q found in %s.", pattern, target)
 		}

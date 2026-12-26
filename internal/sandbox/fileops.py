@@ -1604,7 +1604,10 @@ def do_list(req):
 
         def _walk(cur_fd, prefix, depth):
             nonlocal truncated, scanned
-            if depth > 24 or truncated or len(entries) >= max_results:
+            if depth > 24:
+                truncated = True
+                return
+            if truncated or len(entries) >= max_results:
                 return
             try:
                 names = sorted(os.listdir(cur_fd))
@@ -1848,7 +1851,10 @@ def do_search(req):
 
         def _walk(cur_fd, prefix, depth):
             nonlocal truncated, scanned, skipped_large
-            if depth > 24 or truncated or scanned >= _SEARCH_MAX_SCANNED_FILES:
+            if depth > 24:
+                truncated = True
+                return
+            if truncated or scanned >= _SEARCH_MAX_SCANNED_FILES:
                 return
             try:
                 names = sorted(os.listdir(cur_fd))
