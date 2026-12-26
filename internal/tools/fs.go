@@ -217,18 +217,60 @@ func validateFileOpReadPath(path string) (string, error) {
 				}
 				return filepath.Clean(resolvedPath), nil
 			}
+		} else if os.IsNotExist(evalErr) && pathTargetsSupportingDoc(abs) {
+			// A missing file inside a registered supporting-doc mount (e.g.
+			// skills/<name>/reference/missing.md) must report "file not found"
+			// rather than falling through to ValidatePathForRead, which would
+			// reject the supporting-doc symlink as a path security violation.
+			return "", fmt.Errorf("error reading file: file not found")
 		}
 	}
 	return ValidatePathForRead(path)
+}
+
+// pathTargetsSupportingDoc reports whether a non-existent absolute path lies
+// beneath a registered read-only supporting-document root via its deepest
+// existing ancestor symlink (without traversing above that root via "..").
+func pathTargetsSupportingDoc(abs string) bool {
+	cur := filepath.Clean(abs)
+	var tail []string
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return false
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		resolved, err := filepath.EvalSymlinks(cur)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return false
+		}
+		root := supportingDocRootForPath(resolved)
+		if root == "" {
+			return false
+		}
+		// Reconstruct the target under the resolved ancestor and confirm it
+		// stays within the registered supporting-doc root.
+		joined := resolved
+		for i := len(tail) - 1; i >= 0; i-- {
+			joined = filepath.Join(joined, tail[i])
+		}
+		return isSubPath(root, filepath.Clean(joined))
+	}
 }
 
 // ── view_file ──
 
 // ViewFileParams are the typed parameters for the view_file tool.
 type ViewFileParams struct {
-	Path   string `json:"path" description:"The file path to view."`
-	Offset int64  `json:"offset,omitempty" description:"The byte offset to start reading from. Defaults to 0."`
-	Limit  int64  `json:"limit,omitempty" description:"The maximum number of bytes to read. Defaults to 65536 (64 KiB), including room for metadata by default. Maximum 10MB."`
+	Path      string `json:"path" description:"The file path to view."`
+	StartLine int    `json:"start_line,omitempty" description:"Optional 1-indexed start line for line-range reading (cannot be combined with byte offset). Returns numbered lines (e.g. L12: ...)."`
+	EndLine   int    `json:"end_line,omitempty" description:"Optional 1-indexed inclusive end line for line-range reading (defaults to reading up to limit bytes from start_line)."`
+	Offset    int64  `json:"offset,omitempty" description:"The byte offset to start reading from. Defaults to 0. Ignored when start_line/end_line are not set."`
+	Limit     int64  `json:"limit,omitempty" description:"The maximum number of bytes to read. Defaults to 65536 (64 KiB), including room for metadata by default. Maximum 10MB."`
 }
 
 const (
@@ -246,7 +288,7 @@ const (
 // half of one: write_file and edit_file replace the file atomically.
 func NewViewFileTool(sb *sandbox.Sandbox) fantasy.AgentTool {
 	return fantasy.NewParallelAgentTool("view_file",
-		"Reads and displays the contents of a file. Use this to examine file contents before editing. Relative paths resolve against the per-conversation workspace (same cwd as bash/run_python), so `protocols/foo.yaml` works.",
+		"Reads and displays the contents of a file (by byte offset/limit or by 1-indexed start_line/end_line). Use this to examine file contents before editing. Relative paths resolve against the per-conversation workspace (same cwd as bash/run_python), so `protocols/foo.yaml` works.",
 		func(ctx context.Context, params ViewFileParams, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			result, err := runViewFile(ctx, sb, params)
 			if err != nil {
@@ -263,12 +305,25 @@ func runViewFile(ctx context.Context, sb *sandbox.Sandbox, params ViewFileParams
 	if params.Path == "" {
 		return "", fmt.Errorf("path is required")
 	}
+	lineMode := params.StartLine > 0 || params.EndLine > 0
+	if params.StartLine < 0 || params.EndLine < 0 {
+		return "", fmt.Errorf("start_line and end_line must be positive 1-indexed line numbers")
+	}
+	if lineMode && params.Offset > 0 {
+		return "", fmt.Errorf("cannot combine start_line/end_line with byte offset; use one or the other")
+	}
+	if params.StartLine > 0 && params.EndLine > 0 && params.EndLine < params.StartLine {
+		return "", fmt.Errorf("end_line (%d) must be >= start_line (%d)", params.EndLine, params.StartLine)
+	}
 	resolved, err := resolveWorkspacePath(ctx, params.Path)
 	if err != nil {
 		return "", fmt.Errorf("path validation failed: %w", err)
 	}
 	validPath, err := validateFileOpReadPath(resolved)
 	if err != nil {
+		if strings.HasPrefix(err.Error(), "error reading file:") {
+			return "", err
+		}
 		return "", fmt.Errorf("path validation failed: %w", err)
 	}
 	root, err := fileOpRoot(ctx, resolved, validPath, false)
@@ -285,14 +340,19 @@ func runViewFile(ctx context.Context, sb *sandbox.Sandbox, params ViewFileParams
 		limit = viewFileMaxLimit
 	}
 	res, err := sb.RunFileOp(ctx, sandbox.FileOpRequest{
-		Op:     sandbox.FileOpRead,
-		Path:   validPath,
-		Root:   root,
-		Offset: params.Offset,
-		Limit:  limit,
+		Op:        sandbox.FileOpRead,
+		Path:      validPath,
+		Root:      root,
+		Offset:    params.Offset,
+		Limit:     limit,
+		StartLine: params.StartLine,
+		EndLine:   params.EndLine,
 	})
 	if err != nil {
 		return "", fileOpError("view", err)
+	}
+	if lineMode {
+		return formatLineRangeView(params, res, limit)
 	}
 	totalSize := res.Size
 	if params.Offset >= totalSize {
@@ -326,6 +386,46 @@ func runViewFile(ctx context.Context, sb *sandbox.Sandbox, params ViewFileParams
 		content += fmt.Sprintf("\n\n(file metadata: sha256=%s size=%d bytes — pass sha256 as expected_hash to edit_file or write_file to guard against concurrent changes)", res.SHA256, totalSize)
 	}
 	return content, nil
+}
+
+func formatLineRangeView(params ViewFileParams, res sandbox.FileOpResult, limit int64) (string, error) {
+	reqStart := params.StartLine
+	if reqStart <= 0 {
+		reqStart = 1
+	}
+	if res.TotalLines == 0 {
+		if res.SHA256 != "" {
+			return fmt.Sprintf("(empty file)\n\n(file metadata: sha256=%s size=%d bytes total_lines=0 — pass sha256 as expected_hash to edit_file or write_file to guard against concurrent changes)", res.SHA256, res.Size), nil
+		}
+		return "", nil
+	}
+	if reqStart > res.TotalLines {
+		return "", fmt.Errorf("start_line %d is beyond file length (%d lines)", reqStart, res.TotalLines)
+	}
+	data := res.Data
+	if res.Truncated {
+		data = trimTrailingPartialRune(data)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	var b strings.Builder
+	startNum := res.ReturnedStartLine
+	if startNum <= 0 {
+		startNum = reqStart
+	}
+	for i, line := range lines {
+		line = strings.TrimSuffix(line, "\r")
+		fmt.Fprintf(&b, "L%d: %s\n", startNum+i, line)
+	}
+	if res.Truncated {
+		nextLine := res.ReturnedEndLine + 1
+		fmt.Fprintf(&b, "... (reading limit of %d bytes reached at line %d of %d. Use start_line=%d to read more)", limit, res.ReturnedEndLine, res.TotalLines, nextLine)
+	} else if res.ReturnedEndLine > 0 && res.ReturnedEndLine < res.TotalLines {
+		fmt.Fprintf(&b, "... (showing lines %d-%d of %d. Use start_line=%d to read more)", startNum, res.ReturnedEndLine, res.TotalLines, res.ReturnedEndLine+1)
+	}
+	if res.SHA256 != "" {
+		fmt.Fprintf(&b, "\n\n(file metadata: sha256=%s size=%d bytes total_lines=%d — pass sha256 as expected_hash to edit_file or write_file to guard against concurrent changes)", res.SHA256, res.Size, res.TotalLines)
+	}
+	return strings.TrimRight(b.String(), "\n"), nil
 }
 
 // trimTrailingPartialRune drops an incomplete multi-byte rune from the end of a

@@ -16,7 +16,7 @@ import (
 // call could disturb. Paid metadata tools (suggest_*) stay sequential so each
 // call is metered against the run's cost/token ceilings before the next starts.
 var parallelNativeTools = map[string]bool{
-	"view_file": true, "web_search": true, "web_fetch": true,
+	"view_file": true, "find_files": true, "search_files": true, "web_search": true, "web_fetch": true,
 }
 
 func TestNativeTools_OnlyReadOnlyOnesAreParallel(t *testing.T) {

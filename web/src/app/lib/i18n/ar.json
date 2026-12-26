@@ -7750,5 +7750,7 @@
   "Downloading from {0}": "جارٍ التنزيل من {0}",
   "Searching inbox for “{0}”": "جارٍ البحث عن «{0}» في البريد الوارد",
   "Searching the web for “{0}”": "جارٍ البحث عن «{0}» على الويب",
-  "Searching Fast.io for “{0}”": "جارٍ البحث عن «{0}» في Fast.io"
+  "Searching Fast.io for “{0}”": "جارٍ البحث عن «{0}» في Fast.io",
+  "Finding files": "جارٍ البحث عن الملفات",
+  "Searching files": "جارٍ البحث في الملفات"
 }

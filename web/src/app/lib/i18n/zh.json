@@ -7750,5 +7750,7 @@
   "Downloading from {0}": "正在从 {0} 下载",
   "Searching inbox for “{0}”": "正在收件箱中搜索“{0}”",
   "Searching the web for “{0}”": "正在网上搜索“{0}”",
-  "Searching Fast.io for “{0}”": "正在 Fast.io 中搜索“{0}”"
+  "Searching Fast.io for “{0}”": "正在 Fast.io 中搜索“{0}”",
+  "Finding files": "正在查找文件",
+  "Searching files": "正在搜索文件"
 }

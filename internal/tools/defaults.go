@@ -74,6 +74,8 @@ func baseTools(sb *sandbox.Sandbox, egress HostEgress) []fantasy.AgentTool {
 	out := []fantasy.AgentTool{
 		NewBashTool(sb),
 		NewViewFileTool(sb),
+		NewFindFilesTool(sb),
+		NewSearchFilesTool(sb),
 		NewWriteFileTool(sb),
 		NewEditFileTool(sb),
 		NewTaskTrackerTool(),

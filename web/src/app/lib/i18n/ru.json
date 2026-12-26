@@ -7750,5 +7750,7 @@
   "Downloading from {0}": "Скачивание с {0}",
   "Searching inbox for “{0}”": "Поиск «{0}» во входящих",
   "Searching the web for “{0}”": "Поиск «{0}» в интернете",
-  "Searching Fast.io for “{0}”": "Поиск «{0}» в Fast.io"
+  "Searching Fast.io for “{0}”": "Поиск «{0}» в Fast.io",
+  "Finding files": "Поиск файлов",
+  "Searching files": "Поиск в файлах"
 }

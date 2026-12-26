@@ -51,10 +51,19 @@ func TestManageTasksValidate(t *testing.T) {
 			wantErr: "not both",
 		},
 		{
-			// An empty match must never be read as "every task".
+			// An empty match on update must never be read as "every task".
 			name:    "update refuses an empty match",
 			params:  ManageTasksParams{Action: "update", Match: &TaskMatch{}, Cron: "0 7 * * *"},
 			wantErr: "naming which tasks",
+		},
+		{
+			// Read-only show with omitted selector lists all active caller-owned tasks.
+			name:   "show allows omitted selector",
+			params: ManageTasksParams{Action: "show"},
+		},
+		{
+			name:   "show allows empty match",
+			params: ManageTasksParams{Action: "show", Match: &TaskMatch{}},
 		},
 		{
 			name:    "update must change something",

@@ -7750,5 +7750,7 @@
   "Downloading from {0}": "Downloaden van {0}",
   "Searching inbox for “{0}”": "Inbox doorzoeken naar “{0}”",
   "Searching the web for “{0}”": "Zoeken op het web naar “{0}”",
-  "Searching Fast.io for “{0}”": "Fast.io doorzoeken naar “{0}”"
+  "Searching Fast.io for “{0}”": "Fast.io doorzoeken naar “{0}”",
+  "Finding files": "Bestanden zoeken",
+  "Searching files": "Zoeken in bestanden"
 }

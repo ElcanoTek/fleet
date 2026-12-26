@@ -114,7 +114,7 @@ func TestManageTasksValidatePromptEditsAndShow(t *testing.T) {
 		{name: "a stop carries no edit", params: ManageTasksParams{Action: "stop", TaskIDs: ids, PromptAppend: "x"}, wantErr: "does not change fields"},
 		{name: "show by id", params: ManageTasksParams{Action: "show", TaskIDs: ids}},
 		{name: "show by match", params: ManageTasksParams{Action: "show", Match: &TaskMatch{Query: "daily email"}}},
-		{name: "show needs a selector", params: ManageTasksParams{Action: "show"}, wantErr: "which tasks to show"},
+		{name: "show with omitted selector lists caller tasks", params: ManageTasksParams{Action: "show"}},
 		{name: "show refuses both selectors", params: ManageTasksParams{Action: "show", TaskIDs: ids, Match: &TaskMatch{Tag: "x"}}, wantErr: "not both"},
 		{name: "show only reads", params: ManageTasksParams{Action: "show", TaskIDs: ids, PromptAppend: "x"}, wantErr: "only reads"},
 	}

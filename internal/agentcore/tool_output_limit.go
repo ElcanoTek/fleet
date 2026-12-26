@@ -412,6 +412,7 @@ func boundModelVisibleToolResponseExact(ctx context.Context, toolName, toolCallI
 		ArtifactPath:     artifactPath,
 		RecoveryAction:   recovery,
 	}
+	fullGoverned := content
 	if mcp && !encodedBinary {
 		if preview := tablePreview(content, format); preview != "" {
 			content = preview
@@ -421,6 +422,9 @@ func boundModelVisibleToolResponseExact(ctx context.Context, toolName, toolCallI
 		resp.Content = renderJSONEnvelope(env, content, limit)
 	} else {
 		resp.Content = renderTextEnvelope(env, content, limit)
+	}
+	if !resp.IsError && !encodedBinary {
+		recordGovernedToolOutput(ctx, toolCallID, resp.Content, fullGoverned)
 	}
 	resp.Type = "text"
 	resp.Data = nil

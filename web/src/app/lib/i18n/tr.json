@@ -7750,5 +7750,7 @@
   "Downloading from {0}": "{0} adresinden indiriliyor",
   "Searching inbox for “{0}”": "Gelen kutusunda “{0}” aranıyor",
   "Searching the web for “{0}”": "Web'de “{0}” aranıyor",
-  "Searching Fast.io for “{0}”": "Fast.io'da “{0}” aranıyor"
+  "Searching Fast.io for “{0}”": "Fast.io'da “{0}” aranıyor",
+  "Finding files": "Dosyalar bulunuyor",
+  "Searching files": "Dosyalarda aranıyor"
 }

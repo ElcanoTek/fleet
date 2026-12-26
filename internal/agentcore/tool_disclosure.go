@@ -291,6 +291,12 @@ func (r *deferredToolRegistry) resolve(name, arguments string) (target string, t
 	if tool, ok := r.native[name]; ok {
 		return name, tool, ""
 	}
+	if name == toolNameToolSearch {
+		return name, r.searchTool(), ""
+	}
+	if name == toolNameToolDescribe {
+		return name, r.describeTool(), ""
+	}
 	if note := r.removedNote(name); note != "" {
 		return name, nil, note
 	}

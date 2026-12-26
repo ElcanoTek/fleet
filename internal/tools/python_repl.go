@@ -62,7 +62,7 @@ func NewRunPythonTool(sb *sandbox.Sandbox) fantasy.AgentTool {
 // so cached tool-result fingerprints don't change).
 type pythonResponse struct {
 	Status           string                       `json:"status"`
-	Output           string                       `json:"output"`
+	Output           string                       `json:"output,omitempty"`
 	Stdout           string                       `json:"stdout"`
 	Stderr           string                       `json:"stderr"`
 	Vars             map[string]any               `json:"vars"`
@@ -168,6 +168,13 @@ func runPythonWithSandbox(ctx context.Context, sb *sandbox.Sandbox, params RunPy
 		Error:           out.Error,
 		ExecutionTimeMs: elapsed.Milliseconds(),
 		ImageFiles:      out.ImageFiles,
+	}
+	// Avoid sending stdout twice: python_bridge.py mirrors stdout into legacy
+	// "output", doubling token usage and triggering output-ceiling truncation
+	// at half the size. Keep "output" only when it carries content beyond
+	// stdout (e.g. IPython expression results or errors without stdout).
+	if resp.Stdout != "" && strings.TrimSpace(resp.Output) == strings.TrimSpace(resp.Stdout) {
+		resp.Output = ""
 	}
 	if len(out.BridgeTruncation) > 0 {
 		resp.BridgeTruncation = make(map[string]bridgeCaptureInfo, len(out.BridgeTruncation))

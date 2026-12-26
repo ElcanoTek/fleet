@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"charm.land/fantasy"
@@ -197,6 +198,9 @@ func cardAtPath(text, path string) (map[string]json.RawMessage, error) {
 		return nil, fmt.Errorf("the result is not a JSON object")
 	}
 	cur = withoutHookContext(cur)
+	if envErr := truncatedEnvelopeError(cur); envErr != nil {
+		return nil, envErr
+	}
 	for _, key := range strings.Split(path, ".") {
 		cur = unwrapJSONString(cur)
 		var obj map[string]json.RawMessage
@@ -205,7 +209,7 @@ func cardAtPath(text, path string) (map[string]json.RawMessage, error) {
 		}
 		next, ok := obj[key]
 		if !ok {
-			return nil, fmt.Errorf("there is no key %q", key)
+			return nil, fmt.Errorf("there is no key %q%s", key, availableKeysHint(obj))
 		}
 		cur = next
 	}
@@ -215,6 +219,38 @@ func cardAtPath(text, path string) (map[string]json.RawMessage, error) {
 		return nil, fmt.Errorf("the value there is not a JSON object")
 	}
 	return card, nil
+}
+
+// truncatedEnvelopeError recognizes Fleet's tool-output/v1 truncation wrapper
+// so the model learns that the referenced result was truncated instead of
+// seeing a misleading "there is no key" error and retrying different paths.
+func truncatedEnvelopeError(raw json.RawMessage) error {
+	var env struct {
+		FleetEnvelope string `json:"_fleet_envelope"`
+		Truncated     bool   `json:"truncated"`
+		OriginalBytes int    `json:"original_bytes"`
+		ShownBytes    int    `json:"shown_bytes"`
+	}
+	if json.Unmarshal(raw, &env) != nil || env.FleetEnvelope == "" || !env.Truncated {
+		return nil
+	}
+	return fmt.Errorf("the tool result was truncated to a preview envelope (%d bytes -> %d bytes), so the complete card is no longer available in this result — pass a smaller card or emit it in the current turn", env.OriginalBytes, env.ShownBytes)
+}
+
+func availableKeysHint(obj map[string]json.RawMessage) string {
+	if len(obj) == 0 {
+		return " (object is empty)"
+	}
+	keys := make([]string, 0, len(obj))
+	for k := range obj {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	const maxShown = 12
+	if len(keys) > maxShown {
+		return fmt.Sprintf(" (available keys: %s, ... +%d more)", strings.Join(keys[:maxShown], ", "), len(keys)-maxShown)
+	}
+	return fmt.Sprintf(" (available keys: %s)", strings.Join(keys, ", "))
 }
 
 // unwrapJSONString returns the text of a JSON string value as JSON, and any

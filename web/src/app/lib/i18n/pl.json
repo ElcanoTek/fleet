@@ -7750,5 +7750,7 @@
   "Downloading from {0}": "Pobieranie z {0}",
   "Searching inbox for “{0}”": "Szukanie „{0}” w skrzynce odbiorczej",
   "Searching the web for “{0}”": "Szukanie „{0}” w internecie",
-  "Searching Fast.io for “{0}”": "Szukanie „{0}” w Fast.io"
+  "Searching Fast.io for “{0}”": "Szukanie „{0}” w Fast.io",
+  "Finding files": "Wyszukiwanie plików",
+  "Searching files": "Przeszukiwanie plików"
 }

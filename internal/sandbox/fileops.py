@@ -19,6 +19,7 @@ import base64
 import contextlib
 import difflib
 import errno
+import fnmatch
 import hashlib
 import json
 import os
@@ -497,6 +498,93 @@ class _ReadStream:
         }
 
 
+def _read_lines_window(fd, before, start_line, end_line, limit, max_size):
+    """Stream-read fd for 1-indexed line range [start_line, end_line] while
+    computing full-file SHA-256 and total line count."""
+    digest = hashlib.sha256()
+    position = 0
+    line_num = 0
+    pending = b""
+    collected = []
+    collected_bytes = 0
+    ret_start = 0
+    ret_end = 0
+    truncated = False
+
+    def _consider_line(line_bytes):
+        nonlocal line_num, collected_bytes, ret_start, ret_end, truncated
+        line_num += 1
+        if line_num < start_line:
+            return
+        if end_line > 0 and line_num > end_line:
+            return
+        if truncated:
+            return
+        if limit > 0 and collected_bytes + len(line_bytes) > limit:
+            if collected_bytes == 0:
+                # Single line longer than limit: return a prefix so caller makes progress.
+                collected.append(line_bytes[:limit])
+                collected_bytes = limit
+                ret_start = line_num
+                ret_end = line_num
+            truncated = True
+            return
+        collected.append(line_bytes)
+        collected_bytes += len(line_bytes)
+        if ret_start == 0:
+            ret_start = line_num
+        ret_end = line_num
+
+    while True:
+        want = _READ_CHUNK
+        if max_size > 0:
+            want = min(want, max_size + 1 - position)
+        chunk = os.read(fd, want)
+        if not chunk:
+            break
+        digest.update(chunk)
+        position += len(chunk)
+        if max_size > 0 and position > max_size:
+            raise FileTooLarge("more than %d" % max_size, max_size)
+        buf = pending + chunk
+        parts = buf.splitlines(keepends=True)
+        if parts and not parts[-1].endswith(b"\n"):
+            pending = parts.pop()
+        else:
+            pending = b""
+        for ln in parts:
+            _consider_line(ln)
+    if pending:
+        _consider_line(pending)
+
+    after = os.fstat(fd)
+    if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
+        after.st_dev,
+        after.st_ino,
+        after.st_size,
+        after.st_mtime_ns,
+    ):
+        raise StaleContent("file changed while it was being read")
+
+    if end_line > 0 and ret_end > 0 and line_num > ret_end:
+        # Caller requested an explicit window; mark truncated only if byte limit hit
+        pass
+    data = b"".join(collected)
+    return {
+        "ok": True,
+        "err_kind": "",
+        "err": "",
+        "data_b64": base64.b64encode(data).decode("ascii"),
+        "size": before.st_size,
+        "count": 0,
+        "sha256": digest.hexdigest(),
+        "total_lines": line_num,
+        "returned_start_line": ret_start,
+        "returned_end_line": ret_end,
+        "truncated": truncated,
+    }
+
+
 def do_read(req):
     parent_fd = -1
     fd = -1
@@ -507,6 +595,8 @@ def do_read(req):
         offset = int(req.get("offset", 0) or 0)
         limit = int(req.get("limit", 0) or 0)
         max_size = int(req.get("max_size", 0) or 0)
+        start_line = int(req.get("start_line", 0) or 0)
+        end_line = int(req.get("end_line", 0) or 0)
         if max_size > 0 and before.st_size > max_size:
             return fail(
                 "too_large",
@@ -514,6 +604,13 @@ def do_read(req):
                 % (before.st_size, max_size),
                 size=before.st_size,
             )
+        if start_line > 0 or end_line > 0:
+            if start_line <= 0:
+                start_line = 1
+            res = _read_lines_window(fd, before, start_line, end_line, limit, max_size)
+            # Emit in streamed-read wire shape so decodeFileOpOutput's bound
+            # check treats line-window reads identically to byte-window reads.
+            return _FixedReadStream(res)
         stream = _ReadStream(parent_fd, fd, before, offset, limit, max_size)
         parent_fd = fd = -1  # owned by the stream now
         return stream
@@ -1316,6 +1413,411 @@ def do_edit(req):
             os.close(parent_fd)
 
 
+_DEFAULT_SKIP_DIRS = frozenset(
+    {".git", "node_modules", "__pycache__", ".venv", "venv", ".cache", ".pytest_cache", ".mypy_cache"}
+)
+_SEARCH_MAX_FILE_BYTES = 2 * 1024 * 1024
+_SEARCH_MAX_SCANNED_FILES = 5000
+_SEARCH_MAX_LINE_CHARS = 400
+
+
+class _FixedReadStream:
+    """Emits a pre-encoded read response in the streamed-read wire format
+    ({"data_b64":"...", ...}) so decodeFileOpOutput's frame check accepts it."""
+
+    def __init__(self, response):
+        self.response = response
+
+    def emit(self, out):
+        payload = self.response.get("data_b64", "")
+        rest = {k: v for k, v in self.response.items() if k != "data_b64"}
+        body = json.dumps(rest)
+        out.write(b'{"data_b64":"' + payload.encode("ascii") + b'",' + body[1:].encode("ascii") + b"\n")
+        out.flush()
+
+
+def _open_dir_target(req):
+    """Open req["path"] as a directory beneath req["root"] with O_NOFOLLOW."""
+    root = os.path.normpath(req["root"])
+    target = os.path.normpath(req["path"])
+    parts = _parts_beneath(root, target)
+    root_fd = _open_root(req)
+    if not parts:
+        return root_fd
+    try:
+        return _walk_dirs(root_fd, parts, create=False)
+    finally:
+        os.close(root_fd)
+
+
+def _glob_matches(rel_path, name, pattern):
+    if not pattern:
+        return True
+    norm_pat = pattern.replace("\\", "/").lstrip("./")
+    if "/" not in norm_pat:
+        return fnmatch.fnmatch(name, norm_pat)
+    if fnmatch.fnmatch(rel_path, norm_pat):
+        return True
+    # Allow "**/*.ext" to also match top-level "foo.ext".
+    if norm_pat.startswith("**/") and fnmatch.fnmatch(rel_path, norm_pat[3:]):
+        return True
+    return False
+
+
+def _should_skip_name(name, include_hidden, is_dir):
+    if name.startswith(".fleet-download-") and name.endswith(".partial"):
+        return True
+    if name.startswith(".fleet-fileop-"):
+        return True
+    if is_dir and name in _DEFAULT_SKIP_DIRS:
+        return True
+    if not include_hidden and name.startswith("."):
+        return True
+    return False
+
+
+def do_list(req):
+    dir_fd = -1
+    try:
+        dir_fd = _open_dir_target(req)
+        pattern = (req.get("pattern") or "").strip()
+        max_results = int(req.get("max_results", 100) or 100)
+        if max_results <= 0:
+            max_results = 100
+        if max_results > 500:
+            max_results = 500
+        include_hidden = bool(req.get("include_hidden", False))
+        if pattern.startswith(".") or "/." in pattern:
+            include_hidden = True
+        supporting_dirs = set(req.get("supporting_dir_names") or [])
+        recursive = bool(pattern)
+
+        entries = []
+        truncated = False
+        scanned = 0
+
+        def _walk(cur_fd, prefix, depth):
+            nonlocal truncated, scanned
+            if depth > 24 or len(entries) >= max_results:
+                return
+            try:
+                names = sorted(os.listdir(cur_fd))
+            except OSError:
+                return
+            subdirs = []
+            for name in names:
+                try:
+                    st = os.stat(name, dir_fd=cur_fd, follow_symlinks=False)
+                except OSError:
+                    continue
+                is_lnk = stat.S_ISLNK(st.st_mode)
+                is_dir = stat.S_ISDIR(st.st_mode)
+                is_reg = stat.S_ISREG(st.st_mode)
+                if is_lnk:
+                    # Only surface Fleet's planted top-level supporting-doc
+                    # symlinks (protocols, skills, shared, ...) as directories;
+                    # never follow symlinks during traversal.
+                    if depth == 0 and name in supporting_dirs:
+                        rel = name
+                        if not pattern or _glob_matches(rel, name, pattern):
+                            if len(entries) >= max_results:
+                                truncated = True
+                                return
+                            entries.append({"path": rel, "type": "dir"})
+                    continue
+                if _should_skip_name(name, include_hidden, is_dir):
+                    continue
+                rel = name if not prefix else (prefix + "/" + name)
+                if is_dir:
+                    if not recursive:
+                        if len(entries) >= max_results:
+                            truncated = True
+                            return
+                        entries.append(
+                            {
+                                "path": rel,
+                                "type": "dir",
+                                "mtime_unix": int(st.st_mtime),
+                            }
+                        )
+                    else:
+                        subdirs.append((name, rel))
+                elif is_reg:
+                    scanned += 1
+                    if _glob_matches(rel, name, pattern):
+                        if len(entries) >= max_results:
+                            truncated = True
+                            return
+                        entries.append(
+                            {
+                                "path": rel,
+                                "type": "file",
+                                "size": st.st_size,
+                                "mtime_unix": int(st.st_mtime),
+                            }
+                        )
+            for name, rel in subdirs:
+                if len(entries) >= max_results:
+                    truncated = True
+                    return
+                sub_fd = -1
+                try:
+                    sub_fd = _open_dir_at(cur_fd, name, create=False)
+                    _walk(sub_fd, rel, depth + 1)
+                except (OSError, UnsafePath):
+                    continue
+                finally:
+                    if sub_fd >= 0:
+                        os.close(sub_fd)
+
+        _walk(dir_fd, "", 0)
+        return {
+            "ok": True,
+            "err_kind": "",
+            "err": "",
+            "data_b64": "",
+            "size": 0,
+            "count": len(entries),
+            "entries": entries,
+            "truncated": truncated,
+            "scanned_files": scanned,
+        }
+    except FileNotFoundError:
+        return fail("not_found", "directory not found")
+    except NotADirectoryError:
+        return fail("", "path is not a directory")
+    except UnsafePath as exc:
+        return fail("unsafe_path", str(exc))
+    except OSError as exc:
+        return fail("", "list failed: %s" % exc)
+    finally:
+        if dir_fd >= 0:
+            os.close(dir_fd)
+
+
+def _clip_line(text):
+    if len(text) <= _SEARCH_MAX_LINE_CHARS:
+        return text
+    return text[:_SEARCH_MAX_LINE_CHARS] + "..."
+
+
+def _search_file_fd(fd, rel_path, matcher, context_lines, matches, max_matches):
+    """Search one already-opened regular file fd. Returns True if truncated."""
+    raw = b""
+    try:
+        head = os.read(fd, 8192)
+        if not head:
+            return False
+        if b"\x00" in head:
+            return False  # binary file
+        chunks = [head]
+        total = len(head)
+        while total < _SEARCH_MAX_FILE_BYTES:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        raw = b"".join(chunks)
+    except OSError:
+        return False
+
+    text = raw.decode("utf-8", errors="replace")
+    lines = text.splitlines()
+    for idx, line in enumerate(lines):
+        if matcher(line):
+            if len(matches) >= max_matches:
+                return True
+            entry = {
+                "path": rel_path,
+                "line": idx + 1,
+                "text": _clip_line(line),
+            }
+            if context_lines > 0:
+                start = max(0, idx - context_lines)
+                end = min(len(lines), idx + 1 + context_lines)
+                if start < idx:
+                    entry["before"] = [_clip_line(l) for l in lines[start:idx]]
+                if idx + 1 < end:
+                    entry["after"] = [_clip_line(l) for l in lines[idx + 1 : end]]
+            matches.append(entry)
+    return False
+
+
+def do_search(req):
+    root_fd = -1
+    target_fd = -1
+    try:
+        pattern = req.get("pattern") or ""
+        if not pattern:
+            return fail("", "pattern is required")
+        literal = bool(req.get("literal", False))
+        case_insensitive = bool(req.get("case_insensitive", False))
+        include = (req.get("include") or "").strip()
+        context_lines = int(req.get("context_lines", 0) or 0)
+        if context_lines < 0:
+            context_lines = 0
+        if context_lines > 5:
+            context_lines = 5
+        max_matches = int(req.get("max_results", 50) or 50)
+        if max_matches <= 0:
+            max_matches = 50
+        if max_matches > 200:
+            max_matches = 200
+
+        if literal:
+            needle = pattern.lower() if case_insensitive else pattern
+            matcher = (
+                (lambda s: needle in s.lower())
+                if case_insensitive
+                else (lambda s: needle in s)
+            )
+        else:
+            flags = re.IGNORECASE if case_insensitive else 0
+            try:
+                rx = re.compile(pattern, flags)
+            except re.error as exc:
+                return fail("", "invalid regex pattern %r: %s" % (pattern, exc))
+            matcher = lambda s: rx.search(s) is not None
+
+        root = os.path.normpath(req["root"])
+        target = os.path.normpath(req["path"])
+        parts = _parts_beneath(root, target)
+        root_fd = _open_root(req)
+
+        matches = []
+        truncated = False
+        scanned = 0
+        skipped_large = 0
+
+        # Single-file target support.
+        if parts:
+            parent_fd = _walk_dirs(root_fd, parts[:-1], create=False)
+            try:
+                st = os.stat(parts[-1], dir_fd=parent_fd, follow_symlinks=False)
+                if stat.S_ISLNK(st.st_mode):
+                    raise UnsafePath("target is a symlink")
+                if stat.S_ISREG(st.st_mode):
+                    if st.st_size > _SEARCH_MAX_FILE_BYTES:
+                        skipped_large = 1
+                    else:
+                        file_fd, _ = _open_file(parent_fd, parts[-1])
+                        try:
+                            scanned = 1
+                            truncated = _search_file_fd(
+                                file_fd,
+                                parts[-1],
+                                matcher,
+                                context_lines,
+                                matches,
+                                max_matches,
+                            )
+                        finally:
+                            os.close(file_fd)
+                    return {
+                        "ok": True,
+                        "err_kind": "",
+                        "err": "",
+                        "data_b64": "",
+                        "size": 0,
+                        "count": len(matches),
+                        "matches": matches,
+                        "truncated": truncated,
+                        "scanned_files": scanned,
+                        "skipped_large": skipped_large,
+                    }
+                target_fd = _open_dir_at(parent_fd, parts[-1], create=False)
+            finally:
+                os.close(parent_fd)
+        else:
+            target_fd = os.dup(root_fd)
+
+        def _walk(cur_fd, prefix, depth):
+            nonlocal truncated, scanned, skipped_large
+            if depth > 24 or truncated or scanned >= _SEARCH_MAX_SCANNED_FILES:
+                return
+            try:
+                names = sorted(os.listdir(cur_fd))
+            except OSError:
+                return
+            subdirs = []
+            for name in names:
+                if truncated or scanned >= _SEARCH_MAX_SCANNED_FILES:
+                    truncated = True
+                    return
+                try:
+                    st = os.stat(name, dir_fd=cur_fd, follow_symlinks=False)
+                except OSError:
+                    continue
+                if stat.S_ISLNK(st.st_mode):
+                    continue
+                is_dir = stat.S_ISDIR(st.st_mode)
+                is_reg = stat.S_ISREG(st.st_mode)
+                if _should_skip_name(name, False, is_dir):
+                    continue
+                rel = name if not prefix else (prefix + "/" + name)
+                if is_dir:
+                    subdirs.append((name, rel))
+                elif is_reg:
+                    if include and not _glob_matches(rel, name, include):
+                        continue
+                    if st.st_size > _SEARCH_MAX_FILE_BYTES:
+                        skipped_large += 1
+                        continue
+                    scanned += 1
+                    file_fd = -1
+                    try:
+                        file_fd, _ = _open_file(cur_fd, name)
+                        if _search_file_fd(
+                            file_fd, rel, matcher, context_lines, matches, max_matches
+                        ):
+                            truncated = True
+                            return
+                    except (OSError, UnsafePath, NotRegularFile):
+                        continue
+                    finally:
+                        if file_fd >= 0:
+                            os.close(file_fd)
+            for name, rel in subdirs:
+                if truncated or scanned >= _SEARCH_MAX_SCANNED_FILES:
+                    truncated = True
+                    return
+                sub_fd = -1
+                try:
+                    sub_fd = _open_dir_at(cur_fd, name, create=False)
+                    _walk(sub_fd, rel, depth + 1)
+                except (OSError, UnsafePath):
+                    continue
+                finally:
+                    if sub_fd >= 0:
+                        os.close(sub_fd)
+
+        _walk(target_fd, "", 0)
+        return {
+            "ok": True,
+            "err_kind": "",
+            "err": "",
+            "data_b64": "",
+            "size": 0,
+            "count": len(matches),
+            "matches": matches,
+            "truncated": truncated,
+            "scanned_files": scanned,
+            "skipped_large": skipped_large,
+        }
+    except FileNotFoundError:
+        return fail("not_found", "path not found")
+    except UnsafePath as exc:
+        return fail("unsafe_path", str(exc))
+    except OSError as exc:
+        return fail("", "search failed: %s" % exc)
+    finally:
+        if target_fd >= 0:
+            os.close(target_fd)
+        if root_fd >= 0:
+            os.close(root_fd)
+
+
 def main():
     try:
         req = json.loads(sys.stdin.read())
@@ -1326,6 +1828,8 @@ def main():
         "read": do_read,
         "write": do_write,
         "edit": do_edit,
+        "list": do_list,
+        "search": do_search,
         "stream": do_stream,
         "bind_root": do_bind_root,
     }.get(req.get("op"))
@@ -1343,7 +1847,7 @@ def main():
 
 def _emit(response):
     """Write the response: a streamed read, or one JSON document."""
-    if isinstance(response, _ReadStream):
+    if isinstance(response, (_ReadStream, _FixedReadStream)):
         response.emit(sys.stdout.buffer)
         return
     print(json.dumps(response))

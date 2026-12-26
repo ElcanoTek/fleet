@@ -39,9 +39,11 @@ import (
 type FileOpKind string
 
 const (
-	FileOpRead  FileOpKind = "read"
-	FileOpWrite FileOpKind = "write"
-	FileOpEdit  FileOpKind = "edit"
+	FileOpRead   FileOpKind = "read"
+	FileOpWrite  FileOpKind = "write"
+	FileOpEdit   FileOpKind = "edit"
+	FileOpList   FileOpKind = "list"
+	FileOpSearch FileOpKind = "search"
 	// FileOpStream lands a large write chunk by chunk: Data is appended at
 	// Offset (0 creates the file) to a hidden partial file whose name must
 	// match StreamPartialName, which the last chunk renames to Final without
@@ -51,6 +53,12 @@ const (
 	FileOpStream   FileOpKind = "stream"
 	fileOpBindRoot FileOpKind = "bind_root"
 )
+
+// IsReadOnly reports whether k only reads filesystem metadata/contents and may
+// therefore run against read-only supporting-document mounts.
+func (k FileOpKind) IsReadOnly() bool {
+	return k == FileOpRead || k == FileOpList || k == FileOpSearch
+}
 
 // FileOpRequest is one file operation dispatched into the sandbox. Path and
 // Root must be absolute and already validated by the tool layer; the sandbox
@@ -71,9 +79,23 @@ type FileOpRequest struct {
 	// a file whose size exceeds it before reading a byte, so a cap the caller
 	// will enforce anyway does not first cost a full hash of a huge file (and,
 	// for a big enough one, a file-op timeout that retires the sandbox).
-	Offset  int64
-	Limit   int64
-	MaxSize int64
+	// StartLine / EndLine (1-indexed, inclusive) select a line range instead
+	// of a byte offset when either is > 0.
+	Offset    int64
+	Limit     int64
+	MaxSize   int64
+	StartLine int
+	EndLine   int
+
+	// List and search.
+	Pattern            string
+	Include            string
+	Literal            bool
+	CaseInsensitive    bool
+	IncludeHidden      bool
+	ContextLines       int
+	MaxResults         int
+	SupportingDirNames []string
 
 	// Write and stream.
 	Data []byte
@@ -164,8 +186,35 @@ type FileOpResult struct {
 	DiffNote string
 	// CTimeNS is the partial file's ctime after a stream step, the
 	// ExpectedCTimeNS of the next.
-	CTimeNS      int64
-	rootIdentity FileOpRootIdentity
+	CTimeNS int64
+	// Line-range read metadata (populated when StartLine or EndLine > 0).
+	TotalLines        int
+	ReturnedStartLine int
+	ReturnedEndLine   int
+	Truncated         bool
+	// List and search results.
+	ListEntries   []FileOpListEntry
+	SearchMatches []FileOpSearchMatch
+	ScannedFiles  int
+	SkippedLarge  int
+	rootIdentity  FileOpRootIdentity
+}
+
+// FileOpListEntry is one workspace/doc entry returned by FileOpList.
+type FileOpListEntry struct {
+	Path        string `json:"path"`
+	Type        string `json:"type"` // "file" or "dir"
+	Size        int64  `json:"size,omitempty"`
+	ModTimeUnix int64  `json:"mtime_unix,omitempty"`
+}
+
+// FileOpSearchMatch is one matching line returned by FileOpSearch.
+type FileOpSearchMatch struct {
+	Path   string   `json:"path"`
+	Line   int      `json:"line"`
+	Text   string   `json:"text"`
+	Before []string `json:"before,omitempty"`
+	After  []string `json:"after,omitempty"`
 }
 
 // FileOpRootIdentity is captured inside the selected container runtime before
@@ -206,6 +255,9 @@ var (
 // (size, hash, error text) around its base64 payload.
 const fileOpResponseOverhead = 64 << 10
 
+// fileOpListSearchMaxOutput caps helper stdout for FileOpList and FileOpSearch.
+const fileOpListSearchMaxOutput = 1 << 20
+
 // fileOpOutputBound is the most helper output Fleet buffers for req, or 0 for
 // no bound. A read with MaxSize or Limit can return at most that many raw
 // bytes, so its response is at most their base64 plus the envelope. Anything
@@ -213,6 +265,9 @@ const fileOpResponseOverhead = 64 << 10
 // model-writable), and buffering it would let the sandbox exhaust Fleet's
 // memory.
 func fileOpOutputBound(req FileOpRequest) int64 {
+	if req.Op == FileOpList || req.Op == FileOpSearch {
+		return fileOpListSearchMaxOutput
+	}
 	if req.Op != FileOpRead {
 		return 0
 	}
@@ -498,6 +553,42 @@ func encodeFileOpWire(req FileOpRequest, anchor string) ([]byte, error) {
 		if req.MaxSize > 0 {
 			wire["max_size"] = req.MaxSize
 		}
+		if req.StartLine > 0 {
+			wire["start_line"] = req.StartLine
+		}
+		if req.EndLine > 0 {
+			wire["end_line"] = req.EndLine
+		}
+	case FileOpList:
+		if req.Pattern != "" {
+			wire["pattern"] = req.Pattern
+		}
+		if req.MaxResults > 0 {
+			wire["max_results"] = req.MaxResults
+		}
+		if req.IncludeHidden {
+			wire["include_hidden"] = true
+		}
+		if len(req.SupportingDirNames) > 0 {
+			wire["supporting_dir_names"] = req.SupportingDirNames
+		}
+	case FileOpSearch:
+		wire["pattern"] = req.Pattern
+		if req.Include != "" {
+			wire["include"] = req.Include
+		}
+		if req.Literal {
+			wire["literal"] = true
+		}
+		if req.CaseInsensitive {
+			wire["case_insensitive"] = true
+		}
+		if req.ContextLines > 0 {
+			wire["context_lines"] = req.ContextLines
+		}
+		if req.MaxResults > 0 {
+			wire["max_results"] = req.MaxResults
+		}
 	case FileOpWrite:
 		wire["data_b64"] = base64.StdEncoding.EncodeToString(req.Data)
 		if req.ExpectedSHA256 != "" {
@@ -551,25 +642,33 @@ func encodeFileOpWire(req FileOpRequest, anchor string) ([]byte, error) {
 // fileOpResponse is the JSON shape fileops.py writes (shared by both backends;
 // the host backend runs the same script logic in-process, see host.go).
 type fileOpResponse struct {
-	OK         bool   `json:"ok"`
-	ErrKind    string `json:"err_kind"`
-	Err        string `json:"err"`
-	DataB64    string `json:"data_b64"`
-	Size       int64  `json:"size"`
-	Count      int    `json:"count"`
-	SHA256     string `json:"sha256"`
-	OldSHA256  string `json:"old_sha256"`
-	MatchCount int    `json:"match_count"`
-	Added      int    `json:"added"`
-	Removed    int    `json:"removed"`
-	Diff       string `json:"diff"`
-	Hint       string `json:"hint"`
-	Replaced   bool   `json:"replaced"`
-	OldSize    int64  `json:"old_size"`
-	DiffNote   string `json:"diff_note"`
-	Dev        uint64 `json:"dev"`
-	Ino        uint64 `json:"ino"`
-	CTimeNS    int64  `json:"ctime_ns"`
+	OK                bool                `json:"ok"`
+	ErrKind           string              `json:"err_kind"`
+	Err               string              `json:"err"`
+	DataB64           string              `json:"data_b64"`
+	Size              int64               `json:"size"`
+	Count             int                 `json:"count"`
+	SHA256            string              `json:"sha256"`
+	OldSHA256         string              `json:"old_sha256"`
+	MatchCount        int                 `json:"match_count"`
+	Added             int                 `json:"added"`
+	Removed           int                 `json:"removed"`
+	Diff              string              `json:"diff"`
+	Hint              string              `json:"hint"`
+	Replaced          bool                `json:"replaced"`
+	OldSize           int64               `json:"old_size"`
+	DiffNote          string              `json:"diff_note"`
+	Dev               uint64              `json:"dev"`
+	Ino               uint64              `json:"ino"`
+	CTimeNS           int64               `json:"ctime_ns"`
+	TotalLines        int                 `json:"total_lines"`
+	ReturnedStartLine int                 `json:"returned_start_line"`
+	ReturnedEndLine   int                 `json:"returned_end_line"`
+	Truncated         bool                `json:"truncated"`
+	Entries           []FileOpListEntry   `json:"entries"`
+	Matches           []FileOpSearchMatch `json:"matches"`
+	ScannedFiles      int                 `json:"scanned_files"`
+	SkippedLarge      int                 `json:"skipped_large"`
 
 	decoded []byte // a streamed read's payload, decoded in place of DataB64
 }
@@ -610,7 +709,7 @@ func splitStreamedRead(out []byte) (payload, rest []byte, ok bool) {
 // replaced one could carry a whole file as a JSON string, copied again by
 // the decode), so it is refused before it is parsed.
 func decodeFileOpOutput(req FileOpRequest, out []byte) (FileOpResult, error) {
-	if fileOpOutputBound(req) > 0 && len(out) > fileOpResponseOverhead {
+	if req.Op == FileOpRead && fileOpOutputBound(req) > 0 && len(out) > fileOpResponseOverhead {
 		if _, _, ok := splitStreamedRead(out); !ok {
 			return FileOpResult{}, fmt.Errorf("fileop %s: %w (a non-streamed read response of %d bytes)", req.Op, ErrFileOpOutputTooLarge, len(out))
 		}
@@ -689,7 +788,15 @@ func decodeFileOpResponse(out []byte) (FileOpResult, error) {
 		Data: data, Size: resp.Size, ReplacedCount: resp.Count, SHA256: resp.SHA256,
 		OldSHA256: resp.OldSHA256, Added: resp.Added, Removed: resp.Removed, Diff: resp.Diff,
 		Replaced: resp.Replaced, OldSize: resp.OldSize, DiffNote: resp.DiffNote,
-		CTimeNS:      resp.CTimeNS,
-		rootIdentity: FileOpRootIdentity{Dev: resp.Dev, Ino: resp.Ino},
+		CTimeNS:           resp.CTimeNS,
+		TotalLines:        resp.TotalLines,
+		ReturnedStartLine: resp.ReturnedStartLine,
+		ReturnedEndLine:   resp.ReturnedEndLine,
+		Truncated:         resp.Truncated,
+		ListEntries:       resp.Entries,
+		SearchMatches:     resp.Matches,
+		ScannedFiles:      resp.ScannedFiles,
+		SkippedLarge:      resp.SkippedLarge,
+		rootIdentity:      FileOpRootIdentity{Dev: resp.Dev, Ino: resp.Ino},
 	}, nil
 }

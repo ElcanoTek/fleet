@@ -251,3 +251,26 @@ func TestShowUIRef_AutoSubmitOverrideSafety(t *testing.T) {
 		t.Fatalf("shown spec auto_submit = %v (%v), want false", spec["auto_submit"], err)
 	}
 }
+
+func TestShowUIRef_TruncatedEnvelopeAndAvailableKeysHints(t *testing.T) {
+	t.Run("truncated envelope explains truncation", func(t *testing.T) {
+		env := `{"_fleet_envelope":"tool-output/v1","tool":"mcp_deal_plan_recommendation_card","original_bytes":46802,"shown_bytes":13824,"truncated":true,"preview":"{\"show_ui\":{..."}`
+		results := []PriorToolResult{{CallID: "c1", Tool: "mcp_deal_plan_recommendation_card", Text: env}}
+		shown := shownCards{}
+		seam := refSeam(results, shown)
+		resp := runShowUIWith(t, &seam, `{"from_result":{"call_id":"c1"}}`)
+		if !resp.IsError || !strings.Contains(resp.Content, "truncated to a preview envelope (46802 bytes -> 13824 bytes)") {
+			t.Fatalf("unexpected resp: %+v", resp)
+		}
+	})
+
+	t.Run("missing key lists sorted available keys", func(t *testing.T) {
+		results := []PriorToolResult{{CallID: "c2", Tool: "mcp_deal_plan_intake_card", Text: `{"status":"ok","card":{},"set_id":"rs_1"}`}}
+		shown := shownCards{}
+		seam := refSeam(results, shown)
+		resp := runShowUIWith(t, &seam, `{"from_result":{"call_id":"c2"}}`)
+		if !resp.IsError || !strings.Contains(resp.Content, `available keys: card, set_id, status`) {
+			t.Fatalf("expected available keys hint, got: %+v", resp)
+		}
+	})
+}
