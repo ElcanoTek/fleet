@@ -480,12 +480,12 @@ func TestContainerImageHasExpectedPackages(t *testing.T) {
 		Code: `
 import importlib
 mods = [
-    "pandas", "numpy", "scipy", "pyarrow",
+    "pandas", "numpy", "scipy", "statsmodels", "pyarrow",
     "matplotlib", "seaborn",
-    "sklearn",
-    "openpyxl", "xlsxwriter", "pypdf", "reportlab", "pptx", "docx",
+    "sklearn", "rapidfuzz",
+    "openpyxl", "xlsxwriter", "xlrd", "odf", "pypdf", "pymupdf", "fitz", "reportlab", "weasyprint", "pptx", "docx",
     "PIL",
-    "bs4", "lxml", "yaml", "requests", "tabulate",
+    "bs4", "lxml", "jinja2", "markdown", "jsonschema", "pydantic", "yaml", "pytz", "brotli", "requests", "httpx", "tabulate",
 ]
 missing = []
 for m in mods:
