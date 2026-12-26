@@ -1780,8 +1780,8 @@ def do_search(req):
         if literal:
             needle = pattern.lower() if case_insensitive else pattern
 
-            def matcher(s):
-                return needle in (s.lower() if case_insensitive else s)
+            def matcher(line):
+                return needle in (line.lower() if case_insensitive else line)
         else:
             flags = re.IGNORECASE if case_insensitive else 0
             try:
@@ -1789,8 +1789,8 @@ def do_search(req):
             except re.error as exc:
                 return fail("", "invalid regex pattern %r: %s" % (pattern, exc))
 
-            def matcher(s):
-                return rx.search(s) is not None
+            def matcher(line):
+                return rx.search(line) is not None
 
         root = os.path.normpath(req["root"])
         target = os.path.normpath(req["path"])

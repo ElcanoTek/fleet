@@ -474,5 +474,6 @@ above fails otherwise.
 - [`WEB-UI-RULES.md`](WEB-UI-RULES.md) — Web UI rules from the November 2026 UI audit: line breaks, long values, form footers, sidebar focus, following the end of a chat, clickable table rows and cards
 - [`WEBHOOK-SIGNING.md`](WEBHOOK-SIGNING.md) — Webhook signing (verifying fleet's outbound webhooks)
 - [`WEBHOOKS.md`](WEBHOOKS.md) — Webhook-triggered conversations (#268)
+- [`WORKSPACE-FILE-TOOLS.md`](WORKSPACE-FILE-TOOLS.md) — Workspace File Tools & Built-in Tool Hardening (`find_files`, `search_files`, `view_file` line ranges, and built-in tool fixes)
 
 - [MCP workspace files](MCP-WORKSPACE-FILES.md) — send exact sandbox file chunks through annotated MCP binary arguments.
