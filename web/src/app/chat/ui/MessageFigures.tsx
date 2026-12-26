@@ -15,9 +15,13 @@ export type MessageFigure = { href: string; name: string };
 
 // Code is dropped first: a path shown as an example inside it draws no image.
 const FENCED_CODE = /^ {0,3}(`{3,}|~{3,})[\s\S]*?(?:^ {0,3}\1|$(?![\s\S]))/gm;
-const INLINE_CODE = /`[^`\n]*`/g;
-// ![alt](dest), with dest bare or in <angle brackets>.
-const MARKDOWN_IMAGE = /!\[[^\]]{0,2000}\]\(\s*(?:<([^>\n]+)>|([^\s()]+))/g;
+// CommonMark indented code block: 4+ spaces or a tab at start of doc or after a blank line.
+const INDENTED_CODE = /(?:^|\n[ \t]*\n)(?:(?: {4}|\t)[^\n]*(?:\n|$))+/g;
+// Inline code spans of any backtick length (`` `...` ``, `` ``...`` ``, etc.).
+const INLINE_CODE = /(`+)[\s\S]*?\1/g;
+// ![alt](dest), with dest bare or in <angle brackets>; captures leading backslashes
+// so escaped `\![alt](dest)` is skipped while `\\![alt](dest)` still matches.
+const MARKDOWN_IMAGE = /(\\*)!\[[^\]]{0,2000}\]\(\s*(?:<([^>\n]+)>|([^\s()]+))/g;
 
 /**
  * messageFigures lists the figures to draw beside a reply: each workspace file
@@ -32,9 +36,14 @@ export function messageFigures(
 ): MessageFigure[] {
   if (!streams.some((s) => s.imageFiles?.length)) return [];
   const seen = new Set<string>();
-  const prose = markdown.replace(FENCED_CODE, "").replace(INLINE_CODE, "");
+  const prose = markdown
+    .replace(FENCED_CODE, "\n\n")
+    .replace(INDENTED_CODE, "\n\n")
+    .replace(INLINE_CODE, "");
   for (const m of prose.matchAll(MARKDOWN_IMAGE)) {
-    seen.add(resolveWorkspaceHref(m[1] ?? m[2], conversationId).href);
+    // Odd number of backslashes escapes `!` so markdown renders literal text, not an image.
+    if ((m[1]?.length ?? 0) % 2 === 1) continue;
+    seen.add(resolveWorkspaceHref(m[2] ?? m[3], conversationId).href);
   }
   const out: MessageFigure[] = [];
   for (const path of streams.flatMap((s) => s.imageFiles ?? [])) {

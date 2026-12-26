@@ -144,10 +144,23 @@ describe("messageFigures", () => {
     expect(hrefs("![a](figures/my%20fig.png \"t\")", ["figures/my fig.png"])).toEqual([]);
   });
 
-  it("keeps a figure that is only linked, shown as code, or not the same path", () => {
-    for (const md of [`[a](${FIG})`, `\`![a](${FIG})\``, `\`\`\`md\n![a](${FIG})\n\`\`\``, "![a](fig-abc.png)"]) {
+  it("keeps a figure that is only linked, shown as code, escaped, or not the same path", () => {
+    for (const md of [
+      `[a](${FIG})`,
+      `\`![a](${FIG})\``,
+      `\`\`![a](${FIG})\`\``,
+      `\`\`\`md\n![a](${FIG})\n\`\`\``,
+      `    ![a](${FIG})`,
+      `Example:\n\n    ![a](${FIG})`,
+      `\t![a](${FIG})`,
+      `\\![a](${FIG})`,
+      `\\\\\\![a](${FIG})`,
+      "![a](fig-abc.png)",
+    ]) {
       expect(hrefs(md), md).toEqual([SRC]);
     }
+    // Even number of backslashes escapes the backslash itself, so the image still renders.
+    expect(hrefs(`\\\\![a](${FIG})`)).toEqual([]);
   });
 
   it("never draws a path outside the conversation's workspace", () => {
