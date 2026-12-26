@@ -1,12 +1,12 @@
 # Fedora-based container image bundling the Python data-analysis stack
-# (pandas, numpy, scipy, statsmodels, matplotlib, seaborn, scikit-learn,
-# pyarrow, rapidfuzz, ipykernel), document/image tooling (Pillow, openpyxl,
-# xlsxwriter, xlrd, odfpy, pypdf, PyMuPDF/fitz, reportlab, weasyprint,
-# python-docx, python-pptx, BeautifulSoup, lxml, jinja2, markdown,
-# jsonschema, pydantic, pyyaml, pytz, brotli, httpx, requests, tabulate),
-# and a handful of read-only CLI tools (git, jq, ripgrep, pandoc,
-# ImageMagick, etc.). Designed to be run as a rootless one-shot
-# container under hardened defaults:
+# (pandas, numpy, scipy, statsmodels, sympy, networkx, duckdb, matplotlib,
+# seaborn, plotly, scikit-learn, pyarrow, rapidfuzz, tqdm, ipykernel),
+# document/image tooling (Pillow, openpyxl, xlsxwriter, xlrd, python-calamine,
+# pypdf, pdfplumber, pypdfium2, reportlab, weasyprint, python-docx,
+# python-pptx, BeautifulSoup, lxml, jinja2, markdown, jsonschema, pydantic,
+# pyyaml, pytz, brotli, httpx, requests, tabulate), and a handful of read-only
+# CLI tools (git, jq, ripgrep, pandoc, ImageMagick, etc.). Designed to be run
+# as a rootless one-shot container under hardened defaults:
 #
 #     podman run --rm \
 #       --read-only \
@@ -78,7 +78,6 @@ RUN microdnf upgrade -y \
         pandoc \
         unzip \
         python3 \
-        python3-PyMuPDF \
         python3-pip \
         python3-beautifulsoup4 \
         python3-brotli \
@@ -90,8 +89,8 @@ RUN microdnf upgrade -y \
         python3-lxml \
         python3-markdown \
         python3-matplotlib \
+        python3-networkx \
         python3-numpy \
-        python3-odfpy \
         python3-openpyxl \
         python3-pandas \
         python3-pillow \
@@ -107,7 +106,9 @@ RUN microdnf upgrade -y \
         python3-scipy \
         python3-seaborn \
         python3-statsmodels \
+        python3-sympy \
         python3-tabulate \
+        python3-tqdm \
         python3-weasyprint \
         python3-xlrd \
         python3-xlsxwriter \
@@ -141,9 +142,9 @@ RUN python3 -m pip install --no-cache-dir --break-system-packages --upgrade \
     && rm -f /tmp/fleet-sandbox-requirements.txt \
     && rpm -e --nodeps python3-pip python3-docutils python3-pillow python3-pypdf python3-soupsieve python3-pygments python3-tornado \
     && rm -rf /root/.cache/pip \
-    && python3 -c "import sys, PIL, pip, docutils, pypdf, docx, pptx, soupsieve, pygments, tornado, \
-jsonschema, xlrd, odf, brotli, pytz, pymupdf, weasyprint, rapidfuzz, jinja2, markdown, pydantic, httpx, statsmodels; \
-stale = [m.__name__ for m in (PIL, pip, docutils, pypdf, docx, pptx, soupsieve, pygments, tornado) \
+    && python3 -c "import sys, PIL, pip, docutils, duckdb, plotly, pypdf, pdfplumber, pypdfium2, python_calamine, docx, pptx, soupsieve, pygments, tornado, \
+jsonschema, xlrd, brotli, pytz, weasyprint, rapidfuzz, jinja2, markdown, pydantic, httpx, statsmodels, sympy, networkx, tqdm; \
+stale = [m.__name__ for m in (PIL, pip, docutils, duckdb, plotly, pypdf, pdfplumber, pypdfium2, python_calamine, docx, pptx, soupsieve, pygments, tornado) \
          if not m.__file__.startswith('/usr/local/')]; \
 sys.exit('RPM copy still shadows the pip overlay: %r' % stale if stale else 0)"
 

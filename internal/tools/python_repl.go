@@ -32,7 +32,13 @@ type RunPythonParams struct {
 }
 
 const runPythonDescription = "Runs Python in an IPython kernel inside the sandbox: data work, charts, Excel and PDF files, images, parsing, ML.\n\n" +
-	"PRE-INSTALLED: pandas, numpy, scipy, statsmodels, pyarrow, matplotlib, seaborn, scikit-learn, rapidfuzz, openpyxl, xlsxwriter, xlrd, odfpy, pypdf, pymupdf (fitz), reportlab, weasyprint, python-pptx, python-docx, pillow, beautifulsoup4, lxml, jinja2, markdown, jsonschema, pydantic, pyyaml, pytz, brotli, requests, httpx, tabulate. Fleet's other tools are not Python modules; call them directly. Workspace and network are the same as bash's.\n\n" +
+	"PRE-INSTALLED (do not pip-install): " +
+	"data/SQL: pandas, numpy, scipy, statsmodels, sympy, networkx, duckdb, pyarrow, scikit-learn, rapidfuzz; " +
+	"charts: matplotlib, seaborn, plotly; " +
+	"spreadsheets: openpyxl, xlsxwriter, xlrd, python-calamine (fast .xlsx/.xls/.xlsb/.ods via pandas engine='calamine'); " +
+	"PDF/office/images: pypdf, pdfplumber (tables/text), pypdfium2 (render), reportlab, weasyprint (HTML->PDF), python-pptx, python-docx, pillow; " +
+	"web/templating/validation: beautifulsoup4, lxml, jinja2, markdown, jsonschema, pydantic, pyyaml, pytz, brotli, requests, httpx, tabulate, tqdm. " +
+	"Fleet's other tools are not Python modules; call them directly. Workspace and network are the same as bash's.\n\n" +
 	"KERNEL: calls within one turn share it. By default ('per-turn' mode, and always in Lockdown chats) it is destroyed when the turn ends, so write to a workspace file whatever a later turn needs; if the server runs FLEET_PYTHON_REPL_MODE='persistent', variables also survive across turns. A cancelled or timed-out cell kills the whole sandbox: variables are lost and further sandbox calls this turn are refused, but files survive.\n\n" +
 	"OUTPUT: end every call with something you can check (print a row count or key value, or the path of the file written). Re-running identical code is blocked.\n\n" +
 	"IMAGES: figures shown with `plt.show()` or `display(fig)` appear inline in the chat by themselves, and their paths come back in image_files. For a named file use `plt.savefig('chart.png')` and `![caption](chart.png)`. Never base64-encode an image into HTML.\n\n" +

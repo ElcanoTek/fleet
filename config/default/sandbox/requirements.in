@@ -1,11 +1,17 @@
-# Python packages the generic sandbox image overlays on Fedora's RPMs (see the
-# Containerfile for why each is here). Compile the lock with:
-#   pip-compile --generate-hashes --allow-unsafe --strip-extras requirements.in
+# Python packages the generic sandbox image installs from PyPI (security-lagging
+# Fedora RPM overlays plus permissive-license libraries not packaged in Fedora
+# 45: duckdb, pdfplumber, plotly, pypdfium2, python-calamine). Compile the lock with:
+#   pip-compile --allow-unsafe --generate-hashes --no-emit-index-url --strip-extras requirements.in
 # Dependabot (pip, /config/default/sandbox) keeps requirements.txt current.
 pip
 docutils>=0.23.2
+duckdb
+pdfplumber
 pillow>=13.0.0
+plotly
 pypdf
+pypdfium2
+python-calamine
 python-docx
 python-pptx
 soupsieve

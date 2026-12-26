@@ -103,7 +103,7 @@ type imageGenResult struct {
 	CostUSD     any    `json:"cost_usd,omitempty"`
 }
 
-const generateImageDescription = "Generates a photorealistic or illustrative image from a text prompt, or edits images passed in `reference_images` (absolute paths of attachments work), and saves it in the workspace. For charts and data visualizations use run_python with matplotlib.\n\n" +
+const generateImageDescription = "Generates a photorealistic or illustrative image from a text prompt, or edits images passed in `reference_images` (absolute paths of attachments work), and saves it in the workspace. For charts and data visualizations use run_python with matplotlib, seaborn or plotly.\n\n" +
 	"Embed the returned `path` exactly as given, `![alt](path)`; the chat renders it inline. The model decides the image format, so a `filename` slug takes no extension (default image-<timestamp>). The default model is Google Nano Banana 2.1; `model` lists the others."
 
 // NewGenerateImageTool returns a fantasy.AgentTool that produces an image

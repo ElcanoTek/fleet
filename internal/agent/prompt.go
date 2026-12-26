@@ -819,7 +819,7 @@ func writeImageGenerationSection(sb *strings.Builder, enabledOptIns []string) {
 		if strings.TrimSpace(n) == OptionalNativeImageGenName {
 			sb.WriteString("## Image Generation\n\n")
 			sb.WriteString("`generate_image` is on for this conversation: use it when the user asks for photorealistic or illustrative images, and embed the `path` it returns.\n")
-			sb.WriteString("For charts and data visualizations use `run_python` with matplotlib instead.\n\n")
+			sb.WriteString("For charts and data visualizations use `run_python` with matplotlib, seaborn or plotly instead.\n\n")
 			return
 		}
 	}
