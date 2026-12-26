@@ -314,9 +314,15 @@ type k8sContainer struct {
 	ImagePullPolicy string              `json:"imagePullPolicy,omitempty"`
 	Command         []string            `json:"command,omitempty"`
 	WorkingDir      string              `json:"workingDir,omitempty"`
+	Env             []k8sEnvVar         `json:"env,omitempty"`
 	SecurityContext *k8sContainerSecCtx `json:"securityContext,omitempty"`
 	Resources       *k8sResources       `json:"resources,omitempty"`
 	VolumeMounts    []k8sVolumeMount    `json:"volumeMounts,omitempty"`
+}
+
+type k8sEnvVar struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
 }
 
 type k8sContainerSecCtx struct {

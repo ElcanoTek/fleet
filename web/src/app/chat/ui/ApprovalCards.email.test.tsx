@@ -49,11 +49,28 @@ describe("the email approval card's envelope", () => {
     expect(within(box).getByText("📎 3 attachments")).toBeTruthy();
     expect(within(box).getByText("report.csv")).toBeTruthy();
     expect(within(box).getByText("deck.pdf")).toBeTruthy();
-    expect(within(box).getByText("/workspace/out/report.csv")).toBeTruthy();
+    expect(within(box).getByText("out/report.csv")).toBeTruthy();
     // Inline files are sent too (an unreferenced cid still goes out), so they
     // are listed as well, tagged.
     expect(within(box).getByText("chart.png")).toBeTruthy();
     expect(within(box).getAllByText("inline")).toHaveLength(1);
+  });
+
+  it("never shows where the server keeps the files", () => {
+    const root = "/var/lib/fleet/workspace/012cb6be-5b9d-4b68-bc36-814e7ad6c9f6";
+    renderEmailCard({
+      to: "a@example.com",
+      attachments: [`${root}/report.csv`, { path: `${root}/out/deck.pdf` }],
+      inline_attachments: [{ path: `${root}/email-20261226T214443Z-83118e-brand-logo.png`, cid: "logo" }],
+    });
+    const rows = within(screen.getByTestId("email-attachments")).getAllByRole("listitem");
+    expect(rows.map((r) => r.textContent?.replace(/\s+/g, " ").trim())).toEqual([
+      "report.csv",
+      "deck.pdf out/deck.pdf",
+      "email-20261226T214443Z-83118e-brand-logo.png inline",
+    ]);
+    // Not in an attribute either (the row's tooltip).
+    expect(document.body.innerHTML).not.toContain("/var/lib/fleet");
   });
 
   it("shows no attachment block for an email without files", () => {
@@ -76,10 +93,26 @@ describe("emailAttachmentNames", () => {
     ).toEqual([
       { name: "report.csv", path: "report.csv" },
       { name: "a.xlsx", path: "C:\\out\\a.xlsx" },
-      { name: "Q3 Report.xlsx", path: "/w/x.bin" },
-      { name: "chart.png", path: "/w/chart.png" },
+      { name: "Q3 Report.xlsx", path: "x.bin" },
+      { name: "chart.png", path: "chart.png" },
     ]);
-    expect(emailAttachmentNames("/w/solo.csv")).toEqual([{ name: "solo.csv", path: "/w/solo.csv" }]);
+    expect(emailAttachmentNames("/w/solo.csv")).toEqual([{ name: "solo.csv", path: "solo.csv" }]);
     expect(emailAttachmentNames(undefined)).toEqual([]);
+  });
+
+  it("shortens server paths, in and out of a workspace", () => {
+    const id = "012cb6be-5b9d-4b68-bc36-814e7ad6c9f6";
+    const path = (value: string) => emailAttachmentNames(value)[0].path;
+    expect(path(`/var/lib/fleet/workspace/${id}/a/b.csv`)).toBe("a/b.csv");
+    expect(path(`/opt/chat/workspace/${id}/b.csv`)).toBe("b.csv");
+    expect(path(`sandbox:/var/lib/fleet/workspace/${id}/b.csv`)).toBe("b.csv");
+    expect(path("/var/lib/fleet/other/b.csv")).toBe("b.csv");
+    expect(path("/var/lib/fleet/workspace/b.csv")).toBe("b.csv");
+    // A path that climbs out of the workspace still says so.
+    expect(path(`/var/lib/fleet/workspace/${id}/../x/b.csv`)).toBe("../x/b.csv");
+    // A display name that is itself a server path is shortened too.
+    expect(emailAttachmentNames({ path: "b.csv", filename: `/var/lib/fleet/workspace/${id}/b.csv` })).toEqual([
+      { name: "b.csv", path: "b.csv" },
+    ]);
   });
 });

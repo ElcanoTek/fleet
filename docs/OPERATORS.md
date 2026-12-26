@@ -75,7 +75,9 @@ expired or failed actions are reported as errors. See
 [Terminal approvals](TERMINAL-APPROVALS.md) for the complete command contract.
 
 Every staged tool automatically prints its complete frozen execution arguments
-as escaped JSON before `/approve`. Truncated or missing snapshots are refused.
+as escaped JSON before `/approve`; in the interactive terminal an email card
+shortens a long body and workspace paths, and `/approvals full [id]` prints the
+complete arguments. Truncated or missing snapshots are refused.
 One-shot approval retrieves and prints that review before submitting. Patterns match original string argument names
 (for example `to_email`, not the summary's `to` label); matching denies win.
 Handler-only policies live for the terminal session and settle each server card

@@ -675,6 +675,10 @@ func networkArgs(noNetwork bool, proxyURL string) []string {
 	}
 }
 
+// sandboxCacheDir is the sandbox user's cache directory, a writable scratch
+// mount on both backends.
+const sandboxCacheDir = "/home/sandbox/.cache"
+
 // bridgeScriptTempPattern is the os.CreateTemp pattern for the bridge-script
 // temp file written into BridgeDir at container start. Also a filepath.Match
 // glob: PruneOrphanedBridgeFiles keys on it to sweep files a crash orphaned
@@ -808,10 +812,17 @@ func (c *containerImpl) start(ctx context.Context) error {
 		fmt.Sprintf("--pids-limit=%d", c.cfg.PidsLimit),
 		// Tmpfs for the directories Python / IPython / matplotlib
 		// expect to write to. Without these, kernel start fails or
-		// degrades silently on a --read-only rootfs. Ownership is
-		// inherited from the container's running user (set by the
-		// image's USER directive) — uid/gid mount options aren't
-		// supported in the short --tmpfs form.
+		// degrades silently on a --read-only rootfs. Each is owned by
+		// container root, and podman gives it the mode of the image
+		// directory under it: 1777 for a path the image lacks (.config),
+		// but 0755 for one it has, which the sandbox user cannot write.
+		//
+		// .cache therefore sets its mode. Without it fontconfig printed
+		// "No writable cache directories" into the stderr the model reads
+		// on every WeasyPrint render. The container has one user, so
+		// 1777 (as on /tmp) opens it to nobody else. XDG_CACHE_HOME names
+		// the same directory for tools that look there first; on its own
+		// it does not make the directory writable.
 		//
 		// .config covers matplotlib's default MPLCONFIGDIR
 		// (~/.config/matplotlib). Without it, the first plt.savefig in
@@ -821,7 +832,8 @@ func (c *containerImpl) start(ctx context.Context) error {
 		// the pre-warmed font cache from the image build is bypassed.
 		"--tmpfs=/tmp:rw,size=128m",
 		"--tmpfs=/home/sandbox/.ipython:rw,size=32m",
-		"--tmpfs=/home/sandbox/.cache:rw,size=32m",
+		"--tmpfs=" + sandboxCacheDir + ":rw,size=32m,mode=1777",
+		"--env=XDG_CACHE_HOME=" + sandboxCacheDir,
 		"--tmpfs=/home/sandbox/.config:rw,size=8m",
 		// Workspace root — readable + writable, the only persistent
 		// writable surface. Mounted at the SAME absolute path inside the

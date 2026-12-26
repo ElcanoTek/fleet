@@ -160,6 +160,54 @@ func TestContainerPython_InlineFigure(t *testing.T) {
 	assertSavedPNG(t, filepath.Join(wsHost, res.ImageFiles[0]))
 }
 
+// TestContainerPython_FontconfigCacheIsWritable renders a PDF as a turn would.
+// Fontconfig reports an unwritable cache on the process's own stderr, below
+// Python's, so the render runs as a child process to capture it.
+func TestContainerPython_FontconfigCacheIsWritable(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("container backend tested on linux only")
+	}
+	if _, err := exec.LookPath("podman"); err != nil {
+		t.Skip("podman not available")
+	}
+	bridge, err := os.ReadFile("../tools/python_bridge.py")
+	if err != nil {
+		t.Skipf("python_bridge.py not readable: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	tmp := t.TempDir()
+	sb, err := NewContainer(ctx, ContainerConfig{
+		Image:            testImage(),
+		StartTimeout:     90 * time.Second,
+		WorkspaceHostDir: tmp,
+		BridgeScript:     bridge,
+	})
+	if err != nil {
+		t.Fatalf("NewContainer: %v", err)
+	}
+	defer sb.Close()
+
+	res, err := sb.RunPython(ctx, PythonRequest{Timeout: 90 * time.Second, Code: `
+import importlib.util, os, subprocess, sys
+if importlib.util.find_spec("weasyprint") is None:
+    print("NO_WEASYPRINT")
+else:
+    r = subprocess.run([sys.executable, "-c", "import weasyprint; weasyprint.HTML(string='<p>hi</p>').write_pdf('/tmp/a.pdf')"], capture_output=True, text=True)
+    print("rc", r.returncode, "pdf", os.path.getsize("/tmp/a.pdf") > 0, "cache", os.path.isdir(os.environ["XDG_CACHE_HOME"] + "/fontconfig"))
+    print("stderr[" + r.stderr.strip() + "]")
+`})
+	if err != nil || res.Status != "success" {
+		t.Fatalf("RunPython: err=%v status=%q stderr=%q error=%q", err, res.Status, res.Stderr, res.Error)
+	}
+	if strings.Contains(res.Stdout, "NO_WEASYPRINT") {
+		t.Skip("sandbox image has no weasyprint")
+	}
+	if !strings.Contains(res.Stdout, "rc 0 pdf True cache True") || !strings.Contains(res.Stdout, "stderr[]") {
+		t.Errorf("a PDF render must be silent and leave its font cache behind, got:\n%s", res.Stdout)
+	}
+}
+
 // TestContainerPython_ResetKernel proves reset_kernel=true wipes kernel state
 // before running the supplied code, then a fresh kernel works. It writes no
 // workspace files, so it runs under rootful podman too.
