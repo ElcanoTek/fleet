@@ -499,44 +499,60 @@ class _ReadStream:
 
 
 def _read_lines_window(fd, before, start_line, end_line, limit, max_size):
-    """Stream-read fd for 1-indexed line range [start_line, end_line] while
-    computing full-file SHA-256 and total line count."""
+    """Stream-read fd for 1-indexed LF line range [start_line, end_line] while
+    computing full-file SHA-256 and total line count in O(limit) memory."""
     digest = hashlib.sha256()
     position = 0
-    line_num = 0
-    pending = b""
+    current_line = 1
+    saw_any_byte = False
+    ended_with_lf = False
+
     collected = []
     collected_bytes = 0
+    cur_line_buf = bytearray()
+    cur_line_overflow = False
     ret_start = 0
     ret_end = 0
     truncated = False
     partial_line = False
 
-    def _consider_line(line_bytes):
-        nonlocal line_num, collected_bytes, ret_start, ret_end, truncated, partial_line
-        line_num += 1
-        if line_num < start_line:
+    def _finish_line(has_lf):
+        nonlocal \
+            collected_bytes, \
+            cur_line_overflow, \
+            ret_start, \
+            ret_end, \
+            truncated, \
+            partial_line
+        in_range = current_line >= start_line and (
+            end_line == 0 or current_line <= end_line
+        )
+        if not in_range or truncated:
+            cur_line_buf.clear()
+            cur_line_overflow = False
             return
-        if end_line > 0 and line_num > end_line:
-            return
-        if truncated:
-            return
-        if limit > 0 and collected_bytes + len(line_bytes) > limit:
+        if has_lf and not cur_line_overflow:
+            if limit == 0 or collected_bytes + len(cur_line_buf) + 1 <= limit:
+                cur_line_buf.append(0x0A)
+            else:
+                cur_line_overflow = True
+        if cur_line_overflow:
             if collected_bytes == 0:
-                # Single line longer than limit: return a prefix so caller makes progress,
-                # and flag partial_line so the caller does not skip the unread suffix.
-                collected.append(line_bytes[:limit])
-                collected_bytes = limit
-                ret_start = line_num
-                ret_end = line_num
+                # First requested line exceeded limit: return prefix and flag partial_line.
+                collected.append(bytes(cur_line_buf))
+                collected_bytes = len(cur_line_buf)
+                ret_start = current_line
+                ret_end = current_line
                 partial_line = True
             truncated = True
-            return
-        collected.append(line_bytes)
-        collected_bytes += len(line_bytes)
-        if ret_start == 0:
-            ret_start = line_num
-        ret_end = line_num
+        else:
+            collected.append(bytes(cur_line_buf))
+            collected_bytes += len(cur_line_buf)
+            if ret_start == 0:
+                ret_start = current_line
+            ret_end = current_line
+        cur_line_buf.clear()
+        cur_line_overflow = False
 
     while True:
         want = _READ_CHUNK
@@ -547,15 +563,49 @@ def _read_lines_window(fd, before, start_line, end_line, limit, max_size):
             break
         digest.update(chunk)
         position += len(chunk)
+        saw_any_byte = True
+        ended_with_lf = chunk.endswith(b"\n")
         if max_size > 0 and position > max_size:
             raise FileTooLarge("more than %d" % max_size, max_size)
-        buf = pending + chunk
-        parts = buf.splitlines(keepends=True)
-        pending = parts.pop() if parts and not parts[-1].endswith(b"\n") else b""
-        for ln in parts:
-            _consider_line(ln)
-    if pending:
-        _consider_line(pending)
+
+        # Fast path once we no longer need to buffer any line bytes: only count LFs.
+        if truncated or (end_line > 0 and current_line > end_line):
+            current_line += chunk.count(b"\n")
+            continue
+
+        pos = 0
+        chunk_len = len(chunk)
+        while pos < chunk_len:
+            nl = chunk.find(b"\n", pos)
+            seg_end = chunk_len if nl < 0 else nl
+            in_range = current_line >= start_line and (
+                end_line == 0 or current_line <= end_line
+            )
+            if in_range and not truncated and not cur_line_overflow and seg_end > pos:
+                seg = chunk[pos:seg_end]
+                if limit > 0:
+                    room = limit - collected_bytes - len(cur_line_buf)
+                    if len(seg) > room:
+                        if collected_bytes == 0 and room > 0:
+                            cur_line_buf.extend(seg[:room])
+                        cur_line_overflow = True
+                    else:
+                        cur_line_buf.extend(seg)
+                else:
+                    cur_line_buf.extend(seg)
+            if nl < 0:
+                break
+            _finish_line(has_lf=True)
+            current_line += 1
+            pos = nl + 1
+
+    if saw_any_byte and not ended_with_lf:
+        _finish_line(has_lf=False)
+        total_lines = current_line
+    elif saw_any_byte:
+        total_lines = current_line - 1
+    else:
+        total_lines = 0
 
     after = os.fstat(fd)
     if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
@@ -575,7 +625,7 @@ def _read_lines_window(fd, before, start_line, end_line, limit, max_size):
         "size": before.st_size,
         "count": 0,
         "sha256": digest.hexdigest(),
-        "total_lines": line_num,
+        "total_lines": total_lines,
         "returned_start_line": ret_start,
         "returned_end_line": ret_end,
         "truncated": truncated,
@@ -1412,7 +1462,16 @@ def do_edit(req):
 
 
 _DEFAULT_SKIP_DIRS = frozenset(
-    {".git", "node_modules", "__pycache__", ".venv", "venv", ".cache", ".pytest_cache", ".mypy_cache"}
+    {
+        ".git",
+        "node_modules",
+        "__pycache__",
+        ".venv",
+        "venv",
+        ".cache",
+        ".pytest_cache",
+        ".mypy_cache",
+    }
 )
 _SEARCH_MAX_FILE_BYTES = 2 * 1024 * 1024
 _SEARCH_MAX_SCANNED_FILES = 5000
@@ -1433,7 +1492,13 @@ class _FixedReadStream:
         payload = self.response.get("data_b64", "")
         rest = {k: v for k, v in self.response.items() if k != "data_b64"}
         body = json.dumps(rest)
-        out.write(b'{"data_b64":"' + payload.encode("ascii") + b'",' + body[1:].encode("ascii") + b"\n")
+        out.write(
+            b'{"data_b64":"'
+            + payload.encode("ascii")
+            + b'",'
+            + body[1:].encode("ascii")
+            + b"\n"
+        )
         out.flush()
 
 
@@ -1451,6 +1516,31 @@ def _open_dir_target(req):
         os.close(root_fd)
 
 
+def _match_glob_parts(path_parts, pat_parts):
+    """Path-aware glob matcher: '*' stays within one segment and '**' matches
+    zero or more directory segments at any position."""
+    memo = {}
+
+    def _match(pi, gi):
+        key = (pi, gi)
+        if key in memo:
+            return memo[key]
+        if gi == len(pat_parts):
+            res = pi == len(path_parts)
+        elif pat_parts[gi] == "**":
+            res = _match(pi, gi + 1) or (pi < len(path_parts) and _match(pi + 1, gi))
+        elif pi < len(path_parts) and fnmatch.fnmatchcase(
+            path_parts[pi], pat_parts[gi]
+        ):
+            res = _match(pi + 1, gi + 1)
+        else:
+            res = False
+        memo[key] = res
+        return res
+
+    return _match(0, 0)
+
+
 def _glob_matches(rel_path, name, pattern):
     if not pattern:
         return True
@@ -1458,11 +1548,10 @@ def _glob_matches(rel_path, name, pattern):
     while norm_pat.startswith("./"):
         norm_pat = norm_pat[2:]
     if "/" not in norm_pat:
-        return fnmatch.fnmatch(name, norm_pat)
-    if fnmatch.fnmatch(rel_path, norm_pat):
-        return True
-    # Allow "**/*.ext" to also match top-level "foo.ext".
-    return bool(norm_pat.startswith("**/") and fnmatch.fnmatch(rel_path, norm_pat[3:]))
+        return fnmatch.fnmatchcase(name, norm_pat)
+    path_parts = [p for p in rel_path.replace("\\", "/").split("/") if p]
+    pat_parts = [p for p in norm_pat.split("/") if p]
+    return _match_glob_parts(path_parts, pat_parts)
 
 
 def _should_skip_name(name, include_hidden, is_dir):
@@ -1536,9 +1625,9 @@ def do_list(req):
                     # never follow symlinks during traversal.
                     if depth == 0 and name in supporting_dirs:
                         rel = name
-                        if (not pattern or _glob_matches(rel, name, pattern)) and not _append_entry(
-                            {"path": rel, "type": "dir"}
-                        ):
+                        if (
+                            not pattern or _glob_matches(rel, name, pattern)
+                        ) and not _append_entry({"path": rel, "type": "dir"}):
                             return
                     continue
                 if _should_skip_name(name, include_hidden, is_dir):
@@ -1612,9 +1701,7 @@ def _clip_line(text):
     return text[:_SEARCH_MAX_LINE_CHARS] + "..."
 
 
-def _search_file_fd(
-    fd, rel_path, matcher, context_lines, matches, max_matches, budget
-):
+def _search_file_fd(fd, rel_path, matcher, context_lines, matches, max_matches, budget):
     """Search one already-opened regular file fd. Returns True if truncated."""
     raw = b""
     try:
@@ -1636,7 +1723,11 @@ def _search_file_fd(
         return False
 
     text = raw.decode("utf-8", errors="replace")
-    lines = text.splitlines()
+    # Split strictly on LF (matching _read_lines_window and view_file) so
+    # Unicode separators like U+2028 never shift line numbers between search and view.
+    lines = [ln.rstrip("\r") for ln in text.split("\n")]
+    if text.endswith("\n"):
+        lines.pop()
     for idx, line in enumerate(lines):
         if matcher(line):
             if len(matches) >= max_matches:
@@ -1650,9 +1741,13 @@ def _search_file_fd(
                 start = max(0, idx - context_lines)
                 end = min(len(lines), idx + 1 + context_lines)
                 if start < idx:
-                    entry["before"] = [_clip_line(ctx_line) for ctx_line in lines[start:idx]]
+                    entry["before"] = [
+                        _clip_line(ctx_line) for ctx_line in lines[start:idx]
+                    ]
                 if idx + 1 < end:
-                    entry["after"] = [_clip_line(ctx_line) for ctx_line in lines[idx + 1 : end]]
+                    entry["after"] = [
+                        _clip_line(ctx_line) for ctx_line in lines[idx + 1 : end]
+                    ]
             cost = _encoded_item_bytes(entry)
             if budget[0] + cost > _MAX_ENCODED_RESPONSE_BYTES:
                 return True

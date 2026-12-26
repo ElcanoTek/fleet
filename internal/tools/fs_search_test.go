@@ -88,6 +88,25 @@ func TestFindFilesTool_ListAndGlob(t *testing.T) {
 		t.Fatalf("expected .config/settings.json match, got:\n%s", dotNested)
 	}
 
+	// Path-aware glob semantics: src/**/*.go matches 0+ intermediate dirs,
+	// while src/*.go stays within a single directory segment.
+	mustWrite("src/main.go", "package main\n")
+	mustWrite("src/nested/other.go", "package nested\n")
+	recGo, err := runFindFiles(ctx, sb, FindFilesParams{Pattern: "src/**/*.go"})
+	if err != nil {
+		t.Fatalf("runFindFiles src/**/*.go: %v", err)
+	}
+	if !strings.Contains(recGo, "src/main.go") || !strings.Contains(recGo, "src/nested/other.go") {
+		t.Fatalf("src/**/*.go should match both direct and nested files:\n%s", recGo)
+	}
+	directGo, err := runFindFiles(ctx, sb, FindFilesParams{Pattern: "src/*.go"})
+	if err != nil {
+		t.Fatalf("runFindFiles src/*.go: %v", err)
+	}
+	if !strings.Contains(directGo, "src/main.go") || strings.Contains(directGo, "src/nested/other.go") {
+		t.Fatalf("src/*.go should match only src/main.go, got:\n%s", directGo)
+	}
+
 	// MaxResults caps output and annotates truncation.
 	capOut, err := runFindFiles(ctx, sb, FindFilesParams{Pattern: "*", MaxResults: 1})
 	if err != nil {
@@ -326,6 +345,39 @@ func TestViewFileTool_LineRangeAndHashRoundTrip(t *testing.T) {
 	})
 	if !strings.Contains(zeroTrunc, "stopped early") || !strings.Contains(zeroTrunc, "additional files remain unsearched") {
 		t.Fatalf("expected incomplete-search warning for 0 matches, got:\n%s", zeroTrunc)
+	}
+
+	// Unicode line separator U+2028 must NOT split line numbers differently
+	// between search_files and view_file(start_line=..., end_line=...).
+	if err := os.WriteFile(filepath.Join(convDir, "unicode_sep.txt"), []byte("first\u2028needle\nlast\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	uSearch, err := runSearchFiles(ctx, sb, SearchFilesParams{Path: "unicode_sep.txt", Pattern: "needle"})
+	if err != nil {
+		t.Fatalf("runSearchFiles unicode_sep.txt: %v", err)
+	}
+	if !strings.Contains(uSearch, "unicode_sep.txt:1:") {
+		t.Fatalf("expected needle on LF line 1, got:\n%s", uSearch)
+	}
+	uView, err := runViewFile(ctx, sb, ViewFileParams{Path: "unicode_sep.txt", StartLine: 1, EndLine: 1})
+	if err != nil {
+		t.Fatalf("runViewFile unicode_sep.txt line 1: %v", err)
+	}
+	if !strings.Contains(uView, "L1: first\u2028needle") || !strings.Contains(uView, "total_lines=2") {
+		t.Fatalf("expected LF line 1 to contain needle (total_lines=2), got:\n%s", uView)
+	}
+
+	// Single multi-chunk line (> _READ_CHUNK) with small limit stays bounded and returns exact prefix.
+	bigSingle := strings.Repeat("x", 200*1024)
+	if err := os.WriteFile(filepath.Join(convDir, "big_single.txt"), []byte(bigSingle), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bigOut, err := runViewFile(ctx, sb, ViewFileParams{Path: "big_single.txt", StartLine: 1, Limit: 8})
+	if err != nil {
+		t.Fatalf("runViewFile big_single.txt: %v", err)
+	}
+	if !strings.Contains(bigOut, "L1: xxxxxxxx") || !strings.Contains(bigOut, "partially returned") || !strings.Contains(bigOut, "total_lines=1") {
+		t.Fatalf("unexpected big_single output:\n%s", bigOut)
 	}
 
 	// Validation errors.

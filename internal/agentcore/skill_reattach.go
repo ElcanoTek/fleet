@@ -114,6 +114,8 @@ var truncationMarkers = []string{
 	`"_fleet_envelope"`,
 	"…[omitted]…",
 	"... (reading limit of ",
+	"... (showing lines ",
+	"was partially returned",
 	"This earlier result was shortened to save context",
 }
 
@@ -175,8 +177,10 @@ func skillFileReads(call fantasy.ToolCallPart, result fantasy.ToolResultOutputCo
 	switch call.ToolName {
 	case "view_file":
 		var in struct {
-			Path   string `json:"path"`
-			Offset int64  `json:"offset"`
+			Path      string `json:"path"`
+			Offset    int64  `json:"offset"`
+			StartLine int    `json:"start_line"`
+			EndLine   int    `json:"end_line"`
 		}
 		if json.Unmarshal([]byte(call.Input), &in) != nil {
 			return nil
@@ -186,7 +190,7 @@ func skillFileReads(call fantasy.ToolCallPart, result fantasy.ToolResultOutputCo
 			return nil
 		}
 		c := skillFileCopy{path: path}
-		if in.Offset == 0 {
+		if in.Offset == 0 && in.StartLine == 0 && in.EndLine == 0 {
 			if text, ok := wholeResultText(result); ok {
 				if i := strings.LastIndex(text, "\n\n(file metadata: sha256="); i >= 0 {
 					text = text[:i]
