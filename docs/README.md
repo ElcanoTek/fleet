@@ -367,6 +367,7 @@ above fails otherwise.
 - [`LEGACY-IMPORT.md`](LEGACY-IMPORT.md) — Legacy import — migrating chat + moc data into fleet
 - [`LIVE-TURN-BAR.md`](LIVE-TURN-BAR.md) — The running turn bar (Show details) and "Answer now"
 - [`LENS.md`](LENS.md) — Lens jobs from fleet: the bundle-declared connector and the two generic seams it uses (#1506)
+- [`LIVE-QA-HARDENING.md`](LIVE-QA-HARDENING.md) — Fixes from live QA: inline Python figures, email approval cards, the sandbox font cache
 - [`LIVE-RUNS.md`](LIVE-RUNS.md) — Live run visibility & take-over
 - [`LLM-PROVIDERS.md`](LLM-PROVIDERS.md) — Admin-managed LLM providers
 - [`LOAD-TESTING.md`](LOAD-TESTING.md) — Load testing & benchmarks (#296)

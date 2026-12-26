@@ -289,7 +289,7 @@ func (m *model) showApprovals() tea.Cmd {
 		} else {
 			b.WriteString("No pattern keys on this card.\n")
 		}
-		b.WriteString(frozenApprovalReview(a))
+		b.WriteString(cardReview(a))
 		b.WriteByte('\n')
 		if a.noSessionApproval {
 			b.WriteString("\nThis action needs its own decision each time: /approve " + a.id + " · /deny " + a.id + "\n")
@@ -298,6 +298,20 @@ func (m *model) showApprovals() tea.Cmd {
 		}
 	}
 	return m.reviewNote(b.String())
+}
+
+// showFullApproval prints one card's complete frozen arguments, whatever
+// cardReview left out: the oldest card's, or the one with the given id.
+func (m *model) showFullApproval(id string) tea.Cmd {
+	for _, a := range m.pending {
+		if id == "" || a.id == id {
+			return m.reviewNote("Approval " + a.id + " · " + a.tool + "\n" + frozenApprovalReview(a))
+		}
+	}
+	if id == "" {
+		return m.showApprovals()
+	}
+	return m.reviewNote("Unknown approval id; use /approvals to review pending cards.")
 }
 
 // scheduleCardKind reports whether the frozen schedule_task card is recurring
@@ -439,7 +453,7 @@ func (m *model) resolveApproval(fields []string, approve, viaPolicy bool) tea.Cm
 		if reason := a.refuseApprove(); reason != "" {
 			return m.reviewNote(reason)
 		}
-		m.reviewNote(frozenApprovalReview(a))
+		m.reviewNote(cardReview(a))
 	}
 	if a.executing {
 		if !approve {

@@ -41,6 +41,7 @@ import {
 } from "@/app/shared/memories/MemoryDestination";
 import { AutoSavedMemoryChip } from "./AutoSavedMemoryChip";
 import { ConnectorReauthCard } from "./ConnectorReauthCard";
+import { MessageFigures } from "./MessageFigures";
 import { MemoryProposalGroup } from "./MemoryProposalGroup";
 import { ConnectorNamesContext } from "./approvalToolLabel";
 import { ApprovalGroupCard } from "./ApprovalGroupCard";
@@ -1106,7 +1107,7 @@ export function ChatTranscript({
                                 Render order is chronological-then-actionable:
                                   1. Execution trail (tool chips + python streams) — what the agent did.
                                   2. Reasoning block — the agent's narrated thinking, if "show details" is on.
-                                  3. Thinking indicator — the live "currently working" cue (only fires before any text).
+                                  3. Figures from run_python (always shown), then the thinking indicator — the live "currently working" cue (only fires before any text).
                                   4. Text + images — the actual response.
                                   5. Status banners (retrying / cancelled / failed / modelRequired) — what happened to this turn.
                                   6. Turn summary chip — token/cost metrics, if "show details" is on.
@@ -1134,11 +1135,7 @@ export function ChatTranscript({
                                   {pythonStreams.length > 0 ? (
                                     <div className="grid gap-1.5">
                                       {pythonStreams.map((stream, i) => (
-                                        <PythonOutput
-                                          key={i}
-                                          stream={stream}
-                                          conversationId={realConvId(currentConvKey) ?? ""}
-                                        />
+                                        <PythonOutput key={i} stream={stream} />
                                       ))}
                                     </div>
                                   ) : null}
@@ -1152,6 +1149,12 @@ export function ChatTranscript({
                               {showStats && message.narration ? (
                                 <ReasoningBlock label={tr("Working notes")} text={message.narration} />
                               ) : null}
+
+                              <MessageFigures
+                                streams={message.pythonStreams}
+                                content={displayContent}
+                                conversationId={realConvId(currentConvKey)}
+                              />
 
                               {steps.length > 0 ? (
                                 <ul

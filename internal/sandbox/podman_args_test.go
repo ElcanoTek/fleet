@@ -144,6 +144,17 @@ func TestContainerRunArgs_PinsHardeningAndQuotaFlags(t *testing.T) {
 		}
 	}
 
+	// Fontconfig, matplotlib and friends need a cache directory they can write.
+	// The mode is the half that matters: without it the tmpfs is root's, 0755.
+	for _, want := range []string{
+		"--env=XDG_CACHE_HOME=/home/sandbox/.cache",
+		"--tmpfs=/home/sandbox/.cache:rw,size=32m,mode=1777",
+	} {
+		if !hasArg(args, want) {
+			t.Errorf("missing cache-directory flag %q in podman run argv", want)
+		}
+	}
+
 	// Every tmpfs must carry a POSITIVE size=. They are writable surface that
 	// neither disk-quota flag reaches, and diskQuotaArgs' reasoning explicitly
 	// leans on them being bounded — an unbounded tmpfs is a host-memory fill.

@@ -261,7 +261,9 @@ func TestFinishApprovalPinsSuggestedModel(t *testing.T) {
 	}
 }
 
-func TestTUIAutomaticallyPresentsFullFrozenEmail(t *testing.T) {
+// The staged card shortens a long body (email_card.go); everything else is on it,
+// and /approvals full prints the rest before a decision.
+func TestTUIPresentsFrozenEmailAndFullOnRequest(t *testing.T) {
 	m := newModel(Config{})
 	m.applyEvent(Event{Name: "tool.approval_required", Data: map[string]any{
 		"approval_id": "a",
@@ -269,5 +271,12 @@ func TestTUIAutomaticallyPresentsFullFrozenEmail(t *testing.T) {
 		"summary":     map[string]any{"to": "primary@example.com"},
 		"frozen_args": frozenWire(emailFrozenArgs(), true),
 	}})
-	assertFullEmailReview(t, strings.Join(m.approvalLines, "\n"))
+	card := strings.Join(m.approvalLines, "\n")
+	for _, want := range []string{"primary@example.com", "copy@example.com", "hidden@example.com", "report.csv", "chart.png", "logo", "/approvals full a"} {
+		if !strings.Contains(card, want) {
+			t.Errorf("email card missing %s", want)
+		}
+	}
+	m.runSlash("/approvals full a")
+	assertFullEmailReview(t, m.history[len(m.history)-1])
 }

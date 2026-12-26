@@ -3,10 +3,10 @@ import { rich } from "@/app/lib/i18n/rich";
 // settings that keep it from flickering when the user scrolls.
 //
 // Lives in its own module (moved verbatim from AssistantContent.tsx) so
-// ToolChips can import it WITHOUT statically pulling the whole
+// MessageFigures can import it WITHOUT statically pulling the whole
 // ReactMarkdown pipeline into the initial /chat bundle — AssistantContent
 // is lazy-loaded now (see ChatTranscript), and a static
-// ToolChips → AssistantContent edge would have defeated that split.
+// MessageFigures → AssistantContent edge would have defeated that split.
 //
 // Three fixes layered together:
 //   - React.memo: parent re-renders triggered by scroll (the

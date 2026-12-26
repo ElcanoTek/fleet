@@ -20,10 +20,6 @@ import {
   type PythonStream,
   type ToolCall,
 } from "./history";
-// From its own module (not AssistantContent) so this file doesn't statically
-// pull the lazy-loaded ReactMarkdown pipeline back into the initial bundle.
-import { WorkspaceImage } from "./WorkspaceImage";
-import { resolveWorkspaceHref } from "./workspaceHref";
 import { StatusChip } from "@/app/shared/ui/StatusChip";
 import { isNotRunResult } from "@/app/shared/lib/notRun";
 import { isStagedResult } from "@/app/shared/lib/stagedResult";
@@ -43,19 +39,15 @@ const HighlightedCode = lazy(() => import("./CodeHighlight"));
 // default monospace color, stderr tinted red. Empty output is suppressed
 // so we don't render an empty black box. Execution time (when the bridge
 // reports it) is shown as a small footer.
+//
+// Figures (stream.imageFiles) are not drawn here: MessageFigures shows them in
+// the reply itself, with or without "Show details".
 
-export function PythonOutput({
-  stream,
-  conversationId,
-}: {
-  stream: PythonStream;
-  conversationId?: string | null;
-}) {
+export function PythonOutput({ stream }: { stream: PythonStream }) {
   const stdout = stream.stdout ?? "";
   const stderr = stream.stderr ?? "";
   const error = stream.error ?? "";
   const hasErr = Boolean(stderr.trim() || error.trim());
-  const images = stream.imageFiles ?? [];
   // Always start collapsed. Line count is a poor signal for "is this
   // small enough to inline" — a single line can be a 5000-char pandas
   // repr that bleeds across the chat column on mobile. User taps the
@@ -63,30 +55,9 @@ export function PythonOutput({
   const [expanded, setExpanded] = useState(false);
   // If everything is blank, skip the block entirely. Placed AFTER
   // the useState call so React sees hooks in the same order every
-  // render (rules-of-hooks). Figures count as content — a chart-only
-  // cell (no stdout) must still render its figure (#213).
-  if (!stdout.trim() && !hasErr && !stream.executionMs && images.length === 0) {
-    return null;
-  }
-  // Figures (matplotlib etc.) render ALWAYS-visible — the whole point is the
-  // user sees the chart inline without expanding anything. Each relative path
-  // is resolved to the authenticated per-conversation workspace URL, the same
-  // proxy that serves ![](chart.png) markdown images.
-  const figures =
-    images.length > 0 ? (
-      <div className="grid gap-1.5">
-        {images.map((path, i) => {
-          const { href } = resolveWorkspaceHref(path, conversationId ?? null);
-          return (
-            <WorkspaceImage key={`${path}-${i}`} src={href} alt={tr("figure")} />
-          );
-        })}
-      </div>
-    ) : null;
-  // A figure-only cell (no terminal output / timing) renders just the figures —
-  // no empty collapsible "python output" box.
+  // render (rules-of-hooks).
   if (!stdout.trim() && !hasErr && !stream.executionMs) {
-    return figures;
+    return null;
   }
   // Counted, not split: this runs on every render of a collapsed block, and
   // a cell's output can be tens of kilobytes.
@@ -101,7 +72,6 @@ export function PythonOutput({
 
   return (
     <div className="grid min-w-0 gap-1.5">
-      {figures}
       <div className="min-w-0 max-w-full overflow-hidden rounded-[0.75rem] border border-[var(--color-border)] bg-[var(--color-surface-inset)]">
         <button
           type="button"

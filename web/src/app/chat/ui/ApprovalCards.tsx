@@ -1058,15 +1058,21 @@ export function ApprovalCard({
           </div>
           <ul className="grid gap-0.5">
             {attachments.map((a, i) => (
-              <li key={`${a.path}-${i}`} className="break-all text-[var(--color-text-secondary)]" title={a.path}>
-                <span className="font-medium text-[var(--color-text-primary)]">{a.name}</span>
+              <li
+                key={`${a.path}-${i}`}
+                className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 break-all text-[var(--color-text-secondary)]"
+                title={a.path}
+              >
+                {/* The {" "}s keep the parts apart in copied and spoken text;
+                    the flex gap does it on screen. */}
+                <span className="min-w-0 font-medium text-[var(--color-text-primary)]">{a.name}</span>{" "}
                 {"inline" in a ? (
-                  <StatusChip tone="neutral" className="ml-1.5">
+                  <StatusChip tone="neutral">
                     {tr("inline\u0004attachment")}
                   </StatusChip>
-                ) : null}
+                ) : null}{" "}
                 {a.path !== a.name ? (
-                  <span className="ml-1.5 text-[0.72rem] text-[var(--color-card-text-muted)]">{a.path}</span>
+                  <span className="min-w-0 text-[0.72rem] text-[var(--color-card-text-muted)]">{a.path}</span>
                 ) : null}
               </li>
             ))}
@@ -3039,12 +3045,30 @@ function SegButton({
   );
 }
 
+// A conversation's directory in a workspace root, wherever the server keeps it
+// (/var/lib/fleet/workspace/<id>/, /opt/chat/workspace/<uuid>/), or the bare
+// /workspace/ mount. An id starts with a letter or digit, so ".." is no id.
+const WORKSPACE_DIR =
+  /^(?:\/var\/lib\/fleet\/workspace\/[a-z0-9][\w-]*\/|\/(?:[^/]+\/)*workspace\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/|\/workspace\/)/i;
+
+// displayAttachmentPath is an attachment's path as the card may show it:
+// relative to the conversation's workspace, or the file name alone for any
+// other absolute path. Never where the server keeps its files.
+function displayAttachmentPath(path: string): string {
+  const abs = path.replace(/^(?:file|sandbox):\/*/i, "/");
+  if (!abs.startsWith("/")) return path;
+  const rel = abs.replace(WORKSPACE_DIR, "");
+  if (rel && !rel.startsWith("/")) return rel;
+  return abs.split("/").filter(Boolean).pop() ?? "";
+}
+
 // emailAttachmentNames normalizes a staged send_email `attachments` argument
 // for display. The bundles' senders accept bare paths or objects with a "path"
 // key (or its inline-shape alias "file"; optionally a display "filename"/"name"),
 // and models emit a single bare
 // string too — the same shapes internal/agentcore's attachmentNames accepts.
 // Anything unrecognizable is skipped rather than rendered as "[object Object]".
+// `path` is the display path (displayAttachmentPath), never the server's own.
 export function emailAttachmentNames(value: unknown): Array<{ name: string; path: string }> {
   const items = Array.isArray(value) ? value : value == null ? [] : [value];
   const out: Array<{ name: string; path: string }> = [];
@@ -3071,8 +3095,9 @@ export function emailAttachmentNames(value: unknown): Array<{ name: string; path
       }
     }
     if (!path && !label) continue;
+    path = displayAttachmentPath(path || label);
     const base = path.split(/[\\/]/).filter(Boolean).pop() ?? path;
-    out.push({ name: label || base, path: path || label });
+    out.push({ name: label ? displayAttachmentPath(label) : base, path });
   }
   return out;
 }

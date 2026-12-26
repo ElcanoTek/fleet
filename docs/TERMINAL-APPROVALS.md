@@ -54,7 +54,12 @@ raw result for scripts.
 
 - `/approvals` shows pending cards, one-line summaries, the complete frozen
   execution arguments, expiry deadlines, and local edits. `/approvals reload`
-  refreshes server state.
+  refreshes server state. An email card (`*_send_email`, `preview_email`)
+  replaces an HTML body over 300 characters with its length, cuts other long
+  text to 200 characters and shows workspace paths relative to the
+  conversation; recipients, subject and attachments are never cut.
+  `/approvals full [id]` prints the complete arguments of the oldest card, or of
+  the one named. See [LIVE-QA-HARDENING.md](LIVE-QA-HARDENING.md).
 - `/edit {"name":"Report","prompt":"...","cron":"0 9 * * *"}` edits the oldest
   scheduled-task card. Omitted fields stay unchanged. `cron` may only change a
   recurring card; adding it to a one-time/`run_at` card, or clearing it on a
@@ -137,7 +142,8 @@ JSON number literals (integers above 2^53, exponents) are preserved. Display sum
 truncated for cards; they are not the review record. Terminal review
 automatically prints those execution arguments as escaped JSON before any
 approve — schedule_task, manage_tasks, bash, email, model suggestions, and
-bundle-declared critical tools alike. Local `/edit` values overlay the printed
+bundle-declared critical tools alike; the interactive terminal's email cards are
+shortened as described above, one-shot review is not. Local `/edit` values overlay the printed
 object so it matches what the POST will send. Approval is refused when
 `complete` is not true, including legacy payloads that omit `frozen_args`.
 Deny and in-flight result retrieval do not need a complete snapshot.

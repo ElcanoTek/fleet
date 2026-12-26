@@ -27,11 +27,24 @@ func frozenApprovalReview(a pendingApproval) string {
 	if !a.reviewComplete() {
 		return "INCOMPLETE frozen argument review: the server did not provide a complete snapshot of the arguments that will execute. Approval is refused."
 	}
-	b, err := json.MarshalIndent(a.executionArgs(), "", "  ")
+	text, err := reviewJSON(a.executionArgs())
 	if err != nil {
 		return "INCOMPLETE frozen argument review: the snapshot could not be encoded. Approval is refused."
 	}
-	return "Frozen argument review (complete execution args):\n" + sanitizeTerminalText(string(b))
+	return "Frozen argument review (complete execution args):\n" + text
+}
+
+// reviewJSON is args as indented JSON, safe to print. '<', '>' and '&' stay as
+// they are: \u003c is for JSON inside HTML, and here it only hides the text.
+func reviewJSON(args map[string]any) (string, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(args); err != nil {
+		return "", err
+	}
+	return sanitizeTerminalText(strings.TrimSuffix(b.String(), "\n")), nil
 }
 
 func (a pendingApproval) reviewComplete() bool {
@@ -198,7 +211,7 @@ func formatApprovalSummary(tool string, summary any) string {
 	if m == nil {
 		return ""
 	}
-	if strings.HasSuffix(tool, "_send_email") {
+	if sendEmailTool(tool) {
 		tool = "send_email"
 	}
 	switch tool {

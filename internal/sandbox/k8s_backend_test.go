@@ -94,6 +94,9 @@ func TestK8sPodSpecHardening(t *testing.T) {
 	if c.WorkingDir != cfg.WorkspaceHostDir {
 		t.Errorf("workingDir = %q, want the workspace root %q", c.WorkingDir, cfg.WorkspaceHostDir)
 	}
+	if want := (k8sEnvVar{Name: "XDG_CACHE_HOME", Value: "/home/sandbox/.cache"}); len(c.Env) != 1 || c.Env[0] != want {
+		t.Errorf("env = %+v, want only %+v", c.Env, want)
+	}
 	// Same-path workspace mount — the invariant that keeps MCP paths valid.
 	foundWorkspace := false
 	for _, m := range c.VolumeMounts {

@@ -637,7 +637,7 @@ func buildSandboxPod(cfg ContainerConfig, kcfg KubernetesConfig, name string) (*
 		{Name: "bridge", MountPath: k8sBridgeDir},
 		{Name: "tmp", MountPath: "/tmp"},
 		{Name: "ipython", MountPath: "/home/sandbox/.ipython"},
-		{Name: "cache", MountPath: "/home/sandbox/.cache"},
+		{Name: "cache", MountPath: sandboxCacheDir},
 		{Name: "config", MountPath: "/home/sandbox/.config"},
 	}
 	volumes := []k8sVolume{
@@ -720,6 +720,9 @@ func buildSandboxPod(cfg ContainerConfig, kcfg KubernetesConfig, name string) (*
 			// operation execs into it — same shape as the podman backend.
 			Command:    []string{"sleep", "infinity"},
 			WorkingDir: workspaceRW,
+			// As in the podman backend. The emptyDir under it is already
+			// writable: the kubelet creates it 0777.
+			Env: []k8sEnvVar{{Name: "XDG_CACHE_HOME", Value: sandboxCacheDir}},
 			SecurityContext: &k8sContainerSecCtx{
 				AllowPrivilegeEscalation: boolPtr(false),
 				ReadOnlyRootFilesystem:   boolPtr(true),

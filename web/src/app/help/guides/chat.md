@@ -56,7 +56,11 @@ times a month is shown as a floor (`≥1000 runs/month`), because the count stop
 there. An edited cron the terminal cannot parse shows no hint at all rather than
 a guess.
 Every staged tool automatically shows its complete frozen execution arguments as
-escaped JSON; the one-line summary is not the review record. If the server does
+escaped JSON; the one-line summary is not the review record. An email card is the
+exception: a long body is shortened (recipients, subject and attachments are
+not), and `/approvals full` prints the oldest card's complete arguments, or
+`/approvals full <id>` another card's. Read them there, or on the web, before
+you approve. If the server does
 not provide a complete snapshot (or the arguments exceed the 1 MiB review cap),
 the terminal refuses to approve. Control characters in reviews, results, and
 errors are escaped so they cannot drive the terminal.
@@ -853,7 +857,7 @@ your eye lands on the answer and then on anything that needs you:
 | Reasoning | The assistant's narrated thinking. Also shown only when **Show details** is on. |
 | Running turn bar | While the assistant works, a line above the composer with how long the turn has taken, what it is doing now, its tool calls (with errors and retries, if any), how full the context window is, and the credits spent so far, against the turn's cost ceiling when there is one. Press the context figure for the token counts: what is in the window now, and separately what every step of the turn has sent to the model added up, how much of that was read from cache, and what the model wrote. Shown only when **Show details** is on, and only for a turn you sent yourself. |
 | Working notes | While a reply is in progress, the short notes the assistant writes between steps ("Let me look up the deal first."). Shown only when **Show details** is on, and only until you reload the page: the saved conversation keeps the answer, not the notes. With details off, a status line takes their place: **Thinking**, or the step under way, such as **Running shell** or the plan item it is working on. The step says what it is on when that is short: a file's name, the first words of a search, or a site's name (**Reading plan.md**, **Searching inbox for “Amazon”**). Tools running at the same time are shown together: **Searching inbox · Reading file**, **Searching inbox (3)** for three searches at once, or the first with how many more. Between steps the last one stays on the line, **· 3 steps** counts the tool calls done so far, and the last three steps are listed above it with a check mark until the answer appears. After you press **Answer now** it reads **Answering now…**. |
-| The answer | Text, tables, charts, and images. Code and data come in copyable blocks. When the assistant produces an HTML report, it renders as an **HTML preview** with a **Show source** toggle. |
+| The answer | Text, tables, charts, and images. A chart the assistant draws with Python appears here by itself, whether or not **Show details** is on. Code and data come in copyable blocks. When the assistant produces an HTML report, it renders as an **HTML preview** with a **Show source** toggle. |
 | Interactive cards | A form, picker, checklist, comparison, chart or small calculator the assistant built for this answer. Fill it in and press its button; your answers go back as your next message. See [Interactive cards](#interactive-cards). |
 | Status | Banners for anything unusual about the turn: retrying, cancelled, failed. See [When a turn goes wrong](#11-when-a-turn-goes-wrong). |
 | Cards | Anything asking for your decision: an approval, a proposed memory, a suggested model switch. See [Cards that ask for a decision](#6-cards-that-ask-for-a-decision). |

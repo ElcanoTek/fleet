@@ -361,6 +361,9 @@ func (m *model) runSlash(text string) tea.Cmd {
 		if len(fields) == 2 && fields[1] == "reload" && m.convID != "" {
 			return m.loadApprovals(m.convID)
 		}
+		if len(fields) >= 2 && fields[1] == "full" {
+			return m.showFullApproval(strings.Join(fields[2:], " "))
+		}
 		return m.showApprovals()
 	case "/undo-memory":
 		return m.undoMemory()
@@ -381,7 +384,8 @@ func (m *model) runSlash(text string) tea.Cmd {
 			styleTool.Render("  /reasoning ") + styleDim.Render("toggle live reasoning display"),
 			styleTool.Render("  /approve   ") + styleDim.Render("run the oldest pending approval card"),
 			styleTool.Render("  /deny      ") + styleDim.Render("refuse the oldest pending approval card"),
-			"  /approvals [reload]  review full cards / refresh server state",
+			"  /approvals [reload]  review pending cards / refresh server state",
+			"  /approvals full [id]  print a card's complete arguments (email cards shorten long bodies)",
 			"  /edit {\"name\":\"...\",\"prompt\":\"...\",\"cron\":\"...\"}  edit oldest scheduled-task card",
 			"  /approve|/deny [id] [session|pattern arg=glob]  scope this conversation; glob matches raw handler string fields (name/prompt/cron/run_at), not summary aliases",
 			"  /resume <id>  switch conversation and load its pending cards",
@@ -517,7 +521,7 @@ func (m *model) applyEvent(ev Event) {
 		}
 		line += styleDim.Render(commands)
 		m.approvalLines = append(m.approvalLines, line)
-		m.approvalLines = append(m.approvalLines, frozenApprovalReview(ap))
+		m.approvalLines = append(m.approvalLines, cardReview(ap))
 	case "memory.auto_saved":
 		m.noteSavedMemory(ev)
 	case "tool.approval_superseded":
