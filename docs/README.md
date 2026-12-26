@@ -421,6 +421,7 @@ above fails otherwise.
 - [`RUN-LOG-HISTORY.md`](RUN-LOG-HISTORY.md) — Per-attempt run log history
 - [`RUNTIME-DATE.md`](RUNTIME-DATE.md) — Runtime date window (#1026)
 - [`SANDBOX-IMAGE-FRESHNESS.md`](SANDBOX-IMAGE-FRESHNESS.md) — Sandbox image freshness — the max-age rebuild backstop
+- [`SANDBOX-PYTHON-STACK.md`](SANDBOX-PYTHON-STACK.md) — Generic Sandbox Python Stack: pre-installed permissive libraries, AI sandbox parity, and capability-grouped `run_python` discovery
 - [`SANDBOX-RUNTIMES.md`](SANDBOX-RUNTIMES.md) — Sandbox OCI runtimes — runc · Kata · libkrun
 - [`SANDBOX-START-TIMEOUT.md`](SANDBOX-START-TIMEOUT.md) — Sandbox start timeout & the keep-id image pre-warm (#1358)
 - [`SCANNING.md`](SCANNING.md) — The scanning stack: who checks what, and what actually gates
