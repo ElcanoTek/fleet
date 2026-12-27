@@ -38,7 +38,7 @@ function mockBackend(multiplayer: boolean) {
     updated_at: 1767225600,
     multiplayer,
   };
-  const state = { turn: "", failNextRead: false };
+  const state = { turn: "", inflight: false, failNextRead: false };
   const history: HistoryEntry[] = [
     { id: 1, type: "text", role: "user", content: { text: "Hello room." } },
     { id: 2, type: "text", role: "assistant", content: { text: "Hello." } },
@@ -57,7 +57,24 @@ function mockBackend(multiplayer: boolean) {
       return json({ conversation: conv, history: [...history], schedules: [] });
     }
     if (url === "/api/conversations/conv-a/inflight")
-      return json(state.turn ? { inflight: false, turn_id: state.turn, last_event_id: 9 } : { inflight: false });
+      return json(
+        state.turn
+          ? { inflight: state.inflight, turn_id: state.turn, last_event_id: 9 }
+          : { inflight: false },
+      );
+    if (url.startsWith("/api/conversations/conv-a/stream")) {
+      const sse = [
+        'id: 1\nevent: turn.started\ndata: {"turn_id":"turn-carol"}\n\n',
+        'id: 2\nevent: user.message\ndata: {"text":"Carol live.","sender_email":"carol@example.com"}\n\n',
+        'id: 3\nevent: text.delta\ndata: {"text":"Hi Carol."}\n\n',
+        'id: 4\nevent: turn.completed\ndata: {"turn_id":"turn-carol"}\n\n',
+      ].join("");
+      state.inflight = false;
+      return new Response(sse, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    }
     if (url.includes("/queue")) return json({ items: [] });
     return json({}, 404);
   });
@@ -66,15 +83,21 @@ function mockBackend(multiplayer: boolean) {
     fetchMock.mock.calls.filter(([u]) => withoutHistoryWindow(String(u)) === "/api/conversations/conv-a").length;
   const teammateTurn = () => {
     state.turn = "turn-bob";
+    state.inflight = false;
     history.push(
       { id: 3, type: "text", role: "user", content: { text: "Bob here.", sender_email: "bob@example.com" } },
       { id: 4, type: "text", role: "assistant", content: { text: "Hi Bob." } },
     );
   };
+  const liveTurnAfterMissed = () => {
+    teammateTurn();
+    state.turn = "turn-carol";
+    state.inflight = true;
+  };
   const failNextRead = () => {
     state.failNextRead = true;
   };
-  return { reads, teammateTurn, failNextRead };
+  return { reads, teammateTurn, liveTurnAfterMissed, failNextRead };
 }
 
 let visibility: DocumentVisibilityState = "visible";
@@ -168,5 +191,16 @@ describe("an open Multiplayer chat follows a teammate's turn", () => {
     expect(backend.reads()).toBe(before + 2);
     await advance(MULTIPLAYER_POLL_MS * 3);
     expect(backend.reads()).toBe(before + 2);
+  });
+
+  it("reconciles a missed finished turn before attaching to a newer live turn", async () => {
+    const backend = mockBackend(true);
+    await openChat();
+    backend.liveTurnAfterMissed();
+    await advance(MULTIPLAYER_POLL_MS);
+    await waitFor(() => expect(screen.getByText("Hi Carol.")).toBeInTheDocument());
+    expect(screen.getByText("Bob here.")).toBeInTheDocument();
+    expect(screen.getByText("Hi Bob.")).toBeInTheDocument();
+    expect(screen.getByText("Carol live.")).toBeInTheDocument();
   });
 });

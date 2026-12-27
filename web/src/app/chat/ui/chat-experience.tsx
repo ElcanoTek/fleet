@@ -8017,25 +8017,28 @@ export function ChatExperience({
   // Conversations currently being polled by followOutsideTurn so slow history
   // reads do not pile up on subsequent ticks.
   const followingTurnRef = useRef(new Set<string>());
-  // followOutsideTurn puts a turn started elsewhere on screen: it attaches to
-  // one still running, and re-reads the chat once for one that started and
-  // finished between two polls, which leaves nothing to attach to.
+  // followOutsideTurn puts a turn started elsewhere on screen: when /inflight
+  // reports a turn this tab has not seen — whether still running or finished
+  // between two polls — it reconciles persisted history through
+  // loadConversation first (so any earlier missed turn is never skipped when
+  // attaching to a newer live one), and loadConversation then attaches to any
+  // live stream.
   const followOutsideTurn = useCallback(
     async (convId: string) => {
       if (followingTurnRef.current.has(convId)) return;
       followingTurnRef.current.add(convId);
       try {
-        if (await reattachToConvRef.current(convId)) return;
         const url = conversationApiUrl(convId, "/inflight");
         if (!url || attachedConvIdsRef.current.has(convId)) return;
         const probe = (await fetch(url, { cache: "no-store" })
           .then((r) => (r.ok ? r.json() : null))
           .catch(() => null)) as { inflight?: boolean; turn_id?: string } | null;
-        const turn = probe?.inflight ? "" : (probe?.turn_id ?? "");
+        const inflight = Boolean(probe?.inflight);
+        const turn = probe?.turn_id ?? "";
         if (
-          !turn ||
-          turn === currentTurnIdByConvRef.current.get(convId) ||
-          turn === seenFinishedTurnRef.current.get(convId) ||
+          (!inflight && !turn) ||
+          (turn && turn === currentTurnIdByConvRef.current.get(convId)) ||
+          (!inflight && turn === seenFinishedTurnRef.current.get(convId)) ||
           attachedConvIdsRef.current.has(convId) ||
           isRecoveringConvRef.current(convId) ||
           activeConversationIdRef.current !== convId
@@ -8046,9 +8049,12 @@ export function ChatExperience({
             background: true,
             preserveScroll: true,
             restore: true,
-            onApplied: () => {
-              seenFinishedTurnRef.current.set(convId, turn);
-            },
+            onApplied:
+              !inflight && turn
+                ? () => {
+                    seenFinishedTurnRef.current.set(convId, turn);
+                  }
+                : undefined,
           });
         } catch {
           // Transient load failure: leave seenFinishedTurnRef unset so a
