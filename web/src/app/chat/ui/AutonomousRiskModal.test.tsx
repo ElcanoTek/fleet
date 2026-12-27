@@ -26,7 +26,7 @@ describe("AutonomousRiskModal", () => {
     expect(modal.getAttribute("aria-describedby")).toBeTruthy();
     expect(modal).toHaveTextContent("Enable Autonomous mode");
     expect(modal).toHaveTextContent("Are you sure you want to use Autonomous mode?");
-    expect(modal).toHaveTextContent("Bundle-configured connector actions");
+    expect(modal).toHaveTextContent("Connector actions (unless your deployment blocks them)");
     expect(modal).toHaveTextContent("10s countdown");
     expect(modal).toHaveTextContent("destructive storage or permission changes");
     expect(modal).toHaveTextContent("marks as blocked");

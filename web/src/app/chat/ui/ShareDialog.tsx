@@ -1078,6 +1078,14 @@ export function ShareDialog({
                       ))}
                     </div>
                   ) : null}
+                  {/* Removing someone ends their part in the chat, not a
+                      teammate's read-only view of a team-shared one
+                      (docs/TEAM-SHARING.md): say so where it is decided. */}
+                  {mpExcluded.length > 0 && isOwnerForMp && conversation.team_visible ? (
+                    <p className={BODY} data-testid="multiplayer-removed-can-read">
+                      {tr("People you removed can’t take part, but anyone on your team can still read this chat while it is shared with your team. To end that, choose Stop sharing.")}
+                    </p>
+                  ) : null}
                   {isOwnerForMp && !conversation.lockdown ? (
                     <div className="flex items-center gap-2">
                       <input

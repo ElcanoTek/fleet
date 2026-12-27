@@ -1926,6 +1926,21 @@ describe("PatrolLaunchpad copy", () => {
     expect(done).not.toContain("Europe/Prague");
   });
 
+  // QA #2102: a fresh install's catalog holds only the built-in image tool.
+  it("says no tools are connected when only the built-in image tool is there, and still offers it", async () => {
+    mockApi({
+      servers: [{ name: "image_generation", display_name: "Image generation", description: "Make an image", enabled: false, status: "available" }],
+    });
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    next();
+    expect(await screen.findByText("0 tools ready")).toBeTruthy();
+    next();
+    await screen.findByTestId("launchpad-step-tools");
+    expect(screen.getByText(/No tools are connected yet/)).toBeTruthy();
+    expect(screen.getByTestId("launchpad-tool-image_generation")).toBeTruthy();
+    expect((screen.getByTestId("launchpad-next") as HTMLButtonElement).disabled).toBe(false);
+  });
+
   // A13: a catalog that could not be read is unknown, never "no tools".
   it("never reads a failed tools load as no tools", async () => {
     const calls = mockApi({ catalogFailures: 1 });

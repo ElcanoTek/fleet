@@ -65,6 +65,7 @@ import {
   optionalSelection,
   PATROL_GOALS,
   usable,
+  connectedTool,
   type LaunchpadConnector,
   type PatrolMode,
 } from "./launchpadModel";
@@ -1511,7 +1512,7 @@ function WelcomeStep({
   memoriesFailed: boolean;
   launchedBefore: boolean;
 }) {
-  const ready = connectors?.filter((c) => usable(c)).length ?? null;
+  const ready = connectors?.filter((c) => connectedTool(c)).length ?? null;
   // The steps still ahead, numbered and counted as the counter counts them
   // (planSteps): on "Step 2 of 7" the heading says "5 more steps" and the
   // list runs from 3 to 7. No time is promised: connecting a tool alone can
@@ -1654,11 +1655,12 @@ function ToolsStep({
         )
       ) : (
         <>
-          {ready.length === 0 ? (
-            <div className={`${CARD} px-4 py-5 text-center text-[0.85rem] text-[var(--color-text-secondary)]`}>
+          {ready.some(connectedTool) ? null : (
+            <div className={`${CARD} mb-2 px-4 py-5 text-center text-[0.85rem] text-[var(--color-text-secondary)]`}>
               {tr("No tools are connected yet. Connect one below — the patrol can still use the assistant’s built-in tools meanwhile.")}
             </div>
-          ) : (
+          )}
+          {ready.length === 0 ? null : (
             <ul className="grid gap-2 sm:grid-cols-2" aria-label={tr("Ready to use")}>
               {ready.map((c) => {
                 const on = c.always_on || selected.includes(c.name);

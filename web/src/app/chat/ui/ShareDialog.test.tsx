@@ -900,6 +900,45 @@ describe("ShareDialog — Multiplayer mode", () => {
   });
 });
 
+describe("ShareDialog — someone removed from a team-shared Multiplayer chat (QA #2101)", () => {
+  const CAN_READ = "multiplayer-removed-can-read";
+  const open = async (over: { team_visible: boolean; excluded: string[] }) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => ({
+          multiplayer: true,
+          team_visible: over.team_visible,
+          participants: [],
+          excluded: over.excluded,
+          roster: ["alice@reklaim.com", "carol@reklaim.com"],
+          owner_email: "alice@reklaim.com",
+          is_owner: true,
+        }),
+      })),
+    );
+    renderDialog({ conversation: conversation({ multiplayer: true, team_visible: over.team_visible }) });
+    await within(screen.getByTestId("share-multiplayer-block")).findByText("carol@reklaim.com");
+  };
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("tells the owner they can still read it, and what ends that", async () => {
+    await open({ team_visible: true, excluded: ["bob@reklaim.com"] });
+    expect(screen.getByTestId(CAN_READ)).toHaveTextContent(/can still read this chat.*choose Stop sharing/);
+  });
+
+  it("says nothing when nobody was removed, or the team cannot read it", async () => {
+    await open({ team_visible: true, excluded: [] });
+    expect(screen.queryByTestId(CAN_READ)).toBeNull();
+    cleanup();
+    await open({ team_visible: false, excluded: ["bob@reklaim.com"] });
+    expect(screen.queryByTestId(CAN_READ)).toBeNull();
+  });
+});
+
 describe("ShareDialog — Multiplayer mode on a Lockdown chat", () => {
   const mpGet = (multiplayer: boolean) =>
     vi.fn(async () => ({
