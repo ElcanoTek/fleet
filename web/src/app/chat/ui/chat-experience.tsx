@@ -184,6 +184,7 @@ export const SCHEDULE_POLL_MS = 30_000;
  * running or has just finished: a teammate's in a Multiplayer chat, where
  * people wait for each other's messages, or a patrol's. */
 export const MULTIPLAYER_POLL_MS = 5_000;
+export const OUTSIDE_TURN_POLL_TIMEOUT_MS = 10_000;
 export const PATROL_TURN_POLL_MS = 15_000;
 
 // Whether the signed-in person has a team, as this tab knows it: "loading"
@@ -8027,12 +8028,15 @@ export function ChatExperience({
     async (convId: string) => {
       if (followingTurnRef.current.has(convId)) return;
       followingTurnRef.current.add(convId);
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), OUTSIDE_TURN_POLL_TIMEOUT_MS);
       try {
         const url = conversationApiUrl(convId, "/inflight");
         if (!url || attachedConvIdsRef.current.has(convId)) return;
-        const probe = (await fetch(url, { cache: "no-store" })
+        const probe = (await fetch(url, { cache: "no-store", signal: controller.signal })
           .then((r) => (r.ok ? r.json() : null))
           .catch(() => null)) as { inflight?: boolean; turn_id?: string } | null;
+        if (controller.signal.aborted) return;
         const inflight = Boolean(probe?.inflight);
         const turn = probe?.turn_id ?? "";
         if (
@@ -8049,6 +8053,7 @@ export function ChatExperience({
             background: true,
             preserveScroll: true,
             restore: true,
+            signal: controller.signal,
             onApplied:
               !inflight && turn
                 ? () => {
@@ -8057,10 +8062,11 @@ export function ChatExperience({
                 : undefined,
           });
         } catch {
-          // Transient load failure: leave seenFinishedTurnRef unset so a
-          // subsequent poll retries once history can be read.
+          // Transient load failure or timeout: leave seenFinishedTurnRef unset
+          // so a subsequent poll retries once history can be read.
         }
       } finally {
+        window.clearTimeout(timeoutId);
         followingTurnRef.current.delete(convId);
       }
     },

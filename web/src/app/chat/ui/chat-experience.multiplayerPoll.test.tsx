@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import { ChatExperience, MULTIPLAYER_POLL_MS, type ConversationSummary } from "./chat-experience";
+import {
+  ChatExperience,
+  MULTIPLAYER_POLL_MS,
+  OUTSIDE_TURN_POLL_TIMEOUT_MS,
+  type ConversationSummary,
+} from "./chat-experience";
 import { clearChatSession } from "./chatSessionStore";
 import type { HistoryEntry } from "./history";
 import { withoutHistoryWindow } from "./historyWindow.testing";
@@ -38,7 +43,7 @@ function mockBackend(multiplayer: boolean) {
     updated_at: 1767225600,
     multiplayer,
   };
-  const state = { turn: "", inflight: false, failNextRead: false };
+  const state = { turn: "", inflight: false, failNextRead: false, stallNextInflight: false };
   const history: HistoryEntry[] = [
     { id: 1, type: "text", role: "user", content: { text: "Hello room." } },
     { id: 2, type: "text", role: "assistant", content: { text: "Hello." } },
@@ -56,12 +61,21 @@ function mockBackend(multiplayer: boolean) {
       }
       return json({ conversation: conv, history: [...history], schedules: [] });
     }
-    if (url === "/api/conversations/conv-a/inflight")
+    if (url === "/api/conversations/conv-a/inflight") {
+      if (state.stallNextInflight) {
+        state.stallNextInflight = false;
+        return await new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), {
+            once: true,
+          });
+        });
+      }
       return json(
         state.turn
           ? { inflight: state.inflight, turn_id: state.turn, last_event_id: 9 }
           : { inflight: false },
       );
+    }
     if (url.startsWith("/api/conversations/conv-a/stream")) {
       const sse = [
         'id: 1\nevent: turn.started\ndata: {"turn_id":"turn-carol"}\n\n',
@@ -97,7 +111,10 @@ function mockBackend(multiplayer: boolean) {
   const failNextRead = () => {
     state.failNextRead = true;
   };
-  return { reads, teammateTurn, liveTurnAfterMissed, failNextRead };
+  const stallNextInflight = () => {
+    state.stallNextInflight = true;
+  };
+  return { reads, teammateTurn, liveTurnAfterMissed, failNextRead, stallNextInflight };
 }
 
 let visibility: DocumentVisibilityState = "visible";
@@ -202,5 +219,16 @@ describe("an open Multiplayer chat follows a teammate's turn", () => {
     expect(screen.getByText("Bob here.")).toBeInTheDocument();
     expect(screen.getByText("Hi Bob.")).toBeInTheDocument();
     expect(screen.getByText("Carol live.")).toBeInTheDocument();
+  });
+
+  it("aborts a stalled poll request so a later poll can deliver the turn", async () => {
+    const backend = mockBackend(true);
+    await openChat();
+    backend.teammateTurn();
+    backend.stallNextInflight();
+    await advance(MULTIPLAYER_POLL_MS);
+    expect(screen.queryByText("Hi Bob.")).not.toBeInTheDocument();
+    await advance(OUTSIDE_TURN_POLL_TIMEOUT_MS + MULTIPLAYER_POLL_MS);
+    await waitFor(() => expect(screen.getByText("Hi Bob.")).toBeInTheDocument());
   });
 });
