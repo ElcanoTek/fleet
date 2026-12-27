@@ -297,6 +297,10 @@ type Server struct {
 	// the endpoint then returns neutral generic defaults.
 	clientConfig *clientconfig.Bundle
 
+	// demoBranding holds the demo-mode rebrand (demo_branding.go). nil unless
+	// FLEET_DEMO_MODE is on, and then every branding read is the bundle's.
+	demoBranding *demoBrandingStore
+
 	// remoteMCP serves the per-user remote (hosted) MCP + OAuth endpoints (#443).
 	// nil when the feature is unconfigured (no encryption key / public base URL),
 	// in which case the endpoints return a clear "not configured" error.
@@ -930,6 +934,13 @@ func New(cfg *config.Config, mgr turnEngine, st chatStore, opts ...Option) *Serv
 	if cfg.RateLimitEnabled {
 		s.rate = ratelimit.New(cfg.RatePerMinute, cfg.RatePerDay)
 		s.concurrent = ratelimit.NewConcurrencyLimiter(cfg.RateLimitConcurrent)
+	}
+	if cfg.DemoMode {
+		dir := ""
+		if cfg.DataDir != "" {
+			dir = filepath.Join(cfg.DataDir, demoBrandingDirName)
+		}
+		s.demoBranding = newDemoBrandingStore(dir)
 	}
 	// The account lookup membershipMiddleware resolves against: the one
 	// identity table behind the concrete chat store (a test fake has none

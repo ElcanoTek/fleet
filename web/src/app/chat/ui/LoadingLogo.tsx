@@ -1,7 +1,7 @@
 import { t as tr } from "@/app/lib/i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 
-import { useClientConfig } from "@/app/lib/useClientConfig";
+import { useClientConfig, type SpinnerStyle } from "@/app/lib/useClientConfig";
 
 /**
  * LoadingLogo: the "we're working" mark, in the deployment's own brand.
@@ -13,6 +13,9 @@ import { useClientConfig } from "@/app/lib/useClientConfig";
  *      branding leak.
  *   3. neither — fleet's orbital mark (OrbitalMark). It is also what shows
  *      while the client config is loading.
+ *
+ * On a demo box, Settings → Branding can choose another animation for the mark
+ * in 2 (branding.spinner_style): ring, halo, pulse or orbit. Unset is the halo.
  *
  * Usage:
  *   <LoadingLogo size={80} />
@@ -31,7 +34,14 @@ interface LoadingLogoProps {
   size?: number;
   color?: string;
   className?: string;
+  /** Show this mark or animation instead of the deployment's (the live
+   * previews in Settings → Branding). */
+  overrideSrc?: string;
+  overrideStyle?: SpinnerStyle;
 }
+
+// Fleet's own still mark, for a chosen animation on a deployment with no logo.
+const FLEET_MARK = "/logos/fleet-mark.svg";
 
 type MarkProps = { size: number; color: string; className?: string };
 
@@ -39,11 +49,16 @@ export function LoadingLogo({
   size = 80,
   color = "var(--color-primary)",
   className,
+  overrideSrc,
+  overrideStyle,
 }: LoadingLogoProps) {
-  const { branding } = useClientConfig();
+  // A preview names what it shows, so it needs no fetch of its own.
+  const { branding } = useClientConfig(!overrideStyle);
   // The address that failed to load, so a later one is tried afresh.
   const [failedSrc, setFailedSrc] = useState("");
-  const animatedSrc = branding.loading_logo_url;
+  const style = overrideStyle ?? branding.spinner_style;
+  const markSrc = overrideSrc || branding.logo_url || (style ? FLEET_MARK : "");
+  const animatedSrc = style || overrideSrc ? undefined : branding.loading_logo_url;
   if (animatedSrc && animatedSrc !== failedSrc) {
     return (
       <img
@@ -57,8 +72,10 @@ export function LoadingLogo({
       />
     );
   }
-  if (branding.logo_url) {
-    return <BrandHalo src={branding.logo_url} size={size} color={color} className={className} />;
+  if (markSrc) {
+    // An unknown style (a newer server) is the halo, as unset is.
+    const Mark = (style && SPINNERS[style]) || BrandHalo;
+    return <Mark src={markSrc} size={size} color={color} className={className} />;
   }
   return <OrbitalMark size={size} color={color} className={className} />;
 }
@@ -174,6 +191,140 @@ function BrandHalo({ src, size, color, className }: MarkProps & { src: string })
     </span>
   );
 }
+
+// ── The other animations a demo rebrand can choose ───────────────────────
+//
+// Each keeps the logo itself still or nearly so, which suits a square mark and
+// a wide wordmark alike.
+
+// SpinnerFrame is the box they share: an SVG layer behind the centered logo.
+function SpinnerFrame({
+  src,
+  size,
+  className,
+  markId,
+  inset,
+  children,
+}: Omit<MarkProps, "color"> & { src: string; markId: string; inset: number; children: ReactNode }) {
+  return (
+    <span
+      className={className}
+      role="img"
+      aria-label={tr("Loading")}
+      style={{ position: "relative", display: "block", width: size, height: size }}
+    >
+      <svg
+        viewBox="0 0 32 32"
+        aria-hidden="true"
+        style={{ position: "absolute", inset: 0, width: "100%", height: "100%", overflow: "visible" }}
+      >
+        {children}
+      </svg>
+      <img
+        id={markId}
+        src={src}
+        alt=""
+        style={{
+          position: "absolute",
+          inset: `${inset}%`,
+          width: `${100 - 2 * inset}%`,
+          height: `${100 - 2 * inset}%`,
+          objectFit: "contain",
+        }}
+      />
+    </span>
+  );
+}
+
+const ringCSS = (p: string) => `
+  #${p}-ring { transform-origin: 16px 16px; animation: ${p}-spin 1s linear infinite; }
+  @keyframes ${p}-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) {
+    #${p}-ring { animation: none !important; }
+  }
+`;
+
+function RingSpinner({ src, color, ...frame }: MarkProps & { src: string }) {
+  const p = useMarkStyles(ringCSS);
+  return (
+    <SpinnerFrame {...frame} src={src} markId={`${p}-brandmark`} inset={21}>
+      <circle cx="16" cy="16" r="14.6" fill="none" stroke={color} strokeWidth="2" opacity="0.18" />
+      {/* A quarter of the circumference (91.7) is drawn. */}
+      <circle
+        id={`${p}-ring`}
+        cx="16"
+        cy="16"
+        r="14.6"
+        fill="none"
+        stroke={color}
+        strokeWidth="2"
+        strokeDasharray="25 66.73"
+        strokeLinecap="round"
+      />
+    </SpinnerFrame>
+  );
+}
+
+const pulseCSS = (p: string) => `
+  #${p}-glow { transform-origin: 16px 16px; animation: ${p}-breathe 2.2s ease-in-out infinite; }
+  @keyframes ${p}-breathe {
+    0%, 100% { opacity: .35; transform: scale(.82); }
+    50%      { opacity: 1;   transform: scale(1.08); }
+  }
+  #${p}-brandmark { animation: ${p}-swell 2.2s ease-in-out infinite; }
+  @keyframes ${p}-swell {
+    0%, 100% { transform: scale(.94); }
+    50%      { transform: scale(1.04); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #${p}-glow, #${p}-brandmark { animation: none !important; }
+  }
+`;
+
+function PulseSpinner({ src, color, ...frame }: MarkProps & { src: string }) {
+  const p = useMarkStyles(pulseCSS);
+  return (
+    <SpinnerFrame {...frame} src={src} markId={`${p}-brandmark`} inset={18}>
+      <defs>
+        <radialGradient id={`${p}-grad`}>
+          <stop offset="55%" stopColor={color} stopOpacity="0.4" />
+          <stop offset="100%" stopColor={color} stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <g id={`${p}-glow`}>
+        <circle cx="16" cy="16" r="16" fill={`url(#${p}-grad)`} />
+        <circle cx="16" cy="16" r="13.6" fill="none" stroke={color} strokeWidth="0.8" opacity="0.5" />
+      </g>
+    </SpinnerFrame>
+  );
+}
+
+const orbitCSS = (p: string) => `
+  #${p}-orbit { transform-origin: 16px 16px; animation: ${p}-orbit 1.8s cubic-bezier(.5,.2,.5,.8) infinite; }
+  @keyframes ${p}-orbit { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) {
+    #${p}-orbit { animation: none !important; }
+  }
+`;
+
+function OrbitSpinner({ src, color, ...frame }: MarkProps & { src: string }) {
+  const p = useMarkStyles(orbitCSS);
+  return (
+    <SpinnerFrame {...frame} src={src} markId={`${p}-brandmark`} inset={21}>
+      <circle cx="16" cy="16" r="14" fill="none" stroke={color} strokeWidth="0.7" opacity="0.35" />
+      <g id={`${p}-orbit`}>
+        <circle cx="16" cy="2" r="2.2" fill={color} />
+      </g>
+    </SpinnerFrame>
+  );
+}
+
+const SPINNERS: Record<SpinnerStyle, ComponentType<MarkProps & { src: string }>> = {
+  ring: RingSpinner,
+  halo: BrandHalo,
+  pulse: PulseSpinner,
+  orbit: OrbitSpinner,
+};
 
 // ── Fleet's own mark: LoadingLogo v4, orbital ────────────────────────────
 //

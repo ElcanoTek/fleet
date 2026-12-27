@@ -156,7 +156,7 @@ func (g *Gateway) registerFiles(mux *http.ServeMux) {
 		}, out{headers: []string{"Content-Type", "Content-Disposition", "Content-Length"}, plainErrors: true, status200: true})
 	})
 
-	// POST /api/attachments and POST /api/shared-files — multipart uploads,
+	// POST /api/attachments, /api/shared-files and /api/demo-branding/logo — multipart uploads,
 	// streamed straight through. The gateway applies NO size cap of its own:
 	// chat-server enforces FLEET_UPLOAD_MAX_BYTES per file (and its own
 	// whole-request cap), and a second, different limit here is exactly the
@@ -185,6 +185,7 @@ func (g *Gateway) registerFiles(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("POST /api/attachments", upload("/attachments"))
 	mux.HandleFunc("POST /api/shared-files", upload("/shared-files"))
+	mux.HandleFunc("POST /api/demo-branding/logo", upload("/demo-branding/logo"))
 
 	// GET /api/orchestrator/tasks/{id}/workspace/{path...} — a scheduled run's
 	// workspace file, with the chat workspace route's hardening.

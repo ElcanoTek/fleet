@@ -777,6 +777,11 @@ type Config struct {
 	// the team without requiring a project). FLEET_TEAM_CHATS_SHARED_BY_DEFAULT,
 	// default false.
 	TeamChatsSharedByDefault bool
+	// DemoMode turns on Settings → Branding, where any member who may write can
+	// reskin this Fleet (name, logo, colors, spinner) for a sales demo.
+	// FLEET_DEMO_MODE, default false: the routes answer 404 and branding comes
+	// from the bundle alone (docs/BRANDING.md, "Demo mode").
+	DemoMode bool
 	// MonthlySoftSpendLimitUSD is the workspace's monthly soft spend allowance in
 	// USD across billed models (FLEET_MONTHLY_SOFT_SPEND_LIMIT_USD, default 0 = unlimited).
 	MonthlySoftSpendLimitUSD float64
@@ -1421,6 +1426,9 @@ func Load(envFile string) (*Config, error) {
 
 		// Per-instance default team chat sharing — optional, default off.
 		TeamChatsSharedByDefault: lp.getenvFleetBool("TEAM_CHATS_SHARED_BY_DEFAULT", false),
+
+		// Live rebranding for a dedicated demo box — default off.
+		DemoMode: lp.getenvFleetBool("DEMO_MODE", false),
 
 		// Files chats write into the shared library (ADR-0114) — default on.
 		SharedFilesChatWritesEnabled: lp.getenvFleetBool("SHARED_FILES_CHAT_WRITES_ENABLED", true),

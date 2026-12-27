@@ -105,6 +105,8 @@ type clientConfigResponse struct {
 	// a rebuild: the compiled-in web constants remain only its fallback.
 	Models                   clientConfigModels `json:"models"`
 	TeamChatsSharedByDefault bool               `json:"team_chats_shared_by_default"`
+	// DemoMode shows Settings → Branding (FLEET_DEMO_MODE). Omitted when off.
+	DemoMode bool `json:"demo_mode,omitempty"`
 }
 
 type clientConfigModels struct {
@@ -143,6 +145,11 @@ type clientConfigBranding struct {
 	// (branding.loading_logo), omitted when it declares none; the web then
 	// animates the mark above, or fleet's own.
 	LoadingLogoURL string `json:"loading_logo_url,omitempty"`
+	// SpinnerStyle and ThemeRevision come only from a demo rebrand
+	// (demo_branding.go): the animation around the mark, and a counter that
+	// tells an open page to fetch the palette again.
+	SpinnerStyle  string `json:"spinner_style,omitempty"`
+	ThemeRevision int64  `json:"theme_revision,omitempty"`
 	// Support carries the bundle's optional support contact button and dialog
 	// copy. Omitted when the bundle declares no branding.support block.
 	Support *clientconfig.SupportContact `json:"support,omitempty"`
@@ -223,6 +230,7 @@ func (s *Server) clientConfigHandler(w http.ResponseWriter, r *http.Request) {
 			resp.EmptyState.ProtocolPills = b.EmptyState.ProtocolPills
 		}
 	}
+	s.applyDemoClientConfig(&resp)
 	writeJSON(w, r, resp)
 }
 

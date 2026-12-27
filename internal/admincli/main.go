@@ -37,6 +37,7 @@
 //	fleet task run <task.yaml>   (local one-shot through the governed runtime — dispatched by the fleet binary)
 //	fleet task export|import    (definition-only #238: portable JSON/YAML, name-based conflict resolution)
 //	fleet mcp account set|list|del
+//	fleet demo-branding show|set|reset                (rebrand a running demo box; FLEET_DEMO_MODE only)
 //	fleet worktree list|prune [--workspace DIR] [--older-than DUR]
 //	fleet backup  [--db=chat|sched|all] [--out DIR]
 //	fleet restore  [--db=all] <fleet-all dump>
@@ -97,6 +98,7 @@ var runDispatch = map[string]func([]string) int{
 	"env":            cmdEnv,
 	"task":           cmdTask,
 	"mcp":            cmdMCP,
+	"demo-branding":  cmdDemoBranding,
 	"worktree":       cmdWorktree,
 	"migrate":        cmdMigrate,
 	"backup":         cmdBackup,
@@ -305,6 +307,16 @@ Users and credentials:
     (MCP tools whose input schema Fleet translated for the model or withheld
      from it, as recorded by the running server's turns; fleet doctor reads
      it. Uses ADMIN_API_KEY / FLEET_ORCHESTRATOR_ADDR by default.)
+
+Demo boxes (FLEET_DEMO_MODE=true; docs/BRANDING.md):
+  fleet demo-branding show  [--json]
+  fleet demo-branding set   [--app-name NAME] [--login-title TITLE] [--login-tagline TEXT] [--primary #rrggbb]
+                            [--accent #rrggbb] [--light-bg #rrggbb] [--dark-bg #rrggbb] [--spinner ring|halo|pulse|orbit]
+                            [--logo PATH | --clear-logo] [--json]
+  fleet demo-branding reset [--json]
+    (put a prospect's brand on the running server, sign-in page included, with no restart; an empty
+     value goes back to the bundle's. Uses ADMIN_API_KEY / FLEET_ORCHESTRATOR_ADDR by default;
+     exit 4 when the server is not in demo mode.)
 
 Git worktree isolation hygiene (#180; tasks with worktree_config enabled):
   fleet worktree list  [--workspace DIR]                       (per-run worktrees and their records)

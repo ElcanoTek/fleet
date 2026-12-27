@@ -76,7 +76,7 @@ func (c *recorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func realOrchestratorRoutes(t *testing.T) []apispec.Route {
 	t.Helper()
 	h := handlers.New(handlers.Config{}, nil, nil)
-	orch, ok := buildOrchestratorMux(h, reloadConfigHandler(nil), mcpReloadHandler(nil), nil).(chi.Routes)
+	orch, ok := buildOrchestratorMux(h, reloadConfigHandler(nil), mcpReloadHandler(nil), newDemoBrandingRoutes(nil), nil).(chi.Routes)
 	if !ok {
 		t.Fatal("orchestrator router is not chi.Routes")
 	}

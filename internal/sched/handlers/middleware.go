@@ -193,8 +193,9 @@ func (h *Handlers) BodySizeLimitMiddleware(next http.Handler) http.Handler {
 		// Only limit POST, PUT, PATCH requests
 		if r.Method == "POST" || r.Method == "PUT" || r.Method == "PATCH" {
 			// Skip for file uploads: HandleUpload has its own, larger limit,
-			// and this 1 MiB cap wrapped first would govern instead.
-			if !strings.HasPrefix(r.URL.Path, "/upload") {
+			// and this 1 MiB cap wrapped first would govern instead. So does the
+			// demo logo's handler, whose 1 MiB is the file inside the form.
+			if !strings.HasPrefix(r.URL.Path, "/upload") && r.URL.Path != "/admin/demo-branding/logo" {
 				r.Body = http.MaxBytesReader(w, r.Body, MaxJSONBodySize)
 			}
 		}

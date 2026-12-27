@@ -1117,6 +1117,45 @@ var Operations = map[string]apispec.Operation{
 			apispec.RefResponse("503", "Error"),
 		},
 	},
+	"GET /admin/demo-branding": {
+		Summary: "The demo rebrand in effect (FLEET_DEMO_MODE).",
+		Description: "The overrides on top of the client bundle's branding, and the bundle's " +
+			"own values. Admin-only. 404 unless the server runs in demo mode. `fleet " +
+			"demo-branding show` reads it.",
+		Security: adminKey, Permission: "admin",
+		Responses: demoBrandingResponses(),
+	},
+	"PUT /admin/demo-branding": {
+		Summary: "Change the demo rebrand.",
+		Description: "A field left out keeps its value; an empty one goes back to the bundle's. " +
+			"Applies to the running server at once and survives a restart. Admin-only. " +
+			"404 unless the server runs in demo mode.",
+		Security: adminKey, Permission: "admin",
+		RequestBody: &apispec.RequestBody{Content: []apispec.Media{apispec.JSON(demoBrandingFields())}},
+		Responses:   demoBrandingResponses("400"),
+	},
+	"DELETE /admin/demo-branding": {
+		Summary:     "Reset the demo rebrand, logo included, to the bundle's branding.",
+		Description: "Admin-only. 404 unless the server runs in demo mode.",
+		Security:    adminKey, Permission: "admin",
+		Responses: demoBrandingResponses(),
+	},
+	"POST /admin/demo-branding/logo": {
+		Summary: "Upload the demo logo.",
+		Description: "PNG, JPEG, WebP or an SVG without active content, up to 1 MiB (413 over it). " +
+			"Admin-only. 404 unless the server runs in demo mode.",
+		Security: adminKey, Permission: "admin",
+		RequestBody: &apispec.RequestBody{Content: []apispec.Media{{Type: "multipart/form-data", Schema: apispec.Object(
+			apispec.Prop("file", apispec.Typed("string", "binary")),
+		)}}},
+		Responses: demoBrandingResponses("400", "413"),
+	},
+	"DELETE /admin/demo-branding/logo": {
+		Summary:     "Remove the demo logo and show the bundle's again.",
+		Description: "Admin-only. 404 unless the server runs in demo mode.",
+		Security:    adminKey, Permission: "admin",
+		Responses: demoBrandingResponses(),
+	},
 	"GET /admin/mcp-servers/schema-issues": {
 		Summary: "MCP tools whose input schema needed translation or was withheld.",
 		Description: "The runtime record the model boundary keeps while building tool lists." +

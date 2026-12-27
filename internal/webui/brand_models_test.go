@@ -202,6 +202,30 @@ func TestBrandingDefaultsAndCaching(t *testing.T) {
 	}
 }
 
+// A demo box marks /brand/meta no-cache, so a rebrand is on the next sign-in
+// page instead of up to a minute later.
+func TestDemoBrandingNotMemoized(t *testing.T) {
+	e := newTestEnv(t)
+	name := "Globex"
+	e.chat.respond = func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = io.WriteString(w, `{"app_name":"`+name+`","logo_url":"/api/brand/logo?v=3"}`)
+	}
+	if b := e.g.branding.get(); b.AppName != "Globex" || b.LogoURL != "/api/brand/logo?v=3" {
+		t.Fatalf("%+v", b)
+	}
+	name = "Initech"
+	if b := e.g.branding.get(); b.AppName != "Initech" {
+		t.Fatalf("stale branding: %+v", b)
+	}
+	e.chat.respond = func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"logo_url":"https://evil.example/x"}`)
+	}
+	if b := e.g.branding.get(); b.LogoURL != "" {
+		t.Fatalf("a remote logo_url was kept: %q", b.LogoURL)
+	}
+}
+
 // fixedCatalog is a ModelCatalog seam.
 type fixedCatalog struct {
 	entries []agentcore.ModelInfo

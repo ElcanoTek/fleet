@@ -26,7 +26,7 @@ const APP_DIR = join(import.meta.dirname ?? __dirname);
 const ALLOWED: Record<string, { count: number; why: string }> = {
   "shared/ui/Icon.tsx": { count: 1, why: "renders a sprite symbol with <use>" },
   "chat/ui/Icon.tsx": { count: 1, why: "renders a sprite symbol with <use>" },
-  "chat/ui/LoadingLogo.tsx": { count: 2, why: "the animated loading logo" },
+  "chat/ui/LoadingLogo.tsx": { count: 3, why: "the animated loading logo and its demo spinner styles" },
   "chat/ui/genui/GenerativeCard.tsx": { count: 1, why: "a chart drawn from card data" },
   "orchestrator/AdoptionPanel.tsx": { count: 1, why: "the per-user sparkline chart" },
   "orchestrator/SLAReportPanel.tsx": { count: 1, why: "a chart" },

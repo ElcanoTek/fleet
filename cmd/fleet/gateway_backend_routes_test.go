@@ -37,11 +37,12 @@ func TestGatewayRowsResolveOnBackends(t *testing.T) {
 	t.Parallel()
 
 	h := handlers.New(handlers.Config{}, nil, nil)
-	orch, ok := buildOrchestratorMux(h, reloadConfigHandler(nil), mcpReloadHandler(nil), nil).(chi.Routes)
+	orch, ok := buildOrchestratorMux(h, reloadConfigHandler(nil), mcpReloadHandler(nil), newDemoBrandingRoutes(nil), nil).(chi.Routes)
 	if !ok {
 		t.Fatal("orchestrator router is not chi.Routes")
 	}
-	chat := httpapi.New(&config.Config{}, nil, nil).Routes()
+	// Demo mode on: its rows answer 404 by design otherwise.
+	chat := httpapi.New(&config.Config{DemoMode: true}, nil, nil).Routes()
 
 	// Negative controls: both probes must be able to say "not served", or the
 	// loop below proves nothing.

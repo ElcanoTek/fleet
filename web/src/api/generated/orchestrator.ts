@@ -278,6 +278,306 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/demo-branding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The demo rebrand in effect (FLEET_DEMO_MODE).
+         * @description The overrides on top of the client bundle's branding, and the bundle's own values. Admin-only. 404 unless the server runs in demo mode. `fleet demo-branding show` reads it.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The rebrand now in effect. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            enabled?: boolean;
+                            overrides?: {
+                                app_name?: string;
+                                login_title?: string;
+                                login_tagline?: string;
+                                spinner_style?: string;
+                                primary_color?: string;
+                                accent_color?: string;
+                                light_bg?: string;
+                                dark_bg?: string;
+                            };
+                            defaults?: {
+                                app_name?: string;
+                                login_title?: string;
+                                login_tagline?: string;
+                                spinner_style?: string;
+                                primary_color?: string;
+                                accent_color?: string;
+                                light_bg?: string;
+                                dark_bg?: string;
+                            };
+                            has_logo?: boolean;
+                            logo_url?: string;
+                            revision?: number;
+                        };
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        /**
+         * Change the demo rebrand.
+         * @description A field left out keeps its value; an empty one goes back to the bundle's. Applies to the running server at once and survives a restart. Admin-only. 404 unless the server runs in demo mode.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        app_name?: string;
+                        login_title?: string;
+                        login_tagline?: string;
+                        spinner_style?: string;
+                        primary_color?: string;
+                        accent_color?: string;
+                        light_bg?: string;
+                        dark_bg?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The rebrand now in effect. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            enabled?: boolean;
+                            overrides?: {
+                                app_name?: string;
+                                login_title?: string;
+                                login_tagline?: string;
+                                spinner_style?: string;
+                                primary_color?: string;
+                                accent_color?: string;
+                                light_bg?: string;
+                                dark_bg?: string;
+                            };
+                            defaults?: {
+                                app_name?: string;
+                                login_title?: string;
+                                login_tagline?: string;
+                                spinner_style?: string;
+                                primary_color?: string;
+                                accent_color?: string;
+                                light_bg?: string;
+                                dark_bg?: string;
+                            };
+                            has_logo?: boolean;
+                            logo_url?: string;
+                            revision?: number;
+                        };
+                    };
+                };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+            };
+        };
+        post?: never;
+        /**
+         * Reset the demo rebrand, logo included, to the bundle's branding.
+         * @description Admin-only. 404 unless the server runs in demo mode.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The rebrand now in effect. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            enabled?: boolean;
+                            overrides?: {
+                                app_name?: string;
+                                login_title?: string;
+                                login_tagline?: string;
+                                spinner_style?: string;
+                                primary_color?: string;
+                                accent_color?: string;
+                                light_bg?: string;
+                                dark_bg?: string;
+                            };
+                            defaults?: {
+                                app_name?: string;
+                                login_title?: string;
+                                login_tagline?: string;
+                                spinner_style?: string;
+                                primary_color?: string;
+                                accent_color?: string;
+                                light_bg?: string;
+                                dark_bg?: string;
+                            };
+                            has_logo?: boolean;
+                            logo_url?: string;
+                            revision?: number;
+                        };
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/demo-branding/logo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload the demo logo.
+         * @description PNG, JPEG, WebP or an SVG without active content, up to 1 MiB (413 over it). Admin-only. 404 unless the server runs in demo mode.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "multipart/form-data": {
+                        /** Format: binary */
+                        file?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The rebrand now in effect. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            enabled?: boolean;
+                            overrides?: {
+                                app_name?: string;
+                                login_title?: string;
+                                login_tagline?: string;
+                                spinner_style?: string;
+                                primary_color?: string;
+                                accent_color?: string;
+                                light_bg?: string;
+                                dark_bg?: string;
+                            };
+                            defaults?: {
+                                app_name?: string;
+                                login_title?: string;
+                                login_tagline?: string;
+                                spinner_style?: string;
+                                primary_color?: string;
+                                accent_color?: string;
+                                light_bg?: string;
+                                dark_bg?: string;
+                            };
+                            has_logo?: boolean;
+                            logo_url?: string;
+                            revision?: number;
+                        };
+                    };
+                };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                413: components["responses"]["Error"];
+            };
+        };
+        /**
+         * Remove the demo logo and show the bundle's again.
+         * @description Admin-only. 404 unless the server runs in demo mode.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The rebrand now in effect. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            enabled?: boolean;
+                            overrides?: {
+                                app_name?: string;
+                                login_title?: string;
+                                login_tagline?: string;
+                                spinner_style?: string;
+                                primary_color?: string;
+                                accent_color?: string;
+                                light_bg?: string;
+                                dark_bg?: string;
+                            };
+                            defaults?: {
+                                app_name?: string;
+                                login_title?: string;
+                                login_tagline?: string;
+                                spinner_style?: string;
+                                primary_color?: string;
+                                accent_color?: string;
+                                light_bg?: string;
+                                dark_bg?: string;
+                            };
+                            has_logo?: boolean;
+                            logo_url?: string;
+                            revision?: number;
+                        };
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/mcp-servers/reload": {
         parameters: {
             query?: never;

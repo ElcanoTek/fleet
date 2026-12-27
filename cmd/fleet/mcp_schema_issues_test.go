@@ -134,7 +134,7 @@ func TestMCPSchemaIssuesRouteIsAdminGated(t *testing.T) {
 	t.Parallel()
 
 	h := handlers.New(handlers.Config{AdminAPIKey: "test-admin-key"}, nil, nil)
-	mux := buildOrchestratorMux(h, reloadConfigHandler(nil), mcpReloadHandler(nil), nil)
+	mux := buildOrchestratorMux(h, reloadConfigHandler(nil), mcpReloadHandler(nil), newDemoBrandingRoutes(nil), nil)
 	get := func(key string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, "/admin/mcp-servers/schema-issues", nil)
 		if key != "" {

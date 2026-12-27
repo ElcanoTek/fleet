@@ -55,6 +55,7 @@ export default function LoginCard({
   title,
   tagline,
   appName,
+  logoSrc = "/api/brand/logo",
   teamLink = false,
 }: {
   passwordLoginEnabled?: boolean;
@@ -65,6 +66,7 @@ export default function LoginCard({
   tagline: string;
   /** The bundle's app_name, rendered as the small uppercase wordmark above the title. */
   appName: string;
+  logoSrc?: string;
   /**
    * The visitor opened a team link while signed out (B24): say why they are
    * signing in, and that they will land on the chat afterwards (the proxy
@@ -105,7 +107,7 @@ export default function LoginCard({
         {/* A plain <img>: the bundle mark is served at /api/brand/logo with no
             extension and may be an SVG, which no image optimizer should touch. */}
         <img
-          src="/api/brand/logo"
+          src={logoSrc}
           alt=""
           width={36}
           height={36}

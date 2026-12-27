@@ -140,6 +140,10 @@ func (s *Server) Routes() http.Handler {
 	// from those surfaces. Every field is public by construction — see
 	// brand_meta.go.
 	mux.Handle("/brand/meta", s.tokenOnlyMiddleware(http.HandlerFunc(s.brandMeta)))
+	// Demo-mode rebranding (docs/BRANDING.md). demoModeOnly is outermost, so
+	// with FLEET_DEMO_MODE off these answer 404 to everyone, as if unregistered.
+	mux.Handle("/demo-branding", s.demoModeOnly(auth(member(mutate(http.HandlerFunc(s.handleDemoBranding))))))
+	mux.Handle("/demo-branding/logo", s.demoModeOnly(auth(member(mutate(http.HandlerFunc(s.handleDemoBrandingLogo))))))
 	// Public read-only conversation sharing (#226). Token-gated (shared secret —
 	// only the trusted web tier reaches it) but IDENTITY-less, like /theme.css:
 	// the share token in the path is the authorization, and the handler enforces
@@ -268,6 +272,9 @@ func bodyLimitMiddleware(next http.Handler) http.Handler {
 			// docs/APPROVAL-NARROWING.md), applied by its handler.
 			if !strings.HasPrefix(r.URL.Path, "/attachments") &&
 				(r.Method != http.MethodPost || r.URL.Path != "/shared-files") &&
+				// The demo logo's cap is on the file; its handler also bounds
+				// the multipart body around it.
+				(r.Method != http.MethodPost || r.URL.Path != "/demo-branding/logo") &&
 				(r.Method != http.MethodPost || !isApprovalDecisionPath(r.URL.Path)) {
 				r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
 			}

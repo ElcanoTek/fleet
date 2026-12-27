@@ -678,6 +678,16 @@ preserves the choice when browser storage is unavailable. Conversations,
 files, prompts you saved, and other content you wrote stay in their original
 language.
 
+**Settings → Branding** is there only when the deployment runs in demo mode (off
+by default). It puts another brand on this Fleet for everyone, the sign-in page
+included: a logo (PNG, SVG, WebP or JPG, up to 1 MB, applied as soon as you
+choose it), a **Loading spinner** (**Ring**, **Halo**, **Pulse** or **Orbit**),
+colors (a ready-made palette or your own codes), the app name, and the sign-in
+title and tagline. **Live preview** shows your changes before you press **Save
+branding**. Other people see them when they next load a page. **Reset to
+default** removes everything, the logo included. A **Viewer** account can look
+but not change anything.
+
 **Settings → General → Browser notifications** turns on alerts in the browser
 you are using, even while the tab is in the background. By default you get one
 when a task you created finishes, when an action in one of your chats needs your
