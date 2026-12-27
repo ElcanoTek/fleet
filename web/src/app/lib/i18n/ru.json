@@ -3831,7 +3831,7 @@
   "Save an email as a team email template, so it comes out the same way next time.\nName: \nUse it when: \nBase it on: the email we just built in this chat\nTake the sections, their order and their length from that email, check the template, then save it for my approval.": "Сохраните письмо как командный шаблон, чтобы в следующий раз оно получилось точно таким же.\nНазвание: \nКогда использовать: \nНа основе: письма, которое мы только что составили в этом чате\nВозьмите разделы, их порядок и объём из этого письма, проверьте шаблон и сохраните его на моё одобрение.",
   "Save as workflow": "Сохранить как рабочий процесс",
   "Save as workflow…": "Сохранить как рабочий процесс…",
-  "Save branding": "Сохранить брендинг",
+  "Save branding": "Сохранить",
   "Save budget": "Сохранить бюджет",
   "Save changes": "Сохранить изменения",
   "Save destination": "Куда сохранить",

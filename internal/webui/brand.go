@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -123,18 +124,34 @@ func (g *Gateway) fetchBranding() (Branding, bool) {
 	}
 	v.BackgroundLight = color("background_light")
 	v.BackgroundDark = color("background_dark")
-	// Only ever a fleet-authored path, but constrained anyway: it lands in an
-	// og:image tag, and an absolute URL would point every unfurl at another host.
-	localPath := func(key string) string {
-		s, _ := d[key].(string)
-		if s = strings.TrimSpace(s); strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "//") {
-			return s
-		}
+	// Both are addresses of fleet's own routes, so they are rebuilt here from
+	// what they may be, never copied: the share image lands in an og:image tag
+	// and the logo in the sign-in page, where another host has no place.
+	if d["share_image_url"] == shareImagePath {
+		v.ShareImageURL = shareImagePath
+	}
+	logoURL, _ := d["logo_url"].(string)
+	v.LogoURL = demoLogoURL(logoURL)
+	return v, !strings.Contains(hdr.Get("Cache-Control"), "no-cache")
+}
+
+const (
+	brandLogoPath  = "/api/brand/logo"
+	shareImagePath = "/api/brand/share-image"
+)
+
+// demoLogoURL is brandLogoPath at the revision s names, or "" when s is not
+// exactly that address.
+func demoLogoURL(s string) string {
+	rev, ok := strings.CutPrefix(s, brandLogoPath+"?v=")
+	if !ok {
 		return ""
 	}
-	v.ShareImageURL = localPath("share_image_url")
-	v.LogoURL = localPath("logo_url")
-	return v, !strings.Contains(hdr.Get("Cache-Control"), "no-cache")
+	n, err := strconv.ParseInt(rev, 10, 64)
+	if err != nil || n <= 0 {
+		return ""
+	}
+	return brandLogoPath + "?v=" + strconv.FormatInt(n, 10)
 }
 
 // maxThemeCSSBytes bounds the buffered theme stylesheet (a palette is a few

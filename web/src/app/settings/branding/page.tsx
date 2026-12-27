@@ -20,7 +20,7 @@ import { NotFound } from "@/app/shared/ui/NotFound";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { InlineConfirmButton } from "../ui/atoms";
+import { FormActions, InlineConfirmButton, MissingFieldsHint } from "../ui/atoms";
 import { ConnField, ConnPanel, ConnPanelHead, ConnPanelSub, SetSection } from "../ui/panels";
 import { buttonColors, HEX_COLOR, PRESETS } from "./palette";
 
@@ -69,6 +69,10 @@ const SPINNER_LABELS: Record<SpinnerStyle, string> = {
 export default function BrandingPage() {
   const [draft, setDraft] = useState<Overrides | null>(null);
   const [busy, setBusy] = useState(false);
+  // Save or Reset is in flight: the draft's controls wait. A logo upload does
+  // not hold them, since it leaves the draft alone.
+  const [saving, setSaving] = useState(false);
+  const hintId = useId();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -137,7 +141,7 @@ export default function BrandingPage() {
   const fallbackColor = (key: ColorKey) => state.defaults[key] || FLEET_COLORS[key];
   // A half-typed code previews as the fallback, never as a broken color.
   const color = (key: ColorKey) => (HEX_COLOR.test(values[key]) ? values[key] : fallbackColor(key));
-  const badColor = COLOR_FIELDS.some(({ key }) => values[key] !== "" && !HEX_COLOR.test(values[key]));
+  const badColors = COLOR_FIELDS.filter(({ key }) => values[key] !== "" && !HEX_COLOR.test(values[key]));
   const dirty = (Object.keys(state.overrides) as (keyof Overrides)[]).some((k) => values[k] !== state.overrides[k]);
   const logoSrc = state.logo_url || "/logos/fleet-mark.svg";
 
@@ -151,19 +155,25 @@ export default function BrandingPage() {
     body.append("file", file);
     void change(`${API}/logo`, { method: "POST", body }, tr("Logo updated."), tr("Upload failed"));
   };
-  const save = async () => {
-    const next = await change(
-      API,
-      { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(values) },
-      tr("Branding saved. Others see it when they next load a page."),
-      tr("Save failed"),
+  // finish drops the draft once the server holds it, unless it has been edited
+  // since it was sent.
+  const finish = async (sent: Promise<State | null>) => {
+    setSaving(true);
+    const next = await sent;
+    if (next) setDraft((now) => (now === draft ? null : now));
+    setSaving(false);
+  };
+  const save = () =>
+    finish(
+      change(
+        API,
+        { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(values) },
+        tr("Branding saved. Others see it when they next load a page."),
+        tr("Save failed"),
+      ),
     );
-    if (next) setDraft(null);
-  };
-  const reset = async () => {
-    const next = await change(API, { method: "DELETE" }, tr("Branding is back to the default."), tr("Reset failed"));
-    if (next) setDraft(null);
-  };
+  const reset = () =>
+    finish(change(API, { method: "DELETE" }, tr("Branding is back to the default."), tr("Reset failed")));
 
   return (
     <SetSection
@@ -196,98 +206,108 @@ export default function BrandingPage() {
         </LogoDrop>
       </ConnPanel>
 
-      <ConnPanel>
-        <ConnPanelHead title={tr("Loading spinner")} />
-        <ConnPanelSub>{tr("Shown around the logo while the assistant works.")}</ConnPanelSub>
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(7rem,1fr))] gap-[0.6rem]">
-          {SPINNER_STYLES.map((style) => (
-            <Choice key={style} chosen={values.spinner_style === style} onChoose={() => set({ spinner_style: style })}>
-              {/* A picture of the choice, not something loading. */}
-              <span aria-hidden="true">
-                <LoadingLogo size={44} overrideSrc={logoSrc} overrideStyle={style} color={color("primary_color")} />
-              </span>
-              {SPINNER_LABELS[style]}
-            </Choice>
-          ))}
-        </div>
-      </ConnPanel>
+      <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
+        <ConnPanel>
+          <ConnPanelHead title={tr("Loading spinner")} />
+          <ConnPanelSub>{tr("Shown around the logo while the assistant works.")}</ConnPanelSub>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(7rem,1fr))] gap-[0.6rem]">
+            {SPINNER_STYLES.map((style) => (
+              <Choice key={style} chosen={values.spinner_style === style} onChoose={() => set({ spinner_style: style })}>
+                {/* A picture of the choice, not something loading. */}
+                <span aria-hidden="true">
+                  <LoadingLogo size={44} overrideSrc={logoSrc} overrideStyle={style} color={color("primary_color")} />
+                </span>
+                {SPINNER_LABELS[style]}
+              </Choice>
+            ))}
+          </div>
+        </ConnPanel>
 
-      <ConnPanel>
-        <ConnPanelHead title={tr("Colors")} />
-        <ConnPanelSub>{tr("Start from a palette or set your own. Button text is kept readable for you.")}</ConnPanelSub>
-        <div className="mb-4 flex flex-wrap gap-2">
-          {PRESETS.map((preset) => (
-            <Choice
-              key={preset.id}
-              row
-              chosen={values.primary_color === preset.primary && values.accent_color === preset.accent}
-              onChoose={() => set({ primary_color: preset.primary, accent_color: preset.accent })}
-            >
-              <span aria-hidden="true" className="flex">
-                <span className="size-4 rounded-full" style={{ backgroundColor: preset.primary }} />
-                <span className="-ms-1.5 size-4 rounded-full" style={{ backgroundColor: preset.accent }} />
-              </span>
-              {preset.name}
-            </Choice>
-          ))}
-        </div>
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(15rem,1fr))] gap-[0.8rem]">
-          {COLOR_FIELDS.map(({ key, label }) => (
-            <ColorField
-              key={key}
-              label={label}
-              value={values[key]}
-              shown={color(key)}
-              onChange={(v) => set({ [key]: v })}
-            />
-          ))}
-        </div>
-      </ConnPanel>
+        <ConnPanel>
+          <ConnPanelHead title={tr("Colors")} />
+          <ConnPanelSub>{tr("Start from a palette or set your own. Button text is kept readable for you.")}</ConnPanelSub>
+          <div className="mb-4 flex flex-wrap gap-2">
+            {PRESETS.map((preset) => (
+              <Choice
+                key={preset.id}
+                row
+                chosen={values.primary_color === preset.primary && values.accent_color === preset.accent}
+                onChoose={() => set({ primary_color: preset.primary, accent_color: preset.accent })}
+              >
+                <span aria-hidden="true" className="flex">
+                  <span className="size-4 rounded-full" style={{ backgroundColor: preset.primary }} />
+                  <span className="-ms-1.5 size-4 rounded-full" style={{ backgroundColor: preset.accent }} />
+                </span>
+                {preset.name}
+              </Choice>
+            ))}
+          </div>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(15rem,1fr))] gap-[0.8rem]">
+            {COLOR_FIELDS.map(({ key, label }) => (
+              <ColorField
+                key={key}
+                label={label}
+                value={values[key]}
+                shown={color(key)}
+                onChange={(v) => set({ [key]: v })}
+              />
+            ))}
+          </div>
+        </ConnPanel>
 
-      <ConnPanel>
-        <ConnPanelHead title={tr("Identity")} />
-        <ConnPanelSub>{tr("Leave a field empty to use the default shown in it.")}</ConnPanelSub>
-        <div className="grid gap-[0.8rem]">
-          <ConnField label={tr("App name")}>
-            <Input
-              value={values.app_name}
-              maxLength={80}
-              placeholder={state.defaults.app_name}
-              onChange={(e) => set({ app_name: e.target.value })}
-            />
-          </ConnField>
-          <ConnField label={tr("Sign-in title")}>
-            <Input
-              value={values.login_title}
-              maxLength={120}
-              placeholder={state.defaults.login_title}
-              onChange={(e) => set({ login_title: e.target.value })}
-            />
-          </ConnField>
-          <ConnField label={tr("Sign-in tagline")}>
-            <Input
-              value={values.login_tagline}
-              maxLength={240}
-              placeholder={state.defaults.login_tagline}
-              onChange={(e) => set({ login_tagline: e.target.value })}
-            />
-          </ConnField>
-        </div>
-      </ConnPanel>
+        <ConnPanel>
+          <ConnPanelHead title={tr("Identity")} />
+          <ConnPanelSub>{tr("Leave a field empty to use the default shown in it.")}</ConnPanelSub>
+          <div className="grid gap-[0.8rem]">
+            <ConnField label={tr("App name")}>
+              <Input
+                value={values.app_name}
+                maxLength={80}
+                placeholder={state.defaults.app_name}
+                onChange={(e) => set({ app_name: e.target.value })}
+              />
+            </ConnField>
+            <ConnField label={tr("Sign-in title")}>
+              <Input
+                value={values.login_title}
+                maxLength={120}
+                placeholder={state.defaults.login_title}
+                onChange={(e) => set({ login_title: e.target.value })}
+              />
+            </ConnField>
+            <ConnField label={tr("Sign-in tagline")}>
+              <Input
+                value={values.login_tagline}
+                maxLength={240}
+                placeholder={state.defaults.login_tagline}
+                onChange={(e) => set({ login_tagline: e.target.value })}
+              />
+            </ConnField>
+          </div>
+        </ConnPanel>
+      </fieldset>
 
       {error ? <NoticeBanner tone="danger" className="mb-3">{error}</NoticeBanner> : null}
       {notice ? <NoticeBanner tone="success" className="mb-3">{notice}</NoticeBanner> : null}
-      <div className="flex flex-wrap items-center justify-end gap-2">
+      <FormActions
+        hint={<MissingFieldsHint id={hintId} missing={[]} invalid={badColors.map(({ label }) => label)} />}
+      >
         <InlineConfirmButton
           label={tr("Reset to default")}
           confirmLabel={tr("Confirm reset")}
           disabled={busy}
           onConfirm={() => void reset()}
         />
-        <Button type="button" disabled={busy || !dirty || badColor} onClick={() => void save()}>
-          {busy ? tr("Saving…") : tr("Save branding")}
+        <Button
+          type="button"
+          size="sm"
+          disabled={busy || !dirty || badColors.length > 0}
+          aria-describedby={badColors.length > 0 ? hintId : undefined}
+          onClick={() => void save()}
+        >
+          {saving ? tr("Saving…") : tr("Save branding")}
         </Button>
-      </div>
+      </FormActions>
     </SetSection>
   );
 }
@@ -350,7 +370,7 @@ function Choice({ chosen, onChoose, row = false, children }: {
       aria-pressed={chosen}
       onClick={onChoose}
       className={cn(
-        "flex items-center border text-[0.78rem] font-medium text-[var(--color-text-primary)] transition focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]",
+        "flex items-center border text-[0.78rem] font-medium text-[var(--color-text-primary)] transition focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-60",
         row ? "gap-2 rounded-[var(--radius-pill)] px-3 py-1.5" : "flex-col gap-2.5 rounded-md px-3 py-4",
         chosen
           ? "border-[var(--color-accent)] bg-[color-mix(in_srgb,var(--color-accent)_15%,transparent)]"

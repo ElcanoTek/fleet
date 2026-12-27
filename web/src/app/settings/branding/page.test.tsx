@@ -117,9 +117,38 @@ describe("Settings → Branding", () => {
     const field = await screen.findByLabelText("Primary color");
     fireEvent.change(field, { target: { value: "#12" } });
     expect(field).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByRole("button", { name: "Save branding" })).toBeDisabled();
+    const save = screen.getByRole("button", { name: "Save branding" });
+    expect(save).toBeDisabled();
+    expect(save).toHaveAccessibleDescription("To continue, fix: Primary color");
     fireEvent.click(screen.getByRole("button", { name: "Clear: Primary color" }));
     expect(field).toHaveValue("");
+    expect(screen.queryByText(/To continue/)).toBeNull();
+    expect(save).not.toHaveAttribute("aria-describedby");
+  });
+
+  it("holds the draft's controls while a save is in flight, and loses no edit made during it", async () => {
+    render(<BrandingPage />);
+    const name = await screen.findByLabelText("App name");
+    fireEvent.change(name, { target: { value: "Globex" } });
+    const answer = fetch;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") await held;
+      return answer(url, init);
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "Save branding" }));
+    for (const control of [name, screen.getByLabelText("Primary color"), screen.getByRole("button", { name: "Ring" })]) {
+      expect(control).toBeDisabled();
+    }
+    // An edit that gets through all the same is kept as a draft.
+    fireEvent.change(name, { target: { value: "Globex Inc" } });
+    release();
+    await screen.findByText(/Branding saved/);
+    await waitFor(() => expect(name).toBeEnabled());
+    expect(JSON.parse(String(mutations()[0].body)).app_name).toBe("Globex");
+    expect(name).toHaveValue("Globex Inc");
+    expect(screen.getByRole("button", { name: "Save branding" })).toBeEnabled();
   });
 
   it("asks before resetting, then drops the draft too", async () => {

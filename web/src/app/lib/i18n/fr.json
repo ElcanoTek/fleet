@@ -3926,7 +3926,7 @@
   "Save an email as a team email template, so it comes out the same way next time.\nName: \nUse it when: \nBase it on: the email we just built in this chat\nTake the sections, their order and their length from that email, check the template, then save it for my approval.": "Enregistrer un e-mail comme modèle d'e-mail d'équipe afin qu'il soit identique la prochaine fois.\nNom : \nL'utiliser quand : \nLe baser sur : l'e-mail que nous venons de rédiger dans cette discussion\nReprenez les sections, leur ordre et leur longueur à partir de cet e-mail, vérifiez le modèle, puis enregistrez-le pour mon approbation.",
   "Save as workflow": "Enregistrer comme workflow",
   "Save as workflow…": "Enregistrer comme workflow…",
-  "Save branding": "Enregistrer l’image de marque",
+  "Save branding": "Enregistrer",
   "Save budget": "Enregistrer le budget",
   "Save changes": "Enregistrer les modifications",
   "Save destination": "Enregistrer la destination",

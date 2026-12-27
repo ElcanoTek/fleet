@@ -8,6 +8,14 @@ import { Label } from "@/components/ui/label";
 import { ThemeToggle } from "@/app/shared/ui/ThemeToggle";
 import { LanguageSelect } from "@/app/shared/ui/LanguageSelect";
 
+// brandLogoSrc is the brand mark's address: fleet's own route, at the revision
+// the bootstrap names on a demo box (Go demoLogoURL). It is rebuilt from the
+// number alone, so nothing else in the page can become an image source.
+function brandLogoSrc(logoUrl: string | undefined): string {
+  const revision = Number(/^\/api\/brand\/logo\?v=(\d+)$/.exec(logoUrl ?? "")?.[1]);
+  return Number.isSafeInteger(revision) && revision > 0 ? `/api/brand/logo?v=${revision}` : "/api/brand/logo";
+}
+
 // errorCodeToMessage maps the `?e=` query param our login handler redirects
 // with to a human-readable message. We keep "invalid" deliberately vague
 // so the UI can't be used to enumerate which email addresses exist. Where a
@@ -55,7 +63,7 @@ export default function LoginCard({
   title,
   tagline,
   appName,
-  logoSrc = "/api/brand/logo",
+  logoUrl,
   teamLink = false,
 }: {
   passwordLoginEnabled?: boolean;
@@ -66,7 +74,7 @@ export default function LoginCard({
   tagline: string;
   /** The bundle's app_name, rendered as the small uppercase wordmark above the title. */
   appName: string;
-  logoSrc?: string;
+  logoUrl?: string;
   /**
    * The visitor opened a team link while signed out (B24): say why they are
    * signing in, and that they will land on the chat afterwards (the proxy
@@ -107,7 +115,7 @@ export default function LoginCard({
         {/* A plain <img>: the bundle mark is served at /api/brand/logo with no
             extension and may be an SVG, which no image optimizer should touch. */}
         <img
-          src={logoSrc}
+          src={brandLogoSrc(logoUrl)}
           alt=""
           width={36}
           height={36}

@@ -218,11 +218,27 @@ func TestDemoBrandingNotMemoized(t *testing.T) {
 	if b := e.g.branding.get(); b.AppName != "Initech" {
 		t.Fatalf("stale branding: %+v", b)
 	}
+}
+
+// The logo and share-image addresses reach a page as links, so only fleet's own
+// routes get through.
+func TestBrandingRefusesForeignPaths(t *testing.T) {
+	e := newTestEnv(t)
 	e.chat.respond = func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"logo_url":"https://evil.example/x"}`)
+		_, _ = io.WriteString(w, `{"share_image_url":"/\\evil.example/x.png","logo_url":"//evil.example/x"}`)
 	}
-	if b := e.g.branding.get(); b.LogoURL != "" {
-		t.Fatalf("a remote logo_url was kept: %q", b.LogoURL)
+	if b := e.g.branding.get(); b.ShareImageURL != "" || b.LogoURL != "" {
+		t.Errorf("%+v", b)
+	}
+	for in, want := range map[string]string{
+		"/api/brand/logo?v=3": "/api/brand/logo?v=3",
+		"":                    "", "/api/brand/logo": "", "/api/brand/logo?v=0": "", "/api/brand/logo?v=-1": "",
+		"/api/brand/logo?v=3&x=1": "", "/api/brand/logo?v=": "", "/other?v=3": "",
+		"https://evil.example/x": "", "//evil.example/x": "", `/\evil.example/x`: "",
+	} {
+		if got := demoLogoURL(in); got != want {
+			t.Errorf("demoLogoURL(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

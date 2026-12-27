@@ -3831,7 +3831,7 @@
   "Save an email as a team email template, so it comes out the same way next time.\nName: \nUse it when: \nBase it on: the email we just built in this chat\nTake the sections, their order and their length from that email, check the template, then save it for my approval.": "Bir e-postayı ekip e-posta şablonu olarak kaydet ki bir dahaki sefere aynı şekilde çıksın.\nAd: \nKullanım zamanı: \nTemel alınan: bu sohbette az önce hazırladığımız e-posta\nO e-postadaki bölümleri, sıralamasını ve uzunluğunu al, şablonu kontrol et, ardından onayım için kaydet.",
   "Save as workflow": "İş akışı olarak kaydet",
   "Save as workflow…": "İş akışı olarak kaydet…",
-  "Save branding": "Marka görünümünü kaydet",
+  "Save branding": "Kaydet",
   "Save budget": "Bütçeyi kaydet",
   "Save changes": "Değişiklikleri kaydet",
   "Save destination": "Hedefi kaydet",

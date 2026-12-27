@@ -3831,7 +3831,7 @@
   "Save an email as a team email template, so it comes out the same way next time.\nName: \nUse it when: \nBase it on: the email we just built in this chat\nTake the sections, their order and their length from that email, check the template, then save it for my approval.": "Zapisz wiadomość e-mail jako zespołowy szablon e-maila, aby następnym razem wyglądała tak samo.\nNazwa: \nKiedy używać: \nNa podstawie: wiadomości e-mail, którą właśnie stworzyliśmy w tym czacie\nPrzejmij sekcje, ich kolejność i długość z tej wiadomości, sprawdź szablon, a następnie zapisz go do mojego zatwierdzenia.",
   "Save as workflow": "Zapisz jako przepływ pracy",
   "Save as workflow…": "Zapisz jako przepływ pracy…",
-  "Save branding": "Zapisz markę",
+  "Save branding": "Zapisz",
   "Save budget": "Zapisz budżet",
   "Save changes": "Zapisz zmiany",
   "Save destination": "Zapisz miejsce docelowe",
