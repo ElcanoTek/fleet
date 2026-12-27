@@ -50,6 +50,13 @@ const formatVersion byte = 1
 // operator ("set FLEET_MCP_OAUTH_ENCRYPTION_KEY") rather than storing plaintext.
 var ErrNoCipher = errors.New("secretbox: no encryption key configured")
 
+// ErrWrongKey is returned by [Cipher.Open] when a stored secret does not
+// authenticate. By far the likeliest cause is a database restored on a box
+// with another key (bootstrap generates one per box, and no dump holds it), so
+// the text names the setting and the remedy instead of only "authentication
+// error". It echoes no key or ciphertext material.
+var ErrWrongKey = errors.New("a stored credential cannot be decrypted: FLEET_MCP_OAUTH_ENCRYPTION_KEY is not the one it was saved with (a database restored from another box, or a changed key?). Put the old key back in the env file and restart fleet, or enter the credential again")
+
 // Cipher seals and opens secrets under a single AES-256 key. The zero value is
 // not usable; construct with [NewCipher]. A nil *Cipher is a valid "feature
 // disabled" sentinel: its methods return [ErrNoCipher] rather than panicking,
@@ -95,8 +102,8 @@ func (c *Cipher) Seal(plaintext, aad []byte) ([]byte, error) {
 }
 
 // Open reverses Seal. aad MUST be byte-identical to the value passed to Seal or
-// authentication fails. The error never echoes key or ciphertext material —
-// only that authentication failed — so it is safe to log.
+// authentication fails with [ErrWrongKey]. The error never echoes key or
+// ciphertext material, so it is safe to log.
 func (c *Cipher) Open(sealed, aad []byte) ([]byte, error) {
 	if c == nil {
 		return nil, ErrNoCipher
@@ -113,7 +120,7 @@ func (c *Cipher) Open(sealed, aad []byte) ([]byte, error) {
 	ciphertext := sealed[1+nonceSize:]
 	plaintext, err := c.aead.Open(nil, nonce, ciphertext, aad)
 	if err != nil {
-		return nil, errors.New("secretbox: decryption failed: authentication error")
+		return nil, ErrWrongKey
 	}
 	return plaintext, nil
 }

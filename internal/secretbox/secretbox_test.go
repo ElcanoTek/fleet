@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 )
 
@@ -93,8 +94,12 @@ func TestOpenWrongKeyFails(t *testing.T) {
 	c2 := newTestCipher(t)
 	aad := AAD("p")
 	sealed, _ := c1.Seal([]byte("data"), aad)
-	if _, err := c2.Open(sealed, aad); err == nil {
-		t.Fatal("Open with a different key succeeded")
+	_, err := c2.Open(sealed, aad)
+	if !errors.Is(err, ErrWrongKey) {
+		t.Fatalf("Open with a different key = %v, want ErrWrongKey", err)
+	}
+	if !strings.Contains(err.Error(), "FLEET_MCP_OAUTH_ENCRYPTION_KEY") {
+		t.Errorf("the error does not name the setting to fix: %v", err)
 	}
 }
 

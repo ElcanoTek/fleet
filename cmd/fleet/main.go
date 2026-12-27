@@ -177,7 +177,7 @@ func main() {
 			os.Exit(code)
 		}
 		if err := run(); err != nil {
-			logging.Fatal("fleet: failed", "err", err)
+			logging.Fatal("fleet: failed", "err", bootError(err))
 		}
 	default: // invokeAdmin
 		// The admin CLI builds tasks through models.NewTask in a process that

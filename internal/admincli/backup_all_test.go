@@ -3,6 +3,7 @@ package admincli
 import (
 	"context"
 	"database/sql"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,8 +18,8 @@ import (
 // TestBackupAllIsOneSnapshot: --db=all is ONE dump of chat, core and sched
 // (one pg_dump, one snapshot), restored with --db=all in one transaction; a
 // per-store dump carries core too; --db=all refuses a dump that is not a
-// whole-fleet one; and a single store still restores out of an all dump
-// (Codex 4504695164 on #2083).
+// whole-fleet one (Codex 4504695164 on #2083); a restore that fails changes
+// nothing and names the real cause (#2097).
 func TestBackupAllIsOneSnapshot(t *testing.T) {
 	t.Parallel()
 	for _, b := range []string{"pg_dump", "pg_restore"} {
@@ -105,6 +106,41 @@ func TestBackupAllIsOneSnapshot(t *testing.T) {
 	}
 	if got := read(`SELECT count(*)::text FROM pg_namespace WHERE nspname = 'other'`); got != "0" {
 		t.Errorf("--db=all restored a schema that is not fleet's")
+	}
+
+	// A dump damaged past its table of contents passes the --list check and
+	// fails while loading: the live data stays, and the error says so and
+	// blames the dump (#2097).
+	raw, err := os.ReadFile(allDump)
+	if err != nil {
+		t.Fatal(err)
+	}
+	damaged := filepath.Join(t.TempDir(), "fleet-all-damaged.dump")
+	if err := os.WriteFile(damaged, raw[:len(raw)-20], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyDump(ctx, damaged); err != nil {
+		t.Fatalf("the damaged dump must reach the restore itself: %v", err)
+	}
+	exec(dstDB, `INSERT INTO chat.sentinel VALUES ('written-after')`)
+	err = runPgRestoreAll(ctx, dstChat, damaged)
+	if err == nil || !strings.Contains(err.Error(), "damaged dump") || !strings.Contains(err.Error(), "was not changed") {
+		t.Fatalf("restore of a damaged dump = %v, want it to blame the dump and say nothing changed", err)
+	}
+	if got := read(`SELECT string_agg(note, ',' ORDER BY note) FROM chat.sentinel`); got != "chat-ok,written-after" {
+		t.Fatalf("a failed restore changed the live data: %q", got)
+	}
+
+	// A database that is not there: psql's failure, not "pg_restore: signal:
+	// killed", which is only this process stopping the other half of the pipe.
+	u, err := url.Parse(dstChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = "/fleet_no_such_database"
+	err = runPgRestoreAll(ctx, u.String(), allDump)
+	if err == nil || !strings.Contains(err.Error(), "psql could not restore into") || strings.Contains(err.Error(), "killed") {
+		t.Fatalf("restore into a missing database = %v, want psql's failure", err)
 	}
 
 	// A database missing one of the three schemas is no whole-fleet backup:
