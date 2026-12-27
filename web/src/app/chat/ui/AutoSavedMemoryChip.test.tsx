@@ -35,9 +35,28 @@ describe("AutoSavedMemoryChip", () => {
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     expect(await screen.findByText("Undone")).toBeInTheDocument();
     // The pressed button is gone: the focus is on what it became, not lost.
-    expect(screen.getByText("Undone")).toHaveFocus();
+    await waitFor(() => expect(screen.getByText("Undone")).toHaveFocus());
     expect(fetchMock).toHaveBeenCalledWith("/api/memories/m1/undo", { method: "POST" });
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("restores focus to Undone even after busy disables the Undo button mid-request", async () => {
+    let resolveFetch!: (res: Response) => void;
+    const fetchMock = vi.fn(() => new Promise<Response>((r) => { resolveFetch = r; }));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("location", { ...window.location, assign });
+    function Harness() {
+      const [undone, setUndone] = useState(false);
+      return <AutoSavedMemoryChip memory={{ ...memory, undone }} onUndone={() => setUndone(true)} onEdited={() => {}} />;
+    }
+    render(<Harness />);
+    const undoBtn = screen.getByRole("button", { name: "Undo" });
+    undoBtn.focus();
+    fireEvent.click(undoBtn);
+    await waitFor(() => expect(undoBtn).toHaveAttribute("aria-disabled", "true"));
+    resolveFetch(new Response(null, { status: 204 }));
+    expect(await screen.findByText("Undone")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("Undone")).toHaveFocus());
   });
 
   it("says when team chats use it as well", () => {

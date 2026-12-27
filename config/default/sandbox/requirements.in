@@ -4,6 +4,7 @@
 #   pip-compile --allow-unsafe --generate-hashes --no-emit-index-url --strip-extras requirements.in
 # Dependabot (pip, /config/default/sandbox) keeps requirements.txt current.
 pip
+certifi>=2026.11.20
 docutils>=0.23.2
 duckdb
 pdfplumber

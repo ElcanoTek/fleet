@@ -66,12 +66,24 @@ export function AutoSavedMemoryChip({
     }
   };
 
-  const undo = () =>
-    run(tr("Unable to undo"), tr("Nothing to undo: this memory was already removed."), async () => {
+  const undo = () => {
+    // Capture focus before run() sets busy=true and disables the button:
+    // disabling a focused button drops focus to document.body while the
+    // request is in flight, so check both activeElement === undoRef and a
+    // body-fallback when Undo initiated the call (still never stealing focus
+    // if the user moved to the composer).
+    const startedFromUndo = document.activeElement === undoRef.current;
+    return run(tr("Unable to undo"), tr("Nothing to undo: this memory was already removed."), async () => {
       await undoAutoSavedMemory(memory.id, tr("Unable to undo"));
-      if (document.activeElement === undoRef.current) focusNext.current = "undone";
+      if (
+        document.activeElement === undoRef.current ||
+        (startedFromUndo && (document.activeElement === null || document.activeElement === document.body))
+      ) {
+        focusNext.current = "undone";
+      }
       onUndone();
     });
+  };
 
   const closeEdit = () => {
     if (fieldRef.current?.form?.contains(document.activeElement)) focusNext.current = "edit";
