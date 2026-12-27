@@ -39,7 +39,7 @@ Same agent loop, same security model, one backend switch:
         └───────┬──────────────────────────────┬────────────────────────┘
                 │ pods/exec (WebSocket)        │ Postgres (managed, or the
                 ▼                              ▼  chart's eval StatefulSet)
-   fleet-sandbox-<hex> pods (ephemeral)    chat + sched databases
+   fleet-sandbox-<hex> pods (ephemeral)    one database: chat + sched
    read-only rootfs · non-root · no caps
    no ServiceAccount token · egress by label
                 │
@@ -141,21 +141,29 @@ TAG=v2026.11.07.3   # the release to run — https://github.com/ElcanoTek/fleet/
 # 3. Secrets (the API key; DB URLs come from the chart's eval Postgres).
 kubectl create namespace fleet
 kubectl -n fleet create secret generic fleet-secrets \
-  --from-literal=OPENROUTER_API_KEY=sk-or-...
+  --from-literal=OPENROUTER_API_KEY=sk-or-... \
+  --from-literal=APP_SESSION_SECRET="$(openssl rand -hex 32)"   # web sign-in
 
 # 4. Install. kind is single-node, so the default (ReadWriteOnce) storage
 #    class works for the shared workspace — every pod lands on the one node.
+#    The default network mode is open, and fleet refuses to start in it
+#    without the open-egress policy, so create that too.
 helm install fleet deploy/helm/fleet --namespace fleet \
   --set image.tag="$TAG" \
   --set 'workspace.accessModes={ReadWriteOnce}' \
+  --set networkPolicies.openEgress.create=true \
   --set postgres.enabled=true \
   --set config.existingSecret=fleet-secrets
 
-# 5. Watch boot — the sandbox preflight logs its verdict before serving.
-kubectl -n fleet logs deploy/fleet -f | grep -E 'sandbox|preflight'
+# 5. Watch boot — the sandbox preflight logs its verdict before serving. The
+#    pod restarts once or twice while Postgres initializes; that is expected.
+kubectl -n fleet rollout status deploy/fleet
+kubectl -n fleet logs deploy/fleet | grep -E 'sandbox|preflight'
 
-# 6. Talk to it, and watch a sandbox pod appear for the turn.
-kubectl -n fleet port-forward svc/fleet 8080:8080 &
+# 6. Create your sign-in (it prompts for a password), open the web UI, and
+#    watch a sandbox pod appear for the turn.
+kubectl -n fleet exec -it deploy/fleet -- fleet admin add you@example.com
+kubectl -n fleet port-forward svc/fleet 3000:3000 &     # http://localhost:3000
 kubectl -n fleet get pods -l app.kubernetes.io/name=fleet-sandbox -w
 ```
 
@@ -188,12 +196,14 @@ podman backend guarantees (#796).
      --labels=app.kubernetes.io/name=fleet-sandbox,fleet.elcanotek.com/egress=none \
      --image=busybox -- wget -T 5 -q -O- https://example.com && echo "NOT SEALED"
    ```
-   A CNI that enforces the policy times that request out.
+   A CNI that enforces the policy makes that request fail, usually at the name
+   lookup (`bad address`), because DNS is sealed too.
 4. **Shape open-sandbox egress.** Non-lockdown sandboxes are labeled
-   `egress=open` and unrestricted by default (they need PyPI etc.). Set
+   `egress=open`, and no policy selects them until you create one, so in the
+   default `open` network mode fleet refuses to boot without it. Set
    `networkPolicies.openEgress.create=true` with your cluster/node CIDRs in
-   `blockedCIDRs` so an open sandbox can reach the internet but not your
-   Services.
+   `blockedCIDRs` so an open sandbox can reach the internet (PyPI etc.) but not
+   your Services.
 5. **Registry, not build-on-box.** Both images in a registry the nodes pull
    from — the published GHCR images by default (public, anonymous pulls);
    set `sandbox.kubernetes.imagePullSecret` for your own private registry (on
@@ -315,25 +325,36 @@ apply here ([TIMERS.md](TIMERS.md)). Their cluster equivalents:
 | Grafana node dashboards | scrape the control plane's `/metrics` (orchestrator port). NOTE it is **admin-API-key gated** (`X-API-Key`) — cost/token data must not be public — and stock Prometheus cannot send custom headers, so use a scraper that can (Grafana Alloy, vmagent) or a small header-injecting sidecar. Sandbox pods are ordinary pods your cluster metrics already see |
 
 Backup CronJob, only needed when you want `fleet backup`'s application-level
-dumps alongside (or instead of) managed-database snapshots. Three things about
-it are easy to get wrong, and all three are in the manifest below:
+dumps alongside (or instead of) managed-database snapshots. Four things about
+it are easy to get wrong, and all four are in the manifest below:
 
-- **`pg_dump` must be in the image.** `fleet backup` shells out to `pg_dump -Fc`
-  and verifies with `pg_restore --list`; the control-plane image built earlier
-  in this guide installs neither. Add `postgresql` to it, or run this job from
-  an image that has the client.
-- **`--out` defaults to `FLEET_BACKUP_DIR`, else the working directory.** With
-  no `WORKDIR` that is `/`, not the PVC this job mounts — the dumps land in the
-  container's writable layer and vanish with the pod. Set it explicitly.
-- **Point `secretRef` at the Secret that actually holds the DSNs.** With
-  `postgres.enabled=true` they live in the chart-generated
-  `<release>-postgres` Secret, not in your `fleet-secrets`.
+- **`pg_dump` must be in the image, and no older than the server.** `fleet
+  backup` shells out to `pg_dump -Fc` and verifies with `pg_restore --list`. The
+  published control-plane image carries the PostgreSQL client.
+- **`--out` defaults to `FLEET_BACKUP_DIR`, else the working directory.** That
+  is `/var/lib/fleet` in the published image; mount the claim anywhere else and
+  the dumps land in the container's writable layer and vanish with the pod. Set
+  it explicitly.
+- **Map `DATABASE_URL` from the key that holds it.** With
+  `postgres.enabled=true` the URL is under the key `url` in the chart-generated
+  `<release>-postgres` Secret, so an `envFrom` of that Secret sets a variable
+  named `url`, which fleet does not read. With a managed database, drop that
+  entry: `DATABASE_URL` is in your `fleet-secrets`.
+- **The pod needs `fsGroup: 1000`** to write to the claim: the image runs as
+  uid 1000.
 
-Note also that `fleet-data` is ReadWriteOnce and already mounted by the
-Deployment, so on most CSI drivers this job only schedules onto the same node.
-Give it its own RWX claim, or use managed snapshots — the recommended posture.
+The job gets its own claim because `fleet-data` is ReadWriteOnce and already
+mounted by the Deployment, so on most CSI drivers a job sharing it only
+schedules onto the same node.
 
 ```yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: fleet-backups, namespace: fleet}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 10Gi}}
+---
 apiVersion: batch/v1
 kind: CronJob
 metadata: {name: fleet-backup, namespace: fleet}
@@ -344,17 +365,19 @@ spec:
       template:
         spec:
           restartPolicy: Never
+          securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000}
           containers:
             - name: backup
-              # The control-plane image PLUS the postgres client — see above.
-              image: REGISTRY/fleet-backup:v1
+              # The release the control plane runs.
+              image: ghcr.io/elcanotek/fleet:v2026.11.07.3
               args: ["backup", "--db=all", "--prune"]
               env:
                 - name: FLEET_BACKUP_DIR
                   value: /var/lib/fleet/backups
+                # Where the database URL is when postgres.enabled=true.
+                - name: DATABASE_URL
+                  valueFrom: {secretKeyRef: {name: fleet-postgres, key: url}}
               envFrom:
-                # Where the DB URLs really are when postgres.enabled=true.
-                - secretRef: {name: fleet-postgres}
                 - secretRef: {name: fleet-secrets}
               volumeMounts: [{name: data, mountPath: /var/lib/fleet}]
           volumes:
@@ -548,6 +571,11 @@ pods), and the python REPL knobs.
   exact missing piece (RBAC verb, claim, NetworkPolicy, RuntimeClass). The
   chart's `fleet-runner` Role carries every needed verb; if you wrote your own
   RBAC, diff it against `deploy/helm/fleet/templates/rbac.yaml`.
+- **The control-plane pod stays `Pending`** — `kubectl -n fleet describe pod`
+  names the reason. `persistentvolumeclaim "…" not found` means
+  `workspace.claimName` or `data.claimName` names a claim that does not exist:
+  the control plane mounts both, so Kubernetes stops it before fleet's own
+  preflight can run.
 - **The pod runs but is not Ready** — its readiness probe asks `/readyz`, whose
   body names the failing check (`chat_db`, `sched_db`, or `draining`):
   `kubectl -n fleet port-forward deploy/fleet 8080:8080`, then
@@ -609,7 +637,7 @@ Recorded here so nobody discovers them in production:
   with one log line per process saying so; the memory and CPU limits from that
   same command do apply. Runaway process counts are bounded by pod memory/CPU
   limits and by the kubelet's `podPidsLimit` if you configure it on the sandbox
-  nodes.
+  nodes; most distros leave it unset.
 - **A bundle's Python MCP servers run in the control-plane pod.** The broker
   spawns them host-side, which on this path means inside the control plane — so
   that image needs `python3` and your bundle's `mcp/requirements.txt`. The
@@ -707,12 +735,6 @@ Recorded here so nobody discovers them in production:
   `sleep infinity`, which reaps nothing, so a long persistent-REPL conversation
   accumulates zombies for the pod's lifetime — bounded only by the node's
   `podPidsLimit`, not by fleet.
-
-- **`FLEET_SANDBOX_PIDS` is ignored, not refused.** The podman fork-bomb
-  containment (default 128) has no pod-spec equivalent wired up, so the pod
-  inherits the node's `podPidsLimit`, which most distros leave unset. Unlike
-  the seccomp and runtime knobs, this one does not fail the boot — set
-  `podPidsLimit` on the sandbox nodes if you need the ceiling.
 
 - **The sealed-egress NetworkPolicy is verified by name only.** The preflight
   proves an object with that name exists in the namespace; it does not yet
