@@ -108,40 +108,7 @@ func TestBackupAllIsOneSnapshot(t *testing.T) {
 		t.Errorf("--db=all restored a schema that is not fleet's")
 	}
 
-	// A dump damaged past its table of contents passes the --list check and
-	// fails while loading: the live data stays, and the error says so and
-	// blames the dump (#2097).
-	raw, err := os.ReadFile(allDump)
-	if err != nil {
-		t.Fatal(err)
-	}
-	damaged := filepath.Join(t.TempDir(), "fleet-all-damaged.dump")
-	if err := os.WriteFile(damaged, raw[:len(raw)-20], 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := verifyDump(ctx, damaged); err != nil {
-		t.Fatalf("the damaged dump must reach the restore itself: %v", err)
-	}
-	exec(dstDB, `INSERT INTO chat.sentinel VALUES ('written-after')`)
-	err = runPgRestoreAll(ctx, dstChat, damaged)
-	if err == nil || !strings.Contains(err.Error(), "damaged dump") || !strings.Contains(err.Error(), "was not changed") {
-		t.Fatalf("restore of a damaged dump = %v, want it to blame the dump and say nothing changed", err)
-	}
-	if got := read(`SELECT string_agg(note, ',' ORDER BY note) FROM chat.sentinel`); got != "chat-ok,written-after" {
-		t.Fatalf("a failed restore changed the live data: %q", got)
-	}
-
-	// A database that is not there: psql's failure, not "pg_restore: signal:
-	// killed", which is only this process stopping the other half of the pipe.
-	u, err := url.Parse(dstChat)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u.Path = "/fleet_no_such_database"
-	err = runPgRestoreAll(ctx, u.String(), allDump)
-	if err == nil || !strings.Contains(err.Error(), "psql could not restore into") || strings.Contains(err.Error(), "killed") {
-		t.Fatalf("restore into a missing database = %v, want psql's failure", err)
-	}
+	assertFailedRestoreChangesNothing(t, dstChat, allDump)
 
 	// A database missing one of the three schemas is no whole-fleet backup:
 	// the dump fails and leaves no file (Codex 4505570171).
@@ -158,6 +125,56 @@ func TestBackupAllIsOneSnapshot(t *testing.T) {
 	// --db=all needs both stores in one database.
 	if _, err := dsnFor("all", config.WithSchema(srcDB, config.ChatSchema), config.WithSchema(dstDB, config.SchedSchema)); err == nil || !strings.Contains(err.Error(), "different databases") {
 		t.Fatalf("dsnFor all across databases = %v, want a refusal", err)
+	}
+}
+
+// assertFailedRestoreChangesNothing: a restore that fails part way leaves the
+// live database at chatDSN as it was, and its error names the side that failed
+// (#2097).
+func assertFailedRestoreChangesNothing(t *testing.T, chatDSN, allDump string) {
+	t.Helper()
+	ctx := context.Background()
+	db, err := sql.Open("pgx", chatDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	// Damaged past its table of contents: the --list check passes, and the
+	// restore fails while loading.
+	raw, err := os.ReadFile(allDump)
+	if err != nil {
+		t.Fatal(err)
+	}
+	damaged := filepath.Join(t.TempDir(), "fleet-all-damaged.dump")
+	if err := os.WriteFile(damaged, raw[:len(raw)-20], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyDump(ctx, damaged); err != nil {
+		t.Fatalf("the damaged dump must reach the restore itself: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO chat.sentinel VALUES ('written-after')`); err != nil {
+		t.Fatal(err)
+	}
+	err = runPgRestoreAll(ctx, chatDSN, damaged)
+	if err == nil || !strings.Contains(err.Error(), "damaged dump") || !strings.Contains(err.Error(), "was not changed") {
+		t.Fatalf("restore of a damaged dump = %v, want it to blame the dump and say nothing changed", err)
+	}
+	var got string
+	if err := db.QueryRowContext(ctx, `SELECT string_agg(note, ',' ORDER BY note) FROM chat.sentinel`).Scan(&got); err != nil || got != "chat-ok,written-after" {
+		t.Fatalf("a failed restore changed the live data: %q (%v)", got, err)
+	}
+
+	// A database that is not there: psql's failure, not "pg_restore: signal:
+	// killed", which is only this process stopping the other half of the pipe.
+	u, err := url.Parse(chatDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = "/fleet_no_such_database"
+	err = runPgRestoreAll(ctx, u.String(), allDump)
+	if err == nil || !strings.Contains(err.Error(), "psql could not restore into") || strings.Contains(err.Error(), "killed") {
+		t.Fatalf("restore into a missing database = %v, want psql's failure", err)
 	}
 }
 
