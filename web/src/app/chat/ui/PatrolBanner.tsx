@@ -159,7 +159,7 @@ export const APPROVAL_MODE_OPTIONS: ReadonlyArray<{
   {
     id: "auto",
     label: tr("Auto-approve"),
-    desc: tr("Skips cards for routine workspace actions; checked plans and external emails still ask."),
+    desc: tr("Runs connector actions and shell commands without asking, unless your deployment wants a decision each time. External emails and schedule changes still ask."),
   },
   {
     id: "autonomous",

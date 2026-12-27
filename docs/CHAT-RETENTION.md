@@ -29,6 +29,12 @@ What counts as temporary has not changed, and still has one definition
 no project, not archived, not shared by link or with the team, not
 Multiplayer, and has no armed or paused patrol or timer.
 
+Auto-archive (`FLEET_AUTO_ARCHIVE_AFTER_DAYS`, off by default) also skips a
+chat with an armed or paused patrol or timer (QA #2102,
+`TestAutoArchiveSkipsChatsWithPatrols`). It used to archive one, and unlike
+the archive a person asks for it paused nothing, so a monthly patrol went on
+running in an archived chat.
+
 | Rule | Before | Now | Setting |
 | --- | --- | --- | --- |
 | Deleted after this long without activity | 14 days | **90 days** | `CONVERSATION_TTL_DAYS` |

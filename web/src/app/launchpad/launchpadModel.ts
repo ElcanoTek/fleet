@@ -122,6 +122,18 @@ export function usable(c: LaunchpadConnector): boolean {
   return !c.status || c.status === "available";
 }
 
+// Fleet's own image tool sits in the connector catalog on every install
+// (agent.OptionalNativeImageGenName).
+const NATIVE_IMAGE_TOOL = "image_generation";
+
+/** connectedTool is a usable connector someone connected: one a patrol can
+ * check something with. The built-in image tool makes pictures and is on every
+ * install, so counted as a connected tool it hid the "No tools are connected
+ * yet" help from the very people it is for (QA #2102). */
+export function connectedTool(c: LaunchpadConnector): boolean {
+  return usable(c) && c.name !== NATIVE_IMAGE_TOOL;
+}
+
 function haystack(c: LaunchpadConnector): string {
   return [c.name, c.display_name, c.description, c.category].filter(Boolean).join(" ").toLowerCase();
 }

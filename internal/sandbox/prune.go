@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -192,21 +193,13 @@ func PruneOrphanedContainers(ctx context.Context, podmanBinary string) (int, err
 	if podmanBinary == "" {
 		podmanBinary = "podman"
 	}
-	// "|" is a safe delimiter: ids are hex, states are single words, and the
-	// only label value we ever set is "<pid>@<unix seconds>".
-	format := `{{.ID}}|{{.State}}|{{index .Labels "` + instanceLabelKey + `"}}`
-	out, err := exec.CommandContext(ctx, podmanBinary, "ps", "-a", "--filter", "name="+containerNamePrefix, "--format", format).Output()
+	containers, err := listSandboxContainers(ctx, podmanBinary)
 	if err != nil {
 		return 0, fmt.Errorf("list orphaned sandbox containers: %w", err)
 	}
 	var ids []string
-	for _, line := range strings.Split(string(out), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		id, rest, _ := strings.Cut(line, "|")
-		state, label, _ := strings.Cut(rest, "|")
+	for _, c := range containers {
+		id, state, label := c.ID, c.State, c.Labels[instanceLabelKey]
 		if id == "" {
 			continue
 		}
@@ -237,6 +230,39 @@ func PruneOrphanedContainers(ctx context.Context, podmanBinary string) (int, err
 		return 0, fmt.Errorf("remove %s: %w", plural.Count(len(ids), "orphaned sandbox container", "orphaned sandbox containers"), err)
 	}
 	return len(ids), nil
+}
+
+// sandboxContainer is one row of `podman ps --format json`, as far as the
+// orphan sweep reads it.
+type sandboxContainer struct {
+	ID     string            `json:"Id"`
+	State  string            `json:"State"`
+	Labels map[string]string `json:"Labels"`
+}
+
+// listSandboxContainers lists every container, in any state, named with the
+// sandbox prefix. It reads podman's JSON, not a Go template: what .Labels is
+// inside a template differs between podman releases, and on 6.2 the template
+// this used ({{index .Labels "fleet.instance"}}) fails with "cannot index
+// slice/array with type string" as soon as one container exists, so the sweep
+// removed nothing and every crash left its containers running (QA #2102).
+func listSandboxContainers(ctx context.Context, podmanBinary string) ([]sandboxContainer, error) {
+	out, err := exec.CommandContext(ctx, podmanBinary, "ps", "-a", "--filter", "name="+containerNamePrefix, "--format", "json").Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
+			return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(string(exit.Stderr)))
+		}
+		return nil, err
+	}
+	var containers []sandboxContainer
+	if len(strings.TrimSpace(string(out))) == 0 {
+		return nil, nil
+	}
+	if err := json.Unmarshal(out, &containers); err != nil {
+		return nil, fmt.Errorf("parse podman ps: %w", err)
+	}
+	return containers, nil
 }
 
 // bridgeFilePruneAge is how old a bridge-script/seccomp temp file must be

@@ -2,13 +2,35 @@ package sandbox
 
 import (
 	"context"
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
+
+// psJSON renders "id|state|instance label" rows as `podman ps --format json`
+// does; an empty label is a container without one.
+func psJSON(t *testing.T, rows ...string) string {
+	t.Helper()
+	list := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		f := strings.SplitN(row, "|", 3)
+		labels := map[string]string{"io.buildah.version": "1.0"}
+		if f[2] != "" {
+			labels[instanceLabelKey] = f[2]
+		}
+		list = append(list, map[string]any{"Id": f[0], "State": f[1], "Labels": labels})
+	}
+	out, err := json.Marshal(list)
+	if err != nil {
+		t.Fatalf("marshal ps rows: %v", err)
+	}
+	return string(out)
+}
 
 // fakePrunePodman writes a shell script that stands in for podman: `ps` prints
 // psOutput, `rm` records its arguments to rm.args. Returns the script path and
@@ -43,22 +65,22 @@ func fakePrunePodman(t *testing.T, psOutput string) (script, rmArgs string) {
 // live sandboxes on every boot of a shared podman user.
 func TestPruneOrphanedContainers_ScopedByInstanceLabel(t *testing.T) {
 	const livePID = "31337"
-	psOutput := strings.Join([]string{
-		"aaa|running|4242@100",             // owner pid dead → crashed prior run → remove
-		"bbb|running|" + thisInstanceLabel, // this instance's own container → skip
-		"ccc|exited|4242@100",              // not running → always remove
-		"ddd|running|",                     // unlabeled (pre-label build) but running → skip
-		"eee|running|" + livePID + "@50",   // live sibling instance → skip
-		"fff|created|",                     // not running → always remove
-		"ggg|running|not-a-label",          // malformed label, can't attribute → skip
+	psOutput := psJSON(t,
+		"aaa|running|4242@100",           // owner pid dead → crashed prior run → remove
+		"bbb|running|"+thisInstanceLabel, // this instance's own container → skip
+		"ccc|exited|4242@100",            // not running → always remove
+		"ddd|running|",                   // unlabeled (pre-label build) but running → skip
+		"eee|running|"+livePID+"@50",     // live sibling instance → skip
+		"fff|created|",                   // not running → always remove
+		"ggg|running|not-a-label",        // malformed label, can't attribute → skip
 		// The warm-pool race: this process's OWN containers can legitimately be
 		// in "created" state while the sweep lists them, because the sweep runs
 		// after buildInteractiveEngine has started the pool filling. Before the
 		// own-label check these two were force-removed by their own process at
 		// every boot, since the created/exited branch ignored the label.
-		"hhh|created|" + thisInstanceLabel,
-		"iii|exited|" + thisInstanceLabel,
-	}, "\n") + "\n"
+		"hhh|created|"+thisInstanceLabel,
+		"iii|exited|"+thisInstanceLabel,
+	)
 	script, rmArgs := fakePrunePodman(t, psOutput)
 
 	origPidAlive, origPidStartedAt := pidAlive, pidStartedAtUnix
@@ -97,7 +119,7 @@ func TestPruneOrphanedContainers_ScopedByInstanceLabel(t *testing.T) {
 // TestPruneOrphanedContainers_NothingToPrune covers the boring boot: no
 // leftover containers means zero removals, no error, and no `podman rm` call.
 func TestPruneOrphanedContainers_NothingToPrune(t *testing.T) {
-	script, rmArgs := fakePrunePodman(t, "\n")
+	script, rmArgs := fakePrunePodman(t, "[]\n")
 
 	removed, err := PruneOrphanedContainers(context.Background(), script)
 	if err != nil {
@@ -267,4 +289,45 @@ func TestPruneOrphanedBridgeFiles(t *testing.T) {
 	if n, err := PruneOrphanedBridgeFiles(filepath.Join(dir, "missing")); n != 0 || err != nil {
 		t.Errorf("missing dir: got (%d, %v), want (0, nil)", n, err)
 	}
+}
+
+// TestListSandboxContainers_RealPodman reads the listing from the podman
+// installed here. The tests above fake podman, so they passed while the real
+// one refused the sweep's own --format (QA #2102). It only lists: running the
+// sweep itself could remove another fleet's leftovers on a shared machine.
+func TestListSandboxContainers_RealPodman(t *testing.T) {
+	podman, err := exec.LookPath("podman")
+	if err != nil {
+		t.Skip("podman not installed")
+	}
+	image := os.Getenv("FLEET_SANDBOX_IMAGE")
+	if image == "" {
+		image = "localhost/fleet-sandbox:latest"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := exec.CommandContext(ctx, podman, "image", "exists", image).Run(); err != nil {
+		t.Skipf("sandbox image %s not present", image)
+	}
+	out, err := exec.CommandContext(ctx, podman, "create", "--name", containerNamePrefix+"listtest-"+strings.ReplaceAll(thisInstanceLabel, "@", "-"),
+		"--label", instanceLabelKey+"="+thisInstanceLabel, image, "true").Output()
+	if err != nil {
+		t.Fatalf("podman create: %v", err)
+	}
+	id := strings.TrimSpace(string(out))
+	t.Cleanup(func() { _ = exec.Command(podman, "rm", "-f", id).Run() })
+
+	containers, err := listSandboxContainers(ctx, podman)
+	if err != nil {
+		t.Fatalf("listSandboxContainers: %v", err)
+	}
+	for _, c := range containers {
+		if c.ID == id {
+			if c.State != "created" || c.Labels[instanceLabelKey] != thisInstanceLabel {
+				t.Errorf("listed as state %q label %q, want created %q", c.State, c.Labels[instanceLabelKey], thisInstanceLabel)
+			}
+			return
+		}
+	}
+	t.Fatalf("container %s is not in the listing", id)
 }

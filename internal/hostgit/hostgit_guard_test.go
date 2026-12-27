@@ -53,6 +53,7 @@ var execSitesAllowed = map[string]string{
 	"internal/sandbox/prewarm.go.PrewarmKeepIDImage":                    "the operator-configured podman binary",
 	"internal/sandbox/prewarm.go.podmanImageID":                         "the operator-configured podman binary",
 	"internal/sandbox/prune.go.PruneOrphanedContainers":                 "the operator-configured podman binary",
+	"internal/sandbox/prune.go.listSandboxContainers":                   "the operator-configured podman binary",
 	"internal/sandbox/stats.go.pollOnce":                                "the operator-configured podman binary",
 	"internal/sandbox/storage_probe.go.ProbeStorageOptSupport":          "the operator-configured podman binary",
 	"internal/sched/scheduler/scheduler.go.Scheduler.evalRunIf":         "a task's run_if gate: an operator-authored host-side shell command by design (#269); if it runs git, that is the operator's command, not one fleet issues",

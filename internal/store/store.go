@@ -1672,7 +1672,10 @@ func stripPublicShareContentFields(raw json.RawMessage) json.RawMessage {
 // alternative to the TTL hard-delete in SweepExpired — conversations are filed
 // away rather than destroyed. Project conversations (#509) are exempt like
 // they are from the sweep: auto-archiving one would silently pull it out of
-// its project's rail tree.
+// its project's rail tree. So is a chat with a patrol or timer (QA #2102): a
+// monthly patrol's chat is quiet between runs because nothing is due, not
+// because it is finished with, and this UPDATE, unlike SetArchived, pauses
+// nothing, so it left an active patrol inside an archived chat.
 func (s *Store) AutoArchiveOlderThan(ctx context.Context, d time.Duration) (int, error) {
 	if d <= 0 {
 		return 0, nil
@@ -1681,7 +1684,8 @@ func (s *Store) AutoArchiveOlderThan(ctx context.Context, d time.Duration) (int,
 	cutoff := time.Now().Add(-d).Unix()
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE conversations SET archived_at = $1, updated_at = $2
-		 WHERE pinned = FALSE AND archived_at IS NULL AND project_id IS NULL AND COALESCE(multiplayer, FALSE) = FALSE AND COALESCE(team_visible, FALSE) = FALSE AND updated_at < $3`,
+		 WHERE pinned = FALSE AND archived_at IS NULL AND project_id IS NULL AND COALESCE(multiplayer, FALSE) = FALSE AND COALESCE(team_visible, FALSE) = FALSE AND updated_at < $3
+		   AND `+noLiveScheduleClause,
 		now, now, cutoff,
 	)
 	if err != nil {
@@ -1738,7 +1742,11 @@ func (s *Store) Delete(ctx context.Context, userEmail, convID string) error {
 // mirrors it (web/src/app/chat/ui/deleteAllUnpinnedScope.ts).
 const temporaryConversationClause = `pinned = FALSE AND archived_at IS NULL AND deleted_at IS NULL AND share_token IS NULL AND project_id IS NULL` +
 	` AND COALESCE(multiplayer, FALSE) = FALSE AND COALESCE(team_visible, FALSE) = FALSE` +
-	` AND NOT EXISTS (SELECT 1 FROM ` + chatSchedulesTable + ` cs WHERE cs.conversation_id = conversations.id AND cs.status IN ('active', 'paused'))`
+	` AND ` + noLiveScheduleClause
+
+// noLiveScheduleClause holds for a conversation with no armed or paused patrol
+// or timer.
+const noLiveScheduleClause = `NOT EXISTS (SELECT 1 FROM ` + chatSchedulesTable + ` cs WHERE cs.conversation_id = conversations.id AND cs.status IN ('active', 'paused'))`
 
 // The bulk deletes below come in two steps, so that the caller can stop what
 // is running in the chats before they go (internal/httpapi

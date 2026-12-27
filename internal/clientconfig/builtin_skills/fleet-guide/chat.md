@@ -149,7 +149,9 @@ still ahead, numbered as the Launchpad counts its steps:
    by default for a new chat start ticked, and you tick or untick the rest for
    this patrol. A connector that still needs credentials shows **Set up**, and
    **Connect another tool** opens **Settings → Connections** — both in a new
-   tab, and the list refreshes when you come back.
+   tab, and the list refreshes when you come back. With nothing connected yet,
+   the step says so; you can still go on, and the patrol has only the
+   assistant's built-in tools until you connect one.
 4. **Set your ground rules.** Pick **Who's on watch** (the workspace default
    persona unless you choose another, including your own personas), and save
    your **non-negotiables** — tap a suggestion or write your own and press
@@ -2170,6 +2172,8 @@ you share it yourself. When Multiplayer mode is on:
   back to it on a branch they made of it. Someone you removed, or who is not
   allowed to take part, gets the read-only view instead while the chat is
   shared with their team.
+- A teammate's message, and the reply to it, appears in a chat you have open
+  within a few seconds; you do not need to reload.
 - Every message shows the sender's email above their bubble, and each turn runs
   under **the sender's own account** — using the sender's email, skills,
   per-user connector accounts, approval cards, and those of their personal
@@ -2180,9 +2184,12 @@ you share it yourself. When Multiplayer mode is on:
   teammate's words under the owner's account. Under a teammate's message,
   send a message of your own to ask again.
 - By default, everyone on the owner's team (or workspace) can participate. In the
-  share dialog under **People who can participate**, the owner can remove
-  specific people with `×`, restore removed people with `+`, or invite someone
-  with **Add person by email**.
+  share dialog under **People who can participate**, the owner can take someone
+  out with **Remove**, let them in again with **Add back**, or invite someone
+  with **Add person by email**. Someone removed is out at once, in a chat they
+  already have open too: a reply running for them stops, and a message they
+  send is refused. While the chat is also shared with the team, a teammate you
+  removed can still read it; choose **Stop sharing** to end that.
 
 **Transferring a chat.** To hand a chat to someone else, with its dashboard,
 files and patrols, open the chat's `⋯` menu in the sidebar and choose

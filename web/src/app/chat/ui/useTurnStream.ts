@@ -4319,6 +4319,14 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           }
         }
       }
+      // A chat this tab still shows but the server no longer opens for us: its
+      // owner removed us from Multiplayer (or stopped sharing), or it was
+      // deleted. The server never says which, so neither does this.
+      if (response.status === 404 && errorText.trim() === "conversation not found" && target && !isPendingKey(target)) {
+        throw new Error(
+          tr("You can no longer send messages in this chat. It was deleted, or you no longer have access to it."),
+        );
+      }
       const refusal = parseLockdownModelRefusal(response.status, errorText);
       if (refusal) {
         // The server refused our model and named the one this conversation may

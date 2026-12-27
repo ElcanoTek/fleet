@@ -126,6 +126,60 @@ func TestAutoArchiveOlderThan(t *testing.T) {
 	}
 }
 
+// TestAutoArchiveSkipsChatsWithPatrols: a chat with an armed or paused patrol
+// or timer is not auto-archived (QA #2102). The archive a person asks for
+// pauses the chat's patrols; this one paused nothing, so a monthly patrol went
+// on running, and spending, in an archived chat. Once the patrol is gone the
+// chat is archived like any other.
+func TestAutoArchiveSkipsChatsWithPatrols(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	seedAccount(t, s, "u@x.com")
+	ctx := context.Background()
+
+	arm := func(title string, in ChatScheduleInput) (string, *ChatSchedule) {
+		t.Helper()
+		conv, err := s.CreateConversation(ctx, "u@x.com", title, "victoria", "", false)
+		if err != nil {
+			t.Fatalf("CreateConversation(%s): %v", title, err)
+		}
+		in.ConversationID, in.UserEmail, in.Prompt = conv.ID, "u@x.com", "check"
+		sched, err := s.CreateChatSchedule(ctx, in)
+		if err != nil {
+			t.Fatalf("CreateChatSchedule(%s): %v", title, err)
+		}
+		return conv.ID, sched
+	}
+	monthly, monthlySched := arm("monthly", ChatScheduleInput{CronExpr: "0 9 1 * *"})
+	timer, _ := arm("timer", ChatScheduleInput{DurationSeconds: 20 * 24 * 3600})
+	paused, pausedSched := arm("paused", ChatScheduleInput{CronExpr: "0 9 * * *"})
+	pause := ChatScheduleStatusPaused
+	if _, err := s.UpdateChatSchedule(ctx, "u@x.com", paused, pausedSched.ID, ChatSchedulePatch{Status: &pause}); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	for _, id := range []string{monthly, timer, paused} {
+		backdate(ctx, t, s, id, 40*24*time.Hour)
+	}
+
+	if n, err := s.AutoArchiveOlderThan(ctx, 30*24*time.Hour); err != nil || n != 0 {
+		t.Fatalf("AutoArchiveOlderThan = (%d, %v), want nothing archived", n, err)
+	}
+	for _, id := range []string{monthly, timer, paused} {
+		if got, _ := s.Get(ctx, "u@x.com", id); got == nil || got.ArchivedAt != nil {
+			t.Errorf("chat %s with a patrol or timer was auto-archived", id)
+		}
+	}
+
+	if _, err := s.CancelChatSchedule(ctx, "u@x.com", monthly, monthlySched.ID); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	backdate(ctx, t, s, monthly, 40*24*time.Hour)
+	if n, err := s.AutoArchiveOlderThan(ctx, 30*24*time.Hour); err != nil || n != 1 {
+		t.Fatalf("after the patrol was removed: AutoArchiveOlderThan = (%d, %v), want 1", n, err)
+	}
+}
+
 // TestSweep_ArchivedExemptFromTTL proves an archived conversation is NOT
 // TTL-hard-deleted even when long-stale — archive is a "keep" state like pin.
 func TestSweep_ArchivedExemptFromTTL(t *testing.T) {

@@ -109,7 +109,7 @@ export function AutonomousRiskModal({
             </div>
             <p className="m-0 mt-1 text-xs leading-relaxed text-[var(--color-text-primary)]">
               {tr(
-                "Bundle-configured connector actions (unless blocked by your deployment), optional connector activations, self-addressed owner emails, and eligible prefilled forms (after a 10s countdown) run without asking.",
+                "Connector actions (unless your deployment blocks them), turning on optional connectors, emails to yourself, and eligible prefilled forms (after a 10s countdown) run without asking.",
               )}
             </p>
           </div>
