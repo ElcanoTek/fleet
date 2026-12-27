@@ -180,6 +180,12 @@ const ADMIN_NOTE_POLL_MS = 60_000;
 // open, visible chat. A tab shown again reads at once.
 export const SCHEDULE_POLL_MS = 30_000;
 
+/** How often an idle, visible chat asks whether a turn it did not start is
+ * running or has just finished: a teammate's in a Multiplayer chat, where
+ * people wait for each other's messages, or a patrol's. */
+export const MULTIPLAYER_POLL_MS = 5_000;
+export const PATROL_TURN_POLL_MS = 15_000;
+
 // Whether the signed-in person has a team, as this tab knows it: "loading"
 // until the account read (or the team list's own answer) says.
 type TeamMembership = "loading" | "no_team" | "has_team";
@@ -7553,30 +7559,6 @@ export function ChatExperience({
     return true;
   };
 
-  // When the open conversation has an active patrol and is currently idle,
-  // poll /inflight via reattachToConv every 15s while the tab is visible so
-  // background patrol turns stream live onto the screen automatically as soon
-  // as the server's sweep fires them.
-  useEffect(() => {
-    const convId = activeConversationId;
-    if (
-      !convId ||
-      isPendingKey(convId) ||
-      activePatrolCount === 0 ||
-      isStreaming
-    ) {
-      return;
-    }
-    const id = window.setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
-        return;
-      }
-      if (attachedConvIdsRef.current.has(convId)) return;
-      void reattachToConvRef.current(convId);
-    }, 15000);
-    return () => window.clearInterval(id);
-  }, [activeConversationId, activePatrolCount, isStreaming, attachedConvIdsRef]);
-
   // A scheduled run that cannot start (the previous run is still going, or
   // the chat's queue is full) is skipped without a turn, so nothing streams
   // to this tab and the poll above sees nothing. Re-read the schedules once
@@ -8029,6 +8011,60 @@ export function ChatExperience({
     // attachedConvIdsRef is a stable ref from useTurnStreamState — listing
     // it keeps exhaustive-deps honest without changing the mount-once run.
   }, [attachedConvIdsRef]);
+
+  // Finished turns this tab has already shown, or re-read the chat for.
+  const seenFinishedTurnRef = useRef(new Map<string, string>());
+  // followOutsideTurn puts a turn started elsewhere on screen: it attaches to
+  // one still running, and re-reads the chat once for one that started and
+  // finished between two polls, which leaves nothing to attach to.
+  const followOutsideTurn = useCallback(
+    async (convId: string) => {
+      if (await reattachToConvRef.current(convId)) return;
+      const url = conversationApiUrl(convId, "/inflight");
+      if (!url || attachedConvIdsRef.current.has(convId)) return;
+      const probe = (await fetch(url, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null)) as { inflight?: boolean; turn_id?: string } | null;
+      const turn = probe?.inflight ? "" : (probe?.turn_id ?? "");
+      if (
+        !turn ||
+        turn === currentTurnIdByConvRef.current.get(convId) ||
+        turn === seenFinishedTurnRef.current.get(convId) ||
+        attachedConvIdsRef.current.has(convId) ||
+        isRecoveringConvRef.current(convId) ||
+        activeConversationIdRef.current !== convId
+      )
+        return;
+      seenFinishedTurnRef.current.set(convId, turn);
+      await loadConversationRef.current(convId, { background: true, preserveScroll: true, restore: true });
+    },
+    [attachedConvIdsRef, currentTurnIdByConvRef],
+  );
+
+  // While the open conversation is idle and the tab is visible, watch for
+  // turns this tab did not start (followOutsideTurn): a patrol's, and in a
+  // Multiplayer chat another person's. Multiplayer was missing here (QA
+  // #2101): a teammate's message showed only after a reload.
+  const activeIsMultiplayer = Boolean(activeConversation?.multiplayer);
+  useEffect(() => {
+    const convId = activeConversationId;
+    if (
+      !convId ||
+      isPendingKey(convId) ||
+      (activePatrolCount === 0 && !activeIsMultiplayer) ||
+      isStreaming
+    ) {
+      return;
+    }
+    const id = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        return;
+      }
+      if (attachedConvIdsRef.current.has(convId)) return;
+      void followOutsideTurn(convId);
+    }, activeIsMultiplayer ? MULTIPLAYER_POLL_MS : PATROL_TURN_POLL_MS);
+    return () => window.clearInterval(id);
+  }, [activeConversationId, activePatrolCount, activeIsMultiplayer, isStreaming, attachedConvIdsRef, followOutsideTurn]);
 
   // Stream watchdog. The tab-return listener above only fires on a visibility
   // /focus/online transition, and a phone that unlocks straight back into the

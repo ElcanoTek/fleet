@@ -2172,6 +2172,8 @@ you share it yourself. When Multiplayer mode is on:
   back to it on a branch they made of it. Someone you removed, or who is not
   allowed to take part, gets the read-only view instead while the chat is
   shared with their team.
+- A teammate's message, and the reply to it, appears in a chat you have open
+  within a few seconds; you do not need to reload.
 - Every message shows the sender's email above their bubble, and each turn runs
   under **the sender's own account** — using the sender's email, skills,
   per-user connector accounts, approval cards, and those of their personal

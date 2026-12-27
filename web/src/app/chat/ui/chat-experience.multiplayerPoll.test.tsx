@@ -1,0 +1,147 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { ChatExperience, MULTIPLAYER_POLL_MS, type ConversationSummary } from "./chat-experience";
+import { clearChatSession } from "./chatSessionStore";
+import type { HistoryEntry } from "./history";
+import { withoutHistoryWindow } from "./historyWindow.testing";
+
+// jsdom has no layout, so the real virtualizer mounts no transcript rows.
+vi.mock("@tanstack/react-virtual", () => ({
+  useVirtualizer: (opts: { count: number; getItemKey: (i: number) => string | number }) => ({
+    getVirtualItems: () =>
+      Array.from({ length: opts.count }, (_, i) => ({
+        index: i,
+        key: opts.getItemKey(i),
+        start: i * 180,
+        size: 180,
+        end: (i + 1) * 180,
+        lane: 0,
+      })),
+    getTotalSize: () => opts.count * 180,
+    measureElement: () => {},
+    scrollToIndex: () => {},
+    getOffsetForIndex: () => [0, "start"],
+  }),
+}));
+
+// QA #2101: a teammate's turn in an open Multiplayer chat showed only after a
+// reload. The idle tab now asks for turns it did not start, and re-reads the
+// chat once for one that finished between two polls.
+function mockBackend(multiplayer: boolean) {
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+  const conv: ConversationSummary = {
+    id: "conv-a",
+    title: "Room",
+    persona: "assistant",
+    model: "vendor/one",
+    pinned: false,
+    updated_at: 1767225600,
+    multiplayer,
+  };
+  const state = { turn: "" };
+  const history: HistoryEntry[] = [
+    { id: 1, type: "text", role: "user", content: { text: "Hello room." } },
+    { id: 2, type: "text", role: "assistant", content: { text: "Hello." } },
+  ];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = withoutHistoryWindow(String(input));
+    if (init?.method && init.method !== "GET") return json({}, 500);
+    if (url === "/api/conversations") return json({ conversations: [conv] });
+    if (url === "/api/conversations?archived=true") return json({ conversations: [] });
+    if (url === "/api/personas") return json({ personas: ["assistant"], default: "assistant" });
+    if (url === "/api/conversations/conv-a") return json({ conversation: conv, history: [...history], schedules: [] });
+    if (url === "/api/conversations/conv-a/inflight")
+      return json(state.turn ? { inflight: false, turn_id: state.turn, last_event_id: 9 } : { inflight: false });
+    if (url.includes("/queue")) return json({ items: [] });
+    return json({}, 404);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const reads = () =>
+    fetchMock.mock.calls.filter(([u]) => withoutHistoryWindow(String(u)) === "/api/conversations/conv-a").length;
+  const teammateTurn = () => {
+    state.turn = "turn-bob";
+    history.push(
+      { id: 3, type: "text", role: "user", content: { text: "Bob here.", sender_email: "bob@example.com" } },
+      { id: 4, type: "text", role: "assistant", content: { text: "Hi Bob." } },
+    );
+  };
+  return { reads, teammateTurn };
+}
+
+let visibility: DocumentVisibilityState = "visible";
+function setVisibility(next: DocumentVisibilityState) {
+  visibility = next;
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
+async function advance(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+async function openChat() {
+  render(<ChatExperience initialUserEmail="user@example.com" />);
+  expect(await screen.findByText("Hello.")).toBeInTheDocument();
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  visibility = "visible";
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({
+      matches: false,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+    })),
+  );
+  Element.prototype.scrollIntoView = vi.fn();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  delete (document as { visibilityState?: unknown }).visibilityState;
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  clearChatSession();
+  window.history.replaceState(null, "", "/");
+});
+
+describe("an open Multiplayer chat follows a teammate's turn", () => {
+  it("shows a turn that ran between two polls, and reads the chat once for it", async () => {
+    const backend = mockBackend(true);
+    await openChat();
+    const before = backend.reads();
+    backend.teammateTurn();
+    await advance(MULTIPLAYER_POLL_MS);
+    await waitFor(() => expect(screen.getByText("Hi Bob.")).toBeInTheDocument());
+    expect(screen.getByText("Bob here.")).toBeInTheDocument();
+    await advance(MULTIPLAYER_POLL_MS * 3);
+    expect(backend.reads()).toBe(before + 1);
+  });
+
+  it("asks nothing while the tab is hidden", async () => {
+    const backend = mockBackend(true);
+    await openChat();
+    const before = backend.reads();
+    setVisibility("hidden");
+    backend.teammateTurn();
+    await advance(MULTIPLAYER_POLL_MS * 4);
+    expect(backend.reads()).toBe(before);
+  });
+
+  it("leaves an ordinary chat alone", async () => {
+    const backend = mockBackend(false);
+    await openChat();
+    const before = backend.reads();
+    backend.teammateTurn();
+    await advance(MULTIPLAYER_POLL_MS * 4);
+    expect(backend.reads()).toBe(before);
+  });
+});
