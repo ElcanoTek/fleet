@@ -16,9 +16,12 @@ fails preflight.
 
 Install Podman, kind, kubectl and Go. Build `localhost/fleet-sandbox:latest`
 with `scripts/build-sandbox-image.sh`. The example below uses rootless Podman
-and Calico; kind's default CNI does not enforce the required policies.
+and Calico, a CNI production clusters run. (kind's own default CNI enforced the
+same egress policies when checked with kind v0.33.0; older releases may not.)
 
-Create a fresh directory and cluster, keeping all credentials outside the repo:
+Create a fresh directory and cluster, keeping all credentials outside the repo.
+The directory holds a copy of the sandbox image (about 2 GB); where `/tmp` is a
+small tmpfs, point `TMPDIR` at a disk first:
 
 ```sh
 live_root=$(mktemp -d)
