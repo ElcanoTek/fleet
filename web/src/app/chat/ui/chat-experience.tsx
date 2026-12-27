@@ -8014,29 +8014,49 @@ export function ChatExperience({
 
   // Finished turns this tab has already shown, or re-read the chat for.
   const seenFinishedTurnRef = useRef(new Map<string, string>());
+  // Conversations currently being polled by followOutsideTurn so slow history
+  // reads do not pile up on subsequent ticks.
+  const followingTurnRef = useRef(new Set<string>());
   // followOutsideTurn puts a turn started elsewhere on screen: it attaches to
   // one still running, and re-reads the chat once for one that started and
   // finished between two polls, which leaves nothing to attach to.
   const followOutsideTurn = useCallback(
     async (convId: string) => {
-      if (await reattachToConvRef.current(convId)) return;
-      const url = conversationApiUrl(convId, "/inflight");
-      if (!url || attachedConvIdsRef.current.has(convId)) return;
-      const probe = (await fetch(url, { cache: "no-store" })
-        .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null)) as { inflight?: boolean; turn_id?: string } | null;
-      const turn = probe?.inflight ? "" : (probe?.turn_id ?? "");
-      if (
-        !turn ||
-        turn === currentTurnIdByConvRef.current.get(convId) ||
-        turn === seenFinishedTurnRef.current.get(convId) ||
-        attachedConvIdsRef.current.has(convId) ||
-        isRecoveringConvRef.current(convId) ||
-        activeConversationIdRef.current !== convId
-      )
-        return;
-      seenFinishedTurnRef.current.set(convId, turn);
-      await loadConversationRef.current(convId, { background: true, preserveScroll: true, restore: true });
+      if (followingTurnRef.current.has(convId)) return;
+      followingTurnRef.current.add(convId);
+      try {
+        if (await reattachToConvRef.current(convId)) return;
+        const url = conversationApiUrl(convId, "/inflight");
+        if (!url || attachedConvIdsRef.current.has(convId)) return;
+        const probe = (await fetch(url, { cache: "no-store" })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null)) as { inflight?: boolean; turn_id?: string } | null;
+        const turn = probe?.inflight ? "" : (probe?.turn_id ?? "");
+        if (
+          !turn ||
+          turn === currentTurnIdByConvRef.current.get(convId) ||
+          turn === seenFinishedTurnRef.current.get(convId) ||
+          attachedConvIdsRef.current.has(convId) ||
+          isRecoveringConvRef.current(convId) ||
+          activeConversationIdRef.current !== convId
+        )
+          return;
+        try {
+          await loadConversationRef.current(convId, {
+            background: true,
+            preserveScroll: true,
+            restore: true,
+            onApplied: () => {
+              seenFinishedTurnRef.current.set(convId, turn);
+            },
+          });
+        } catch {
+          // Transient load failure: leave seenFinishedTurnRef unset so a
+          // subsequent poll retries once history can be read.
+        }
+      } finally {
+        followingTurnRef.current.delete(convId);
+      }
     },
     [attachedConvIdsRef, currentTurnIdByConvRef],
   );

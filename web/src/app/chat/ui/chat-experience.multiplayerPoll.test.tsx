@@ -38,7 +38,7 @@ function mockBackend(multiplayer: boolean) {
     updated_at: 1767225600,
     multiplayer,
   };
-  const state = { turn: "" };
+  const state = { turn: "", failNextRead: false };
   const history: HistoryEntry[] = [
     { id: 1, type: "text", role: "user", content: { text: "Hello room." } },
     { id: 2, type: "text", role: "assistant", content: { text: "Hello." } },
@@ -49,7 +49,13 @@ function mockBackend(multiplayer: boolean) {
     if (url === "/api/conversations") return json({ conversations: [conv] });
     if (url === "/api/conversations?archived=true") return json({ conversations: [] });
     if (url === "/api/personas") return json({ personas: ["assistant"], default: "assistant" });
-    if (url === "/api/conversations/conv-a") return json({ conversation: conv, history: [...history], schedules: [] });
+    if (url === "/api/conversations/conv-a") {
+      if (state.failNextRead) {
+        state.failNextRead = false;
+        return json({ error: "temporary error" }, 503);
+      }
+      return json({ conversation: conv, history: [...history], schedules: [] });
+    }
     if (url === "/api/conversations/conv-a/inflight")
       return json(state.turn ? { inflight: false, turn_id: state.turn, last_event_id: 9 } : { inflight: false });
     if (url.includes("/queue")) return json({ items: [] });
@@ -65,7 +71,10 @@ function mockBackend(multiplayer: boolean) {
       { id: 4, type: "text", role: "assistant", content: { text: "Hi Bob." } },
     );
   };
-  return { reads, teammateTurn };
+  const failNextRead = () => {
+    state.failNextRead = true;
+  };
+  return { reads, teammateTurn, failNextRead };
 }
 
 let visibility: DocumentVisibilityState = "visible";
@@ -143,5 +152,21 @@ describe("an open Multiplayer chat follows a teammate's turn", () => {
     backend.teammateTurn();
     await advance(MULTIPLAYER_POLL_MS * 4);
     expect(backend.reads()).toBe(before);
+  });
+
+  it("retries on the next poll when a history read fails transiently", async () => {
+    const backend = mockBackend(true);
+    await openChat();
+    const before = backend.reads();
+    backend.teammateTurn();
+    backend.failNextRead();
+    await advance(MULTIPLAYER_POLL_MS);
+    expect(backend.reads()).toBe(before + 1);
+    expect(screen.queryByText("Hi Bob.")).not.toBeInTheDocument();
+    await advance(MULTIPLAYER_POLL_MS);
+    await waitFor(() => expect(screen.getByText("Hi Bob.")).toBeInTheDocument());
+    expect(backend.reads()).toBe(before + 2);
+    await advance(MULTIPLAYER_POLL_MS * 3);
+    expect(backend.reads()).toBe(before + 2);
   });
 });
