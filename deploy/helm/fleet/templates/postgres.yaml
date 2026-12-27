@@ -19,6 +19,11 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "fleet.labels" . | nindent 4 }}
+  annotations:
+    # Kept on uninstall because the StatefulSet's data volume is: Postgres
+    # reads the password only when it initializes an empty volume, so a
+    # reinstall that generated a new one could never sign in to the kept data.
+    helm.sh/resource-policy: keep
 type: Opaque
 stringData:
   password: {{ $password | quote }}

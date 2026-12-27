@@ -20,10 +20,10 @@ this chart, and an empty-cluster-to-working-fleet guide — fork
 | Piece | Object | Notes |
 | --- | --- | --- |
 | Control plane | Deployment (1 replica, Recreate) | chat :8080 + orchestrator :8000 + the web UI :3000; no replica knob — the scheduler is single-owner. Probes on the chat port: startup and liveness `/livez`, readiness `/readyz` (not `/healthz`, which answers 503 while a model's circuit breaker is open; see the guide's "Health probes") |
-| Sandbox RBAC | Role/RoleBinding | exactly the verbs the boot preflight checks: pods create/get/list/delete, pods/exec create, PVC + NetworkPolicy get |
+| Sandbox RBAC | Role/RoleBinding | exactly the verbs the boot preflight checks: pods create/get/list/delete, pods/exec create/get, PVC + NetworkPolicy get |
 | Workspace | RWX PVC | mounted at the SAME path in the control plane and every sandbox pod |
 | Sealed egress | NetworkPolicy `fleet-sandbox-deny-all` | selects pods labeled `fleet.elcanotek.com/egress=none`; the preflight requires it to exist |
-| Postgres | optional StatefulSet | evaluation only — production points at a managed database |
+| Postgres | optional StatefulSet | evaluation only — production points at a managed database. `helm uninstall` keeps its data volume and its password Secret (`<release>-postgres`), like the workspace and data claims; delete them by hand to start empty |
 | Ingress | optional | routes to the control plane's web port (3000): the web UI and its `/api`, served by the fleet binary |
 
 ## Minimum install
@@ -50,13 +50,20 @@ cosign verify-blob --bundle SHA256SUMS.sigstore.json \
 sha256sum -c --ignore-missing SHA256SUMS
 helm install fleet "./$CHART" \
   --namespace fleet \
+  --set networkPolicies.openEgress.create=true \
   --set postgres.enabled=true \
   --set config.existingSecret=fleet-secrets
 
 # …or the chart from a checkout, told which release to run:
 helm install fleet deploy/helm/fleet --namespace fleet --set image.tag="${TAG}" \
+  --set networkPolicies.openEgress.create=true \
   --set postgres.enabled=true --set config.existingSecret=fleet-secrets
 ```
+
+`networkPolicies.openEgress.create=true` is needed because the default network
+mode is `open` and fleet refuses to start in that mode without the policy. Leave
+it out only with `config.env.FLEET_DEFAULT_NETWORK_MODE=lockdown`, or when you
+manage that egress yourself (the guide's checklist, item 4).
 
 Both default to the images every release publishes, signed with keyless cosign
 and carrying an SBOM and SLSA provenance (ADR-0100):
@@ -73,7 +80,8 @@ install notes warn that it is not digest-pinned. For an image with your
 client bundle baked in, build it `FROM` the published one. Verify the images
 before you deploy them; the deployment guide shows the `cosign verify` line.
 
-Every `config.env` key is described in `values.schema.json` (generated from
+A `config.env` key the chart also sets replaces the chart's value. Every
+`config.env` key is described in `values.schema.json` (generated from
 the configuration registry — see docs/CONFIGURATION.md).
 
 ## Honest scope

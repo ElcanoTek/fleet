@@ -146,8 +146,28 @@ func TestHelmStampDigests(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if strings.Contains(string(out), "WARNING") {
+	if strings.Contains(string(out), "NOT digest-pinned") {
 		t.Errorf("NOTES warns although both images are digest-pinned:\n%s", out)
+	}
+
+	// NOTES also warns when this install would refuse to boot: open network
+	// mode (the default) with nothing creating the open-egress policy.
+	const refuses = "WARNING: fleet will REFUSE TO START"
+	if !strings.Contains(string(out), refuses) {
+		t.Errorf("NOTES does not warn that the default values cannot boot:\n%s", out)
+	}
+	for _, set := range []string{
+		"networkPolicies.openEgress.create=true",
+		"networkPolicies.openEgress.acknowledgeUnrestricted=true",
+		"config.env.FLEET_DEFAULT_NETWORK_MODE=lockdown",
+	} {
+		out, err = exec.Command("helm", "template", "ci", notes, "--show-only", "templates/notes-render.yaml", "--set", set).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if strings.Contains(string(out), refuses) {
+			t.Errorf("%s: NOTES still warns:\n%s", set, out)
+		}
 	}
 	_ = os.Remove(tgz)
 }
