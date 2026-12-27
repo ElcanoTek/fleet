@@ -217,9 +217,9 @@ schedules, and leaves these broken until you do the matching step:
 | `FLEET_MCP_OAUTH_ENCRYPTION_KEY` (env file) | No stored credential can be read. Connections still *show* as connected, but their calls fail; admin LLM providers are not loaded at all (one unreadable key takes out every one of them; the boot log says so). |
 | `APP_SESSION_SECRET` (env file) | Everyone has to sign in again. Nothing is lost. |
 | the rest of the env file (`OPENROUTER_API_KEY`, SSO, connector variables) | whatever each one configures |
-| `api_keys.json` | Every API key answers 401. |
-| `attachments/` | Chats load and list the attachment names, but the model no longer sees the images on later turns. No error is shown; the log has a `loadHistoryImageParts` line. |
-| `temp_uploads/` | A scheduled task with an uploaded file fails when a connector in its run needs the file ("stage task inputs: …"); one that uses no such connector runs without it and can still report success. Re-running or copying the task is refused with "file not found". |
+| `data/api_keys.json` | Every API key answers 401. |
+| `data/attachments/` | Chats load and list the attachment names, but the model no longer sees the images on later turns. No error is shown; the log has a `loadHistoryImageParts` line. |
+| `data/temp_uploads/` | A scheduled task with an uploaded file fails when a connector in its run needs the file ("stage task inputs: …"); one that uses no such connector runs without it and can still report success. Re-running or copying the task is refused with "file not found". |
 | `workspace/` | Files and charts the assistant made answer 404. `mcp-runs/` in it is the [connector state](#connector-state), which `fleet backup --db=all` does archive. |
 
 Before you need it, copy these from the old box, next to the dumps but off that
@@ -228,12 +228,13 @@ box (and the env file apart from them):
 ```sh
 fleet backup --db=all --out /var/backups/fleet
 tar -czpf /root/fleet-data.tar.gz -C /var/lib/fleet \
-  attachments temp_uploads api_keys.json audit_log.jsonl workspace
+  data/attachments data/temp_uploads data/api_keys.json data/audit_log.jsonl workspace
 ```
 
-Those are the paths of a systemd install; leave out any that does not exist
-there. `FLEET_DATA_DIR`, `EMAIL_ATTACHMENT_DIR` and `FLEET_WORKSPACE_ROOT` move
-them.
+Those are the default paths of a systemd install (`WorkingDirectory=/var/lib/fleet`,
+`FLEET_DATA_DIR=./data`, `EMAIL_ATTACHMENT_DIR=./data/attachments`,
+`FLEET_WORKSPACE_ROOT=./workspace`); leave out any that does not exist there,
+or substitute the paths configured by those variables in `/etc/fleet/fleet.env`.
 
 On the new box, install the **same release or a newer one** (`bootstrap.sh`,
 [DEPLOYMENT.md](DEPLOYMENT.md)) with the **same data directory**: chats store the
@@ -248,7 +249,7 @@ fleet stop
 # 2. The files, then the connector state as of the dump:
 tar -xzpf /root/fleet-data.tar.gz -C /var/lib/fleet
 tar -xzpf /var/backups/fleet/fleet-files-….tar.gz -C /var/lib/fleet/workspace
-chown -R fleet:fleet /var/lib/fleet/{attachments,temp_uploads,api_keys.json,audit_log.jsonl,workspace}
+chown -R fleet:fleet /var/lib/fleet/data /var/lib/fleet/workspace
 # 3. The database:
 fleet restore --db=all /var/backups/fleet/fleet-all-….dump
 fleet restart
