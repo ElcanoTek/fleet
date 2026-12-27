@@ -3,6 +3,7 @@ package admincli
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -28,15 +29,12 @@ import (
 //     chat, core and sched: one snapshot, so the accounts and the chat and
 //     sched rows that name them are consistent with each other.
 //   - --db=chat / --db=sched dump that store's schema plus core, so each
-//     dump records the accounts its rows name. A sched dump still does not
-//     restore alone into an empty database: a sched restore never writes
-//     core (see checkSchedRestore).
+//     dump records the accounts its rows name. They are for inspection:
+//     fleet restore refuses them.
 //
-// Restore takes --db=all for a whole-database dump (all three schemas, in
-// one transaction), or one store: its schema, plus core for chat (whose
-// migrations own it). Old two-file backups restore one store at a time as
-// before. The custom (-Fc) format is what pg_restore consumes and supports
-// --clean/--if-exists for an idempotent restore-over-existing-DB.
+// Restore takes a whole-database dump only (#2049 M6): in one transaction it
+// drops and recreates the three schemas, then loads the dump (runPgRestoreAll),
+// so it is idempotent over an existing database and a failure changes nothing.
 //
 // Credentials never reach argv: the DSN is parsed and the password is passed to
 // the child via PGPASSWORD in its environment (visible only to the same user via
@@ -202,8 +200,7 @@ const singleStoreRestoreRefusal = "single-store restores are not supported any m
 //     two-file backup, a dump of the removed two-database layout);
 //   - a dump from before the one identity table (no core.users: its
 //     accounts unmerged in sched.users), which M4 and later cannot run;
-//   - a dump from before the one migration ledger (no core.schema_versions)
-//     over a database past the ledger's boundary (a version >= 200 ran).
+//   - a dump from before the one migration ledger (no core.schema_versions).
 //
 // Inside the restore transaction the three fleet schemas (chat, core, sched)
 // are dropped with CASCADE and recreated before the archive loads, so no
@@ -290,15 +287,34 @@ func pgRestoreAll(ctx context.Context, dsn, inPath string) error {
 		_ = restoreCmd.Process.Kill()
 	}
 	restoreErr := restoreCmd.Wait()
-	if copyErr == nil && restoreErr == nil {
+	committing := copyErr == nil && restoreErr == nil
+	if committing {
 		_, copyErr = io.WriteString(psqlIn, "\nCOMMIT;\n")
 	}
 	closeErr := psqlIn.Close()
 	psqlErr := psqlCmd.Wait()
-	for _, err := range []error{restoreErr, psqlErr, copyErr, closeErr} {
-		if err != nil {
-			return fmt.Errorf("pg_restore %s: %w", redactDSN(dsn), err)
-		}
+	return restoreFailure(redactDSN(dsn), inPath, committing, restoreErr, psqlErr, errors.Join(copyErr, closeErr))
+}
+
+// restoreFailure names the cause of a failed restore, or returns nil. The two
+// tools' own messages are already on stderr; this line must not blame the
+// wrong one. When psql stops first (no such database, server unreachable, an
+// SQL error) the pipe to it breaks and this process kills pg_restore, so
+// pg_restore's "signal: killed" is an effect, never the cause: restoreErr
+// counts only when nothing broke the copy. Before COMMIT is sent the one
+// transaction cannot have changed anything, and the error says so.
+func restoreFailure(target, inPath string, committing bool, restoreErr, psqlErr, pipeErr error) error {
+	unchanged := ""
+	if !committing {
+		unchanged = "; the restore is one transaction and it was not committed, so the database was not changed"
+	}
+	switch {
+	case restoreErr != nil && pipeErr == nil:
+		return fmt.Errorf("pg_restore could not read %s to the end (a damaged dump? its message is above): %w%s", inPath, restoreErr, unchanged)
+	case psqlErr != nil:
+		return fmt.Errorf("psql could not restore into %s (its message is above): %w%s", target, psqlErr, unchanged)
+	case pipeErr != nil:
+		return fmt.Errorf("send the dump to psql for %s: %w%s", target, pipeErr, unchanged)
 	}
 	return nil
 }
@@ -595,11 +611,9 @@ func cmdBackup(argv []string) int {
 	return 0
 }
 
-// cmdRestore handles `fleet restore --db=all|chat|sched FILE`. There is no
-// default: it overwrites a live database, so the operator names the target.
-// --db=all takes a whole-fleet dump (fleet-all-*.dump) and restores chat,
-// core and sched in one transaction; --db=chat / --db=sched restore one
-// store (an old two-file backup restores this way, one file each).
+// cmdRestore handles `fleet restore [--db=all] FILE`: a whole-fleet dump
+// (fleet-all-*.dump), chat, core and sched in one transaction. --db=chat and
+// --db=sched are refused with what to do instead (singleStoreRestoreRefusal).
 func cmdRestore(argv []string) int {
 	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
 	db := fs.String("db", "all", "what to restore: all (a fleet-all dump; the only restore since #2049 M6)")
@@ -633,7 +647,7 @@ func cmdRestore(argv []string) int {
 	if err := verifyDump(ctx, inPath); err != nil {
 		return errf(5, "%v", err)
 	}
-	// Restore OVERWRITES the live database (--clean --if-exists). Confirm on a TTY
+	// Restore OVERWRITES the live database (pgRestoreAll). Confirm on a TTY
 	// unless --no-confirm; in a pipe/CI a confirmation can't be answered, so a
 	// non-TTY without --no-confirm is refused rather than silently proceeding.
 	if code := confirmDestructive(stdConfirmIO(), noConfirm(), confirmPrompt{

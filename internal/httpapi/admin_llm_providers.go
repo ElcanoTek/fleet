@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
+	"github.com/ElcanoTek/fleet/internal/secretbox"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
 
@@ -254,6 +255,10 @@ func httpErrorForLLMProvider(w http.ResponseWriter, r *http.Request, err error) 
 	switch {
 	case errors.Is(err, store.ErrLLMProviderNotFound):
 		http.Error(w, err.Error(), http.StatusNotFound)
+	case errors.Is(err, secretbox.ErrWrongKey):
+		// The row is fine, the box's key is not (a restore without the old
+		// key): say what to do instead of a bare 500.
+		http.Error(w, secretbox.ErrWrongKey.Error(), http.StatusConflict)
 	case errors.Is(err, store.ErrLLMProviderExists), store.IsInputError(err):
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	default:
