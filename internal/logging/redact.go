@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/ElcanoTek/fleet/internal/redact"
 )
 
@@ -674,6 +676,10 @@ func walkReachable(v reflect.Value, owned bool, renders func(reflect.Type) bool)
 	return w.visit(v, false, owned, 0)
 }
 
+// connectErrorType is the one error type whose secret-named fields its own
+// Error() is known not to print (reachableWalk.visit).
+var connectErrorType = reflect.TypeFor[*pgconn.ConnectError]()
+
 type reachableWalk struct {
 	renders func(reflect.Type) bool
 	budget  *int
@@ -691,6 +697,19 @@ func (w reachableWalk) visit(v reflect.Value, mapKey, owned bool, depth int) boo
 		return true
 	}
 	t := v.Type()
+	// pgx's connection error, reached as an error (renders nil: not the
+	// self-marshaller check, whose code could print any field). It holds the
+	// whole pgconn.Config, Password included, but its Error() prints only the
+	// user, the database and the wrapped cause, so only that cause is walked.
+	// Without this every "cannot reach Postgres" line logged as {} or
+	// [unloggable value], hiding a wrong password or an unresolvable host
+	// from the operator. The text is still scrubbed by pattern and literal.
+	if t == connectErrorType && w.renders == nil {
+		if v.IsNil() {
+			return false
+		}
+		return w.visit(v.Elem().FieldByName("err"), false, owned, depth+1)
+	}
 	if !owned && w.renders != nil && w.renders(t) {
 		owned = true
 	}
