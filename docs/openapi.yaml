@@ -1071,6 +1071,355 @@ paths:
           $ref: "#/components/responses/Error"
         "500":
           $ref: "#/components/responses/Error"
+  /admin/demo-branding:
+    get:
+      summary: The demo rebrand in effect (FLEET_DEMO_MODE).
+      description: The overrides on top of the client bundle's branding, and the bundle's own values. Admin-only. 404 unless the server runs in demo mode. `fleet demo-branding show` reads it.
+      security:
+        - adminApiKey: []
+      x-fleet-permission: admin
+      responses:
+        "200":
+          description: The rebrand now in effect.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                  overrides:
+                    type: object
+                    properties:
+                      app_name:
+                        type: string
+                      login_title:
+                        type: string
+                      login_tagline:
+                        type: string
+                      spinner_style:
+                        type: string
+                      primary_color:
+                        type: string
+                      accent_color:
+                        type: string
+                      light_bg:
+                        type: string
+                      dark_bg:
+                        type: string
+                  defaults:
+                    type: object
+                    properties:
+                      app_name:
+                        type: string
+                      login_title:
+                        type: string
+                      login_tagline:
+                        type: string
+                      spinner_style:
+                        type: string
+                      primary_color:
+                        type: string
+                      accent_color:
+                        type: string
+                      light_bg:
+                        type: string
+                      dark_bg:
+                        type: string
+                  has_logo:
+                    type: boolean
+                  logo_url:
+                    type: string
+                  revision:
+                    type: integer
+        "404":
+          $ref: "#/components/responses/Error"
+    put:
+      summary: Change the demo rebrand.
+      description: A field left out keeps its value; an empty one goes back to the bundle's. Applies to the running server at once and survives a restart. Admin-only. 404 unless the server runs in demo mode.
+      security:
+        - adminApiKey: []
+      x-fleet-permission: admin
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                app_name:
+                  type: string
+                login_title:
+                  type: string
+                login_tagline:
+                  type: string
+                spinner_style:
+                  type: string
+                primary_color:
+                  type: string
+                accent_color:
+                  type: string
+                light_bg:
+                  type: string
+                dark_bg:
+                  type: string
+      responses:
+        "200":
+          description: The rebrand now in effect.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                  overrides:
+                    type: object
+                    properties:
+                      app_name:
+                        type: string
+                      login_title:
+                        type: string
+                      login_tagline:
+                        type: string
+                      spinner_style:
+                        type: string
+                      primary_color:
+                        type: string
+                      accent_color:
+                        type: string
+                      light_bg:
+                        type: string
+                      dark_bg:
+                        type: string
+                  defaults:
+                    type: object
+                    properties:
+                      app_name:
+                        type: string
+                      login_title:
+                        type: string
+                      login_tagline:
+                        type: string
+                      spinner_style:
+                        type: string
+                      primary_color:
+                        type: string
+                      accent_color:
+                        type: string
+                      light_bg:
+                        type: string
+                      dark_bg:
+                        type: string
+                  has_logo:
+                    type: boolean
+                  logo_url:
+                    type: string
+                  revision:
+                    type: integer
+        "400":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    delete:
+      summary: Reset the demo rebrand, logo included, to the bundle's branding.
+      description: Admin-only. 404 unless the server runs in demo mode.
+      security:
+        - adminApiKey: []
+      x-fleet-permission: admin
+      responses:
+        "200":
+          description: The rebrand now in effect.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                  overrides:
+                    type: object
+                    properties:
+                      app_name:
+                        type: string
+                      login_title:
+                        type: string
+                      login_tagline:
+                        type: string
+                      spinner_style:
+                        type: string
+                      primary_color:
+                        type: string
+                      accent_color:
+                        type: string
+                      light_bg:
+                        type: string
+                      dark_bg:
+                        type: string
+                  defaults:
+                    type: object
+                    properties:
+                      app_name:
+                        type: string
+                      login_title:
+                        type: string
+                      login_tagline:
+                        type: string
+                      spinner_style:
+                        type: string
+                      primary_color:
+                        type: string
+                      accent_color:
+                        type: string
+                      light_bg:
+                        type: string
+                      dark_bg:
+                        type: string
+                  has_logo:
+                    type: boolean
+                  logo_url:
+                    type: string
+                  revision:
+                    type: integer
+        "404":
+          $ref: "#/components/responses/Error"
+  /admin/demo-branding/logo:
+    post:
+      summary: Upload the demo logo.
+      description: PNG, JPEG, WebP or an SVG without active content, up to 1 MiB (413 over it). Admin-only. 404 unless the server runs in demo mode.
+      security:
+        - adminApiKey: []
+      x-fleet-permission: admin
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "200":
+          description: The rebrand now in effect.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                  overrides:
+                    type: object
+                    properties:
+                      app_name:
+                        type: string
+                      login_title:
+                        type: string
+                      login_tagline:
+                        type: string
+                      spinner_style:
+                        type: string
+                      primary_color:
+                        type: string
+                      accent_color:
+                        type: string
+                      light_bg:
+                        type: string
+                      dark_bg:
+                        type: string
+                  defaults:
+                    type: object
+                    properties:
+                      app_name:
+                        type: string
+                      login_title:
+                        type: string
+                      login_tagline:
+                        type: string
+                      spinner_style:
+                        type: string
+                      primary_color:
+                        type: string
+                      accent_color:
+                        type: string
+                      light_bg:
+                        type: string
+                      dark_bg:
+                        type: string
+                  has_logo:
+                    type: boolean
+                  logo_url:
+                    type: string
+                  revision:
+                    type: integer
+        "400":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    delete:
+      summary: Remove the demo logo and show the bundle's again.
+      description: Admin-only. 404 unless the server runs in demo mode.
+      security:
+        - adminApiKey: []
+      x-fleet-permission: admin
+      responses:
+        "200":
+          description: The rebrand now in effect.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                  overrides:
+                    type: object
+                    properties:
+                      app_name:
+                        type: string
+                      login_title:
+                        type: string
+                      login_tagline:
+                        type: string
+                      spinner_style:
+                        type: string
+                      primary_color:
+                        type: string
+                      accent_color:
+                        type: string
+                      light_bg:
+                        type: string
+                      dark_bg:
+                        type: string
+                  defaults:
+                    type: object
+                    properties:
+                      app_name:
+                        type: string
+                      login_title:
+                        type: string
+                      login_tagline:
+                        type: string
+                      spinner_style:
+                        type: string
+                      primary_color:
+                        type: string
+                      accent_color:
+                        type: string
+                      light_bg:
+                        type: string
+                      dark_bg:
+                        type: string
+                  has_logo:
+                    type: boolean
+                  logo_url:
+                    type: string
+                  revision:
+                    type: integer
+        "404":
+          $ref: "#/components/responses/Error"
   /admin/mcp-servers/reload:
     post:
       summary: "Hot-reload the MCP server catalog without a restart (#218)."

@@ -206,6 +206,7 @@
             "FLEET_DEFAULT_NETWORK_MODE": { "type": ["string", "number", "boolean"], "description": "Default sandbox egress mode. An unknown value refuses to boot. Default: open." },
             "FLEET_DEFAULT_THINKING_BUDGET_TOKENS": { "type": ["string", "number", "boolean"], "description": "Default reasoning budget in tokens; 0 leaves it to the model. Default: 0." },
             "FLEET_DEFAULT_TIMEZONE": { "type": ["string", "number", "boolean"], "description": "IANA timezone given to a task created without one. Default: UTC." },
+            "FLEET_DEMO_MODE": { "type": ["string", "number", "boolean"], "description": "Dedicated demo boxes only: adds Settings → Branding, where members can change this Fleet's name, logo, colors and loading spinner for everyone, sign-in page included. Leave off in production. Default: false." },
             "FLEET_DISABLE_OPENROUTER_MODELS": { "type": ["string", "number", "boolean"], "description": "Never fetch the live OpenRouter model catalog. Default: false." },
             "FLEET_DISABLE_PROMPT_CACHE": { "type": ["string", "number", "boolean"], "description": "Disable explicit prompt-cache breakpoints. Default: false." },
             "FLEET_DISK_MIN_FREE_PERCENT": { "type": ["string", "number", "boolean"], "description": "Below this free-space percentage, scheduled work is shed. Default: 5." },

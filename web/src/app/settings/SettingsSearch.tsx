@@ -6,6 +6,7 @@ import { t as tr } from "@/app/lib/i18n";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useRouter } from "@/app/lib/navigation";
+import { useClientConfig } from "@/app/lib/useClientConfig";
 import { Icon } from "@/app/shared/ui/Icon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -38,7 +39,8 @@ export function SettingsSearch() {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
 
-  const entries = useMemo(() => getSettingsSearchEntries(isAdmin), [isAdmin]);
+  const { demoMode } = useClientConfig(false);
+  const entries = useMemo(() => getSettingsSearchEntries(isAdmin, demoMode), [isAdmin, demoMode]);
   const results = useMemo(() => searchSettingsEntries(entries, query), [entries, query]);
   const showDropdown = open && query.trim().length > 0;
 

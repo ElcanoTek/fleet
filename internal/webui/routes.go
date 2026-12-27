@@ -268,6 +268,12 @@ func chatRoutes() []chatRoute {
 
 		// ── workspace-wide reads ──
 		{"GET /api/client-config", fixed("/client-config"), noBody, textJSON},
+		// Demo-mode rebranding (404 unless FLEET_DEMO_MODE); the multipart logo
+		// upload is in files.go.
+		{"GET /api/demo-branding", fixed("/demo-branding"), noBody, textJSON},
+		{"PUT /api/demo-branding", fixed("/demo-branding"), jsonBodyIfAny, textJSON},
+		{"DELETE /api/demo-branding", fixed("/demo-branding"), noBody, textJSON},
+		{"DELETE /api/demo-branding/logo", fixed("/demo-branding/logo"), noBody, textJSON},
 		{"GET /api/server-config", fixed("/server-config"), noBody, textJSON},
 		{"GET /api/agent-capacity", fixed("/agent-capacity"), noBody, textJSON},
 		{"GET /api/personas", fixed("/personas"), noBody, textJSON},

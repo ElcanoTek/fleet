@@ -168,7 +168,7 @@ func TestOpenAPIAPIVersion(t *testing.T) {
 		t.Errorf("servers[0].url = %q, want /v1", prefix)
 	}
 	h := handlers.New(handlers.Config{}, nil, nil)
-	router := apiversion.Router(buildOrchestratorMux(h, reloadConfigHandler(nil), mcpReloadHandler(nil), nil))
+	router := apiversion.Router(buildOrchestratorMux(h, reloadConfigHandler(nil), mcpReloadHandler(nil), newDemoBrandingRoutes(nil), nil))
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, prefix+"/api-info", nil))
 	if w.Code != http.StatusOK {
@@ -466,7 +466,7 @@ func newProbeEnv(t *testing.T) probeEnv {
 	return probeEnv{
 		store:    store,
 		keyMgr:   keyMgr,
-		router:   apiversion.Router(buildOrchestratorMux(h, noop, noop, nil)),
+		router:   apiversion.Router(buildOrchestratorMux(h, noop, noop, demoBrandingRoutes{state: noop, logo: noop}, nil)),
 		adminKey: adminKey,
 	}
 }

@@ -222,7 +222,7 @@ func handlerQueryReads(t *testing.T, routes []string) map[string]map[string]bool
 	src := loadHandlerSource(t)
 
 	h := handlers.New(handlers.Config{}, nil, nil)
-	orch, ok := buildOrchestratorMux(h, reloadConfigHandler(nil), mcpReloadHandler(nil), nil).(chi.Routes)
+	orch, ok := buildOrchestratorMux(h, reloadConfigHandler(nil), mcpReloadHandler(nil), newDemoBrandingRoutes(nil), nil).(chi.Routes)
 	if !ok {
 		t.Fatal("orchestrator router is not chi.Routes")
 	}

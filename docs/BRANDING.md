@@ -152,3 +152,48 @@ reports a bad `logo`, `share_image` or `loading_logo` before you restart into it
 Unfurl scrapers cache aggressively on their own side, so a changed `share_image`
 can take a while to appear in Slack even after a restart — Slack's
 `/slackdebug` unfurl tools and `cards-dev.twitter.com/validator` force a refetch.
+
+## Demo mode
+
+`FLEET_DEMO_MODE=true` is for a dedicated demo box: it adds **Settings →
+Branding**, where a presenter puts a prospect's brand on the running Fleet
+without touching the bundle or restarting. Off (the default), the page and its
+nav and search entries are gone, `/demo-branding*` answers 404, and branding is
+the bundle's alone. Do not turn it on in production: any signed-in member who
+is not a Viewer can change the brand for everyone.
+
+What the page sets, each on top of the bundle and each optional:
+
+| Setting | Effect |
+|---|---|
+| Logo | PNG, JPEG, WebP or SVG, up to 1 MiB. Replaces `branding.logo` everywhere it shows. The type is read from the file's bytes; an SVG with scripts, event handlers, embedded pages or links to other sites is refused. |
+| Loading spinner | `ring`, `halo`, `pulse` or `orbit` around the logo. Choosing one, or uploading a logo, sets the bundle's `loading_logo` aside. |
+| Primary, Accent | The same color in both themes. The text on primary buttons (white or near-black), their hover and the other derived colors are computed for WCAG AA. Accent also fills an unset `secondary`. |
+| Light and Dark background | `background` of that theme only; panel surfaces keep their colors. |
+| App name, Sign-in title and tagline | The sidebar, the tab, the sign-in page and link previews. `share_title` follows the app name. |
+
+The sign-in page shows the rebrand too. The presenter's own page repaints on
+save; other open pages pick it up on their next load. **Reset to default** drops
+every override and the logo.
+
+The same from a shell on the box, applied to the running server with no restart:
+
+```sh
+fleet demo-branding show
+fleet demo-branding set --app-name "Globex" --primary '#0d9488' --spinner ring --logo ./globex.svg
+fleet demo-branding set --login-title ""    # an empty value goes back to the bundle's
+fleet demo-branding reset
+```
+
+`set` changes only what you pass; `--clear-logo` removes the logo, and `--json`
+prints the resulting state. Quote the colors, or the shell reads `#` as a
+comment. The command calls the orchestrator's `/admin/demo-branding` with
+`ADMIN_API_KEY`, both found in the server env file as for `fleet mcp reload`.
+It exits 4 when the server is not in demo mode, 1 for a refused value.
+
+The overrides live in `<FLEET_DATA_DIR>/demo-branding/` (`branding.json` and
+`logo.<ext>`, mode 0600) and survive a restart. In demo mode the theme, logo and
+brand metadata are served `no-cache`.
+
+Not rebranded: `share_image`, the support contact, the empty state, and the
+name in approval alerts and the A2A agent card, which stay the bundle's.

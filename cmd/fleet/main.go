@@ -884,6 +884,7 @@ func run() error {
 		h,
 		reloadConfigHandler(cfg, withReloadWorkspaceSettings(workspaceSettingsSvc, chatSrv.WithModelTierReloadLock)),
 		mcpReloadHandler(mgr),
+		newDemoBrandingRoutes(chatSrv),
 		cfg.TrustedProxies,
 	)
 

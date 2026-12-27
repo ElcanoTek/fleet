@@ -16,6 +16,7 @@ import { t as tr } from "@/app/lib/i18n";
 import { Component, type ErrorInfo, type ReactNode, Suspense, lazy, useEffect } from "react";
 import { usePathname } from "@/app/lib/navigation";
 import { getBootstrap } from "@/app/lib/bootstrap";
+import { useClientConfig } from "@/app/lib/useClientConfig";
 import { PushKeyRenewal } from "@/app/shared/PushKeyRenewal";
 import { SessionExpiredModal } from "@/app/shared/SessionExpiredModal";
 import { UpdateNotice } from "@/app/shared/UpdateNotice";
@@ -52,8 +53,11 @@ const AdminSweep = lazy(() => import("@/app/settings/admin/sweep/page"));
 const AdminSidebar = lazy(() => import("@/app/settings/admin/sidebar/page"));
 const AdminAlerts = lazy(() => import("@/app/settings/admin/alerts/page"));
 
+const BrandingPage = lazy(() => import("@/app/settings/branding/page"));
+
 const settingsPages: Record<string, () => ReactNode> = {
   "/settings": () => <GeneralSettings />,
+  "/settings/branding": () => <BrandingPage />,
   "/settings/connections": () => <ConnectionsPage />,
   "/settings/shared-files": () => <SharedFilesPage />,
   "/settings/skills": () => <SkillsPage />,
@@ -77,6 +81,7 @@ const settingsPages: Record<string, () => ReactNode> = {
 // several Fleet tabs (and the browser's history) can be told apart.
 const SETTINGS_TITLES: Record<string, [name: string, section: string]> = {
   "/settings": [tr("General"), tr("Settings")],
+  "/settings/branding": [tr("Branding"), tr("Settings")],
   "/settings/connections": [tr("Connections"), tr("Settings")],
   "/settings/shared-files": [tr("Shared files"), tr("Settings")],
   "/settings/skills": [tr("Skills"), tr("Settings")],
@@ -157,7 +162,11 @@ class ErrorBoundary extends Component<{ children: ReactNode; resetKey: string },
 export function App() {
   const pathname = usePathname();
   const { page, title } = route(pathname);
-  const appName = getBootstrap().branding.appName;
+  // The name the server rendered the page with; on a demo box, the one it has
+  // been given since. (false: this runs on signed-out pages too, so it only
+  // reads what the signed-in shell fetched.)
+  const { branding, demoMode } = useClientConfig(false);
+  const appName = demoMode ? branding.app_name : getBootstrap().branding.appName;
 
   // The tab title (the Next metadata). The chat view sets its own
   // "{conversation} — {app}" title once a conversation is open.

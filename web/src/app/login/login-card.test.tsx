@@ -383,3 +383,20 @@ describe("LoginCard — team link (B24)", () => {
     expect(screen.queryByText("Sign in to open this chat")).toBeNull();
   });
 });
+
+describe("LoginCard — brand mark", () => {
+  afterEach(cleanup);
+
+  it.each([
+    [undefined, "/api/brand/logo"],
+    ["/api/brand/logo?v=12", "/api/brand/logo?v=12"],
+    ["/api/brand/logo?v=0", "/api/brand/logo"],
+    ["/api/brand/logo?v=1&x=2", "/api/brand/logo"],
+    ["//evil.example/x.png", "/api/brand/logo"],
+    ["/\\evil.example/x.png", "/api/brand/logo"],
+    ["javascript:alert(1)", "/api/brand/logo"],
+  ])("shows only fleet's own logo route (%s)", (logoUrl, src) => {
+    const { container } = render(<LoginCard magicLinkLoginEnabled={false} logoUrl={logoUrl} {...DEFAULT_COPY} />);
+    expect(container.querySelector("img")).toHaveAttribute("src", src);
+  });
+});

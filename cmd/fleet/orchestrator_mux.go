@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/ElcanoTek/fleet/internal/apiversion"
+	"github.com/ElcanoTek/fleet/internal/httpapi"
 	"github.com/ElcanoTek/fleet/internal/httpmw"
 	"github.com/ElcanoTek/fleet/internal/metrics"
 	"github.com/ElcanoTek/fleet/internal/otelsetup"
@@ -16,12 +17,26 @@ import (
 	"github.com/ElcanoTek/fleet/internal/version"
 )
 
+// demoBrandingRoutes are the /admin/demo-branding handlers, which belong to the
+// chat server (httpapi.Server.AdminDemoBranding).
+type demoBrandingRoutes struct{ state, logo http.HandlerFunc }
+
+// newDemoBrandingRoutes takes a nil server in route-walking tests, where the
+// routes only need to exist.
+func newDemoBrandingRoutes(srv *httpapi.Server) demoBrandingRoutes {
+	if srv == nil {
+		return demoBrandingRoutes{state: http.NotFound, logo: http.NotFound}
+	}
+	state, logo := srv.AdminDemoBranding()
+	return demoBrandingRoutes{state: state, logo: logo}
+}
+
 // buildOrchestratorMux registers the orchestrator routes (chi), mirroring moc's
 // auth groups.
 //
 // trustedProxies is cfg.TrustedProxies (FLEET_TRUSTED_PROXIES); it decides
 // whether X-Forwarded-For is consulted at all — see the comment at its use.
-func buildOrchestratorMux(h *handlers.Handlers, reloadConfig, reloadMCP http.HandlerFunc, trustedProxies []net.IP) http.Handler {
+func buildOrchestratorMux(h *handlers.Handlers, reloadConfig, reloadMCP http.HandlerFunc, demoBranding demoBrandingRoutes, trustedProxies []net.IP) http.Handler {
 	r := chi.NewRouter()
 	// The client IP keys login and API rate limiting (getClientIP), so it
 	// follows the FLEET_TRUSTED_PROXIES contract, resolved by the same
@@ -95,6 +110,14 @@ func buildOrchestratorMux(h *handlers.Handlers, reloadConfig, reloadMCP http.Han
 		// as recorded by the turns this process has run. Admin-gated read;
 		// `fleet mcp schema-issues` and `fleet doctor` consume it.
 		r.Get("/admin/mcp-servers/schema-issues", mcpSchemaIssuesHandler)
+		// Demo-mode rebranding for `fleet demo-branding`: the chat server's own
+		// handlers (Settings → Branding), so the CLI changes the running server
+		// and its stored state at once. 404 unless FLEET_DEMO_MODE is on.
+		r.Get("/admin/demo-branding", demoBranding.state)
+		r.Put("/admin/demo-branding", demoBranding.state)
+		r.Delete("/admin/demo-branding", demoBranding.state)
+		r.Post("/admin/demo-branding/logo", demoBranding.logo)
+		r.Delete("/admin/demo-branding/logo", demoBranding.logo)
 		r.Post("/users", h.CreateUser)
 		r.Post("/keys", h.CreateAPIKey)
 		r.Get("/keys", h.ListAPIKeys)

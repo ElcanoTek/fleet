@@ -19,6 +19,8 @@ export type BootBranding = {
   backgroundLight?: string;
   backgroundDark?: string;
   shareImageUrl?: string;
+  /** A demo rebrand's logo; absent means /api/brand/logo. */
+  logoUrl?: string;
   localizations?: Record<string, Record<string, string>>;
 };
 

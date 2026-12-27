@@ -75,6 +75,7 @@ const KNOWN: Record<string, { count: number; why: string }> = {
   "settings/admin/providers/page.tsx": { count: 5, why: "page: not reached, the focus is lost (provider settings)" },
   "settings/admin/sidebar/page.tsx": { count: 1, why: "page: not reached, the focus is lost (the sidebar editor's fieldset)" },
   "settings/admin/users/DeleteRefusal.tsx": { count: 2, why: "page: not reached, the focus is lost (in the users row popover, which is not modal)" },
+  "settings/branding/page.tsx": { count: 1, why: "the draft's fieldset: not focused then, Save or Reset has the focus and keeps it" },
   "settings/connections/page.tsx": { count: 29, why: "connection cards and rows (page: not reached, the focus is lost) and its dialogs (dialog: the focus goes back to the dialog)" },
   "settings/memories/page.tsx": { count: 1, why: "page: not reached, the focus is lost (adding a memory)" },
   "settings/personas/page.tsx": { count: 10, why: "page: not reached, the focus is lost (the persona editor; saving also closes it)" },

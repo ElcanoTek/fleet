@@ -82,6 +82,7 @@ client bundle's manifest names them, and fleet admits them at startup ([MCP-BUND
 | `FLEET_DRAIN_FILE` | path | inherited from `FLEET_ENV_FILE` (derived); else `/etc/fleet/fleet.env.update.drain` | server | Older name of FLEET_UPDATE_DRAIN_FILE, read when that is unset. |
 | `FLEET_MAINTENANCE_MIN_INTERVAL` | duration | `5m` | server | Minimum spacing between two maintenance passes started over HTTP. *Validated at boot* (≥ 0). |
 | `FLEET_ENV_FILE` | path | (/etc/fleet/fleet.env on a provisioned box, else .env.local for CLI verbs) | server | The deployment env file. `fleet serve` loads it when set (the systemd unit passes the file through EnvironmentFile= instead); operator CLI verbs resolve it with --env-file first. A value inside the file itself could never take effect. *Process env only* (fleet's env-file loader does not admit it; export it). |
+| `FLEET_DEMO_MODE` | bool | `false` | server | Dedicated demo boxes only: adds Settings → Branding, where members can change this Fleet's name, logo, colors and loading spinner for everyone, sign-in page included. Leave off in production. *Validated at boot*. |
 
 ## Sign-in and browser tier
 

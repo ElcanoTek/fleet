@@ -22,6 +22,7 @@ export default function LoginPage() {
       title={bundleText(branding.loginTitle)}
       tagline={bundleText(branding.loginTagline)}
       appName={branding.appName}
+      logoUrl={branding.logoUrl}
     />
   );
 }

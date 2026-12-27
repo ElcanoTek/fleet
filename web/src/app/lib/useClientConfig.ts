@@ -38,6 +38,10 @@ export type ClientSupportContact = {
   subject?: string;
 };
 
+/** The loading animations a demo rebrand can choose (Go: demoOverrides). */
+export const SPINNER_STYLES = ["ring", "halo", "pulse", "orbit"] as const;
+export type SpinnerStyle = (typeof SPINNER_STYLES)[number];
+
 export type ClientBranding = {
   app_name: string;
   login_title: string;
@@ -52,6 +56,10 @@ export type ClientBranding = {
   // Web path of the bundle's animated loading logo (branding.loading_logo),
   // absent when it declares none.
   loading_logo_url?: string;
+  // Demo mode only (Settings → Branding): the animation around the mark, and a
+  // counter that moves with every rebrand (applyThemeRevision).
+  spinner_style?: SpinnerStyle;
+  theme_revision?: number;
   // Optional support contact button + dialog copy configured in the bundle's
   // branding.support block.
   support?: ClientSupportContact;
@@ -83,6 +91,8 @@ export type UseClientConfig = {
     pinned: ReadonlyArray<PinnedModel>;
   } | null;
   teamChatsSharedByDefault?: boolean;
+  // FLEET_DEMO_MODE is on: this Fleet can be rebranded in Settings → Branding.
+  demoMode?: boolean;
   loading: boolean;
 };
 
@@ -92,6 +102,7 @@ type ClientConfigResponse = {
   empty_state?: { cards?: ProtocolPill[] };
   models?: ModelTiersConfig;
   team_chats_shared_by_default?: boolean;
+  demo_mode?: boolean;
 };
 
 /** Translate only the bundle's presentation fields; option values and form
@@ -150,6 +161,7 @@ let cachedConfig: {
     pinned: ReadonlyArray<PinnedModel>;
   } | null;
   teamChatsSharedByDefault: boolean;
+  demoMode: boolean;
 } | null = null;
 
 // Module-scope reader so the useState initializers don't read a mutable
@@ -179,6 +191,19 @@ export function __resetClientConfigCacheForTests() {
   cachedConfig = null;
   configFetchSeq = 0;
   configAppliedSeq = 0;
+}
+
+// applyThemeRevision points the page's palette stylesheet and tab icon at a
+// demo rebrand's revision, so an open page repaints without a reload. Without
+// a revision (every Fleet that is not a demo box) it touches nothing.
+export function applyThemeRevision(revision: number | undefined): void {
+  if (!revision || typeof document === "undefined") return;
+  for (const path of ["/api/theme", "/api/brand/logo"]) {
+    for (const link of document.head.querySelectorAll<HTMLLinkElement>(`link[href^="${path}"]`)) {
+      const href = `${path}?v=${revision}`;
+      if (link.getAttribute("href") !== href) link.setAttribute("href", href);
+    }
+  }
 }
 
 // refreshClientConfig fetches /api/client-config once and publishes the result
@@ -214,7 +239,9 @@ export async function refreshClientConfig(): Promise<boolean> {
         pinned: currentPinnedModels(),
       },
       teamChatsSharedByDefault: Boolean(data.team_chats_shared_by_default),
+      demoMode: data.demo_mode === true,
     };
+    applyThemeRevision(cachedConfig.branding.theme_revision);
     publishCachedConfig();
     return true;
   } catch {
@@ -236,6 +263,7 @@ export function useClientConfig(enabled = true): UseClientConfig {
   const [teamChatsSharedByDefault, setTeamChatsSharedByDefault] = useState<boolean>(
     () => readCachedConfig()?.teamChatsSharedByDefault ?? false,
   );
+  const [demoMode, setDemoMode] = useState<boolean>(() => readCachedConfig()?.demoMode ?? false);
   const [loading, setLoading] = useState(() => enabled && readCachedConfig() === null);
 
   useEffect(() => {
@@ -261,6 +289,7 @@ export function useClientConfig(enabled = true): UseClientConfig {
       setPills(cached.pills);
       setModels(cached.models);
       setTeamChatsSharedByDefault(cached.teamChatsSharedByDefault);
+      setDemoMode(cached.demoMode);
       setLoading(false);
     };
     subscribers.add(apply);
@@ -269,5 +298,5 @@ export function useClientConfig(enabled = true): UseClientConfig {
     };
   }, []);
 
-  return { branding, pills, models, teamChatsSharedByDefault, loading };
+  return { branding, pills, models, teamChatsSharedByDefault, demoMode, loading };
 }

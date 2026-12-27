@@ -204,13 +204,17 @@ func (s *Server) themeCSS(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/css; charset=utf-8")
 	// Deployment-wide, non-secret branding; cacheable. Short max-age so a bundle
 	// re-theme (operator restart) propagates promptly without a hard reload.
-	w.Header().Set("Cache-Control", "public, max-age=300")
+	w.Header().Set("Cache-Control", s.brandCacheControl())
 	css := "/* fleet brand theme (client-config bundle) */"
-	if s.clientConfig != nil {
-		css = renderThemeCSS(s.clientConfig.Branding.Colors)
+	if colors, ok := s.brandColors(); ok {
+		css = renderThemeCSS(colors)
 	}
 	_, _ = w.Write([]byte(css))
 }
+
+// brandImageCSP is the policy every brand image is served under: an SVG may
+// style itself and nothing else.
+const brandImageCSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
 
 // brandLogoMaxBytes caps what /brand/logo will stream. A mark is a few KB; the
 // cap exists so a bundle that points the field at a huge file degrades to
@@ -234,6 +238,9 @@ const brandShareImageMaxBytes = 5 << 20 // 5 MiB
 // there is no request input. It re-stats only to fail soft if the file vanished
 // under a running process.
 func (s *Server) brandLogo(w http.ResponseWriter, r *http.Request) {
+	if s.serveDemoLogo(w, r) {
+		return
+	}
 	path := ""
 	if s.clientConfig != nil {
 		path = s.clientConfig.BrandLogoPath
@@ -302,10 +309,10 @@ func (s *Server) serveBrandImage(w http.ResponseWriter, r *http.Request, path, f
 	// SVG carrying <script> still executes nothing if someone opens the URL
 	// directly instead of via the <img> the shell renders.
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+	w.Header().Set("Content-Security-Policy", brandImageCSP)
 	// Same short max-age as /theme.css: a re-theme (operator restart) propagates
 	// promptly without a hard reload.
-	w.Header().Set("Cache-Control", "public, max-age=300")
+	w.Header().Set("Cache-Control", s.brandCacheControl())
 	// G304: path is not request-derived — there is no request input on any of
 	// these routes. It is Bundle.BrandLogoPath, Bundle.BrandShareImagePath or
 	// Bundle.BrandLoadingLogoPath, all of which clientconfig.resolveBrandImage already containment-checked against

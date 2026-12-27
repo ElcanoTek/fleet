@@ -218,3 +218,38 @@ describe("useClientConfig model tiers", () => {
     expect(currentDefaultModel()).toBe(before.def);
   });
 });
+
+describe("demo mode", () => {
+  const links = () => ["/api/theme", "/api/brand/logo", "/other.css"].map((href) => {
+    const link = document.createElement("link");
+    link.setAttribute("href", href);
+    document.head.append(link);
+    return link;
+  });
+  afterEach(() => document.head.querySelectorAll("link").forEach((l) => l.remove()));
+
+  it("points the palette and the tab icon at the new revision", async () => {
+    const [theme, icon, other] = links();
+    fetchMock.mockResolvedValueOnce(okResponse({ demo_mode: true, branding: { ...CLIENT_BRANDING, theme_revision: 3, spinner_style: "ring" } }));
+    const { result } = renderHook(() => useClientConfig());
+    await waitFor(() => expect(result.current.demoMode).toBe(true));
+    expect(result.current.branding.spinner_style).toBe("ring");
+    expect(theme.getAttribute("href")).toBe("/api/theme?v=3");
+    expect(icon.getAttribute("href")).toBe("/api/brand/logo?v=3");
+    expect(other.getAttribute("href")).toBe("/other.css");
+
+    fetchMock.mockResolvedValueOnce(okResponse({ demo_mode: true, branding: { ...CLIENT_BRANDING, theme_revision: 4 } }));
+    await act(() => refreshClientConfig());
+    expect(theme.getAttribute("href")).toBe("/api/theme?v=4");
+  });
+
+  it("changes nothing on a Fleet without it", async () => {
+    const [theme, icon] = links();
+    fetchMock.mockResolvedValueOnce(okResponse({ branding: CLIENT_BRANDING }));
+    const { result } = renderHook(() => useClientConfig());
+    await waitFor(() => expect(result.current.branding.app_name).toBe("Elcano"));
+    expect(result.current.demoMode).toBe(false);
+    expect(theme.getAttribute("href")).toBe("/api/theme");
+    expect(icon.getAttribute("href")).toBe("/api/brand/logo");
+  });
+});

@@ -6,10 +6,10 @@ import { fireEvent, render, cleanup } from "@testing-library/react";
 // deployment (bundle declares branding.logo) it must show the CLIENT's mark —
 // the vendor's animated logo in the client's chat is a branding leak.
 
-const clientConfig = vi.hoisted(() => ({ logoUrl: "", loadingLogoUrl: undefined as string | undefined }));
+const clientConfig = vi.hoisted(() => ({ logoUrl: "", loadingLogoUrl: undefined as string | undefined, spinner: undefined as string | undefined }));
 vi.mock("@/app/lib/useClientConfig", () => ({
   useClientConfig: () => ({
-    branding: { app_name: "Test", logo_url: clientConfig.logoUrl, loading_logo_url: clientConfig.loadingLogoUrl },
+    branding: { app_name: "Test", logo_url: clientConfig.logoUrl, loading_logo_url: clientConfig.loadingLogoUrl, spinner_style: clientConfig.spinner },
     pills: [],
     loading: false,
   }),
@@ -21,6 +21,48 @@ afterEach(() => {
   cleanup();
   clientConfig.logoUrl = "";
   clientConfig.loadingLogoUrl = undefined;
+  clientConfig.spinner = undefined;
+});
+
+describe("spinner styles (demo mode)", () => {
+  const part = { ring: "-ring", halo: "-arc-outer", pulse: "-glow", orbit: "-orbit" };
+
+  it.each(["ring", "halo", "pulse", "orbit"] as const)("renders %s around the logo, at the caller's size", (style) => {
+    clientConfig.logoUrl = "/api/brand/logo?v=2";
+    clientConfig.spinner = style;
+    const { container } = render(<LoadingLogo size={20} />);
+    expect(container.querySelector(`[id$='${part[style]}']`)).not.toBeNull();
+    expect(container.querySelector("img")).toHaveAttribute("src", "/api/brand/logo?v=2");
+    const box = container.querySelector("[role='img'][aria-label='Loading']") as HTMLElement;
+    expect(box.style.width).toBe("20px");
+    // Everything that moves stops under prefers-reduced-motion.
+    const css = document.head.querySelector("style[id^='ll']")!.textContent!;
+    const [moving, reduced] = css.split("@media (prefers-reduced-motion: reduce)");
+    for (const [, id] of moving.matchAll(/#(\S+) \{[^}]*animation:/g)) {
+      // The halo names its sparks by their shared class.
+      expect(reduced).toContain(id.includes("-spark") ? "-spark" : `#${id}`);
+    }
+  });
+
+  it("puts a chosen style on fleet's mark when there is no logo", () => {
+    clientConfig.spinner = "ring";
+    const { container } = render(<LoadingLogo size={20} />);
+    expect(container.querySelector("img")).toHaveAttribute("src", "/logos/fleet-mark.svg");
+  });
+
+  it("falls back to the halo for a style it does not know", () => {
+    clientConfig.logoUrl = "/api/brand/logo";
+    clientConfig.spinner = "wobble";
+    const { container } = render(<LoadingLogo size={20} />);
+    expect(container.querySelector("[id$='-arc-outer']")).not.toBeNull();
+  });
+
+  it("previews an override whatever the deployment shows", () => {
+    clientConfig.loadingLogoUrl = "/api/brand/loading-logo";
+    const { container } = render(<LoadingLogo size={20} overrideSrc="/x.png" overrideStyle="pulse" color="#ff0000" />);
+    expect(container.querySelector("img")).toHaveAttribute("src", "/x.png");
+    expect(container.querySelector("[id$='-glow'] circle:last-child")).toHaveAttribute("stroke", "#ff0000");
+  });
 });
 
 describe("LoadingLogo", () => {

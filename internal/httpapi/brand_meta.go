@@ -70,6 +70,11 @@ type brandMetaResponse struct {
 	// bundle asset, and a wrong declared size renders a distorted preview.
 	// Scrapers fetch and measure when the tags are absent.
 	ShareImageURL string `json:"share_image_url,omitempty"`
+	// LogoURL and ThemeURL are the demo rebrand's revisioned addresses
+	// (demo_branding.go), so a sign-in page shows a new logo at once. Absent
+	// outside demo mode: the web then uses the fixed routes.
+	LogoURL  string `json:"logo_url,omitempty"`
+	ThemeURL string `json:"theme_url,omitempty"`
 }
 
 // brandShareImageWebPath is the web-tier-proxied path an unfurl scraper fetches the
@@ -124,11 +129,14 @@ func (s *Server) brandMeta(w http.ResponseWriter, r *http.Request) {
 		resp.HasLocalizations = len(s.clientConfig.Localizations) > 0
 	}
 
+	s.applyDemoBrandMeta(&resp)
+
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	// Same short max-age as /theme.css and /brand/logo: a re-theme (which needs
 	// an operator restart anyway) propagates promptly. The web memoizes this in
 	// process on top, so a page render does not pay a round trip per request.
-	w.Header().Set("Cache-Control", "public, max-age=300")
+	// In demo mode it is no-cache, which the web takes as "do not memoize".
+	w.Header().Set("Cache-Control", s.brandCacheControl())
 	if err := json.NewEncoder(w).Encode(resp); err != nil {
 		logging.From(r.Context()).Error("httpapi: encode /brand/meta failed", "err", err)
 	}

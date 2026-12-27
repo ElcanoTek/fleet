@@ -58,7 +58,7 @@ func TestOpenAPIRouteParity(t *testing.T) {
 func liveRoutes(t *testing.T) map[string]bool {
 	t.Helper()
 	h := handlers.New(handlers.Config{}, nil, nil)
-	router, ok := buildOrchestratorMux(h, reloadConfigHandler(nil), mcpReloadHandler(nil), nil).(chi.Routes)
+	router, ok := buildOrchestratorMux(h, reloadConfigHandler(nil), mcpReloadHandler(nil), newDemoBrandingRoutes(nil), nil).(chi.Routes)
 	if !ok {
 		t.Fatal("orchestrator router is not chi.Routes")
 	}

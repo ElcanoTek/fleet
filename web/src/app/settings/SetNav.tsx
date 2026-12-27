@@ -1,7 +1,7 @@
 import { t as tr } from "@/app/lib/i18n";
 // SetNav — the settings area's sticky left sub-nav (the design's .set-nav),
 // organized into 3 functional groups:
-//   1. Workspace (General, Team)
+//   1. Workspace (General, Team; Branding on a demo box)
 //   2. Model Context & Tools (Connections, Skills, Personas, Memories, Prompts, Shared files)
 //   3. Admin (Overview, Server, System checks, Users, Chats, Features, Sidebar, Providers — rendered only for admins)
 //
@@ -10,12 +10,18 @@ import { t as tr } from "@/app/lib/i18n";
 
 import { Link } from "@/app/lib/Link";
 import { usePathname } from "@/app/lib/navigation";
+import { useClientConfig } from "@/app/lib/useClientConfig";
 import { Icon } from "@/app/shared/ui/Icon";
 import { useIsAdmin } from "./useIsAdmin";
 
 const WORKSPACE_SECTIONS = [
   { href: "/settings", label: tr("General"), icon: "settings" },
   { href: "/settings/team", label: tr("Team"), icon: "persona" },
+] as const;
+
+// Only on a Fleet running in demo mode (FLEET_DEMO_MODE).
+const DEMO_SECTIONS = [
+  { href: "/settings/branding", label: tr("Branding"), icon: "image" },
 ] as const;
 
 const CONTEXT_SECTIONS = [
@@ -67,6 +73,9 @@ function itemClass(active: boolean, compact = false): string {
 export function SetNav() {
   const pathname = usePathname();
   const adminState = useIsAdmin();
+  // The sidebar beside this nav does the fetching.
+  const { demoMode } = useClientConfig(false);
+  const workspaceSections = demoMode ? [...WORKSPACE_SECTIONS, ...DEMO_SECTIONS] : WORKSPACE_SECTIONS;
 
   return (
     <nav
@@ -79,7 +88,7 @@ export function SetNav() {
       >
         <div className={GROUP_HEADING}>{tr("Workspace")}</div>
         <div className="grid gap-[0.12rem] max-[900px]:flex max-[900px]:flex-wrap max-[900px]:gap-[0.25rem]">
-          {WORKSPACE_SECTIONS.map((s) => {
+          {workspaceSections.map((s) => {
             const active = pathname === s.href;
             return (
               <Link

@@ -10,7 +10,20 @@ export type SettingsSearchEntry = {
   keywords: readonly string[];
 };
 
-export function getSettingsSearchEntries(isAdmin: boolean): SettingsSearchEntry[] {
+export function getSettingsSearchEntries(isAdmin: boolean, demoMode = false): SettingsSearchEntry[] {
+  // Settings → Branding exists only on a Fleet in demo mode.
+  const demoEntries: SettingsSearchEntry[] = demoMode
+    ? [
+        {
+          id: "workspace-branding",
+          href: "/settings/branding",
+          title: tr("Branding"),
+          section: tr("Workspace"),
+          description: tr("Change this demo's logo, colors, loading spinner and name."),
+          keywords: ["branding", "brand", "logo", "colors", "palette", "spinner", "white label", "demo", "app name", "login"],
+        },
+      ]
+    : [];
   const entries: SettingsSearchEntry[] = [
     // ── Workspace & General ────────────────────────────────────────────────
     {
@@ -61,6 +74,7 @@ export function getSettingsSearchEntries(isAdmin: boolean): SettingsSearchEntry[
       description: tr("View your team roster, teammates, and team details."),
       keywords: ["team", "members", "roster", "colleagues", "people", "group"],
     },
+    ...demoEntries,
 
     // ── Model Context & Tools ──────────────────────────────────────────────
     {

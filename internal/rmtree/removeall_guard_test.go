@@ -37,6 +37,7 @@ var plainRemoveAllUses = map[string]reviewedRemoval{
 	"internal/release/fetch.go:LoadVerified":                     {1, "the release download's private temporary directory, written only by the server"},
 	"internal/tools/email_materialize.go:snapshotAttachments":    {1, "the outbound email's staging directory: the server creates and fills it for a connector, and no sandbox sees it"},
 	"internal/httpapi/attachments.go:Server.postAttachments":     {1, "MultipartForm.RemoveAll: the request's temporary upload files"},
+	"internal/httpapi/demo_branding.go:readDemoLogoUpload":       {1, "MultipartForm.RemoveAll: the request's temporary upload files"},
 	"internal/httpapi/workspace_file.go:movePrivateDirIfPresent": {1, "removes a source that is not a directory (a file, a link): one entry, never a tree"},
 }
 

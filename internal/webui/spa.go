@@ -193,7 +193,7 @@ var pagePaths = map[string]bool{
 	"/settings/admin/features": true, "/settings/admin/sidebar": true,
 	"/settings/admin/providers": true, "/settings/admin/server": true,
 	"/settings/admin/users": true, "/settings/admin/chats": true, "/settings/admin/sweep": true,
-	"/settings/connections": true, "/settings/shared-files": true, "/settings/skills": true, "/settings/team": true,
+	"/settings/connections": true, "/settings/branding": true, "/settings/shared-files": true, "/settings/skills": true, "/settings/team": true,
 	"/settings/personas": true, "/settings/memories": true, "/settings/prompts": true, "/help": true,
 }
 

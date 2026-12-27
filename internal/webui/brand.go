@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +35,9 @@ type Branding struct {
 	BackgroundDark  string `json:"backgroundDark,omitempty"`
 	// ShareImageURL is a same-origin path to the bundle's og:image, or "".
 	ShareImageURL string `json:"shareImageUrl,omitempty"`
+	// LogoURL is the revisioned path of a demo rebrand's logo, or "" for
+	// /api/brand/logo.
+	LogoURL string `json:"logoUrl,omitempty"`
 }
 
 // DefaultBranding mirrors clientconfig's defaults for a no-bundle deployment.
@@ -54,7 +58,9 @@ const (
 )
 
 // brandingCache memoizes /brand/meta for a minute: the bundle only changes
-// across a restart, and this is on every page render's critical path.
+// across a restart, and this is on every page render's critical path. A
+// response marked no-cache (demo mode, where Settings → Branding changes it
+// live) is not kept.
 type brandingCache struct {
 	g     *Gateway
 	mu    sync.Mutex
@@ -72,20 +78,25 @@ func (b *brandingCache) get() Branding {
 	if !b.at.IsZero() && time.Since(b.at) < brandingTTL {
 		return b.value
 	}
-	b.value = b.g.fetchBranding()
-	b.at = time.Now()
+	value, cacheable := b.g.fetchBranding()
+	if !cacheable {
+		b.at = time.Time{}
+		return value
+	}
+	b.value, b.at = value, time.Now()
 	return b.value
 }
 
-func (g *Gateway) fetchBranding() Branding {
+// fetchBranding reads /brand/meta, and whether the answer may be memoized.
+func (g *Gateway) fetchBranding() (Branding, bool) {
 	v := DefaultBranding
-	status, _, body, ok := g.callCapture(g.chat, call{method: http.MethodGet, target: "/brand/meta", header: http.Header{}, who: gatewayPrincipal("")})
+	status, hdr, body, ok := g.callCapture(g.chat, call{method: http.MethodGet, target: "/brand/meta", header: http.Header{}, who: gatewayPrincipal("")})
 	if !ok || status != http.StatusOK {
-		return v
+		return v, true
 	}
 	var d map[string]any
 	if json.Unmarshal(body, &d) != nil || d == nil {
-		return v
+		return v, true
 	}
 	str := func(key, fallback string) string {
 		if s, isString := d[key].(string); isString && strings.TrimSpace(s) != "" {
@@ -113,12 +124,34 @@ func (g *Gateway) fetchBranding() Branding {
 	}
 	v.BackgroundLight = color("background_light")
 	v.BackgroundDark = color("background_dark")
-	// Only ever a fleet-authored path, but constrained anyway: it lands in an
-	// og:image tag, and an absolute URL would point every unfurl at another host.
-	if s, _ := d["share_image_url"].(string); strings.HasPrefix(strings.TrimSpace(s), "/") && !strings.HasPrefix(strings.TrimSpace(s), "//") {
-		v.ShareImageURL = strings.TrimSpace(s)
+	// Both are addresses of fleet's own routes, so they are rebuilt here from
+	// what they may be, never copied: the share image lands in an og:image tag
+	// and the logo in the sign-in page, where another host has no place.
+	if d["share_image_url"] == shareImagePath {
+		v.ShareImageURL = shareImagePath
 	}
-	return v
+	logoURL, _ := d["logo_url"].(string)
+	v.LogoURL = demoLogoURL(logoURL)
+	return v, !strings.Contains(hdr.Get("Cache-Control"), "no-cache")
+}
+
+const (
+	brandLogoPath  = "/api/brand/logo"
+	shareImagePath = "/api/brand/share-image"
+)
+
+// demoLogoURL is brandLogoPath at the revision s names, or "" when s is not
+// exactly that address.
+func demoLogoURL(s string) string {
+	rev, ok := strings.CutPrefix(s, brandLogoPath+"?v=")
+	if !ok {
+		return ""
+	}
+	n, err := strconv.ParseInt(rev, 10, 64)
+	if err != nil || n <= 0 {
+		return ""
+	}
+	return brandLogoPath + "?v=" + strconv.FormatInt(n, 10)
 }
 
 // maxThemeCSSBytes bounds the buffered theme stylesheet (a palette is a few
