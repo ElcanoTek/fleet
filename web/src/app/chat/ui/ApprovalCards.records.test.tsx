@@ -1,11 +1,10 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, within } from "@testing-library/react";
 import { ApprovalCard, approvalCardKind, type ApprovalCardKind } from "./ApprovalCards";
 import { hydrateResolvedApproval, parseApprovalResultCardData, type Approval } from "./history";
 import type { RecordOutcome, RecordTitles } from "./approvalRecord";
 import { labelForModel } from "@/app/lib/modelAliases";
+import rawEntries from "../../../../../testdata/contracts/approval-record-outcomes.json";
 
 // A record is an approval row for a call that ran without asking: a
 // notify-mode record or an Autonomous receipt. No person decided it, so no
@@ -35,11 +34,7 @@ type Entry = {
   flags: { is_err?: boolean; not_run?: boolean; execution_unknown?: boolean; record_running?: boolean };
 };
 
-// __dirname, not import.meta.url: under the jsdom environment the latter is
-// rewritten to an http URL.
-const ENTRIES: Entry[] = JSON.parse(
-  readFileSync(path.resolve(__dirname, "../../../../../testdata/contracts/approval-record-outcomes.json"), "utf8"),
-);
+const ENTRIES: Entry[] = rawEntries as Entry[];
 const RECORDS = ENTRIES.filter((e) => e.recorded);
 
 // Rows a person decided: the contract's decline, and every other way a card a

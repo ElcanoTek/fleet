@@ -140,11 +140,11 @@ COPY requirements.txt /tmp/fleet-sandbox-requirements.txt
 RUN python3 -m pip install --no-cache-dir --break-system-packages --upgrade \
         --ignore-installed --require-hashes --no-deps -r /tmp/fleet-sandbox-requirements.txt \
     && rm -f /tmp/fleet-sandbox-requirements.txt \
-    && rpm -e --nodeps python3-pip python3-docutils python3-pillow python3-pypdf python3-soupsieve python3-pygments python3-tornado \
+    && rpm -e --nodeps python3-pip python3-certifi python3-docutils python3-pillow python3-pypdf python3-soupsieve python3-pygments python3-tornado \
     && rm -rf /root/.cache/pip \
-    && python3 -c "import sys, PIL, pip, docutils, duckdb, plotly, pypdf, pdfplumber, pypdfium2, python_calamine, docx, pptx, soupsieve, pygments, tornado, \
+    && python3 -c "import sys, PIL, pip, certifi, docutils, duckdb, plotly, pypdf, pdfplumber, pypdfium2, python_calamine, docx, pptx, soupsieve, pygments, tornado, \
 jsonschema, xlrd, brotli, pytz, weasyprint, rapidfuzz, jinja2, markdown, pydantic, httpx, statsmodels, sympy, networkx, tqdm; \
-stale = [m.__name__ for m in (PIL, pip, docutils, duckdb, plotly, pypdf, pdfplumber, pypdfium2, python_calamine, docx, pptx, soupsieve, pygments, tornado) \
+stale = [m.__name__ for m in (PIL, pip, certifi, docutils, duckdb, plotly, pypdf, pdfplumber, pypdfium2, python_calamine, docx, pptx, soupsieve, pygments, tornado) \
          if not m.__file__.startswith('/usr/local/')]; \
 sys.exit('RPM copy still shadows the pip overlay: %r' % stale if stale else 0)"
 
