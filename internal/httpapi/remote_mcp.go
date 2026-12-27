@@ -15,6 +15,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/mcpoauth"
 	"github.com/ElcanoTek/fleet/internal/remotemcp"
 	"github.com/ElcanoTek/fleet/internal/safe"
+	"github.com/ElcanoTek/fleet/internal/secretbox"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
 
@@ -447,6 +448,9 @@ func (s *Server) remoteMCPError(w http.ResponseWriter, r *http.Request, err erro
 		http.Error(w, "authorization session expired or already used — start the connection again", http.StatusConflict)
 	case errors.Is(err, store.ErrRemoteMCPNeedsReauth):
 		http.Error(w, "this connection needs to be re-authorized", http.StatusConflict)
+	case errors.Is(err, secretbox.ErrWrongKey):
+		// The reader is the connection's owner, not the operator: no env names.
+		http.Error(w, "this connection's saved credential cannot be read on this server (its encryption key changed, for example after a restore) — remove the connection and add it again, or ask your administrator to put the previous key back", http.StatusConflict)
 	case errors.Is(err, store.ErrRemoteMCPSeatExists):
 		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, store.ErrRemoteMCPAccountInvalid):

@@ -332,7 +332,7 @@ Backup / restore (pg_dump -Fc / pg_restore; --db=all is one file, one snapshot):
   fleet backup  [--db=chat|sched|all] [--out DIR]   (all = one snapshot of chat+core+sched, plus the connectors' state
                                                      folders under <workspace>/mcp-runs as fleet-files-<stamp>.tar.gz; prints the paths)
   fleet restore  [--db=all] [--no-confirm] <fleet-all dump>
-                                                     (whole database only, one transaction; --clean --if-exists; overwrites it;
+                                                     (whole database only, one transaction; drops and reloads the chat, core and sched schemas;
                                                       asks first)
 
 Legacy migration (one-time; docs/LEGACY-IMPORT.md):

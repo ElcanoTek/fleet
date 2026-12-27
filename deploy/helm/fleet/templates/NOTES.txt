@@ -12,6 +12,17 @@ automatically by the chart attached to a release.
 {{- end }}
 {{- end }}
 
+{{- $openEgress := .Values.networkPolicies.openEgress }}
+{{- $env := .Values.config.env | default dict }}
+{{- $mode := lower (trim (include "fleet.stripEnvQuotes" (get $env "FLEET_DEFAULT_NETWORK_MODE"))) }}
+{{- if not (or $openEgress.create $openEgress.acknowledgeUnrestricted (eq $mode "lockdown")) }}
+WARNING: fleet will REFUSE TO START unless a NetworkPolicy named
+{{ $openEgress.name }} already exists in {{ include "fleet.sandboxNamespace" . }}: the default network mode is
+open and this release does not create that policy. Set
+networkPolicies.openEgress.create=true, or
+config.env.FLEET_DEFAULT_NETWORK_MODE=lockdown.
+{{- end }}
+
 Check boot (the kubernetes sandbox preflight runs before serving; a missing
 RBAC grant, workspace claim, or NetworkPolicy aborts start with the reason):
 

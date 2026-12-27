@@ -2,6 +2,7 @@ package admincli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -171,5 +172,33 @@ func TestVerifyDump_RejectsCorrupt(t *testing.T) {
 	}
 	if err := verifyDump(context.Background(), bad); err == nil {
 		t.Error("verifyDump should reject a non-archive file")
+	}
+}
+
+// restoreFailure (#2097) blames the tool that failed first: pg_restore's
+// "signal: killed" is this process stopping it after psql's end broke.
+func TestRestoreFailureNamesTheCause(t *testing.T) {
+	t.Parallel()
+	killed, exit2, exit1, epipe := errors.New("signal: killed"), errors.New("exit status 2"), errors.New("exit status 1"), errors.New("broken pipe")
+	for _, tc := range []struct {
+		name                    string
+		committing              bool
+		restore, psql, pipe     error
+		want, notWant, notWant2 string
+	}{
+		{"psql cannot connect", false, killed, exit2, epipe, "psql could not restore into", "killed", "damaged"},
+		{"damaged dump", false, exit1, exit2, nil, "damaged dump", "psql could not", "killed"},
+		{"psql fails after COMMIT is sent", true, nil, exit2, nil, "psql could not restore into", "was not changed", "damaged"},
+	} {
+		err := restoreFailure("postgres://***@h/db", "x.dump", tc.committing, tc.restore, tc.psql, tc.pipe)
+		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), tc.notWant) || strings.Contains(err.Error(), tc.notWant2) {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+		if got := err != nil && strings.Contains(err.Error(), "was not changed"); got == tc.committing {
+			t.Errorf("%s: says nothing changed = %v with committing = %v", tc.name, got, tc.committing)
+		}
+	}
+	if err := restoreFailure("t", "x", true, nil, nil, nil); err != nil {
+		t.Errorf("a clean restore = %v", err)
 	}
 }

@@ -136,3 +136,122 @@ applies the rest of what fleet does to that key.
 {{- end -}}
 {{- $v -}}
 {{- end -}}
+
+{{/*
+fleet.chartEnv — the control plane's environment as the chart sets it, a YAML
+list. deployment.yaml renders it minus the names config.env also sets.
+*/}}
+{{- define "fleet.chartEnv" -}}
+# Listeners bind all pod interfaces; the Service/Ingress is the
+# exposure boundary (the single-box default is loopback + Caddy).
+- name: FLEET_SERVER_ADDR
+  value: "0.0.0.0:8080"
+- name: FLEET_WEB_ADDR
+  value: "0.0.0.0:3000"
+- name: FLEET_ORCHESTRATOR_ADDR
+  value: "0.0.0.0:8000"
+- name: FLEET_DATA_DIR
+  value: {{ .Values.dataDir | quote }}
+# fleet defaults EMAIL_ATTACHMENT_DIR to ./data/attachments —
+# CWD-relative, and nothing derives it from FLEET_DATA_DIR. The
+# image has no WORKDIR, so cwd is /, and boot fails creating
+# /data/attachments/uploads as uid 1000 BEFORE the sandbox
+# preflight ever runs. deploy/fleet.service solves the same trap by
+# anchoring the CWD; a pod spec says it directly.
+- name: EMAIL_ATTACHMENT_DIR
+  value: "{{ .Values.dataDir }}/attachments"
+# Cluster identity for the sandbox-pod orphan sweep. The UID
+# anchors this pod and the release name marks the owner, so a
+# restarted control plane can tell its predecessor's leaked pods
+# from a co-tenant release's live ones. fleet pairs the UID with a
+# per-process boot nonce, because kubelet restarts a crashed
+# container in place and the UID alone would not change. Without
+# these fleet falls back to a pid heuristic that is meaningless
+# across containers.
+- name: FLEET_POD_UID
+  valueFrom:
+    fieldRef:
+      fieldPath: metadata.uid
+- name: FLEET_OWNER_ID
+  valueFrom:
+    fieldRef:
+      fieldPath: metadata.labels['app.kubernetes.io/instance']
+- name: FLEET_WORKSPACE_ROOT
+  value: {{ .Values.workspaceRoot | quote }}
+# ── sandbox backend (#989) ──
+- name: FLEET_SANDBOX_BACKEND
+  value: {{ .Values.sandbox.backend | quote }}
+- name: FLEET_SANDBOX_IMAGE
+  value: {{ include "fleet.sandboxImage" . | quote }}
+- name: FLEET_SANDBOX_K8S_NAMESPACE
+  value: {{ include "fleet.sandboxNamespace" . | quote }}
+- name: FLEET_SANDBOX_K8S_WORKSPACE_CLAIM
+  value: {{ .Values.workspace.claimName | quote }}
+- name: FLEET_SANDBOX_K8S_NETWORK_POLICY
+  value: {{ .Values.networkPolicies.denyAll.name | quote }}
+- name: FLEET_SANDBOX_K8S_OPEN_EGRESS_POLICY
+  value: {{ .Values.networkPolicies.openEgress.name | quote }}
+{{- if .Values.networkPolicies.openEgress.acknowledgeUnrestricted }}
+- name: FLEET_SANDBOX_K8S_OPEN_EGRESS_ACKNOWLEDGED
+  value: "true"
+{{- end }}
+{{- $podSA := .Values.sandbox.kubernetes.podServiceAccount }}
+{{- if and $podSA.name (or $podSA.create $podSA.external) }}
+# Only stamped when the SA will actually exist. create=false without
+# external=true used to still set this, and every pod create then
+# failed with `serviceaccount "fleet-sandbox" not found` — after a
+# green preflight, which never checks the SA.
+- name: FLEET_SANDBOX_K8S_SERVICE_ACCOUNT
+  value: {{ $podSA.name | quote }}
+{{- end }}
+{{- with .Values.sandbox.kubernetes.imagePullSecret }}
+- name: FLEET_SANDBOX_K8S_IMAGE_PULL_SECRET
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.sandbox.kubernetes.runtimeClass }}
+- name: FLEET_SANDBOX_K8S_RUNTIME_CLASS
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.sandbox.kubernetes.seccompProfile }}
+- name: FLEET_SANDBOX_K8S_SECCOMP_PROFILE
+  value: {{ . | quote }}
+{{- end }}
+{{- if .Values.sandbox.kubernetes.bundleDocsInImage }}
+- name: FLEET_SANDBOX_K8S_BUNDLE_DOCS_IN_IMAGE
+  value: "true"
+{{- end }}
+{{- with .Values.sandbox.kubernetes.nodeSelector }}
+- name: FLEET_SANDBOX_K8S_NODE_SELECTOR
+  {{- /* %v, not %s: a label value written unquoted in YAML arrives
+         here as a bool or a number (fleet-runner: true), and %s
+         renders those as Go's error text — literally
+         "fleet-runner=%!s(bool=true)", which the apiserver then
+         rejects on every single sandbox pod. %v prints what the
+         operator meant, and Kubernetes label values are strings
+         anyway. */}}
+  value: {{ $pairs := list }}{{- range $k, $v := . }}{{- $pairs = append $pairs (printf "%s=%v" $k $v) }}{{- end }}{{ join "," $pairs | quote }}
+{{- end }}
+{{- with .Values.sandbox.kubernetes.tolerations }}
+- name: FLEET_SANDBOX_K8S_TOLERATIONS
+  value: {{ toJson . | quote }}
+{{- end }}
+- name: FLEET_SANDBOX_MEMORY
+  value: {{ .Values.sandbox.memory | quote }}
+- name: FLEET_SANDBOX_CPUS
+  value: {{ .Values.sandbox.cpus | quote }}
+- name: FLEET_SANDBOX_DISK_GB
+  value: {{ .Values.sandbox.diskGB | quote }}
+{{- /* null means "let the engine derive"; 0 is a real value (no
+     warm pool), so the gate is set-ness, not positivity (#1264). */}}
+{{- if not (kindIs "invalid" .Values.sandbox.warmSize) }}
+- name: FLEET_SANDBOX_WARM_SIZE
+  value: {{ .Values.sandbox.warmSize | int | quote }}
+{{- end }}
+{{- if .Values.postgres.enabled }}
+- name: DATABASE_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "fleet.fullname" . }}-postgres
+      key: url
+{{- end }}
+{{- end -}}

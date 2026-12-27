@@ -1820,7 +1820,7 @@ func checkKubernetesSandbox(ctx context.Context, res checkResult, cfg *config.Co
 	res.Status = statusOK
 	// bundle-doc reads are the one behavior an operator cannot infer from the
 	// cluster state this check just proved, so it is reported either way.
-	docs := "bundle docs NOT in the sandbox image — in-sandbox protocol/skill reads will not resolve"
+	docs := "bundle docs NOT in the sandbox image — in-sandbox protocol/persona reads will not resolve (skills are staged into the workspace)"
 	if docsInImage {
 		docs = "bundle docs declared present in the sandbox image (unverifiable here — a wrong declaration reads as not-found)"
 	}

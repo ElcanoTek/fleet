@@ -1,8 +1,10 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"database/sql/driver"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -17,6 +19,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/logging"
+	"github.com/ElcanoTek/fleet/internal/secretbox"
 	"github.com/ElcanoTek/fleet/internal/settings"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
@@ -319,6 +322,38 @@ func TestHTTPErrorForNotifySettingsUndecryptable(t *testing.T) {
 	httpErrorForNotifySettings(rec, req, fmt.Errorf("%w: smtp password: %w", store.ErrNotifySecretsUndecryptable, errors.New("cipher: message authentication failed")))
 	if rec.Code != http.StatusConflict || strings.TrimSpace(rec.Body.String()) != errNotifySecretsUnreadable.Error() {
 		t.Fatalf("%d %q", rec.Code, rec.Body.String())
+	}
+}
+
+// A database restored on a box with another FLEET_MCP_OAUTH_ENCRYPTION_KEY
+// (#2097): testing an LLM provider answered a bare 500 and a remote MCP
+// connection a redacted "decryption failed". Both answer 409 with what to do.
+func TestWrongEncryptionKeyAnswersWhatToDo(t *testing.T) {
+	t.Parallel()
+	s, h := llmFixture(t)
+	w := do(t, h, http.MethodPost, "/admin/llm-providers", map[string]any{
+		"name": "gateway", "type": "openai", "base_url": "http://127.0.0.1:1",
+		"models": []string{"m"}, "enabled": false, "api_key": "placeholder-not-a-secret",
+	}, "boss@x.com")
+	var created store.LLMProvider
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
+		t.Fatalf("create: %d %q: %v", w.Code, w.Body.String(), err)
+	}
+	other, err := secretbox.NewCipher(bytes.Repeat([]byte{7}, secretbox.KeyLen))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.concreteStore(t).SetTokenCipher(other)
+	w = do(t, h, http.MethodPost, "/admin/llm-providers/"+created.ID+"/test", nil, "boss@x.com")
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "FLEET_MCP_OAUTH_ENCRYPTION_KEY") {
+		t.Errorf("provider test: %d %q, want 409 naming the key", w.Code, w.Body.String())
+	}
+
+	rec := httptest.NewRecorder()
+	s.remoteMCPError(rec, httptest.NewRequest(http.MethodPost, "/remote-mcp-servers/x/authorize", nil),
+		fmt.Errorf("decrypt client secret: %w", secretbox.ErrWrongKey))
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "add it again") {
+		t.Errorf("remote MCP: %d %q, want 409 with the remedy", rec.Code, rec.Body.String())
 	}
 }
 

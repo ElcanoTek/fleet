@@ -324,8 +324,7 @@ transaction; [BACKUP_RESTORE.md](BACKUP_RESTORE.md) covers what it refuses).
 Every dump includes `core`, so `core.schema_versions` travels with it, and
 `fleet restore` is whole-database only (`--db=all`): single-store restores are
 refused, since the stores share one migration history. A dump from M4/M5 (no
-`core.schema_versions`) restores below the boundary — its legacy ledgers are
-authoritative there and the next start reconciles — and is refused past it.
+`core.schema_versions`) is refused.
 
 ## Squashing old migrations (documented, not done)
 

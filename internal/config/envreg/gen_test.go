@@ -94,16 +94,19 @@ func TestRewriteHelmSchemaIsIdempotentAndLocal(t *testing.T) {
 // the explicit mapping table between chart values and settings.
 func TestHelmTemplateEnvMatchesRegistryMapping(t *testing.T) {
 	root := moduleRoot(t)
-	b, err := os.ReadFile(filepath.Join(root, "deploy", "helm", "fleet", "templates", "deployment.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	set := map[string]bool{}
-	for _, m := range regexp.MustCompile(`(?m)^\s*- name: ([A-Z][A-Z0-9_]+)\s*$`).FindAllStringSubmatch(string(b), -1) {
-		set[m[1]] = true
+	re := regexp.MustCompile(`(?m)^\s*- name: ([A-Z][A-Z0-9_]+)\s*$`)
+	for _, tmpl := range []string{"deployment.yaml", "_helpers.tpl"} {
+		b, err := os.ReadFile(filepath.Join(root, "deploy", "helm", "fleet", "templates", tmpl))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range re.FindAllStringSubmatch(string(b), -1) {
+			set[m[1]] = true
+		}
 	}
 	if len(set) < 20 {
-		t.Fatalf("found only %d env names in deployment.yaml; the extraction is broken", len(set))
+		t.Fatalf("found only %d env names in chart templates; the extraction is broken", len(set))
 	}
 	var problems []string
 	for name := range set {

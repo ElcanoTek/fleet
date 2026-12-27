@@ -18,7 +18,9 @@
 # What it covers and what it does NOT: the dumps are the chat + sched stores
 # only. They protect against LOGICAL loss (a bad migration, an accidental
 # delete) — they are not offsite backup (same host, same disk) and they do not
-# capture the attachment/upload files under the data dir. See
+# capture the attachment/upload files and API keys under the data dir, or the
+# secrets in this env file (without FLEET_MCP_OAUTH_ENCRYPTION_KEY the stored
+# connector credentials cannot be read on another box). See
 # docs/BACKUP_RESTORE.md for the honest scope and the restore runbook.
 #
 # Runs as ROOT, deliberately: it reads the 0600 root-owned credential env file
@@ -42,9 +44,9 @@ Type=oneshot
 # working directory — "/" under systemd — which is not where dumps belong.
 Environment=FLEET_BACKUP_DIR=/var/backups/fleet
 EnvironmentFile=/etc/fleet/fleet.env
-# --db=all dumps chat AND sched (one pg_dump -Fc file each, each verified with
-# pg_restore --list immediately after it is written); --prune then deletes this
-# tool's own dumps older than FLEET_BACKUP_RETENTION_DAYS (default 30). A dump
+# --db=all writes ONE pg_dump -Fc file of chat, core and sched (verified with
+# pg_restore --list immediately after it is written) and, beside it, the
+# connector-state archive; --prune then deletes this tool's own files older than FLEET_BACKUP_RETENTION_DAYS (default 30). A dump
 # that fails its integrity check exits non-zero, so a broken backup surfaces in
 # `systemctl status fleet-backup`, the journal, and `fleet doctor`.
 ExecStart=/usr/local/bin/fleet backup --db=all --prune
