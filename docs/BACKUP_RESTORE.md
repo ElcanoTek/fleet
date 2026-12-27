@@ -22,6 +22,15 @@ those directories in your file-level backups alongside the DB dumps —
 restoring the DBs alone brings back the conversations and tasks but not the
 files they reference (history replay silently drops a missing file).
 
+**Neither are the secrets in the env file.** `/etc/fleet/fleet.env` is in no
+dump, and one value in it cannot be regenerated:
+`FLEET_MCP_OAUTH_ENCRYPTION_KEY` encrypts the credentials the database stores
+(remote MCP logins and keys, LLM provider keys, notification secrets, A2A push
+secrets). Without the old key they cannot be read, and `bootstrap.sh` gives
+every new box a key of its own. Keep a copy of the env file somewhere safe,
+**apart from the dumps**: together they hold every credential. Moving to a new
+box: [Restoring onto a new box](#restoring-onto-a-new-box).
+
 **Connector state is archived with the dump.** Client-bundle connectors keep
 deployment-wide state as files under `<workspace root>/mcp-runs/` (written
 host-side only, read-only in every sandbox): a campaign-code counter
@@ -66,26 +75,18 @@ transaction. It refuses, before changing anything:
 - `--db=chat` / `--db=sched` (single-store restores), with what to do instead;
 - a dump that lacks any of `chat`, `core` and `sched` (a per-store dump, an
   older two-file backup, a dump of the removed two-database layout);
-- a dump from before the one identity table (no `core.users`; M4 and later
-  only);
-- a dump from before the one migration ledger (M4/M5: no
-  `core.schema_versions`) over a database past the ledger's boundary (a
-  migration from version 200 on has run): restore it into a new, empty
-  database instead.
+- a dump from before the one identity table (no `core.users`);
+- a dump from before the one migration ledger (no `core.schema_versions`), into
+  any database, an empty one included;
+- a dump from before the move to one database (its store in schema `public`).
 
-The ledgers come back with the dump. A dump from M4/M5 carries the two legacy
-ledgers (`chat.schema_migrations`, `sched.schema_migrations`); below the
-boundary they are authoritative, and the next start reconciles the one ledger
-to them. A legacy ledger a dump does not carry is dropped first, so none
-outlives the restore stale (the next start writes it again).
-
-**Dumps from before the move to one database** (their store in schema
-`public`) are refused. If an old dump is all there is, restore it with the
-release that made it and take a `fleet-all` dump from there.
+If one of those old dumps is all there is, restore it with the release that made
+it, upgrade that install, and take a `fleet-all` dump from there. The ledger
+comes back with the dump.
 
 ## Prerequisites
 
-- The PostgreSQL client tools `pg_dump` and `pg_restore` on `PATH` (same major
+- The PostgreSQL client tools `pg_dump`, `pg_restore` and `psql` on `PATH` (same major
   version as the server, or newer).
 - The same DSN resolution every other `fleet` operator verb uses: `DATABASE_URL`
   with the store's schema (a `--chat-database-url` / `--sched-database-url`
@@ -156,10 +157,13 @@ fleet restore --db=all /var/backups/fleet/fleet-all-20260623T140506Z.dump
 (`--db=all` is the default and the only restore; see above for what it
 refuses.)
 
-Restore runs `pg_restore --clean --if-exists --no-owner --no-acl`: it drops the
-existing objects first, then recreates them from the dump, so it is idempotent
-over an already-migrated database and does not fail on role/grant mismatches when
-restoring into a differently-owned target (the common cross-box DR case).
+In **one transaction**, restore drops the `chat`, `core` and `sched` schemas with
+everything in them, recreates them and loads the dump. So it is idempotent over
+an already-migrated database, leaves other schemas alone, and a restore that
+fails part way changes nothing. Owners and grants are not restored, so a
+differently-owned target (the common cross-box case) works. The database itself
+must exist: bootstrap creates it, else `createdb`. `pg_restore` and `psql` must
+both be on `PATH`.
 
 Because restore **overwrites a live database**, it first verifies the dump is a
 valid archive, then asks for confirmation on an interactive terminal:
@@ -172,6 +176,16 @@ Pass `--no-confirm` (alias `--yes`) for scripted restores. In a
 non-interactive context (a pipe or CI) without it, restore refuses rather than
 silently overwriting.
 
+When a restore fails, the last line says which side failed and, unless the
+commit had already been sent, that the database was not changed:
+
+| Message | Meaning |
+|---|---|
+| `integrity check failed for …` | not a `pg_dump -Fc` file, or damaged in its table of contents; nothing was tried |
+| `pg_restore could not read … to the end (a damaged dump? …)` | damaged further in, which the integrity check cannot see: use another dump |
+| `… is not a whole-fleet dump (it lacks schema …)` | a `--db=chat` / `--db=sched` dump |
+| `psql could not restore into …` | the target: the line above it says which (no such database, server not reachable, no such role) |
+
 **Stop the fleet service before restoring** so nothing writes mid-restore:
 
 ```sh
@@ -182,8 +196,71 @@ fleet status        # both DBs answer SELECT 1, unit healthy
 ```
 
 The database self-migrates on connect (one runner, every store open), so a dump
-taken from an older schema is brought up to date when the service restarts —
-or, for a dump from before M6, reconciled with its legacy ledgers first.
+taken from an older schema is brought up to date when the service restarts. A
+dump from a **newer** release than the installed one is not: install that
+release first.
+
+**Tasks catch up.** A one-time task or timer that fell due between the backup
+and the restore is still "scheduled" in the dump, so it runs as soon as the
+service starts, even if the old box already ran it (and sent its email). Look at
+Operations Center → Tasks after a restore, and never leave the old box running
+beside the new one: both would run every schedule.
+
+## Restoring onto a new box
+
+`fleet restore` puts back the database only. On a fresh box, a restore with
+nothing else brings back sign-in (accounts and passwords), chats, memories and
+schedules, and leaves these broken until you do the matching step:
+
+| Not in the dumps | Without it |
+|---|---|
+| `FLEET_MCP_OAUTH_ENCRYPTION_KEY` (env file) | No stored credential can be read. Connections still *show* as connected, but their calls fail; admin LLM providers are not loaded at all (one unreadable key takes out every one of them; the boot log says so). |
+| `APP_SESSION_SECRET` (env file) | Everyone has to sign in again. Nothing is lost. |
+| the rest of the env file (`OPENROUTER_API_KEY`, SSO, connector variables) | whatever each one configures |
+| `api_keys.json` | Every API key answers 401. |
+| `attachments/` | Chats load and list the attachment names, but the model no longer sees the images on later turns. No error is shown; the log has a `loadHistoryImageParts` line. |
+| `temp_uploads/` | A scheduled task with an uploaded file fails when a connector in its run needs the file ("stage task inputs: …"); one that uses no such connector runs without it and can still report success. Re-running or copying the task is refused with "file not found". |
+| `workspace/` | Files and charts the assistant made answer 404. `mcp-runs/` in it is the [connector state](#connector-state), which `fleet backup --db=all` does archive. |
+
+Before you need it, copy these from the old box, next to the dumps but off that
+box (and the env file apart from them):
+
+```sh
+fleet backup --db=all --out /var/backups/fleet
+tar -czpf /root/fleet-data.tar.gz -C /var/lib/fleet \
+  attachments temp_uploads api_keys.json audit_log.jsonl workspace
+```
+
+Those are the paths of a systemd install; leave out any that does not exist
+there. `FLEET_DATA_DIR`, `EMAIL_ATTACHMENT_DIR` and `FLEET_WORKSPACE_ROOT` move
+them.
+
+On the new box, install the **same release or a newer one** (`bootstrap.sh`,
+[DEPLOYMENT.md](DEPLOYMENT.md)) with the **same data directory**: chats store the
+full path of each image, so a box with another data directory drops them even
+when the files are there. Then, as root:
+
+```sh
+fleet stop
+# 1. In /etc/fleet/fleet.env, set FLEET_MCP_OAUTH_ENCRYPTION_KEY and
+#    APP_SESSION_SECRET (and your other settings) to the old box's values.
+#    Keep the new box's DATABASE_URL.
+# 2. The files, then the connector state as of the dump:
+tar -xzpf /root/fleet-data.tar.gz -C /var/lib/fleet
+tar -xzpf /var/backups/fleet/fleet-files-….tar.gz -C /var/lib/fleet/workspace
+chown -R fleet:fleet /var/lib/fleet/{attachments,temp_uploads,api_keys.json,audit_log.jsonl,workspace}
+# 3. The database:
+fleet restore --db=all /var/backups/fleet/fleet-all-….dump
+fleet restart
+fleet status
+```
+
+Then check: sign in; open a chat with an image and ask about it; run a task that
+has a file; call the API with an old key; and in Settings → Admin, test an LLM
+provider and use a connected account. "A stored credential cannot be decrypted"
+means the old `FLEET_MCP_OAUTH_ENCRYPTION_KEY` is not in place. If that key is
+lost, the credentials are too: enter each LLM provider key again, and remove and
+re-add each remote connection.
 
 ## Connector state
 
@@ -236,17 +313,27 @@ A backup you have never restored is not a backup. To verify a dump without
 touching production, restore it into a throwaway database:
 
 ```sh
-createdb fleet_chat_verify
-pg_restore --clean --if-exists --no-owner --no-acl -d fleet_chat_verify fleet-chat-….dump
-psql -d fleet_chat_verify -c '\dt'     # tables present?
-dropdb fleet_chat_verify
+createdb fleet_verify
+pg_restore --exit-on-error --no-owner --no-acl -d fleet_verify fleet-all-….dump
+psql -d fleet_verify -c "SELECT
+  (SELECT count(*) FROM core.users)         AS accounts,
+  (SELECT count(*) FROM chat.conversations) AS chats,
+  (SELECT count(*) FROM sched.tasks)        AS tasks"
+dropdb fleet_verify
 ```
 
-The automated round-trip test (`internal/admincli/backup_test.go`,
-`TestBackupRestoreRoundTrip`) does exactly this against scratch databases: it
-seeds a sentinel row, runs the real `pg_dump` wrapper, restores into a fresh
-database with the real `pg_restore` wrapper, and asserts the row survives — so
-the backup *and* restore paths are exercised, not just the dump.
+Run it as a role that may create databases (`sudo -u postgres` on a bootstrapped
+box; pipe the root-owned dump in: `… -d fleet_verify < fleet-all-….dump`). The
+counts should look like your fleet's. (`\dt` alone answers "Did not find any
+tables": they are in the schemas `chat`, `core` and `sched`, so it takes
+`\dt chat.*`.) A `--db=chat` or `--db=sched` dump can be inspected the same way
+with its own tables, but `fleet restore` does not take it.
+
+The automated round-trip test (`internal/admincli/backup_all_test.go`,
+`TestBackupAllIsOneSnapshot`) does this against scratch databases with the real
+backup and restore code: it seeds rows in all three schemas, backs up, restores
+over a live database and checks the rows, then restores a damaged dump and
+checks that nothing changed.
 
 ## Scheduling daily backups
 
@@ -339,6 +426,10 @@ Be clear-eyed about the scope of a scheduled `fleet backup`:
   the volume, or the datacenter. Copy them somewhere else (object storage,
   another box, a snapshot of the backup volume) if that matters to you, and
   verify the copy by restoring it.
+- **It does not hold the encryption key.** Stored connector and LLM provider
+  credentials are in the dump encrypted, and useless without the old env file's
+  `FLEET_MCP_OAUTH_ENCRYPTION_KEY`
+  ([Restoring onto a new box](#restoring-onto-a-new-box)).
 - **It does not capture on-disk files**, apart from the connector state under
   `mcp-runs/`. `fleet backup` dumps the two stores — no attachment/upload files,
   no conversation workspaces, no API key file (see the file list at the top of
