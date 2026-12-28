@@ -222,20 +222,45 @@ finish() {
   for ws in "$RUN_DIR"/ws/run.*; do
     [[ -d "$ws" ]] && e2e_cleanup_sandboxes "$ws" || true
   done
+  # Teardown that did not finish is a failure, never a quiet PASS: whatever
+  # is left behind is named and the run exits non-zero.
+  local -a leftover=()
   if [[ -n "$ADMIN_DSN" ]]; then
-    psql "$ADMIN_DSN" -c "DROP DATABASE IF EXISTS $DB_NAME WITH (FORCE)" >/dev/null 2>&1 || true
+    # IF EXISTS already covers a database the run never created; any other
+    # error (no connection, a session that will not end) means it is still there.
+    if ! psql "$ADMIN_DSN" -v ON_ERROR_STOP=1 -qc "DROP DATABASE IF EXISTS $DB_NAME WITH (FORCE)" >"$RUN_DIR/drop-db.log" 2>&1; then
+      leftover+=("database $DB_NAME (could not drop it: $RUN_DIR/drop-db.log)")
+    fi
   elif [[ -d "$RUN_DIR/run/pg/data" ]]; then
-    pg_ctl -D "$RUN_DIR/run/pg/data" stop -m immediate >/dev/null 2>&1 || true
+    # stop fails on a cluster the boot script already stopped, so judge by
+    # status afterwards: 0 means a postmaster is still running.
+    pg_ctl -D "$RUN_DIR/run/pg/data" stop -m immediate >"$RUN_DIR/pg-stop.log" 2>&1 || true
+    if pg_ctl -D "$RUN_DIR/run/pg/data" status >/dev/null 2>&1; then
+      leftover+=("throwaway Postgres in $RUN_DIR/run/pg/data (still running: $RUN_DIR/pg-stop.log)")
+    fi
+  fi
+  if [[ "$ec" == 0 && ${#leftover[@]} -eq 0 ]]; then
+    # Sandbox files may belong to a subordinate uid; podman unshare removes
+    # those. Judge by whether the directory is gone, not by either exit code.
+    rm -rf "$RUN_DIR" 2>/dev/null || podman unshare rm -rf "$RUN_DIR" 2>/dev/null || :
+    [[ -e "$RUN_DIR" ]] && leftover+=("run directory $RUN_DIR (could not remove it)")
+  fi
+  if [[ "$ec" == 0 && ${#leftover[@]} -gt 0 ]]; then
+    ec=1
   fi
   local took=$(( $(date +%s) - START_TS ))
+  local item
+  for item in "${leftover[@]}"; do
+    printf 'verify-live: teardown left %s\n' "$item"
+  done
   if [[ "$ec" == 0 ]]; then
-    # Sandbox files may belong to a subordinate uid; podman unshare can remove them.
-    rm -rf "$RUN_DIR" 2>/dev/null || podman unshare rm -rf "$RUN_DIR" 2>/dev/null || true
     printf '\nverify-live: PASS · %s · %ss\n' "${SPECS[*]}" "$took"
   else
     printf '\nverify-live: FAIL (exit %s) · %s · %ss\n' "$ec" "${SPECS[*]}" "$took"
-    printf 'verify-live: server, build and sandbox logs: %s/run/logs\n' "$RUN_DIR"
-    printf 'verify-live: Playwright traces: %s/test-results\n' "$RUN_DIR"
+    if [[ -d "$RUN_DIR" ]]; then
+      printf 'verify-live: server, build and sandbox logs: %s/run/logs\n' "$RUN_DIR"
+      printf 'verify-live: Playwright traces: %s/test-results\n' "$RUN_DIR"
+    fi
   fi
   exit "$ec"
 }

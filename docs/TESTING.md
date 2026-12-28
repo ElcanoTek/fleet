@@ -186,7 +186,10 @@ shutdown). `verify-live.sh` then stops the boot script's process group if it is
 still there (Ctrl-C during the build), kills any server left in its pid file,
 and repeats the container, database and cluster cleanup. The last line is
 `verify-live: PASS · <specs> · <seconds>s` or `verify-live: FAIL (exit N) …`
-with where the logs are, and the exit code is non-zero on FAIL.
+with where the logs are, and the exit code is non-zero on FAIL. Teardown that
+does not finish is a FAIL too: if the database cannot be dropped, the throwaway
+cluster is still running or the run directory cannot be removed, a passing run
+prints `verify-live: teardown left …` for each and exits 1.
 
 Prerequisites: go, node + npm, rootless Podman with pasta, psql, a test
 database URL or `initdb`/`pg_ctl` (found under `/usr/lib/postgresql/*/bin` on
