@@ -1,5 +1,5 @@
 .PHONY: all build compile bins web check-web-bundle dev stack-check fleet-bench install test test-race test-cover lint lint-go lint-python lint-migrations lint-actions lint-catalog-links fmt tidy sync-guides config-docs api-contracts clean help \
-	version helm-package govulncheck ci-go ci-web ci-e2e-mocked ci-local
+	version helm-package govulncheck ci-go ci-web ci-e2e-mocked ci-local verify-live
 
 # GOTOOLCHAIN=auto — the operator does NOT have to hand-install the pinned Go.
 #
@@ -58,6 +58,8 @@ help:
 	@echo "  make ci-web        the Web CI job: npm ci + lint + vitest + build (in web/)"
 	@echo "  make ci-e2e-mocked the mocked Playwright CI job (in web/)"
 	@echo "  make ci-local      the fast PR gates locally: ci-go + ci-web (no e2e)"
+	@echo "  make verify-live   the real server on a throwaway DB + fake model, chat flows in headless Chrome"
+	@echo "                     (FLOW=<spec> adds a live spec; FLOW=all runs the whole live suite)"
 
 # build is the canonical target: it BOTH compile-checks every package (the CI
 # gate AGENTS.md documents) AND emits the deployable artifact the README +
@@ -384,6 +386,15 @@ ci-web:
 # alone) and drives that.
 ci-e2e-mocked:
 	cd web && npm run test:e2e:mocked
+
+# The end-to-end check (AGENTS.md says when it is required): the real fleet
+# server built from this tree, on free local ports, against a throwaway
+# database, with the fake model and the real rootless-Podman sandbox, walked in
+# headless Chrome by the live Playwright project (sign in, chat, reply,
+# approval card). FLOW=<spec> adds the live spec for the flow a change touched.
+# One PASS/FAIL line at the end; non-zero exit on failure. docs/TESTING.md.
+verify-live:
+	FLOW="$(FLOW)" scripts/verify-live.sh
 
 # The fast PR gates, locally: the Go job + the Web job. Excludes the Playwright
 # and live/e2e lanes (they need browsers / a real sandbox); run those explicitly

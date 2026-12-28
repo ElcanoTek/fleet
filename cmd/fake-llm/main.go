@@ -48,6 +48,17 @@ func registerLiveScenarios(s *fakellm.Server) {
 	// tool-loop: a real multi-step tool loop exercised against the Podman
 	// sandbox. turn 0 → bash, turn 1 → run_python, turn 2 → final text that
 	// echoes the marker the python step printed so the UI assertion is exact.
+	// approval-card: a risky bash call (a git push, which chat always stages
+	// for approval) so the live specs and `make verify-live` can answer a real
+	// approval card. turn 0 → the staged bash call, turn 1 → final text while
+	// the card waits. The push has no remote to go to (a fresh repo in a
+	// new workspace directory), so approving it runs bash in the sandbox and reaches
+	// nothing; the trailing echo is the marker the approved result shows.
+	s.Scenario("approval-card", fakellm.Scenario{Steps: []fakellm.Step{
+		fakellm.BashStep("call_approval_bash", approvalCardCommand),
+		fakellm.TextStep("FAKELLM_APPROVAL_STAGED: the push is waiting for your approval."),
+	}})
+
 	s.Scenario("tool-loop", fakellm.Scenario{Steps: []fakellm.Step{
 		fakellm.BashStep("call_bash_1", "echo FAKELLM_BASH_OK"),
 		fakellm.PythonStep("call_py_1", "print('FAKELLM_PY_RESULT', 6 * 7)"),
@@ -194,6 +205,10 @@ func registerLiveScenarios(s *fakellm.Server) {
 		fakellm.TextStep("fake-llm reply (no scenario marker matched)."),
 	}})
 }
+
+// approvalCardCommand is the approval-card scenario's bash command.
+// No command substitution: the bash tool refuses `$(` and backticks.
+const approvalCardCommand = `mkdir -p e2e-push && cd e2e-push && git init -q . && git push 2>&1; echo FAKELLM_APPROVED_RAN`
 
 func envOr(k, def string) string {
 	if v := envreg.Get(k); v != "" {
