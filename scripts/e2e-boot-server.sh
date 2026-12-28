@@ -101,6 +101,9 @@ E2E_DB_NAME="${E2E_DB_NAME:-fleet_e2e}"
 # identifier.
 [[ "$E2E_DB_NAME" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || { echo "[e2e-boot] FATAL: E2E_DB_NAME must match ^[a-z_][a-z0-9_]*$" >&2; exit 1; }
 E2E_PG_PORT="${E2E_PG_PORT:-55433}"
+# fleet serve and `fleet admin add` run with FLEET_ENV_FILE=/dev/null: unset,
+# they fall back to /etc/fleet/fleet.env or ./.env.local, so a developer's or a
+# box's own settings (and credentials) would leak into the test server.
 LOG_DIR="${E2E_LOG_DIR:-$RUN_DIR/logs}"
 # The sandbox bind-mounts the workspace at the SAME host path inside the
 # container and runs as uid 1000 (--userns=keep-id). If that path traverses a
@@ -122,6 +125,7 @@ die() { printf '[e2e-boot] FATAL: %s\n' "$*" >&2; exit 1; }
 
 # ── cleanup trap: kill procs, remove only this run's sandbox containers ──
 PIDS=()
+FLEET_PID=""
 PG_TEMP_DIR=""
 PG_TEMP_STARTED=0
 ADMIN_DSN=""
@@ -129,23 +133,29 @@ DB_CREATED=0
 cleanup() {
   local ec=$?
   log "cleanup: tearing down (exit=$ec)"
-  # SIGINT is fleet's immediate shutdown (SIGTERM is the deployment drain,
-  # bounded only by FLEET_SHUTDOWN_GRACE_SECONDS, which start_fleet sets to 0
-  # because Playwright's SIGTERM reaches fleet directly). Then wait, bounded,
-  # so the caller does not return while fleet is still running, and kill what
-  # is left: the teardown must finish, whatever state a turn was in.
-  local pid waited=0
+  # fleet gets SIGINT, its immediate shutdown (SIGTERM is the deployment
+  # drain, bounded only by FLEET_SHUTDOWN_GRACE_SECONDS, which start_fleet sets
+  # to 0 because Playwright's SIGTERM reaches fleet directly). Every other
+  # child gets SIGTERM: a background job of a non-interactive shell starts
+  # with SIGINT ignored, and fake-llm installs no handler that would undo it.
+  # Then wait against one deadline, so the caller does not return while a
+  # server is still running, and kill what is left.
+  local pid deadline=$(( $(date +%s) + 30 ))
   for pid in "${PIDS[@]:-}"; do
-    [[ -n "$pid" ]] && kill -INT "$pid" 2>/dev/null || true
+    [[ -n "$pid" ]] || continue
+    if [[ "$pid" == "$FLEET_PID" ]]; then
+      kill -INT "$pid" 2>/dev/null || true
+    else
+      kill -TERM "$pid" 2>/dev/null || true
+    fi
   done
   for pid in "${PIDS[@]:-}"; do
     [[ -n "$pid" ]] || continue
-    while kill -0 "$pid" 2>/dev/null && (( waited < 60 )); do
-      sleep 0.5
-      waited=$((waited + 1))
+    while kill -0 "$pid" 2>/dev/null && (( $(date +%s) < deadline )); do
+      sleep 0.2
     done
     if kill -0 "$pid" 2>/dev/null; then
-      log "cleanup: pid $pid still running after 30s; killing it"
+      log "cleanup: pid $pid still running at the 30s deadline; killing it"
       kill -KILL "$pid" 2>/dev/null || true
     fi
   done
@@ -176,12 +186,14 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# record_pid appends a child's pid to $E2E_PID_FILE (when set), so a caller
-# can stop the servers if this script dies before its EXIT trap runs.
+# record_pid appends "<role> <pid>" to $E2E_PID_FILE (when set), so a caller
+# can stop this script and its servers if this script dies, or is still
+# booting, when the caller has to leave. The first line is this script.
 record_pid() {
-  [[ -n "${E2E_PID_FILE:-}" ]] && printf '%s\n' "$1" >>"$E2E_PID_FILE"
+  [[ -n "${E2E_PID_FILE:-}" ]] && printf '%s %s\n' "$1" "$2" >>"$E2E_PID_FILE"
   return 0
 }
+record_pid boot "$$"
 
 wait_http() { # url timeout_secs label
   local url="$1" timeout="${2:-60}" label="${3:-$1}" start now
@@ -211,13 +223,19 @@ wait_pg() { # dsn timeout
 }
 
 # redact_dsn prints a DSN with any password in its userinfo masked.
-redact_dsn() { printf '%s' "$1" | sed -E 's#^(postgres(ql)?://[^:/@]*):[^@/]*@#\1:***@#'; }
+redact_dsn() {
+  printf '%s' "$1" | sed -E -e 's#^(postgres(ql)?://[^:/@]*):[^@/]*@#\1:***@#' -e 's#([?&]password=)[^&]*#\1***#g'
+}
 
 # ── 1. Postgres: reuse a reachable instance, else stand up a throwaway one ──
 ensure_postgres() {
   local admin_dsn
   if [[ -n "${E2E_DATABASE_DSN:-}" ]]; then
     admin_dsn="$E2E_DATABASE_DSN"
+    # The run's DSN is derived by swapping the URL's database; a libpq
+    # key=value string has no URL path to swap, so it would leave fleet on the
+    # admin database. Refuse it rather than write there.
+    [[ "$admin_dsn" =~ ^postgres(ql)?:// ]] || die "E2E_DATABASE_DSN must be a postgres:// URL (a key=value DSN is not supported)"
     log "postgres: using provided E2E_DATABASE_DSN"
   elif [[ "${E2E_PG_THROWAWAY:-0}" != "1" ]] && PGCONNECT_TIMEOUT=2 psql "postgres://127.0.0.1:5432/postgres" -c 'SELECT 1' >/dev/null 2>&1; then
     admin_dsn="postgres://127.0.0.1:5432/postgres"
@@ -420,7 +438,7 @@ start_fake_llm() {
   log "fake-llm: starting on $FAKE_LLM_ADDR"
   "$BIN_DIR/fake-llm" -addr "$FAKE_LLM_ADDR" >"$LOG_DIR/fake-llm.log" 2>&1 &
   PIDS+=("$!")
-  record_pid "$!"
+  record_pid server "$!"
   wait_http "http://$FAKE_LLM_ADDR/healthz" 30 "fake-llm"
 }
 
@@ -452,6 +470,7 @@ start_fleet() {
   FLEET_ORCHESTRATOR_ADDR="127.0.0.1:$ORCH_PORT" \
   FLEET_WEB_ADDR="$web_addr" \
   APP_SESSION_SECRET="$APP_SESSION_SECRET" \
+  FLEET_ENV_FILE=/dev/null \
   DATABASE_URL="$DB_DSN" \
   OPENROUTER_API_KEY="$llm_key" \
   OPENROUTER_BASE_URL="$llm_base" \
@@ -467,7 +486,8 @@ start_fleet() {
   FLEET_SHUTDOWN_GRACE_SECONDS=0 \
     "$BIN_DIR/fleet" >"$LOG_DIR/fleet.log" 2>&1 &
   PIDS+=("$!")
-  record_pid "$!"
+  record_pid server "$!"
+  FLEET_PID="$!"
   # /readyz: booted and its databases answer. Not /healthz, which reports
   # model-provider state (503 while a model's circuit breaker is open).
   wait_http "http://127.0.0.1:$CHAT_PORT/readyz" 90 "fleet chat"
@@ -482,6 +502,7 @@ start_fleet() {
 # resolved against core.users; ADR-0108). Idempotent, so E2E_REUSE_DB=1 re-runs are fine.
 seed_users() {
   log "seed: Fleet admin $E2E_TEST_EMAIL (chat + Operations Center)"
+  FLEET_ENV_FILE=/dev/null \
   DATABASE_URL="$DB_DSN" \
     "$BIN_DIR/fleet" admin add "$E2E_TEST_EMAIL" --password - <<<"$E2E_TEST_PASSWORD" \
     >>"$LOG_DIR/seed.log" 2>&1 || die "seed: fleet admin add $E2E_TEST_EMAIL failed (see $LOG_DIR/seed.log)"

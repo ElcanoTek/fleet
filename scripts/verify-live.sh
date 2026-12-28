@@ -64,7 +64,9 @@ if [[ "${VERIFY_LIVE_SCRUBBED:-0}" != "1" ]]; then
   for name in "${keep[@]}"; do
     [[ -n "${!name+x}" ]] && args+=("$name=${!name}")
   done
-  exec env -i "${args[@]}" VERIFY_LIVE_SCRUBBED=1 \
+  # FLEET_ENV_FILE=/dev/null: unset, fleet's env-file resolver falls back to
+  # /etc/fleet/fleet.env or ./.env.local, a developer's or a box's own settings.
+  exec env -i "${args[@]}" VERIFY_LIVE_SCRUBBED=1 FLEET_ENV_FILE=/dev/null \
     AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true \
     bash "$0" "$@"
 fi
@@ -119,8 +121,18 @@ elif [[ -n "$FLOW" ]]; then
   done
 fi
 
-# ── 3. per-run state: directory, ports, database ──
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/fleet-verify-live.XXXXXXXX")"
+# ── 3. per-run state: database, directory, ports ──
+# The database checks come first: a refusal here leaves nothing behind.
+ADMIN_DSN="${E2E_DATABASE_DSN:-${FLEET_TEST_DATABASE_URL:-}}"
+if [[ -n "$ADMIN_DSN" ]]; then
+  [[ "$ADMIN_DSN" =~ ^postgres(ql)?:// ]] || { say "FAIL: the test database DSN must be a postgres:// URL (a key=value DSN is not supported)"; exit 1; }
+elif ! command -v initdb >/dev/null 2>&1 || ! command -v pg_ctl >/dev/null 2>&1; then
+  say "FAIL: no test database: set FLEET_TEST_DATABASE_URL (or E2E_DATABASE_DSN) to a server whose role may CREATE DATABASE, or install the Postgres server (initdb, pg_ctl) for a throwaway cluster"
+  exit 1
+fi
+# Canonical (pwd -P): the backstop matches sandbox containers by their bind
+# mount source, which Podman reports with symlinks resolved and no "//".
+RUN_DIR="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/fleet-verify-live.XXXXXXXX")" && pwd -P)"
 # The sandbox container user must be able to traverse to its workspace.
 chmod 0755 "$RUN_DIR"
 mkdir -p "$RUN_DIR/ws" && chmod 0755 "$RUN_DIR/ws"
@@ -143,7 +155,6 @@ mapfile -t PORTS < <(free_ports 5)
 [[ "${#PORTS[@]}" == 5 ]] || { say "FAIL: could not reserve free ports"; exit 1; }
 
 DB_NAME="fleet_verify_$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
-ADMIN_DSN="${E2E_DATABASE_DSN:-${FLEET_TEST_DATABASE_URL:-}}"
 
 export E2E_LIVE=1 E2E_FRESH_SERVER=1 E2E_DROP_DB=1 E2E_PG_THROWAWAY=1
 export E2E_DB_NAME="$DB_NAME" E2E_RUN_DIR="$RUN_DIR/run" E2E_ENV_FILE="$RUN_DIR/e2e-live.env"
@@ -154,10 +165,6 @@ if [[ -n "$ADMIN_DSN" ]]; then
   export E2E_DATABASE_DSN="$ADMIN_DSN"
   say "database: $DB_NAME on the test server (dropped on exit)"
 else
-  if ! command -v initdb >/dev/null 2>&1 || ! command -v pg_ctl >/dev/null 2>&1; then
-    say "FAIL: no test database: set FLEET_TEST_DATABASE_URL (or E2E_DATABASE_DSN) to a server whose role may CREATE DATABASE, or install the Postgres server (initdb, pg_ctl) for a throwaway cluster"
-    exit 1
-  fi
   say "database: $DB_NAME on a throwaway cluster in $RUN_DIR (port $E2E_PG_PORT)"
 fi
 
@@ -172,13 +179,32 @@ finish() {
   trap - EXIT INT TERM
   # The boot script's trap normally did all of this; repeat it in case that
   # script died before its trap could run. Each step is idempotent.
-  local pid ws
+  local role pid pgid cmd ws i
   if [[ -f "$RUN_DIR/server.pids" ]]; then
-    while IFS= read -r pid; do
-      # Only a process still running one of this checkout's harness binaries:
-      # a pid may have been reused since.
-      local cmd=""
-      [[ -n "$pid" && -r "/proc/$pid/cmdline" ]] && cmd="$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null || true)"
+    # The boot script first, as a process group (Playwright starts it in one
+    # of its own): SIGTERM reaches whatever it is running (a go build, the
+    # sandbox probe) as well as the script, whose EXIT trap then stops the
+    # servers. Up to 45s, then SIGKILL for the group.
+    while read -r role pid; do
+      [[ "$role" == boot && -r "/proc/$pid/cmdline" ]] || continue
+      cmd="$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null || true)"
+      [[ "$cmd" == *e2e-boot-server.sh* ]] || continue
+      pgid="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')"
+      [[ -n "$pgid" ]] || continue
+      kill -TERM -- "-$pgid" 2>/dev/null || true
+      for (( i = 0; i < 225; i++ )); do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.2
+      done
+      kill -KILL -- "-$pgid" 2>/dev/null || true
+    done <"$RUN_DIR/server.pids"
+  fi
+  if [[ -f "$RUN_DIR/server.pids" ]]; then
+    # Then any server it left: only a process still running one of this
+    # checkout's harness binaries, since a pid may have been reused.
+    while read -r role pid; do
+      [[ "$role" == server && -r "/proc/$pid/cmdline" ]] || continue
+      cmd="$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null || true)"
       if [[ "$cmd" == "$REPO_ROOT/.e2e-bin/"* ]]; then
         kill -KILL "$pid" 2>/dev/null || true
       fi
@@ -205,26 +231,32 @@ finish() {
   exit "$ec"
 }
 trap finish EXIT
-# Playwright runs in the background and is waited on, so a signal reaches this
-# script at once (bash defers a trap while a foreground child runs); it is
-# passed on so Playwright stops its web server, whose trap tears the stack
-# down, before this script exits.
+# Playwright runs in the background, in a process group of its own, and is
+# waited on. In its own group the terminal's Ctrl-C does not reach it
+# directly; this script's trap passes exactly one signal on (a second SIGINT
+# makes Playwright exit at once, skipping its web server's graceful shutdown),
+# and runs at once because bash defers a trap only for a foreground child.
+# Playwright then stops the web server, whose trap tears the stack down.
 PW_PID=""
+SIGNALLED=0
 on_signal() {
-  local code="$1"
-  if [[ -n "$PW_PID" ]]; then
-    kill -INT "$PW_PID" 2>/dev/null || true
+  local sig="$1" code="$2"
+  if [[ -n "$PW_PID" && "$SIGNALLED" == 0 ]]; then
+    SIGNALLED=1
+    kill "-$sig" -- "-$PW_PID" 2>/dev/null || true
     wait "$PW_PID" 2>/dev/null || true
   fi
   exit "$code"
 }
-trap 'on_signal 130' INT
-trap 'on_signal 143' TERM
+trap 'on_signal INT 130' INT
+trap 'on_signal TERM 143' TERM
 
 # ── 5. run ──
 cd "$WEB_DIR"
 [[ -d node_modules ]] || { say "npm ci (web/)"; npm ci >"$RUN_DIR/npm-ci.log" 2>&1; }
 say "booting fleet from this tree on 127.0.0.1:$WEB_PORT (fake model, real sandbox), then: ${SPECS[*]}"
-npx --no-install playwright test --project=live --reporter=list --output "$RUN_DIR/test-results" "${SPECS[@]}" &
+set -m # the next background job gets its own process group
+node_modules/.bin/playwright test --project=live --reporter=list --output "$RUN_DIR/test-results" "${SPECS[@]}" &
 PW_PID=$!
+set +m
 wait "$PW_PID"

@@ -163,7 +163,7 @@ embedded web bundle), so a second one waits on a lock
 | Database | creates `fleet_verify_<random>` on `E2E_DATABASE_DSN`, else `FLEET_TEST_DATABASE_URL`, else a throwaway Postgres cluster in its run directory (needs `initdb`); never a server it merely finds on 127.0.0.1:5432; the database is dropped on exit |
 | Ports | free 127.0.0.1 ports for the web, chat and orchestrator listeners, the fake model and the throwaway cluster, picked per run |
 | Model | `cmd/fake-llm` only, via `OPENROUTER_BASE_URL`; no real key |
-| Environment | an allowlist (toolchain, Podman, Playwright, the test database URLs, `E2E_DATABASE_DSN`, `E2E_BROWSER_CHANNEL`); every other variable is dropped, cloud credentials, model keys and other `E2E_*` knobs (`E2E_REUSE_DB`, `E2E_SKIP_WEB`, `E2E_CANARY`) included, and the AWS config files point at `/dev/null` |
+| Environment | an allowlist (toolchain, Podman, Playwright, the test database URLs, `E2E_DATABASE_DSN`, `E2E_BROWSER_CHANNEL`); every other variable is dropped, cloud credentials, model keys and other `E2E_*` knobs (`E2E_REUSE_DB`, `E2E_SKIP_WEB`, `E2E_CANARY`) included; `FLEET_ENV_FILE=/dev/null`, so neither `./.env.local` nor `/etc/fleet/fleet.env` is read, and the AWS config files point at `/dev/null`. A test database DSN must be a `postgres://` URL |
 | Files | logs, the env file, Playwright's results and traces and the sandbox workspaces in a new `$TMPDIR/fleet-verify-live.*` directory, deleted after a PASS and kept after a FAIL (the summary prints its path) |
 | Browser | Google Chrome (`channel: chrome`) when installed, else Playwright's Chromium |
 | Server reuse | none: `E2E_FRESH_SERVER=1` makes Playwright refuse a server already on the port |
@@ -174,10 +174,13 @@ Playwright stops the boot script with SIGTERM (`gracefulShutdown` in
 cleanup), whose EXIT trap stops fleet and the fake (SIGINT, fleet's immediate
 shutdown, then a bounded wait and SIGKILL; the test server runs with
 `FLEET_SHUTDOWN_GRACE_SECONDS=0`, so a turn still running cannot hold it in the
-deployment drain), removes this run's sandbox containers, drops the database
-and stops the throwaway cluster. `verify-live.sh` then kills any server left in
-the boot script's pid file and repeats the container, database and cluster
-cleanup, in case the boot script died first. The last line is
+deployment drain; the fake gets SIGTERM), removes this run's sandbox
+containers, drops the database and stops the throwaway cluster. Playwright runs
+in a process group of its own, so Ctrl-C reaches only `verify-live.sh`, which
+passes exactly one signal on (a second SIGINT makes Playwright skip that
+shutdown). `verify-live.sh` then stops the boot script's process group if it is
+still there (Ctrl-C during the build), kills any server left in its pid file,
+and repeats the container, database and cluster cleanup. The last line is
 `verify-live: PASS · <specs> · <seconds>s` or `verify-live: FAIL (exit N) …`
 with where the logs are, and the exit code is non-zero on FAIL.
 
