@@ -62,6 +62,7 @@ trap. It is also what `playwright.config.ts` launches as the live `webServer`.
 | `E2E_WORKSPACE_BASE` | `$TMPDIR/fleet-e2e-<uid>` | sandbox workspace base; **must be world-traversable** (the container runs as uid 1000 and the workspace is bind-mounted at the same host path, so a path under a `0550` `$HOME` like `/root` breaks `run_python`'s chdir). |
 | `WEB_PORT` / `CHAT_PORT` / `ORCH_PORT` / `FAKE_LLM_ADDR` | 3100 / 18080 / 18000 / 127.0.0.1:18090 | fixed ports for determinism (`make verify-live` picks free ones). |
 | `E2E_DB_NAME` | `fleet_e2e` | the database the run creates; `E2E_DROP_DB=1` drops it on exit. |
+| `E2E_PID_FILE` | unset | where the boot script records the server pids (make verify-live's backstop). |
 | `E2E_RUN_DIR` / `E2E_PG_THROWAWAY` / `E2E_PG_PORT` | `.e2e-run` / `0` / `55433` | logs + throwaway cluster directory; `1` never reuses a server on 127.0.0.1:5432; the cluster's port. |
 | `E2E_FRESH_SERVER` / `E2E_BROWSER_CHANNEL` | unset | `1` refuses to reuse a server already on the port; a Playwright channel (`chrome`) for the live project. |
 | `E2E_TEST_EMAIL` / `E2E_TEST_PASSWORD` | `e2e@example.com` / `e2e-test-password` | the seeded test user: one Fleet admin account (`fleet admin add`), so chat and the Operations Center. |

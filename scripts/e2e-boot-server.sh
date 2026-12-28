@@ -58,6 +58,7 @@
 #                        E2E_DATABASE_DSN, always start a throwaway cluster
 #   E2E_PG_PORT          the throwaway cluster's port (default 55433)
 #   E2E_DROP_DB=1        drop the run's database on exit (make verify-live)
+#   E2E_PID_FILE         file to record the server pids in (make verify-live)
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -128,9 +129,27 @@ DB_CREATED=0
 cleanup() {
   local ec=$?
   log "cleanup: tearing down (exit=$ec)"
+  # SIGINT is fleet's immediate shutdown (SIGTERM is the deployment drain,
+  # bounded only by FLEET_SHUTDOWN_GRACE_SECONDS, which start_fleet sets to 0
+  # because Playwright's SIGTERM reaches fleet directly). Then wait, bounded,
+  # so the caller does not return while fleet is still running, and kill what
+  # is left: the teardown must finish, whatever state a turn was in.
+  local pid waited=0
   for pid in "${PIDS[@]:-}"; do
-    [[ -n "$pid" ]] && kill "$pid" 2>/dev/null || true
+    [[ -n "$pid" ]] && kill -INT "$pid" 2>/dev/null || true
   done
+  for pid in "${PIDS[@]:-}"; do
+    [[ -n "$pid" ]] || continue
+    while kill -0 "$pid" 2>/dev/null && (( waited < 60 )); do
+      sleep 0.5
+      waited=$((waited + 1))
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+      log "cleanup: pid $pid still running after 30s; killing it"
+      kill -KILL "$pid" 2>/dev/null || true
+    fi
+  done
+  [[ -n "${E2E_PID_FILE:-}" ]] && rm -f "$E2E_PID_FILE"
   # fleet.instance identifies sandbox candidates; their unique bind-mount
   # sources prove they belong to THIS server/probe run. Other fleet instances
   # and concurrent sandbox tests share Podman's container-name namespace.
@@ -156,6 +175,13 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# record_pid appends a child's pid to $E2E_PID_FILE (when set), so a caller
+# can stop the servers if this script dies before its EXIT trap runs.
+record_pid() {
+  [[ -n "${E2E_PID_FILE:-}" ]] && printf '%s\n' "$1" >>"$E2E_PID_FILE"
+  return 0
+}
 
 wait_http() { # url timeout_secs label
   local url="$1" timeout="${2:-60}" label="${3:-$1}" start now
@@ -394,6 +420,7 @@ start_fake_llm() {
   log "fake-llm: starting on $FAKE_LLM_ADDR"
   "$BIN_DIR/fake-llm" -addr "$FAKE_LLM_ADDR" >"$LOG_DIR/fake-llm.log" 2>&1 &
   PIDS+=("$!")
+  record_pid "$!"
   wait_http "http://$FAKE_LLM_ADDR/healthz" 30 "fake-llm"
 }
 
@@ -437,8 +464,10 @@ start_fleet() {
   FLEET_TITLE_MODEL="$default_model" \
   FLEET_TASK_MODEL="$default_model" \
   FLEET_TIMEZONE="UTC" \
+  FLEET_SHUTDOWN_GRACE_SECONDS=0 \
     "$BIN_DIR/fleet" >"$LOG_DIR/fleet.log" 2>&1 &
   PIDS+=("$!")
+  record_pid "$!"
   # /readyz: booted and its databases answer. Not /healthz, which reports
   # model-provider state (503 while a model's circuit breaker is open).
   wait_http "http://127.0.0.1:$CHAT_PORT/readyz" 90 "fleet chat"
