@@ -135,3 +135,39 @@ for (const language of [
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 }
+
+// Each language's catalog is a file of its own (about a megabyte), loaded
+// before the app starts: a page downloads its own language's and no other.
+test("a page downloads only its language's catalog", async ({ page }) => {
+  let catalogs: string[] = [];
+  page.on("request", (request) => {
+    const file = /\/assets\/([a-z]{2})-[^/]+\.js$/.exec(new URL(request.url()).pathname);
+    if (file) catalogs.push(file[1]);
+  });
+  await page.goto("/login?lang=en");
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+  expect(catalogs).toEqual([]);
+  await page.getByRole("combobox", { name: "Language" }).selectOption("de");
+  await expect(page.getByRole("button", { name: "Anmelden", exact: true })).toBeVisible();
+  expect(catalogs).toEqual(["de"]);
+  catalogs = [];
+  await page.goto("/login?lang=he");
+  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  await expect(page.getByRole("combobox", { name: "שפה" })).toHaveValue("he");
+  expect(catalogs).toEqual(["he"]);
+});
+
+test("a catalog that does not download is asked for again, then the page offers a reload", async ({ page }) => {
+  let asked = 0;
+  const catalog = /\/assets\/de-[^/]+\.js$/;
+  await page.route(catalog, (route) => { asked += 1; return route.fulfill({ status: 404, body: "" }); });
+  await page.goto("/login?lang=de");
+  // One automatic reload, then a card rather than a blank page.
+  await expect(page.getByRole("alert")).toContainText("Something went wrong");
+  expect(asked).toBe(2);
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await page.unroute(catalog);
+  await page.getByRole("button", { name: "Reload" }).click();
+  await expect(page.getByRole("button", { name: "Anmelden", exact: true })).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("lang", "de");
+});
