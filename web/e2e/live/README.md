@@ -29,6 +29,11 @@ npm run test:e2e:live:real
 # == E2E_LIVE=1 playwright test --project=live
 ```
 
+`make verify-live` (from the repo root) runs the core of this suite (auth +
+chat-approval, plus `FLOW=<spec>`) on an isolated stack: free ports, a
+database of its own, a scrubbed environment and teardown on every exit. See
+[`docs/TESTING.md`](../../../docs/TESTING.md#make-verify-live).
+
 The boot script (`scripts/e2e-boot-server.sh`) builds the binaries, ensures the
 sandbox image (builds it if absent), starts the fake LLM, boots fleet (both
 listeners) pointed at the fake, builds the web bundle into the binary (fleet serves it), seeds the
@@ -43,6 +48,7 @@ trap. It is also what `playwright.config.ts` launches as the live `webServer`.
 | `chat-sandbox.spec.ts` | the fake LLM drives a real `bash` + `run_python` loop in the **real Podman sandbox**; the real tool stdout streams over SSE and renders in the execution trail. |
 | `scheduled-task.spec.ts` | a task created in the orchestrator UI is leased by the **real worker pool** and run to `success` through the same sandbox (the fake calls `confirm_audit` to clear scheduled-mode enforcement); logs are retrievable. |
 | `cross-view.spec.ts` | one real session navigates `/chat` ↔ `/orchestrator` without re-login (the single middleware gates both). |
+| `chat-approval.spec.ts` | a plain message gets the fake's reply over real SSE, still there when the conversation is reopened after a reload; a staged `git push` (scenario `approval-card`) shows the real shell-command approval card, and **Approve & run** runs it in the **real sandbox** and the card shows its output. `make verify-live` runs it by default. |
 | `turn-lifecycle.spec.ts` | `write_file` → `bash` → `view_file` share one **sandbox** workspace both ways (the file tools run through the sandbox FileOp seam, #784); **Stop** ends a stalled turn server-side, so a follow-up message gets its reply instead of queuing; a provider that rejects the request (HTTP 400) fails the turn visibly instead of spinning. |
 
 ## Required / notable env (all defaulted by the boot script)
@@ -54,7 +60,10 @@ trap. It is also what `playwright.config.ts` launches as the live `webServer`.
 | `FLEET_SANDBOX_IMAGE` | `localhost/fleet-sandbox:latest` | the sandbox image; CI pulls from GHCR, else builds locally. |
 | `E2E_DATABASE_DSN` | local pg @ 5432 | admin DSN with CREATEDB; the boot makes `fleet_e2e` (schemas `chat` + `sched`). |
 | `E2E_WORKSPACE_BASE` | `$TMPDIR/fleet-e2e-<uid>` | sandbox workspace base; **must be world-traversable** (the container runs as uid 1000 and the workspace is bind-mounted at the same host path, so a path under a `0550` `$HOME` like `/root` breaks `run_python`'s chdir). |
-| `WEB_PORT` / `CHAT_PORT` / `ORCH_PORT` / `FAKE_LLM_ADDR` | 3100 / 18080 / 18000 / 127.0.0.1:18090 | fixed ports for determinism. |
+| `WEB_PORT` / `CHAT_PORT` / `ORCH_PORT` / `FAKE_LLM_ADDR` | 3100 / 18080 / 18000 / 127.0.0.1:18090 | fixed ports for determinism (`make verify-live` picks free ones). |
+| `E2E_DB_NAME` | `fleet_e2e` | the database the run creates; `E2E_DROP_DB=1` drops it on exit. |
+| `E2E_RUN_DIR` / `E2E_PG_THROWAWAY` / `E2E_PG_PORT` | `.e2e-run` / `0` / `55433` | logs + throwaway cluster directory; `1` never reuses a server on 127.0.0.1:5432; the cluster's port. |
+| `E2E_FRESH_SERVER` / `E2E_BROWSER_CHANNEL` | unset | `1` refuses to reuse a server already on the port; a Playwright channel (`chrome`) for the live project. |
 | `E2E_TEST_EMAIL` / `E2E_TEST_PASSWORD` | `e2e@example.com` / `e2e-test-password` | the seeded test user: one Fleet admin account (`fleet admin add`), so chat and the Operations Center. |
 | `ADMIN_API_KEY` / `APP_SESSION_SECRET` / `AUTH_SIGNING_PUBKEY` | throwaway test values | shared secrets; never real. |
 | `E2E_CANARY` | `0` | `1` swaps the fake for a REAL model (see the canary note below). |

@@ -51,6 +51,13 @@
 #   E2E_WORKSPACE_BASE   parent for a unique run workspace (default /tmp/fleet-e2e-<uid>)
 #   E2E_SKIP_WEB=1       boot only the backend (no web bundle build; FLEET_WEB_ADDR=off)
 #   E2E_REUSE_DB=1       do not drop/recreate the chat+sched DBs
+#   E2E_DB_NAME          the database the run creates (default fleet_e2e); a
+#                        concurrent run on the same server needs its own name
+#   E2E_RUN_DIR          logs + throwaway Postgres cluster (default .e2e-run)
+#   E2E_PG_THROWAWAY=1   never reuse a server on 127.0.0.1:5432: with no
+#                        E2E_DATABASE_DSN, always start a throwaway cluster
+#   E2E_PG_PORT          the throwaway cluster's port (default 55433)
+#   E2E_DROP_DB=1        drop the run's database on exit (make verify-live)
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -87,7 +94,12 @@ CANARY_MODEL="${CANARY_MODEL:-}"
 FAKE_OPENROUTER_KEY="sk-or-fake-e2e-do-not-bill"
 
 BIN_DIR="$REPO_ROOT/.e2e-bin"
-RUN_DIR="$REPO_ROOT/.e2e-run"
+RUN_DIR="${E2E_RUN_DIR:-$REPO_ROOT/.e2e-run}"
+E2E_DB_NAME="${E2E_DB_NAME:-fleet_e2e}"
+# The name is interpolated into DROP/CREATE DATABASE, so it must be a plain
+# identifier.
+[[ "$E2E_DB_NAME" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || { echo "[e2e-boot] FATAL: E2E_DB_NAME must match ^[a-z_][a-z0-9_]*$" >&2; exit 1; }
+E2E_PG_PORT="${E2E_PG_PORT:-55433}"
 LOG_DIR="${E2E_LOG_DIR:-$RUN_DIR/logs}"
 # The sandbox bind-mounts the workspace at the SAME host path inside the
 # container and runs as uid 1000 (--userns=keep-id). If that path traverses a
@@ -111,6 +123,8 @@ die() { printf '[e2e-boot] FATAL: %s\n' "$*" >&2; exit 1; }
 PIDS=()
 PG_TEMP_DIR=""
 PG_TEMP_STARTED=0
+ADMIN_DSN=""
+DB_CREATED=0
 cleanup() {
   local ec=$?
   log "cleanup: tearing down (exit=$ec)"
@@ -121,13 +135,27 @@ cleanup() {
   # sources prove they belong to THIS server/probe run. Other fleet instances
   # and concurrent sandbox tests share Podman's container-name namespace.
   e2e_cleanup_sandboxes "$WORKSPACE_BASE" || true
+  # FORCE ends any session fleet has not closed yet (it was only just signalled).
+  if [[ "${E2E_DROP_DB:-0}" == "1" && "$DB_CREATED" == "1" ]]; then
+    if psql "$ADMIN_DSN" -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS $E2E_DB_NAME WITH (FORCE)" >/dev/null 2>&1; then
+      log "cleanup: dropped database $E2E_DB_NAME"
+    else
+      log "cleanup: could not drop database $E2E_DB_NAME"
+    fi
+  fi
   # Stop the throwaway Postgres cluster if WE started one.
   if [[ "$PG_TEMP_STARTED" == "1" && -n "$PG_TEMP_DIR" ]]; then
     pg_ctl -D "$PG_TEMP_DIR/data" stop -m immediate >/dev/null 2>&1 || true
   fi
   log "cleanup: done"
 }
-trap cleanup EXIT INT TERM
+# A signal only exits; the EXIT trap does the teardown. Trapping TERM with
+# cleanup itself would return into the blocking loop in main() after cleaning
+# up, so the script never exited and its caller (Playwright's webServer
+# shutdown) waited out its timeout.
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 wait_http() { # url timeout_secs label
   local url="$1" timeout="${2:-60}" label="${3:-$1}" start now
@@ -156,16 +184,19 @@ wait_pg() { # dsn timeout
   done
 }
 
+# redact_dsn prints a DSN with any password in its userinfo masked.
+redact_dsn() { printf '%s' "$1" | sed -E 's#^(postgres(ql)?://[^:/@]*):[^@/]*@#\1:***@#'; }
+
 # ── 1. Postgres: reuse a reachable instance, else stand up a throwaway one ──
 ensure_postgres() {
   local admin_dsn
   if [[ -n "${E2E_DATABASE_DSN:-}" ]]; then
     admin_dsn="$E2E_DATABASE_DSN"
     log "postgres: using provided E2E_DATABASE_DSN"
-  elif PGCONNECT_TIMEOUT=2 psql "postgres://127.0.0.1:5432/postgres" -c 'SELECT 1' >/dev/null 2>&1; then
+  elif [[ "${E2E_PG_THROWAWAY:-0}" != "1" ]] && PGCONNECT_TIMEOUT=2 psql "postgres://127.0.0.1:5432/postgres" -c 'SELECT 1' >/dev/null 2>&1; then
     admin_dsn="postgres://127.0.0.1:5432/postgres"
     log "postgres: using local instance at 127.0.0.1:5432"
-  elif PGCONNECT_TIMEOUT=2 psql "postgres://postgres@127.0.0.1:5432/postgres" -c 'SELECT 1' >/dev/null 2>&1; then
+  elif [[ "${E2E_PG_THROWAWAY:-0}" != "1" ]] && PGCONNECT_TIMEOUT=2 psql "postgres://postgres@127.0.0.1:5432/postgres" -c 'SELECT 1' >/dev/null 2>&1; then
     admin_dsn="postgres://postgres@127.0.0.1:5432/postgres"
     log "postgres: using local instance (postgres role) at 127.0.0.1:5432"
   else
@@ -177,44 +208,38 @@ ensure_postgres() {
     if [[ "$(id -u)" == "0" ]] && id postgres >/dev/null 2>&1; then
       chown -R postgres "$PG_TEMP_DIR"
       su postgres -c "initdb -D '$PG_TEMP_DIR/data' -A trust -U postgres" >"$LOG_DIR/pg-init.log" 2>&1
-      su postgres -c "pg_ctl -D '$PG_TEMP_DIR/data' -o '-p 55433 -k \"$PG_TEMP_DIR\" -h 127.0.0.1' -l '$LOG_DIR/pg.log' start" >/dev/null 2>&1
+      su postgres -c "pg_ctl -D '$PG_TEMP_DIR/data' -o '-p $E2E_PG_PORT -k \"$PG_TEMP_DIR\" -h 127.0.0.1' -l '$LOG_DIR/pg.log' start" >/dev/null 2>&1
     else
       initdb -D "$PG_TEMP_DIR/data" -A trust -U postgres >"$LOG_DIR/pg-init.log" 2>&1
-      pg_ctl -D "$PG_TEMP_DIR/data" -o "-p 55433 -k '$PG_TEMP_DIR' -h 127.0.0.1" -l "$LOG_DIR/pg.log" start >/dev/null 2>&1
+      pg_ctl -D "$PG_TEMP_DIR/data" -o "-p $E2E_PG_PORT -k '$PG_TEMP_DIR' -h 127.0.0.1" -l "$LOG_DIR/pg.log" start >/dev/null 2>&1
     fi
     PG_TEMP_STARTED=1
-    admin_dsn="postgres://postgres@127.0.0.1:55433/postgres"
+    admin_dsn="postgres://postgres@127.0.0.1:$E2E_PG_PORT/postgres"
     wait_pg "$admin_dsn" 60
   fi
 
-  # Parse host/port/user from the admin DSN to derive role-scoped DSNs.
-  local host port user
-  host="$(printf '%s' "$admin_dsn" | sed -E 's#^postgres(ql)?://([^@/]*@)?([^:/]+).*#\3#')"
-  port="$(printf '%s' "$admin_dsn" | sed -E 's#^postgres(ql)?://([^@/]*@)?[^:/]+:?([0-9]*)/.*#\3#')"
-  [[ -z "$port" ]] && port=5432
-  user="$(printf '%s' "$admin_dsn" | sed -E 's#^postgres(ql)?://([^:@/]+).*#\2#')"
-  [[ "$user" == "postgres://"* || -z "$user" || "$user" == "$host" ]] && user="$(whoami)"
-
-  log "postgres: admin=$admin_dsn host=$host port=$port"
+  # Never print a password the DSN may carry.
+  log "postgres: admin=$(redact_dsn "$admin_dsn")"
 
   if [[ "${E2E_REUSE_DB:-0}" != "1" ]]; then
     log "postgres: (re)creating a fresh database (both stores, schemas chat + sched)"
-    psql "$admin_dsn" -v ON_ERROR_STOP=1 >/dev/null 2>&1 <<'SQL' || true
-DROP DATABASE IF EXISTS fleet_e2e;
+    psql "$admin_dsn" -v ON_ERROR_STOP=1 >/dev/null 2>&1 <<SQL || true
+DROP DATABASE IF EXISTS $E2E_DB_NAME;
 SQL
-    psql "$admin_dsn" -v ON_ERROR_STOP=1 <<'SQL' >>"$LOG_DIR/pg.log" 2>&1
-CREATE DATABASE fleet_e2e;
+    psql "$admin_dsn" -v ON_ERROR_STOP=1 <<SQL >>"$LOG_DIR/pg.log" 2>&1
+CREATE DATABASE $E2E_DB_NAME;
 SQL
+    ADMIN_DSN="$admin_dsn"
+    DB_CREATED=1
   fi
 
-  DB_DSN="postgres://${host}:${port}/fleet_e2e?sslmode=disable"
-  # Preserve the admin DSN's user if it had one (e.g. postgres@).
-  if printf '%s' "$admin_dsn" | grep -q '://[^/@]*@'; then
-    local cred
-    cred="$(printf '%s' "$admin_dsn" | sed -E 's#^postgres(ql)?://([^@]+)@.*#\2#')"
-    DB_DSN="postgres://${cred}@${host}:${port}/fleet_e2e?sslmode=disable"
+  # The run's DSN is the admin DSN with its database swapped: userinfo, host,
+  # port and query (a Unix-socket ?host=/dir, an sslmode) carry over as given.
+  DB_DSN="$(printf '%s' "$admin_dsn" | sed -E "s#^(postgres(ql)?://[^/?]*)(/[^?]*)?#\\1/$E2E_DB_NAME#")"
+  if [[ "$DB_DSN" != *sslmode=* ]]; then
+    if [[ "$DB_DSN" == *\?* ]]; then DB_DSN="$DB_DSN&sslmode=disable"; else DB_DSN="$DB_DSN?sslmode=disable"; fi
   fi
-  log "postgres: DSN = $DB_DSN"
+  log "postgres: DSN = $(redact_dsn "$DB_DSN")"
 }
 
 # ── 2. build Go binaries ──

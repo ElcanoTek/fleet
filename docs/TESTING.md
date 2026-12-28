@@ -129,13 +129,62 @@ make ci-go           # the Go jobs locally: build → vet → lint → test → 
 make ci-web          # the 'web' job: npm ci → lint → vitest → build (in web/)
 make ci-e2e-mocked   # the 'playwright' job: the mocked Playwright project (in web/)
 make ci-local        # the fast PR gates: ci-go + ci-web (no browser/sandbox e2e)
+make verify-live     # the live lane's core flows on an isolated stack (see below)
 ```
 
 `make ci-go` requires a Postgres test server and the env vars below.
 `make ci-e2e-mocked` requires the Playwright Chromium browser (see that section).
-The live and canary lanes are not wrapped in a `make` target because they boot a
-real stack (Postgres + both Go listeners + a ~1.3 GB rootless-Podman sandbox
-image); run them via the `npm` scripts documented below.
+The canary lane is not wrapped in a `make` target (it needs a real model key).
+The live lane is, as `make verify-live` (next section), which boots the real
+stack in isolation; the `npm` scripts documented below run it as CI does.
+
+## `make verify-live`
+
+The end-to-end check AGENTS.md requires before a change that touches the server
+or the browser is called done. `scripts/verify-live.sh` boots the real fleet
+server built from the working tree, through the same
+`scripts/e2e-boot-server.sh` the `e2e-live` job uses, and runs the live
+Playwright project against it in headless Chrome:
+
+- `auth.spec.ts`: sign-in (and its refusals);
+- `chat-approval.spec.ts`: open a chat, send a message, see the fake model's
+  reply (still there after a reload), then answer a real approval card (a
+  staged `git push`) and see the approved command's output from the sandbox;
+- plus `FLOW=<spec>`: a name or path in `web/e2e/live/` (several,
+  space- or comma-separated), or `FLOW=all` for the whole live suite.
+
+It is built to run next to a developer's own fleet and next to other runs of
+itself:
+
+| Concern | What it does |
+| --- | --- |
+| Database | creates `fleet_verify_<random>` on `E2E_DATABASE_DSN`, else `FLEET_TEST_DATABASE_URL`, else a throwaway Postgres cluster in its run directory (needs `initdb`); never a server it merely finds on 127.0.0.1:5432; the database is dropped on exit |
+| Ports | free 127.0.0.1 ports for the web, chat and orchestrator listeners, the fake model and the throwaway cluster, picked per run |
+| Model | `cmd/fake-llm` only, via `OPENROUTER_BASE_URL`; no real key |
+| Environment | an allowlist (toolchain, Podman, Playwright, `E2E_*`, the test database URLs); every other variable, cloud credentials and model keys included, is dropped, and the AWS config files point at `/dev/null` |
+| Files | logs, the env file and the sandbox workspaces in a new `$TMPDIR/fleet-verify-live.*` directory, deleted after a PASS and kept after a FAIL (the summary prints its path) |
+| Browser | Google Chrome (`channel: chrome`) when installed, else Playwright's Chromium |
+| Server reuse | none: `E2E_FRESH_SERVER=1` makes Playwright refuse a server already on the port |
+
+Teardown runs on every exit, pass, fail or Ctrl-C: Playwright stops the boot
+script with SIGTERM (`gracefulShutdown` in `playwright.config.ts`; its default,
+SIGKILL, skipped the boot script's cleanup), whose EXIT trap stops fleet and
+the fake, removes this run's sandbox containers, drops the database and stops
+the throwaway cluster; `verify-live.sh` repeats the container, database and
+cluster cleanup in case the boot script died first. The last line is
+`verify-live: PASS · <specs> · <seconds>s` or `verify-live: FAIL (exit N) …`
+with where the logs are, and the exit code is non-zero on FAIL.
+
+Prerequisites: go, node + npm, rootless Podman with pasta, psql, a test
+database URL or `initdb`/`pg_ctl`, and Chrome or Playwright's Chromium
+(`cd web && npx playwright install chromium`). The sandbox image
+(`localhost/fleet-sandbox:latest`) is built on first use if absent, which takes
+several minutes once; after that a run takes about a minute.
+
+CI does not run `make verify-live` as a job of its own: the `e2e-live` job
+already boots the same stack on every PR and runs the whole live suite,
+`chat-approval.spec.ts` included, so a separate job would run the same flows
+twice.
 
 ## Prerequisites
 

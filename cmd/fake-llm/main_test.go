@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/fakellm"
 )
 
@@ -138,5 +139,27 @@ func TestStopTurnScenarioEndsWhenTheCallerCancels(t *testing.T) {
 	}
 	if strings.Contains(string(buf), "FAKELLM_STOP_TURN_SHOULD_NEVER_RENDER") {
 		t.Fatal("stop-turn emitted its text before the stall")
+	}
+}
+
+// The approval-card scenario only works if chat really stages its bash call:
+// a command the risky-bash gate lets through would run straight away and the
+// live spec would wait for a card that never comes.
+func TestApprovalCardScenarioStagesARiskyBashCall(t *testing.T) {
+	raw, err := json.Marshal(map[string]string{"command": approvalCardCommand})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !agentcore.IsGitPushBash(string(raw)) {
+		t.Fatalf("chat would not stage %q for approval", approvalCardCommand)
+	}
+
+	s := fakellm.New()
+	registerLiveScenarios(s)
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/chat/completions", strings.NewReader(
+		`{"model":"m","stream":true,"messages":[{"role":"user","content":"[[scenario:approval-card]]"}]}`)))
+	if !strings.Contains(w.Body.String(), `"name":"bash"`) || !strings.Contains(w.Body.String(), "git push") {
+		t.Fatalf("turn 0 must call bash with the push, got %s", w.Body.String())
 	}
 }

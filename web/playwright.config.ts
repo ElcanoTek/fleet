@@ -77,6 +77,13 @@ const liveMode = process.env.E2E_LIVE === "1" || canaryMode;
 // main and commits the captured PNGs.
 const screenshotMode = process.env.E2E_SCREENSHOTS === "1";
 
+// E2E_BROWSER_CHANNEL runs the live project in an installed browser instead of
+// Playwright's bundled Chromium: make verify-live sets "chrome" when Google
+// Chrome is installed, so a local run walks the flows in real headless Chrome.
+const liveBrowser = process.env.E2E_BROWSER_CHANNEL
+  ? { ...devices["Desktop Chrome"], channel: process.env.E2E_BROWSER_CHANNEL }
+  : { ...devices["Desktop Chrome"] };
+
 // The live suite boots the whole real stack (the fleet binary serves the web tier) via
 // scripts/e2e-boot-server.sh, which is repo-root-relative; Playwright runs from
 // web/, so the command reaches up one directory.
@@ -86,7 +93,13 @@ const liveWebServer = {
   // The boot includes a go build, an (optional) 1.3GB sandbox image build, a
   // sandbox probe, and the web bundle build — generous timeout, never a sleep.
   timeout: 900_000,
-  reuseExistingServer: !process.env.CI,
+  // E2E_FRESH_SERVER=1 (make verify-live) refuses to attach to a server that
+  // is already on the port: the run must test the stack it booted itself.
+  reuseExistingServer: !process.env.CI && process.env.E2E_FRESH_SERVER !== "1",
+  // SIGTERM, not Playwright's default SIGKILL: the boot script's EXIT trap is
+  // what stops the throwaway Postgres cluster, removes this run's sandbox
+  // containers and (E2E_DROP_DB=1) drops its database, and a SIGKILL skips it.
+  gracefulShutdown: { signal: "SIGTERM" as const, timeout: 60_000 },
   stdout: "pipe" as const,
   stderr: "pipe" as const,
   env: {
@@ -164,7 +177,7 @@ export default defineConfig({
           {
             name: "live",
             testDir: "./e2e/live",
-            use: { ...devices["Desktop Chrome"] },
+            use: liveBrowser,
           },
         ]
       : [

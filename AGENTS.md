@@ -184,7 +184,24 @@ make tidy         # go mod tidy
 make ci-go        # the whole Go gate locally: compile, vet, lint, test, -race, govulncheck
 make ci-web       # the Web CI job verbatim (see below)
 make ci-local     # ci-go + ci-web — the fast PR gates, locally
+make verify-live  # the real server end to end: chat flows in headless Chrome (below)
 ```
+
+**`make verify-live` before you call a change done.** Run it, and say what it
+printed, whenever a change touches code that runs in `fleet serve` or the
+browser (Go under `cmd/fleet` or `internal/`, or `web/src`); a docs-only or
+test-only change is exempt. It boots the real server built from your tree on
+free local ports against a throwaway database, with the fake model
+(`cmd/fake-llm`) and the real rootless-Podman sandbox, and walks sign-in, a
+chat message and its reply, and an approval card in headless Chrome, then tears
+it all down and prints one `verify-live: PASS` or `FAIL` line (non-zero on
+FAIL). When the change is to a flow a live spec covers, add it:
+`make verify-live FLOW=turn-lifecycle` (a name or path in `web/e2e/live/`;
+`FLOW=all` runs the whole live suite); when none covers it, add a spec there
+for the flow you changed. It needs Podman, Postgres (`FLEET_TEST_DATABASE_URL`,
+or `initdb` for a throwaway cluster) and Chrome or Playwright's Chromium, and
+takes about a minute once the sandbox image is built. Details:
+[`docs/TESTING.md`](docs/TESTING.md#make-verify-live).
 
 **`-tags fleet_host_executor` is load-bearing, not decoration.** The unsandboxed
 host executor is fenced behind that build tag (#159) so it is *not* compiled into
