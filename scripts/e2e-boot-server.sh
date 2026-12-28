@@ -279,11 +279,27 @@ SQL
 
   # The run's DSN is the admin DSN with its database swapped: userinfo, host,
   # port and query (a Unix-socket ?host=/dir, an sslmode) carry over as given.
-  DB_DSN="$(printf '%s' "$admin_dsn" | sed -E "s#^(postgres(ql)?://[^/?]*)(/[^?]*)?#\\1/$E2E_DB_NAME#")"
-  if [[ "$DB_DSN" != *sslmode=* ]]; then
-    if [[ "$DB_DSN" == *\?* ]]; then DB_DSN="$DB_DSN&sslmode=disable"; else DB_DSN="$DB_DSN?sslmode=disable"; fi
-  fi
+  # A dbname= (or database=) query parameter overrides the URL path in libpq
+  # and pgx, so it is dropped; the check below catches any other override.
+  local base query="" kept="" param
+  base="${admin_dsn%%\?*}"
+  [[ "$admin_dsn" == *\?* ]] && query="${admin_dsn#*\?}"
+  local -a params=()
+  IFS='&' read -r -a params <<<"$query"
+  for param in "${params[@]}"; do
+    case "$param" in
+      ""|dbname=*|database=*) ;;
+      *) kept="${kept:+$kept&}$param" ;;
+    esac
+  done
+  [[ "$kept" == *sslmode=* ]] || kept="${kept:+$kept&}sslmode=disable"
+  DB_DSN="$(printf '%s' "$base" | sed -E "s#^(postgres(ql)?://[^/]*)(/.*)?\$#\\1/$E2E_DB_NAME#")?$kept"
   log "postgres: DSN = $(redact_dsn "$DB_DSN")"
+  # The whole point of the run's DSN is that it names the run's database, not
+  # the admin one: prove it before fleet migrates and seeds through it.
+  local got
+  got="$(psql "$DB_DSN" -Atc 'SELECT current_database()' 2>/dev/null || true)"
+  [[ "$got" == "$E2E_DB_NAME" ]] || die "the run's DSN connects to database '${got:-<none>}', not $E2E_DB_NAME; refusing to migrate or seed it (check the test DSN for a database override)"
 }
 
 # ── 2. build Go binaries ──

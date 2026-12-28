@@ -34,7 +34,7 @@
 # Usage:
 #   make verify-live
 #   make verify-live FLOW=web/e2e/live/turn-lifecycle.spec.ts
-#   make verify-live FLOW="conversation-mgmt edit-regenerate"   # names in web/e2e/live
+#   make verify-live FLOW="conversation-mgmt edit-regenerate"   # spec names in web/e2e/live
 #   make verify-live FLOW=all                                   # the whole live suite
 #
 # Prerequisites: go, node + npm, podman (rootless, with pasta), psql, and
@@ -110,14 +110,18 @@ if [[ "$FLOW" == "all" ]]; then
   SPECS=(e2e/live)
 elif [[ -n "$FLOW" ]]; then
   for f in ${FLOW//,/ }; do
-    # Accept a path from the repo root, from web/, or a bare name in e2e/live.
-    cand=""
-    for c in "$f" "${f#web/}" "e2e/live/$f" "e2e/live/$f.spec.ts"; do
-      if [[ -f "$WEB_DIR/$c" ]]; then cand="$c"; break; fi
-    done
-    [[ -n "$cand" ]] || { say "FAIL: FLOW names $f, which is not a spec under web/ (try web/e2e/live/<name>.spec.ts)"; exit 1; }
-    [[ "$cand" == e2e/live/* ]] || { say "FAIL: FLOW spec $cand must live in web/e2e/live (the live project)"; exit 1; }
-    SPECS+=("$cand")
+    # Accept a path from the repo root, from web/, or a bare name in e2e/live,
+    # with or without a leading ./ and the .spec.ts suffix.
+    f="${f#./}"
+    f="${f#web/}"
+    f="${f#e2e/live/}"
+    f="${f%.spec.ts}"
+    # Playwright reads each path argument as a regular expression and runs
+    # whatever matches, so a name outside this set, or one with a directory
+    # in it, could quietly match nothing (or something else) and still PASS.
+    [[ "$f" =~ ^[A-Za-z0-9_-]+$ ]] || { say "FAIL: FLOW names $f; give a spec name in web/e2e/live (letters, digits, - and _), e.g. FLOW=turn-lifecycle"; exit 1; }
+    [[ -f "$WEB_DIR/e2e/live/$f.spec.ts" ]] || { say "FAIL: FLOW names $f, but web/e2e/live/$f.spec.ts does not exist"; exit 1; }
+    SPECS+=("e2e/live/$f\\.spec\\.ts")
   done
 fi
 
@@ -168,9 +172,11 @@ else
   say "database: $DB_NAME on a throwaway cluster in $RUN_DIR (port $E2E_PG_PORT)"
 fi
 
-# Real headless Chrome when installed, else Playwright's bundled Chromium.
-if command -v google-chrome >/dev/null 2>&1 || command -v google-chrome-stable >/dev/null 2>&1; then
-  export E2E_BROWSER_CHANNEL="${E2E_BROWSER_CHANNEL:-chrome}"
+# Real headless Chrome when installed where Playwright's "chrome" channel
+# looks for it (not on PATH: the channel ignores PATH), else Playwright's
+# bundled Chromium. An E2E_BROWSER_CHANNEL the caller set, even to "", wins.
+if [[ -x /opt/google/chrome/chrome || -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ]]; then
+  export E2E_BROWSER_CHANNEL="${E2E_BROWSER_CHANNEL-chrome}"
 fi
 
 # ── 4. teardown backstop + summary ──
@@ -189,7 +195,10 @@ finish() {
       [[ "$role" == boot && -r "/proc/$pid/cmdline" ]] || continue
       cmd="$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null || true)"
       [[ "$cmd" == *e2e-boot-server.sh* ]] || continue
-      pgid="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')"
+      # Field 5 of /proc/<pid>/stat, read after the ")" that ends the command
+      # name; no ps, and an empty answer (the script just exited) is no error.
+      pgid="$(sed -E 's/^.*\) [A-Za-z] [0-9]+ ([0-9]+) .*$/\1/' "/proc/$pid/stat" 2>/dev/null || true)"
+      [[ "$pgid" =~ ^[0-9]+$ ]] || continue
       [[ -n "$pgid" ]] || continue
       kill -TERM -- "-$pgid" 2>/dev/null || true
       for (( i = 0; i < 225; i++ )); do

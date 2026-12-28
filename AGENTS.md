@@ -196,7 +196,7 @@ free local ports against a throwaway database, with the fake model
 chat message and its reply, and an approval card in headless Chrome, then tears
 it all down and prints one `verify-live: PASS` or `FAIL` line (non-zero on
 FAIL). When the change is to a flow a live spec covers, add it:
-`make verify-live FLOW=turn-lifecycle` (a name or path in `web/e2e/live/`;
+`make verify-live FLOW=turn-lifecycle` (a spec name or path in `web/e2e/live/`;
 `FLOW=all` runs the whole live suite); when none covers it, add a spec there
 for the flow you changed. It needs Podman, Postgres (`FLEET_TEST_DATABASE_URL`,
 or `initdb` for a throwaway cluster) and Chrome or Playwright's Chromium, and

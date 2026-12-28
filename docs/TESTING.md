@@ -150,8 +150,12 @@ Playwright project against it in headless Chrome:
 - `chat-approval.spec.ts`: open a chat, send a message, see the fake model's
   reply (still there after a reload), then answer a real approval card (a
   staged `git push`) and see the approved command's output from the sandbox;
-- plus `FLOW=<spec>`: a name or path in `web/e2e/live/` (several,
-  space- or comma-separated), or `FLOW=all` for the whole live suite.
+- plus `FLOW=<spec>`: a spec in `web/e2e/live/`, by name (`turn-lifecycle`)
+  or path (`web/e2e/live/turn-lifecycle.spec.ts`, `./` allowed; several,
+  space- or comma-separated), or `FLOW=all` for the whole live suite. A name
+  is letters, digits, `-` and `_` and must exist as `<name>.spec.ts`:
+  Playwright reads each path as a regular expression, so anything looser
+  could match nothing and still pass.
 
 It is built to run next to a developer's own fleet and next to runs in other
 checkouts. Runs in the same checkout share its build outputs (`.e2e-bin`, the
@@ -160,12 +164,12 @@ embedded web bundle), so a second one waits on a lock
 
 | Concern | What it does |
 | --- | --- |
-| Database | creates `fleet_verify_<random>` on `E2E_DATABASE_DSN`, else `FLEET_TEST_DATABASE_URL`, else a throwaway Postgres cluster in its run directory (needs `initdb`); never a server it merely finds on 127.0.0.1:5432; the database is dropped on exit |
+| Database | creates `fleet_verify_<random>` (a `dbname=` query parameter in the DSN is dropped, and the boot checks the run's DSN really connects to that database before migrating) on `E2E_DATABASE_DSN`, else `FLEET_TEST_DATABASE_URL`, else a throwaway Postgres cluster in its run directory (needs `initdb`); never a server it merely finds on 127.0.0.1:5432; the database is dropped on exit |
 | Ports | free 127.0.0.1 ports for the web, chat and orchestrator listeners, the fake model and the throwaway cluster, picked per run |
 | Model | `cmd/fake-llm` only, via `OPENROUTER_BASE_URL`; no real key |
 | Environment | an allowlist (toolchain, Podman, Playwright, the test database URLs, `E2E_DATABASE_DSN`, `E2E_BROWSER_CHANNEL`); every other variable is dropped, cloud credentials, model keys and other `E2E_*` knobs (`E2E_REUSE_DB`, `E2E_SKIP_WEB`, `E2E_CANARY`) included; `FLEET_ENV_FILE=/dev/null`, so neither `./.env.local` nor `/etc/fleet/fleet.env` is read, and the AWS config files point at `/dev/null`. A test database DSN must be a `postgres://` URL |
 | Files | logs, the env file, Playwright's results and traces and the sandbox workspaces in a new `$TMPDIR/fleet-verify-live.*` directory, deleted after a PASS and kept after a FAIL (the summary prints its path) |
-| Browser | Google Chrome (`channel: chrome`) when installed, else Playwright's Chromium |
+| Browser | Google Chrome (`channel: chrome`) when it is where that channel looks (`/opt/google/chrome/chrome` on Linux; PATH does not count), else Playwright's Chromium; `E2E_BROWSER_CHANNEL=""` forces Chromium |
 | Server reuse | none: `E2E_FRESH_SERVER=1` makes Playwright refuse a server already on the port |
 
 Teardown runs on every exit, pass, fail, Ctrl-C or a SIGTERM to the script:
