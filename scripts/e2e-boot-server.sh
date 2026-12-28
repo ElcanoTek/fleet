@@ -292,14 +292,20 @@ SQL
       *) kept="${kept:+$kept&}$param" ;;
     esac
   done
-  [[ "$kept" == *sslmode=* ]] || kept="${kept:+$kept&}sslmode=disable"
-  DB_DSN="$(printf '%s' "$base" | sed -E "s#^(postgres(ql)?://[^/]*)(/.*)?\$#\\1/$E2E_DB_NAME#")?$kept"
+  # The TLS setting stays the admin DSN's own: with no sslmode= there, psql
+  # created the database under libpq's default (prefer), and forcing
+  # sslmode=disable here would fail against a server that requires TLS.
+  DB_DSN="$(printf '%s' "$base" | sed -E "s#^(postgres(ql)?://[^/]*)(/.*)?\$#\\1/$E2E_DB_NAME#")${kept:+?$kept}"
   log "postgres: DSN = $(redact_dsn "$DB_DSN")"
   # The whole point of the run's DSN is that it names the run's database, not
   # the admin one: prove it before fleet migrates and seeds through it.
-  local got
-  got="$(psql "$DB_DSN" -Atc 'SELECT current_database()' 2>/dev/null || true)"
-  [[ "$got" == "$E2E_DB_NAME" ]] || die "the run's DSN connects to database '${got:-<none>}', not $E2E_DB_NAME; refusing to migrate or seed it (check the test DSN for a database override)"
+  local got err
+  err="$LOG_DIR/pg-dsn-check.log"
+  got="$(psql "$DB_DSN" -Atc 'SELECT current_database()' 2>"$err" || true)"
+  if [[ "$got" != "$E2E_DB_NAME" ]]; then
+    [[ -s "$err" ]] && log "postgres: $(tail -n 1 "$err")"
+    die "the run's DSN connects to database '${got:-<none>}', not $E2E_DB_NAME; refusing to migrate or seed it (a database override in the test DSN, or the error above)"
+  fi
 }
 
 # ── 2. build Go binaries ──
@@ -481,6 +487,14 @@ start_fleet() {
   fi
   # The agent loop runs in-process on the host (the only runtime); tool calls run
   # in the real podman sandbox. The host-local fake LLM is reachable directly.
+  #
+  # fleet runs with the run's data directory as its working directory, so any
+  # path setting left at a relative default (EMAIL_ATTACHMENT_DIR is
+  # ./data/attachments) lands in this run, not in the checkout: there the
+  # server's attachment sweep would prune a developer's own files against this
+  # run's empty database. The attachment directory is also set outright. exec
+  # keeps the background job's pid fleet's own.
+  ( cd "$DATA_DIR" && \
   FLEET_CLIENT_CONFIG_DIR="$REPO_ROOT/config/default" \
   FLEET_SERVER_ADDR="127.0.0.1:$CHAT_PORT" \
   FLEET_ORCHESTRATOR_ADDR="127.0.0.1:$ORCH_PORT" \
@@ -493,6 +507,7 @@ start_fleet() {
   FLEET_SANDBOX_IMAGE="$FLEET_SANDBOX_IMAGE" \
   FLEET_WORKSPACE_ROOT="$WORKSPACE_DIR" \
   FLEET_DATA_DIR="$DATA_DIR" \
+  EMAIL_ATTACHMENT_DIR="$DATA_DIR/attachments" \
   ADMIN_API_KEY="$ADMIN_API_KEY" \
   AUTH_SIGNING_PUBKEY="$AUTH_SIGNING_PUBKEY" \
   FLEET_DEFAULT_MODEL="$chat_model" \
@@ -500,7 +515,7 @@ start_fleet() {
   FLEET_TASK_MODEL="$default_model" \
   FLEET_TIMEZONE="UTC" \
   FLEET_SHUTDOWN_GRACE_SECONDS=0 \
-    "$BIN_DIR/fleet" >"$LOG_DIR/fleet.log" 2>&1 &
+    exec "$BIN_DIR/fleet" ) >"$LOG_DIR/fleet.log" 2>&1 &
   PIDS+=("$!")
   record_pid server "$!"
   FLEET_PID="$!"
@@ -518,9 +533,11 @@ start_fleet() {
 # resolved against core.users; ADR-0108). Idempotent, so E2E_REUSE_DB=1 re-runs are fine.
 seed_users() {
   log "seed: Fleet admin $E2E_TEST_EMAIL (chat + Operations Center)"
+  ( cd "$DATA_DIR" && \
   FLEET_ENV_FILE=/dev/null \
+  EMAIL_ATTACHMENT_DIR="$DATA_DIR/attachments" \
   DATABASE_URL="$DB_DSN" \
-    "$BIN_DIR/fleet" admin add "$E2E_TEST_EMAIL" --password - <<<"$E2E_TEST_PASSWORD" \
+    exec "$BIN_DIR/fleet" admin add "$E2E_TEST_EMAIL" --password - ) <<<"$E2E_TEST_PASSWORD" \
     >>"$LOG_DIR/seed.log" 2>&1 || die "seed: fleet admin add $E2E_TEST_EMAIL failed (see $LOG_DIR/seed.log)"
 }
 
