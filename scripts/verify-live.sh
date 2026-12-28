@@ -219,12 +219,30 @@ finish() {
       fi
     done <"$RUN_DIR/server.pids"
   fi
-  for ws in "$RUN_DIR"/ws/run.*; do
-    [[ -d "$ws" ]] && e2e_cleanup_sandboxes "$ws" || true
-  done
   # Teardown that did not finish is a failure, never a quiet PASS: whatever
   # is left behind is named and the run exits non-zero.
   local -a leftover=()
+  for ws in "$RUN_DIR"/ws/run.*; do
+    [[ -d "$ws" ]] || continue
+    e2e_cleanup_sandboxes "$ws" || leftover+=("sandbox cleanup for $ws (refused the workspace path)")
+  done
+  # The helper removes containers one by one and does not report a failed
+  # removal, so check afterwards: no sandbox container may still mount a path
+  # under this run's workspaces.
+  local ctr src listing
+  if ! listing="$(podman ps -aq --filter 'label=fleet.instance' 2>&1)"; then
+    leftover+=("sandbox containers unknown (podman ps failed: ${listing##*$'\n'})")
+  else
+    while IFS= read -r ctr; do
+      [[ -n "$ctr" ]] || continue
+      while IFS= read -r src; do
+        if [[ "$src" == "$RUN_DIR/ws/"* ]]; then
+          leftover+=("sandbox container $ctr (mounts $src)")
+          break
+        fi
+      done < <(podman inspect --format '{{range .Mounts}}{{println .Source}}{{end}}' "$ctr" 2>/dev/null)
+    done <<<"$listing"
+  fi
   if [[ -n "$ADMIN_DSN" ]]; then
     # IF EXISTS already covers a database the run never created; any other
     # error (no connection, a session that will not end) means it is still there.
