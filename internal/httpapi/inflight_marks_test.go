@@ -1,0 +1,99 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/ElcanoTek/fleet/internal/fakellm"
+	"github.com/ElcanoTek/fleet/internal/store"
+)
+
+// A tab learns that its chat moved on from the database, not from the turn
+// buffers, so the answer does not depend on how long ago it happened or on
+// this process having run the turn.
+func TestInflightReportsStoredMarks(t *testing.T) {
+	t.Parallel()
+	s := serverFixture(t)
+	h := s.Routes()
+	id := newRouteProbeConversationAs(t, h)
+	appendEntries(t, s.store, id, windowTurn(t, 0, ""))
+
+	probe := func() map[string]json.RawMessage {
+		t.Helper()
+		w := do(t, h, http.MethodGet, "/conversations/"+id+"/inflight", nil, windowTestOwner)
+		if w.Code != http.StatusOK {
+			t.Fatalf("inflight: %d %s", w.Code, w.Body.String())
+		}
+		var out map[string]json.RawMessage
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	// What an open (windowed or not) read says it holds is what the probe
+	// says is stored, so an idle chat compares equal.
+	before := probe()
+	if string(before["inflight"]) != "false" || before["turn_id"] != nil {
+		t.Fatalf("no turn ran here, yet the probe says %s", before)
+	}
+	for _, query := range []string{"", "?limit=80"} {
+		_, keys := getConversation(t, h, id, query)
+		if string(keys["history_mark"]) != string(before["history_mark"]) {
+			t.Errorf("GET %q history_mark = %s, probe says %s", query, keys["history_mark"], before["history_mark"])
+		}
+	}
+	_, keys := getConversation(t, h, id, "?omit_history=1")
+	if _, ok := keys["history_mark"]; ok {
+		t.Error("a read without the history names a mark for it")
+	}
+
+	// A turn this process holds no buffer for.
+	appendEntries(t, s.store, id, windowTurn(t, 1, ""))
+	card, err := s.store.CreateApproval(t.Context(), id, windowTestOwner, "bash", "call", "{}", 0, store.ApprovalSeat{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := probe()
+	if string(after["history_mark"]) == string(before["history_mark"]) {
+		t.Errorf("a new turn left history_mark at %s", after["history_mark"])
+	}
+	var cards store.OpenCards
+	if err := json.Unmarshal(after["open_cards"], &cards); err != nil || len(cards.Approvals) != 1 || cards.Approvals[0] != card.ID {
+		t.Errorf("open_cards = %s, want the pending approval %s", after["open_cards"], card.ID)
+	}
+}
+
+// A turn that fails after its side effects were stored names those rows, as a
+// finished turn does: the tab that followed it then knows them for its own
+// and does not read the chat again over the failure it shows.
+func TestFailedTurnNamesTheRowsItStored(t *testing.T) {
+	srv, st := newSpendHarness(t, fakellm.Scenario{Steps: []fakellm.Step{
+		fakellm.BashStep("call-1", "echo hi"),
+		{Kind: fakellm.StepStatus, Status: http.StatusBadRequest},
+	}})
+	body := postSpendTurn(t, srv, map[string]any{"message": "run it", "model": spendTestModel})
+	rows := st.recordedTurnMetrics()
+	if len(rows) != 1 {
+		t.Fatalf("turns recorded = %d, want 1", len(rows))
+	}
+	st.mu.Lock()
+	stored := len(st.history[rows[0].ConversationID])
+	st.mu.Unlock()
+	var last struct {
+		Entries []struct {
+			ID   int64  `json:"id"`
+			Role string `json:"role"`
+		} `json:"entries"`
+	}
+	frames := strings.Split(body, "event: history.persisted\ndata: ")
+	line, _, _ := strings.Cut(frames[len(frames)-1], "\n")
+	if err := json.Unmarshal([]byte(line), &last); err != nil {
+		t.Fatalf("history.persisted: %v in\n%s", err, body)
+	}
+	if stored < 3 || len(last.Entries) != stored || last.Entries[0].Role != "user" {
+		t.Fatalf("history.persisted names %+v, want all %d stored rows", last.Entries, stored)
+	}
+}

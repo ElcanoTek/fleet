@@ -48,6 +48,8 @@ function mockBackend(multiplayer: boolean) {
     { id: 1, type: "text", role: "user", content: { text: "Hello room." } },
     { id: 2, type: "text", role: "assistant", content: { text: "Hello." } },
   ];
+  // What the server says is stored (GET .../inflight and the chat read).
+  const mark = () => ({ last_id: history[history.length - 1].id, rows: history.length });
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = withoutHistoryWindow(String(input));
     if (init?.method && init.method !== "GET") return json({}, 500);
@@ -59,7 +61,7 @@ function mockBackend(multiplayer: boolean) {
         state.failNextRead = false;
         return json({ error: "temporary error" }, 503);
       }
-      return json({ conversation: conv, history: [...history], schedules: [] });
+      return json({ conversation: conv, history: [...history], history_mark: mark(), schedules: [] });
     }
     if (url === "/api/conversations/conv-a/inflight") {
       if (state.stallNextInflight) {
@@ -70,11 +72,13 @@ function mockBackend(multiplayer: boolean) {
           });
         });
       }
-      return json(
-        state.turn
+      return json({
+        ...(state.turn
           ? { inflight: state.inflight, turn_id: state.turn, last_event_id: 9 }
-          : { inflight: false },
-      );
+          : { inflight: false }),
+        history_mark: mark(),
+        open_cards: { approvals: [], running: [], memories: [] },
+      });
     }
     if (url.startsWith("/api/conversations/conv-a/stream")) {
       const sse = [

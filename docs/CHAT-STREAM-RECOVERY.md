@@ -380,6 +380,73 @@ reports nothing about a turn that completed perfectly. Recovery therefore does
 not depend on the retain window at all: the buffer is a fast path, Postgres is
 the source of truth, and the reconcile path is the one that always works.
 
+## Coming back to an idle chat
+
+Everything above is about a turn this tab was following. A chat also moves on
+without the tab: the person goes on with it on their phone, a patrol runs in
+it at 6 am, a teammate writes, an approval card is answered elsewhere. Nothing
+in the tab then looks unfinished, so until 2026-12 a tab return refreshed the
+chat list and left the transcript as it was. The Multiplayer and patrol poll
+did look, but learned of a finished turn only from the retained buffer, so a
+run older than `FLEET_SSE_BUFFER_DURATION`, or from before a restart, was
+never shown.
+
+`GET /conversations/{id}/inflight` now also says what is stored, read from the
+database on every call:
+
+```json
+"history_mark": { "last_id": 4182, "rows": 96 },
+"open_cards":   { "approvals": ["…"], "running": [], "memories": [] }
+```
+
+- `history_mark` is the newest message row's id and the number of rows. A new
+  turn, a notice, a summary, and rows deleted by an Edit or Retry all move it.
+  A rename or a pin does not, which is why it is not
+  `conversations.updated_at`. The outcome row of a settled approval is left
+  out: the card itself shows that, and it would tell the tab that pressed
+  **Approve & run** that its own click was news.
+- `open_cards` lists the ids of the caller's own cards that are pending or
+  running, since settling one changes no message that `history_mark` counts.
+- If either read fails, both keys are missing and the probe answers the rest.
+  A client that does not know the keys ignores them.
+
+`GET /conversations/{id}` returns the `history_mark` its history was read at,
+except with `omit_history=1`. The mark is read before the history, so a turn
+stored between the two reads is noticed next time, never missed.
+
+**The comparison** (`web/src/app/chat/ui/catchUp.ts`). The tab keeps the mark of
+what it shows. A load sets it, and a turn the tab follows advances it by the
+rows `history.persisted` names, so its own turn is not news; a turn that
+failed after storing rows names them too, for that reason. A turn missed
+*before* the tab's own leaves the row count short, which gives it away. Cards
+are compared with those on screen. Only a difference, or a running turn the
+tab is not following, reads the chat again (`catchUp` in
+`chat-experience.tsx`): in the background, keeping the scroll position, the
+loaded older pages and the mounted rows.
+
+**When it looks:** on a tab return, once for the `visibilitychange` and
+`focus` that arrive together; when the browser comes back online; and on the
+poll (5 seconds in a Multiplayer chat, 15 in one with an active patrol). An
+idle return costs one probe and the chat lists.
+
+**When it does not touch the chat:**
+
+- a stream is attached, or a recovery chain owns the chat;
+- the person has opened another chat, or is opening one;
+- a message is being edited, an older page is loading, or the transcript holds
+  a message the server never took. A tab return looks again every 2 seconds,
+  without a request, until that is over;
+- the server refuses the probe (403, 404): what is on screen stays, as before.
+
+These are checked again when the chat's response arrives. A probe that failed
+(a waking phone is often not online yet) is retried after 2, 5, 15 and 30
+seconds, then left to the next return.
+
+**What it does not cover:** a chat that is neither Multiplayer nor has an
+active patrol is not polled, so it catches up on a return and not while it
+stays in view. A message that failed to send holds catching up back until it
+is sent again or edited.
+
 ## Reattaching to a turn that is already on screen
 
 `reattachToConv` declines when the conversation already ends in a **completed**
@@ -631,6 +698,13 @@ itself, because a chain must never hang on a grant that is not coming.
   nudge's claim, the fail-open on a refused lock, the parked beat's deadline,
   the chain's report of what its probe learned, or the election-leave in
   `releaseRecovery` each fails a named test.
+
+- `catchUp.test.ts` and `chat-experience.catchUp.test.tsx` — an idle chat
+  catching up: a turn from another device, a deleted turn, a card settled
+  elsewhere and a patrol run the server no longer holds in memory; and each
+  thing that must stop it. `web/e2e/live/open-chat-catch-up.spec.ts` does the
+  first and third with two real browsers. Go: `history_mark_test.go`,
+  `inflight_marks_test.go`.
 
 - Go: `capabilities_test.go` covers the advertised cadence in both the header
   and the `fleet.capabilities` frame, and that keepalives-off advertises `0`.

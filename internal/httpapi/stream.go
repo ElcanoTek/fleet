@@ -18,6 +18,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/metrics"
 	"github.com/ElcanoTek/fleet/internal/pgtext"
+	"github.com/ElcanoTek/fleet/internal/safe"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
 
@@ -175,7 +176,15 @@ func replayEventsFromDB(w http.ResponseWriter, events []store.TurnEvent, caps ma
 
 // handleInflight is a cheap JSON probe the client calls on mount /
 // visibilitychange / online to decide whether to open a reattach
-// stream. Returns {inflight, turn_id?, last_event_id?, submission_id?}.
+// stream. Returns {inflight, turn_id?, last_event_id?, submission_id?,
+// history_mark, open_cards}.
+//
+// The turn fields come from this process's memory: a finished turn is gone
+// from them after bufferRetainTTL, and at once after a restart. history_mark
+// (store.HistoryMark) and open_cards (store.OpenCards) are read from the
+// database, so a client that holds the chat can tell that a turn ran, was
+// deleted, or a card was settled elsewhere, however long ago. They are left
+// out when the read fails, which a client reads as no evidence.
 //
 // submission_id names the POST /chat submission this turn was started for
 // (#1592). It is what lets a client that never received its acknowledgement
@@ -189,21 +198,35 @@ func (s *Server) handleInflight(w http.ResponseWriter, r *http.Request, convID s
 		return
 	}
 
-	entry, ok := s.getInflight(convID)
-	if !ok || entry.buf == nil {
-		writeJSON(w, r, map[string]any{"inflight": false})
-		return
+	probe := map[string]any{"inflight": false}
+	if entry, ok := s.getInflight(convID); ok && entry.buf != nil {
+		probe["inflight"] = entry.IsRunning()
+		probe["turn_id"] = entry.turnID
+		probe["last_event_id"] = entry.buf.HighestID()
+		if entry.submissionID != "" {
+			probe["submission_id"] = entry.submissionID
+		}
 	}
-
-	probe := map[string]any{
-		"inflight":      entry.IsRunning(),
-		"turn_id":       entry.turnID,
-		"last_event_id": entry.buf.HighestID(),
-	}
-	if entry.submissionID != "" {
-		probe["submission_id"] = entry.submissionID
-	}
+	s.addStoredMarks(r.Context(), probe, user, convID)
 	writeJSON(w, r, probe)
+}
+
+// addStoredMarks puts history_mark and open_cards on an /inflight answer. The
+// probe's first job is the running turn, so a failed read here costs only
+// these two keys.
+func (s *Server) addStoredMarks(ctx context.Context, probe map[string]any, user, convID string) {
+	mark, err := s.store.HistoryMark(ctx, convID)
+	if err == nil {
+		var cards store.OpenCards
+		if cards, err = s.store.ListOpenCards(ctx, user, convID); err == nil {
+			probe["history_mark"] = mark
+			probe["open_cards"] = cards
+			return
+		}
+	}
+	if ctx.Err() == nil {
+		logging.From(ctx).Warn("inflight: stored marks not read", "conv_id", safe.LogSafe(convID), "err", safe.LogSafe(err.Error()))
+	}
 }
 
 // runningTurn is one row of GET /conversations/inflight.

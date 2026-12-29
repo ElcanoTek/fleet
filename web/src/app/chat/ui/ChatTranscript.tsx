@@ -2069,6 +2069,9 @@ function UserBubble({
           </span>
           <textarea
             ref={textareaRef}
+            // What a background reload of the chat waits for (catchUp in
+            // chat-experience.tsx).
+            data-prompt-editor=""
             // m-0 + border-0 + p-0 strip the textarea's UA defaults so it
             // aligns pixel-for-pixel with the mirror. Padding/font/leading
             // live on the wrapper; both children inherit them.

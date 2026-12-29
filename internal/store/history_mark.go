@@ -1,0 +1,85 @@
+package store
+
+import (
+	"context"
+	"strings"
+)
+
+// HistoryMark says how far a conversation's stored history goes: enough for a
+// client that holds a transcript to tell, without reading it again, whether
+// the server has something else (docs/CHAT-STREAM-RECOVERY.md, "Coming back
+// to an idle chat"). It is read from the messages themselves, so every writer
+// moves it: a turn run on another device or by a patrol, a notice, a summary,
+// and an Edit or Retry that deleted rows. conversations.updated_at cannot
+// serve: a rename or a pin moves it too, and it counts whole seconds.
+//
+// The outcome row of a settled approval (a tool_result appended outside any
+// turn, so with no turn_id) is left out. The card is what changes on screen,
+// OpenCards reports it, and counting the row would tell the tab that pressed
+// Approve that its own click was news.
+type HistoryMark struct {
+	// LastID is the newest counted entry's id, 0 when there is none. Ids are
+	// never reused.
+	LastID int64 `json:"last_id"`
+	// Rows is how many entries are counted. With LastID it also covers rows
+	// deleted, or added by a turn the client did not see, before the newest.
+	Rows int64 `json:"rows"`
+}
+
+// HistoryMark reads a conversation's mark. Callers check access first.
+func (s *Store) HistoryMark(ctx context.Context, convID string) (HistoryMark, error) {
+	var m HistoryMark
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(max(id), 0), count(*) FROM messages
+		 WHERE conversation_id = $1 AND NOT (type = 'tool_result' AND turn_id IS NULL)`,
+		convID,
+	).Scan(&m.LastID, &m.Rows)
+	return m, err
+}
+
+// OpenCards names the cards of a conversation that are not settled yet, for
+// one person: the counterpart of HistoryMark for what a card's own row says.
+// The lists hold what the conversation read serves as pending or executing.
+type OpenCards struct {
+	// Approvals are the pending approvals.
+	Approvals []string `json:"approvals"`
+	// Running are the approved calls whose outcome is not recorded yet.
+	Running []string `json:"running"`
+	// Memories are the memory proposals waiting for an answer.
+	Memories []string `json:"memories"`
+}
+
+// ListOpenCards reads the person's open cards in a conversation: ids only, no
+// card bodies.
+func (s *Store) ListOpenCards(ctx context.Context, userEmail, convID string) (OpenCards, error) {
+	out := OpenCards{Approvals: []string{}, Running: []string{}, Memories: []string{}}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT CASE WHEN status = 'pending' THEN 'approval' ELSE 'running' END, id
+		   FROM approvals
+		  WHERE conversation_id = $1 AND LOWER(user_email) = LOWER($2)
+		    AND (status = 'pending' OR (status = 'approved' AND is_err IS NULL AND result_text = $3))
+		 UNION ALL
+		 SELECT 'memory', id FROM memories
+		  WHERE user_email = $4 AND conversation_id = $1 AND source = 'proposed'`,
+		convID, strings.TrimSpace(userEmail), ApprovalExecutingSentinel, normalizeEmail(userEmail),
+	)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var kind, id string
+		if err := rows.Scan(&kind, &id); err != nil {
+			return out, err
+		}
+		switch kind {
+		case "approval":
+			out.Approvals = append(out.Approvals, id)
+		case "running":
+			out.Running = append(out.Running, id)
+		default:
+			out.Memories = append(out.Memories, id)
+		}
+	}
+	return out, rows.Err()
+}

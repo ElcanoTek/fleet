@@ -1583,6 +1583,11 @@ func (s *Server) runTurnAsync(
 		if !errors.Is(err, ErrModelSelectionRequired) {
 			buf.Emit("turn.error", map[string]any{"message": turnErrorMessage(err), "user_email": user})
 		}
+		// The rows a failed turn did store, named like a finished turn's
+		// (below), so the client that followed it knows them for its own.
+		if entries := commits.failedTurnEntries(); entries != nil {
+			buf.Emit("history.persisted", map[string]any{"entries": entries})
+		}
 		return
 	}
 

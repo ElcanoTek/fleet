@@ -108,9 +108,10 @@ type turnCommits struct {
 	// delete it (store.TruncateUserTurn).
 	onUserCommitted func(id int64)
 
-	mu     sync.Mutex
-	userID int64
-	ids    []int64
+	mu      sync.Mutex
+	userID  int64
+	ids     []int64
+	entries []agent.HistoryEntry // what ids are the rows of
 }
 
 // commitUser durably persists the user entry BEFORE the first provider call
@@ -158,7 +159,7 @@ func (c *turnCommits) commitTerminal(entries []agent.HistoryEntry, _ bool) error
 		cancel()
 		if err == nil {
 			c.mu.Lock()
-			c.ids = ids
+			c.ids, c.entries = ids, entries
 			c.mu.Unlock()
 			// Steered inputs became canonical with this commit (#785): settle
 			// their queue rows now, so injected-but-uncommitted rows keep
@@ -195,4 +196,16 @@ func (c *turnCommits) persisted() (int64, []int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.userID, c.ids
+}
+
+// failedTurnEntries is the history.persisted payload of a turn that failed
+// after its terminal commit stored rows (commitPartialSideEffects), nil when
+// it stored none: such a turn returns no NewHistory to pair the ids with.
+func (c *turnCommits) failedTurnEntries() []map[string]any {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.userID == 0 || len(c.ids) == 0 {
+		return nil
+	}
+	return append([]map[string]any{{"id": c.userID, "role": "user"}}, historyPersistedEntries(c.entries, c.ids)...)
 }

@@ -683,6 +683,11 @@ export interface TurnStreamDeps {
   ) => void;
   onMcpServersUpdated?: (convId: string, enabledOptional: string[]) => void;
   onUIAutoSubmitUpdated?: (convId: string, item: UIAutoSubmitState) => void;
+  // The two ways this hook moves a chat's stored history itself, so the tab
+  // does not later take its own turn for one that ran elsewhere (catchUp.ts):
+  // a followed turn named the rows it stored, and Edit or Retry deleted some.
+  onHistoryPersisted?: (convId: string, ids: number[]) => void;
+  onHistoryRemoved?: (convId: string) => void;
   onAutonomousAcceptanceRequired?: (convKey: string) => void;
   // Cross-tab election for the recovery chain's beat (#1595). Omitted, the
   // hook builds its own from the platform — `navigator.locks` plus a
@@ -3258,13 +3263,16 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       const p = payload as { entries?: Array<{ id?: number; role?: string }> };
       let userMax = 0;
       let assistantMax = 0;
+      const ids: number[] = [];
       for (const e of p.entries ?? []) {
         const id = typeof e.id === "number" ? e.id : 0;
         if (!id) continue;
+        ids.push(id);
         if (e.role === "user") userMax = Math.max(userMax, id);
         else if (e.role === "assistant")
           assistantMax = Math.max(assistantMax, id);
       }
+      deps.onHistoryPersisted?.(ctx.target, ids);
       if (!userMax && !assistantMax) return;
       setConvMessages(ctx.target, (current) => {
         const next = current.slice();
@@ -4571,6 +4579,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     setConvMessages(targetKey, trimmed);
 
     if (truncateUrl) {
+      deps.onHistoryRemoved?.(targetKey);
       try {
         // mode=edit_last drops the edited prompt's stored turn AND its
         // assistant tail, so submitPrompt below can start fresh with the
@@ -4623,6 +4632,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     setConvMessages(targetKey, trimmed);
 
     if (truncateUrl) {
+      deps.onHistoryRemoved?.(targetKey);
       try {
         // mode=edit_last drops the retried prompt's stored turn AND its
         // assistant tail server-side, so the re-submit below starts from a

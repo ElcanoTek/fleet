@@ -119,6 +119,10 @@ type chatStore interface {
 	LoadHistoryTail(ctx context.Context, convID string, limit int, beforeID int64) (store.HistoryWindow, error)
 	LoadHistoryFrom(ctx context.Context, convID string, fromID int64) (store.HistoryWindow, error)
 	LoadHistoryOutline(ctx context.Context, convID string, beforeID int64) ([]agent.HistoryEntry, error)
+	// What a client that holds a transcript compares it with, to learn whether
+	// the chat moved on elsewhere (GET /conversations/{id}/inflight).
+	HistoryMark(ctx context.Context, convID string) (store.HistoryMark, error)
+	ListOpenCards(ctx context.Context, userEmail, convID string) (store.OpenCards, error)
 	AppendHistory(ctx context.Context, convID string, entries []agent.HistoryEntry) ([]int64, error)
 	// Durable turn journal + gated canonical projection (#798).
 	CommitUserMessage(ctx context.Context, convID, turnID string, entry agent.HistoryEntry) (int64, error)

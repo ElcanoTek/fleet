@@ -860,6 +860,11 @@ message that you did not type, such as an attached file or a note from the share
 file library, it appears as a collapsed note beside your message rather than
 inside it, so what you wrote and what was added stay visibly separate.
 
+A chat you left open catches up when you come back to its tab: a message you
+sent from another device and its reply, a patrol's run, or a card you answered
+elsewhere is there without a reload. If you are editing a message in the chat,
+or one failed to send, it waits until you have dealt with that.
+
 Each reply from the assistant is laid out in a fixed order, top to bottom, so
 your eye lands on the answer and then on anything that needs you:
 

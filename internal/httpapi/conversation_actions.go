@@ -170,6 +170,17 @@ func (s *Server) handleConversationGet(w http.ResponseWriter, r *http.Request, u
 		http.Error(w, werr.Error(), http.StatusBadRequest)
 		return
 	}
+	// Read before the history, so a turn that commits in between leaves the
+	// mark behind what the response holds (the client reads the chat once more
+	// than it had to), never ahead of it (it would miss that turn).
+	var mark store.HistoryMark
+	if !omitHistory {
+		var err error
+		if mark, err = s.store.HistoryMark(r.Context(), id); err != nil {
+			writeInternalError(w, r, err)
+			return
+		}
+	}
 	historyPayload, page, err := s.loadConversationHistoryForGet(r.Context(), id, user, conv.UserEmail, omitHistory, windowed, window)
 	if err != nil {
 		writeInternalError(w, r, err)
@@ -308,8 +319,11 @@ func (s *Server) handleConversationGet(w http.ResponseWriter, r *http.Request, u
 		"autonomous_accepted":       autonomousAccepted,
 		"autonomous_policy_version": store.CurrentAutonomousPolicyVersion,
 	}
-	// Only a windowed read names its page, so the whole-history response
-	// keeps exactly the keys it always had.
+	// What GET /conversations/{id}/inflight is compared with later.
+	if !omitHistory {
+		body["history_mark"] = mark
+	}
+	// Only a windowed read names its page.
 	if page != nil {
 		body["history_page"] = page
 	}

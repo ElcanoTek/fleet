@@ -394,6 +394,20 @@ func (s *fakeChatStore) LoadHistory(_ context.Context, convID string) ([]agent.H
 	return append([]agent.HistoryEntry(nil), s.history[convID]...), nil
 }
 
+func (s *fakeChatStore) HistoryMark(_ context.Context, convID string) (store.HistoryMark, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	mark := store.HistoryMark{Rows: int64(len(s.history[convID]))}
+	for _, e := range s.history[convID] {
+		mark.LastID = max(mark.LastID, e.ID)
+	}
+	return mark, nil
+}
+
+func (s *fakeChatStore) ListOpenCards(context.Context, string, string) (store.OpenCards, error) {
+	return store.OpenCards{Approvals: []string{}, Running: []string{}, Memories: []string{}}, nil
+}
+
 func (s *fakeChatStore) ListConversationsForModelUpdate(_ context.Context, fromModel string, includeLockdown bool) ([]store.ConversationModelEntry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

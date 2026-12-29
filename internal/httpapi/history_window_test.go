@@ -116,7 +116,7 @@ func TestConversationGetWithoutAWindowIsUnchanged(t *testing.T) {
 	wantKeys := []string{
 		"conversation", "branch_origin", "history", "pending_approvals", "resolved_approvals",
 		"pending_memory_proposals", "schedules", "admin_note", "ui_autosubmits",
-		"autonomous_accepted", "autonomous_policy_version",
+		"autonomous_accepted", "autonomous_policy_version", "history_mark",
 	}
 	if len(keys) != len(wantKeys) {
 		t.Errorf("response has %d keys, want %d: %v", len(keys), len(wantKeys), keys)

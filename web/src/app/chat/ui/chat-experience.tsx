@@ -92,6 +92,16 @@ import {
   selectedAccounts,
   withSelectedAccounts,
 } from "./mcpAccounts";
+import {
+  advanceHeldMark,
+  cardsMoved,
+  historyMoved,
+  holdsUnsentMessage,
+  keepRowIds,
+  parseHistoryMark,
+  parseStoredState,
+  type HeldMark,
+} from "./catchUp";
 import { allocMessageIds } from "./messageIds";
 import {
   attachDeferredApprovals,
@@ -180,12 +190,22 @@ const ADMIN_NOTE_POLL_MS = 60_000;
 // open, visible chat. A tab shown again reads at once.
 export const SCHEDULE_POLL_MS = 30_000;
 
-/** How often an idle, visible chat asks whether a turn it did not start is
- * running or has just finished: a teammate's in a Multiplayer chat, where
- * people wait for each other's messages, or a patrol's. */
+/** How often an idle, visible chat asks whether it moved on without this tab
+ * (catchUp): a teammate's turn in a Multiplayer chat, where people wait for
+ * each other's messages, or a patrol's. Any chat asks when the tab is shown
+ * again. */
 export const MULTIPLAYER_POLL_MS = 5_000;
 export const OUTSIDE_TURN_POLL_TIMEOUT_MS = 10_000;
 export const PATROL_TURN_POLL_MS = 15_000;
+// Showing a tab again fires visibilitychange and focus together; the events
+// of one return share one refresh. `online` is news of its own.
+export const TAB_RETURN_ONCE_MS = 1_000;
+// A return whose catch-up has to wait for the person (an edit is open) looks
+// again this often. It asks the server nothing until they are done.
+export const CATCH_UP_WAIT_MS = 2_000;
+// One whose request failed (a phone's radio is often not up yet when its page
+// wakes) tries again after these, then leaves it to the next return.
+export const CATCH_UP_RETRY_MS = [2_000, 5_000, 15_000, 30_000];
 
 // Whether the signed-in person has a team, as this tab knows it: "loading"
 // until the account read (or the team list's own answer) says.
@@ -720,6 +740,16 @@ export function ChatExperience({
       return merged;
     });
   };
+  // How far the stored history each conversation's transcript reflects goes
+  // (catchUp.ts): set by every load, moved by the turns this tab follows. No
+  // entry: not known, and the next look reads the chat.
+  const heldMarksRef = useRef(new Map<string, HeldMark>());
+  // What the server said about each conversation when catchUp last read it. A
+  // difference that survives that read (a card the chat read does not serve)
+  // is not one another read can settle. Dropped when the transcript moves in
+  // any other way: the server may then come back to the same answer (a turn
+  // of this tab's, deleted elsewhere).
+  const caughtUpToRef = useRef(new Map<string, string>());
   // The "Load earlier messages" request of the conversation it was pressed
   // in: in flight, or failed (the control then offers it again).
   const [earlierLoad, setEarlierLoad] = useState<{
@@ -1956,6 +1986,11 @@ export function ChatExperience({
   // promote PENDING_CONV_KEY → the real conversation id once the server
   // emits the "conversation" event.
   const renameConvKey = (oldKey: string, newKey: string) => {
+    // A chat this tab just started: nothing of it is stored but what the
+    // stream goes on to name.
+    if (isPendingKey(oldKey) && !heldMarksRef.current.has(newKey)) {
+      heldMarksRef.current.set(newKey, { lastId: 0, rows: 0 });
+    }
     setMessagesByConv((prev) => {
       const slot = prev.get(oldKey);
       if (oldKey === newKey || slot === undefined) return prev;
@@ -1986,6 +2021,8 @@ export function ChatExperience({
       messagesByConvRef.current = next;
       return next;
     });
+    heldMarksRef.current.delete(convId);
+    caughtUpToRef.current.delete(convId);
     // Nothing of the conversation is held any more, so no part of it is.
     setHistoryWindow(convId, undefined);
     setUiAutoSubmitsByConv((prev) => {
@@ -3332,6 +3369,10 @@ export function ChatExperience({
       // failed request), and a caller that must see fresh history keeps its
       // own retry until this fires.
       onApplied?: () => void;
+      // Asked once the response is in, just before any of it is applied:
+      // false drops it. For a load the person did not ask for, which must not
+      // land on what they began while it was in flight.
+      mayApply?: () => boolean;
     } = {},
   ) => {
     // Opening a conversation dismisses a project home overlaying the chat
@@ -3486,6 +3527,7 @@ export function ChatExperience({
         // banner does not depend on where the handler nests it.
         branch_origin?: BranchOrigin | null;
         history: HistoryEntry[] | null;
+        history_mark?: unknown;
         // Present on a windowed read with older entries behind it.
         history_page?: unknown;
         pending_approvals?: Array<{
@@ -3554,6 +3596,7 @@ export function ChatExperience({
       if (recoveryTokenRef.current(conversationId) !== recoveryTokenAtStart)
         return;
       if (deletedConvIdsRef.current.has(conversationId)) return;
+      if (options.mayApply && !options.mayApply()) return;
       // A BACKGROUND reload must not move the user. Recovery reconciles
       // conversations that are not on screen, and one finishing after the
       // user has navigated elsewhere would otherwise switch the active
@@ -3631,6 +3674,11 @@ export function ChatExperience({
           return [hydratedConversation, ...prev];
         });
       }
+      // Read again under the reader's eyes, not opened: what they have open
+      // in it stays as it is.
+      const alreadyOpen =
+        options.background === true &&
+        activeConversationIdRef.current === hydratedConversation.id;
       if (movesTheUser) {
         // The ref moves with the state synchronously (as the new-chat and
         // stream paths do) so the catalog load below, which checks it when
@@ -3640,7 +3688,7 @@ export function ChatExperience({
         // Opening a conversation clears the keyboard focus cursor (#306): the
         // cursor is a transient nav aid, and letting it linger would keep the
         // Enter-to-open shortcut armed after the user has already landed somewhere.
-        setFocusedConversationId(null);
+        if (!alreadyOpen) setFocusedConversationId(null);
         setSelectedPersona(effectiveConvPersona);
         const hydratedModel = hydratedConversation.model || currentDefaultModel();
         if (!options.background || serverModelByConvRef.current.has(hydratedConversation.id)) {
@@ -3651,8 +3699,10 @@ export function ChatExperience({
         // Reset compaction UI state so the freshly-loaded conversation
         // starts with pre-summary turns collapsed (when present) and
         // any prior error from another chat does not leak into this one.
-        setSummaryExpanded(false);
-        setSummarizeError(null);
+        if (!alreadyOpen) {
+          setSummaryExpanded(false);
+          setSummarizeError(null);
+        }
         // Refresh the MCP-server catalog for this conversation so the
         // Tools picker reflects the correct per-conversation opt-in state.
         // Fire-and-forget: the picker shows its own spinner while the
@@ -3788,7 +3838,19 @@ export function ChatExperience({
       if (!options.preserveScroll && isCurrentLoad()) {
         pendingHistoryScrollRef.current = data.conversation.id;
       }
-      setConvMessages(data.conversation.id, (before) => keepLiveNotes(before, next));
+      // A reload the reader did not ask for keeps their rows (keepRowIds). A
+      // navigation starts the chat over, and recovery's adoption replaces the
+      // slot it was holding. The ids are drawn here, not in the updater,
+      // which must stay pure.
+      const keepRows = !claimsView && !options.adopt;
+      const freshIds = keepRows ? allocMessageIds(next.length + 1) : 0;
+      setConvMessages(data.conversation.id, (before) =>
+        keepLiveNotes(before, keepRows ? keepRowIds(before, next, freshIds) : next),
+      );
+      const mark = parseHistoryMark(data.history_mark);
+      if (mark) heldMarksRef.current.set(data.conversation.id, mark);
+      else heldMarksRef.current.delete(data.conversation.id);
+      caughtUpToRef.current.delete(data.conversation.id);
       // What is held of the conversation now: its newest window with more
       // behind it, or (no page) all of it.
       setHistoryWindow(
@@ -6907,6 +6969,15 @@ export function ChatExperience({
         return next;
       });
     },
+    onHistoryPersisted: (convId, ids) => {
+      const held = heldMarksRef.current.get(convId);
+      if (held) heldMarksRef.current.set(convId, advanceHeldMark(held, ids));
+      caughtUpToRef.current.delete(convId);
+    },
+    onHistoryRemoved: (convId) => {
+      heldMarksRef.current.set(convId, { lastId: 0, rows: null });
+      caughtUpToRef.current.delete(convId);
+    },
     onAutonomousAcceptanceRequired: (convKey) => {
       applyLocalAutonomousAccepted(false);
       requireAutonomousAccept(() => {
@@ -7900,20 +7971,133 @@ export function ChatExperience({
     // setWorkspaceModels is a state setter (stable): only modelPickerOpen re-runs this.
   }, [modelPickerOpen, setWorkspaceModels]);
 
-  // Refresh the active conversation when the tab/window becomes visible
-  // again. The server now keeps generating after the SSE connection
-  // drops, so a turn the user kicked off before locking their phone (or
-  // backgrounding the tab) often completes server-side while they're
-  // away. Without this, returning to a stale tab would still show the
-  // truncated reply that was on screen at drop time.
+  // Conversations catchUp is looking at now, so a slow read is not started
+  // twice by the poll and a tab return.
+  const catchingUpRef = useRef(new Set<string>());
+  // catchUp shows what the open chat missed: a turn started on another device,
+  // by a teammate or by a patrol, one deleted elsewhere, a card settled
+  // elsewhere (docs/CHAT-STREAM-RECOVERY.md, "Coming back to an idle chat").
+  // One small request says whether there is anything (catchUp.ts); only then
+  // is the chat read again, in the background, and loadConversation attaches
+  // to a turn that is still running. History is read first even then, so a
+  // turn missed before the running one is not skipped.
   //
-  // Skipped while a stream is in flight — loadConversation short-
-  // circuits in that case anyway, and we don't want to hit the server
-  // for a refetch we wouldn't apply.
+  // Answers "settled" (nothing missing, shown, or not this tab's to do),
+  // "waiting" (the person is in the middle of something a reload would take
+  // away) or "failed" (the server could not be asked).
+  const catchUp = useCallback(
+    async (convId: string): Promise<"settled" | "waiting" | "failed"> => {
+      if (catchingUpRef.current.has(convId)) return "settled";
+      // Still the chat on screen, with no navigation begun or under way, and
+      // neither a live stream nor the recovery chain on it.
+      const navGenAtStart = loadConversationGenRef.current;
+      const ours = () =>
+        activeConversationIdRef.current === convId &&
+        loadConversationGenRef.current === navGenAtStart &&
+        loadConversationSettledGenRef.current === navGenAtStart &&
+        !attachedConvIdsRef.current.has(convId) &&
+        !isRecoveringConvRef.current(convId);
+      // A message the server never took lives only here; an older page in
+      // flight would no longer fit what is loaded; and new turns under an
+      // open editor would refuse its Resend.
+      const inUse = () =>
+        holdsUnsentMessage(messagesByConvRef.current.get(convId) ?? []) ||
+        earlierLoadingRef.current.has(convId) ||
+        document.querySelector("[data-prompt-editor]") !== null;
+      const url = conversationApiUrl(convId, "/inflight");
+      if (!url || !ours()) return "settled";
+      if (inUse()) return "waiting";
+      catchingUpRef.current.add(convId);
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), OUTSIDE_TURN_POLL_TIMEOUT_MS);
+      try {
+        const response = await fetch(url, { cache: "no-store", signal: controller.signal });
+        if (response.status === 401) {
+          notifySessionExpired();
+          return "settled";
+        }
+        // Refused (403, 404): the chat is no longer this viewer's. What is on
+        // screen stays, and the list says it is gone.
+        if (!response.ok) return response.status >= 500 ? "failed" : "settled";
+        const probe = (await response.json()) as { inflight?: boolean; turn_id?: string } | null;
+        if (!ours()) return "settled";
+        const stored = parseStoredState(probe);
+        const running = Boolean(probe?.inflight);
+        // The turn this tab last followed: running with no stream here (the
+        // caller's own reattach is on its way), or the server's word for it
+        // lags its end.
+        if (running && probe?.turn_id && probe.turn_id === currentTurnIdByConvRef.current.get(convId)) {
+          void reattachToConvRef.current(convId);
+          return "settled";
+        }
+        const saw = JSON.stringify(stored);
+        const moved =
+          stored !== null &&
+          saw !== caughtUpToRef.current.get(convId) &&
+          (historyMoved(heldMarksRef.current.get(convId), stored.mark) ||
+            cardsMoved(
+              messagesByConvRef.current.get(convId) ?? [],
+              stored.cards,
+              historyWindowsRef.current.get(convId)?.deferredApprovals,
+            ));
+        if (!running && !moved) {
+          // The count this tab could not know after its own Edit or Retry.
+          if (stored && !historyMoved(heldMarksRef.current.get(convId), stored.mark)) {
+            heldMarksRef.current.set(convId, stored.mark);
+          }
+          return "settled";
+        }
+        if (inUse()) return "waiting";
+        let applied = false;
+        await loadConversationRef.current(convId, {
+          background: true,
+          preserveScroll: true,
+          restore: true,
+          signal: controller.signal,
+          mayApply: () => ours() && !inUse(),
+          onApplied: () => {
+            applied = true;
+            caughtUpToRef.current.set(convId, saw);
+          },
+        });
+        if (applied || !ours()) return "settled";
+        // Dropped by mayApply, or the chat could not be read.
+        return inUse() ? "waiting" : "failed";
+      } catch {
+        return "failed";
+      } finally {
+        window.clearTimeout(timeoutId);
+        catchingUpRef.current.delete(convId);
+      }
+    },
+    [attachedConvIdsRef, currentTurnIdByConvRef],
+  );
+
+  // Refresh the active conversation when the tab/window becomes visible
+  // again. The server keeps generating after the SSE connection drops, and a
+  // chat goes on without this tab: on another device, by a patrol, by a
+  // teammate. Without this, returning to a stale tab would still show what
+  // was on screen when it was left.
   useEffect(() => {
-    const refreshIfStale = async () => {
-      if (typeof document === "undefined") return;
-      if (document.visibilityState !== "visible") return;
+    let lastReturnAt = -Infinity;
+    let timer: number | undefined;
+    // Tab-return catch-up, seen through: an ordinary chat is not polled, so a
+    // look that could not finish has to come back by itself.
+    const catchUpOnReturn = async (convId: string, failures = 0): Promise<void> => {
+      window.clearTimeout(timer);
+      const outcome = await catchUp(convId);
+      if (outcome === "settled") return;
+      const wait = outcome === "waiting" ? CATCH_UP_WAIT_MS : CATCH_UP_RETRY_MS[failures];
+      if (wait === undefined) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        // Hidden again: the next return starts over.
+        if (document.visibilityState !== "visible") return;
+        if (activeConversationIdRef.current !== convId) return;
+        void catchUpOnReturn(convId, outcome === "failed" ? failures + 1 : failures);
+      }, wait);
+    };
+    const refreshOnReturn = async () => {
       const convId = activeConversationIdRef.current;
       if (!convId) return;
       // The navigation generation at the moment this refresh picked convId.
@@ -7930,8 +8114,8 @@ export function ChatExperience({
       await sweepStreamLivenessRef.current({ force: true });
       if (attachedConvIdsRef.current.has(convId)) return;
 
-      // A conversation the recovery chain owns is off limits to BOTH halves
-      // of this handler. The chain is mid-decision about one particular turn:
+      // A conversation the recovery chain owns is off limits to the rest of
+      // this handler. The chain is mid-decision about one particular turn:
       // a generic reattach here would bind to whatever /inflight reports —
       // a queued successor, say — and pour its replay into the turn's slot,
       // and the reload below would swap the live prompt and partial answer
@@ -7944,34 +8128,31 @@ export function ChatExperience({
         return;
       }
 
-      // First try to reattach to any in-flight turn so the user sees
-      // live tokens resume. If nothing's in-flight, fall back to a
-      // plain DB reload in case a turn completed while we were away.
+      // A message still in `streaming` / `thinking` with nothing attached: a
+      // turn was in flight when the tab was left. Replay it into its slot
+      // while the server still has its events; once those are gone Postgres
+      // has the canonical reply to swap in. Every other chat is idle here,
+      // and is read again only if it moved on (catchUp): refetching repaints
+      // the conversation, costs a roundtrip, and on every tab flip made the
+      // chat feel like it was reloading on every return.
       // Callbacks are read through latest-refs (see the ref bundle above)
-      // so this mount-once listener never goes stale yet keeps `[]` deps.
-      await reattachToConvRef.current(convId);
-      if (attachedConvIdsRef.current.has(convId)) return;
+      // so this mount-once listener never goes stale.
+      const midTurn = messagesByConvRef.current
+        .get(convId)
+        ?.some((m) => m.state === "streaming" || m.state === "thinking");
+      if (midTurn) {
+        await reattachToConvRef.current(convId);
+        if (attachedConvIdsRef.current.has(convId)) return;
+      }
 
       // Refresh the sidebar list unconditionally — small payload, no
       // chat repaint, and titles/updated_at may have moved if turns
       // completed elsewhere.
       void refreshConversationsRef.current();
-
-      // Only refetch the active conversation when our local copy looks
-      // mid-turn — i.e. some message is still in `streaming` / `thinking`.
-      // That's the signal a turn was in flight when the user backgrounded
-      // the tab; the SSE buffer has since been evicted (else reattach
-      // would have caught it above) and Postgres has the canonical reply
-      // we need to swap in. For a clean idle tab, skip: refetching
-      // repaints the entire conversation, costs a roundtrip, and breaks
-      // transient UI state (open dropdowns, in-progress edits) every
-      // single time the user flips tabs — which made the chat feel like
-      // it was reloading on every return.
-      const localMsgs = messagesByConvRef.current.get(convId);
-      const hasStaleStream = localMsgs?.some(
-        (m) => m.state === "streaming" || m.state === "thinking",
-      );
-      if (!hasStaleStream) return;
+      if (!midTurn) {
+        await catchUpOnReturn(convId);
+        return;
+      }
       // The awaits above can outlast a navigation: if the user opened another
       // chat since convId was picked (or one was still loading then), this
       // reload is for a chat they have left and must not compete with it.
@@ -7992,8 +8173,12 @@ export function ChatExperience({
         restore: true,
       });
     };
-    const handle = () => {
-      void refreshIfStale();
+    const handle = (event: Event) => {
+      if (document.visibilityState !== "visible") return;
+      const now = nowMs();
+      if (event.type !== "online" && now - lastReturnAt < TAB_RETURN_ONCE_MS) return;
+      lastReturnAt = now;
+      void refreshOnReturn();
     };
     document.addEventListener("visibilitychange", handle);
     // `focus` covers desktop window-focus changes inside the same
@@ -8002,6 +8187,7 @@ export function ChatExperience({
     window.addEventListener("focus", handle);
     window.addEventListener("online", handle);
     return () => {
+      window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", handle);
       window.removeEventListener("focus", handle);
       window.removeEventListener("online", handle);
@@ -8009,72 +8195,12 @@ export function ChatExperience({
     // Mount-once: the listeners are registered/torn down a single time and
     // call reattachToConv / refreshConversations / loadConversation through
     // their latest-refs, so there are no reactive dependencies to track.
-    // attachedConvIdsRef is a stable ref from useTurnStreamState — listing
-    // it keeps exhaustive-deps honest without changing the mount-once run.
-  }, [attachedConvIdsRef]);
-
-  // Finished turns this tab has already shown, or re-read the chat for.
-  const seenFinishedTurnRef = useRef(new Map<string, string>());
-  // Conversations currently being polled by followOutsideTurn so slow history
-  // reads do not pile up on subsequent ticks.
-  const followingTurnRef = useRef(new Set<string>());
-  // followOutsideTurn puts a turn started elsewhere on screen: when /inflight
-  // reports a turn this tab has not seen — whether still running or finished
-  // between two polls — it reconciles persisted history through
-  // loadConversation first (so any earlier missed turn is never skipped when
-  // attaching to a newer live one), and loadConversation then attaches to any
-  // live stream.
-  const followOutsideTurn = useCallback(
-    async (convId: string) => {
-      if (followingTurnRef.current.has(convId)) return;
-      followingTurnRef.current.add(convId);
-      const controller = new AbortController();
-      const timeoutId = window.setTimeout(() => controller.abort(), OUTSIDE_TURN_POLL_TIMEOUT_MS);
-      try {
-        const url = conversationApiUrl(convId, "/inflight");
-        if (!url || attachedConvIdsRef.current.has(convId)) return;
-        const probe = (await fetch(url, { cache: "no-store", signal: controller.signal })
-          .then((r) => (r.ok ? r.json() : null))
-          .catch(() => null)) as { inflight?: boolean; turn_id?: string } | null;
-        if (controller.signal.aborted) return;
-        const inflight = Boolean(probe?.inflight);
-        const turn = probe?.turn_id ?? "";
-        if (
-          (!inflight && !turn) ||
-          (turn && turn === currentTurnIdByConvRef.current.get(convId)) ||
-          (!inflight && turn === seenFinishedTurnRef.current.get(convId)) ||
-          attachedConvIdsRef.current.has(convId) ||
-          isRecoveringConvRef.current(convId) ||
-          activeConversationIdRef.current !== convId
-        )
-          return;
-        try {
-          await loadConversationRef.current(convId, {
-            background: true,
-            preserveScroll: true,
-            restore: true,
-            signal: controller.signal,
-            onApplied:
-              !inflight && turn
-                ? () => {
-                    seenFinishedTurnRef.current.set(convId, turn);
-                  }
-                : undefined,
-          });
-        } catch {
-          // Transient load failure or timeout: leave seenFinishedTurnRef unset
-          // so a subsequent poll retries once history can be read.
-        }
-      } finally {
-        window.clearTimeout(timeoutId);
-        followingTurnRef.current.delete(convId);
-      }
-    },
-    [attachedConvIdsRef, currentTurnIdByConvRef],
-  );
+    // attachedConvIdsRef (useTurnStreamState) and catchUp are stable —
+    // listing them keeps exhaustive-deps honest without changing that.
+  }, [attachedConvIdsRef, catchUp]);
 
   // While the open conversation is idle and the tab is visible, watch for
-  // turns this tab did not start (followOutsideTurn): a patrol's, and in a
+  // turns this tab did not start (catchUp): a patrol's, and in a
   // Multiplayer chat another person's. Multiplayer was missing here (QA
   // #2101): a teammate's message showed only after a reload.
   const activeIsMultiplayer = Boolean(activeConversation?.multiplayer);
@@ -8093,10 +8219,10 @@ export function ChatExperience({
         return;
       }
       if (attachedConvIdsRef.current.has(convId)) return;
-      void followOutsideTurn(convId);
+      void catchUp(convId);
     }, activeIsMultiplayer ? MULTIPLAYER_POLL_MS : PATROL_TURN_POLL_MS);
     return () => window.clearInterval(id);
-  }, [activeConversationId, activePatrolCount, activeIsMultiplayer, isStreaming, attachedConvIdsRef, followOutsideTurn]);
+  }, [activeConversationId, activePatrolCount, activeIsMultiplayer, isStreaming, attachedConvIdsRef, catchUp]);
 
   // Stream watchdog. The tab-return listener above only fires on a visibility
   // /focus/online transition, and a phone that unlocks straight back into the
