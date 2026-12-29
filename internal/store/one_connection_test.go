@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -234,88 +233,46 @@ func TestSharedListReportsAFailedCallerLookup(t *testing.T) {
 	}
 }
 
-// Every store method that reads (by name: readMethodPrefixes) runs on a pool
-// of one connection, for several callers and over chats of every kind, so a
-// new one that queries the pool while its rows are open fails here.
-func TestReadsNeedOneConnection(t *testing.T) {
+// The reads behind the shared list and the Multiplayer roster run on a pool of
+// one connection, over chats of every kind. The other store functions are
+// covered by reading their source: TestNoPoolUseWhileHoldingAConnection.
+func TestSharedChatReadsNeedOneConnection(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 	w := newSharedWorld(t)
-	project, err := w.s.CreateProject(ctx, &Project{OwnerEmail: sharedOwner, Name: "Red", TeamID: "red"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := w.s.SetConversationProject(ctx, sharedOwner, w.chats["private"], project.ID); err != nil {
-		t.Fatal(err)
-	}
-	file := chatWrite(SharedFileWriteCreate, "notes", "log.csv", "a\n")
-	file.NewID, file.Description = "file-1", strp("Log")
-	if _, err := w.s.WriteChatSharedFile(ctx, file); err != nil {
-		t.Fatal(err)
-	}
 	s := openPoolOfOne(t, w.dsn)
-
-	// The string arguments a method is called with, in order: callers name the
-	// person first, then the chat or the project; a few take the chat first.
-	argSets := [][]string{
-		{sharedOwner, w.chats["team"]}, {sharedMember, w.chats["invited"]}, {sharedOutsider, w.chats["invited"]},
-		{sharedOwner, project.ID}, {w.chats["team"], sharedOwner}, {project.ID, sharedOwner}, {"", "red"},
-	}
-	typ := reflect.TypeFor[*Store]()
-	called := 0
-	for i := range typ.NumMethod() {
-		m := typ.Method(i)
-		if !slices.ContainsFunc(readMethodPrefixes, func(p string) bool { return strings.HasPrefix(m.Name, p) }) || m.Type.NumIn() < 2 || m.Type.In(1) != reflect.TypeFor[context.Context]() || m.Type.IsVariadic() {
-			continue
-		}
-		called++
-		for _, set := range argSets {
-			callCtx, cancel := context.WithTimeout(ctx, nestedUseDeadline)
-			args := []reflect.Value{reflect.ValueOf(s), reflect.ValueOf(callCtx)}
-			strs := 0
-			for j := 2; j < m.Type.NumIn(); j++ {
-				args = append(args, readArg(m.Type.In(j), set, &strs))
+	for name, read := range map[string]func(ctx context.Context, caller string) (int, error){
+		"ListSharedAndMultiplayerConversations": func(ctx context.Context, caller string) (int, error) {
+			list, err := s.ListSharedAndMultiplayerConversations(ctx, caller)
+			return len(list), err
+		},
+		"SharedOrMultiplayerConversation": func(ctx context.Context, caller string) (int, error) {
+			c, err := s.SharedOrMultiplayerConversation(ctx, caller, w.chats["invited"])
+			if c == nil {
+				return 0, err
 			}
-			m.Func.Call(args)
-			// The context, not the result: a method may drop the error of the
-			// query that never got its connection.
-			hung := callCtx.Err() != nil
+			return 1, err
+		},
+		"SearchConversations": func(ctx context.Context, caller string) (int, error) {
+			found, _, err := s.SearchConversations(ctx, caller, "quokka", 50, 0)
+			return len(found), err
+		},
+		"ListMultiplayerRoster": func(ctx context.Context, caller string) (int, error) {
+			people, err := s.ListMultiplayerRoster(ctx, caller, w.chats["invited"])
+			return len(people), err
+		},
+	} {
+		for _, caller := range []string{sharedMember, sharedOutsider} {
+			ctx, cancel := context.WithTimeout(context.Background(), nestedUseDeadline)
+			n, err := read(ctx, caller)
+			// The context too: a method may drop the error of the query that
+			// never got its connection.
+			if ctx.Err() != nil {
+				t.Errorf("%s for %s waited for a second connection while it held the only one", name, caller)
+			} else if err != nil || n == 0 {
+				t.Errorf("%s for %s = %d results, %v, want some", name, caller, n, err)
+			}
 			cancel()
-			if hung {
-				t.Errorf("%s%q waited for a second connection while it held the only one", m.Name, set)
-				break
-			}
 		}
-	}
-	if called < 80 {
-		t.Errorf("called %d read methods; the store has more, so the selection is wrong", called)
-	}
-}
-
-var readMethodPrefixes = []string{"List", "Get", "Load", "Search", "Shared", "Count", "Has", "Is", "Usage", "Pending", "AdminList", "AdminGet", "AdminChat", "AdminMemorySummary", "AdminCommon", "AdminStats"}
-
-// readArg is one argument of a read method: the next string of set, a usable
-// limit, a callback that does nothing, or a zero value.
-func readArg(t reflect.Type, set []string, strs *int) reflect.Value {
-	switch t.Kind() {
-	case reflect.String:
-		v := set[min(*strs, len(set)-1)]
-		*strs++
-		return reflect.ValueOf(v).Convert(t)
-	case reflect.Int, reflect.Int64:
-		return reflect.ValueOf(50).Convert(t)
-	case reflect.Func:
-		return reflect.MakeFunc(t, func([]reflect.Value) []reflect.Value {
-			out := make([]reflect.Value, t.NumOut())
-			for i := range out {
-				out[i] = reflect.Zero(t.Out(i))
-			}
-			return out
-		})
-	case reflect.Pointer:
-		return reflect.New(t.Elem())
-	default:
-		return reflect.Zero(t)
 	}
 }
 

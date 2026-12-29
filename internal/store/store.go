@@ -376,8 +376,11 @@ func (s *Store) Close() error {
 // lockDBMaxConns bounds the lock sessions one process holds at a time: a
 // server's owner and presence connections, each briefly with a second one
 // while it is taken again after a drop, the model rollout lock and the shared
-// files namespace lock (the server runs one of each at a time); a CLI account
-// deletion holds one.
+// files namespace lock; a CLI account deletion holds one. The last two count
+// once each only because internal/httpapi asks for them one at a time, under
+// modelRolloutQueueMu and sharedFilesMu. A caller without that mutex could
+// fill the handle with waiting sessions and delay the owner lock being taken
+// again.
 const lockDBMaxConns = 6
 
 // lockConn opens a dedicated connection for holding a lock while other
