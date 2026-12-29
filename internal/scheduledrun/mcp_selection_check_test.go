@@ -166,6 +166,26 @@ func TestCheckTaskMCPSelection_InfrastructureErrorsDoNotRefuse(t *testing.T) {
 	}
 }
 
+// TestCheckTaskMCPSelection_OwnerAlreadyRead: a task that carries its owner's
+// username is checked against that person without the owner lookup, which reads
+// the scheduler database — an owner change runs the check while its transaction
+// holds one of that pool's connections.
+func TestCheckTaskMCPSelection_OwnerAlreadyRead(t *testing.T) {
+	ownerID := uuid.New()
+	r := selectionCheckRunner(t, ownerID)
+	r.ownerEmail = func(context.Context, uuid.UUID) (string, error) {
+		t.Fatal("looked the owner up again")
+		return "", nil
+	}
+	task := &models.Task{CreatedBy: &ownerID, MCPSelection: models.MCPSelection{{Server: "browserbase"}}}
+	for username, admitted := range map[string]bool{"owner@example.com": true, "stranger@example.com": false, "": false} {
+		task.CreatedByUsername = &username
+		if err := r.CheckTaskMCPSelection(context.Background(), task); (err == nil) != admitted {
+			t.Errorf("owner %q: err = %v, want admitted %v", username, err, admitted)
+		}
+	}
+}
+
 // TestCheckTaskMCPSelection_NoHostedConnections: on a deployment without hosted
 // connections every name goes to the bundle binder, which refuses an unknown
 // server — so the create refuses with the binder's message.

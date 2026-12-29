@@ -64,12 +64,14 @@ it recovers or writes anything.**
   deadline. Postgres ignores these settings on a Unix-socket connection,
   where the peer is on the same host and its socket closes with it.
 - **The lock connections are not the pool's.** They come from a small
-  database handle of their own (at most four connections, opened on first
+  database handle of their own (at most six connections, opened on first
   use), never from the pool `FLEET_CHAT_DB_MAX_CONNS` sizes, and are
   discarded when let go. A lock session is held for the life of the
   process; taken from the pool, the owner and presence sessions would leave
   a pool of two (or one) with no connection for the server's queries, the
-  presence heartbeat first, and the boot would hang.
+  presence heartbeat first, and the boot would hang. Two locks held only
+  while other queries run use the same handle for the same reason: the model
+  rollout lock and the shared file library's namespace lock (ADR-0114).
 - **No other server without it.** Holding the lock, the starting server also
   refuses while (a) any other session holds the presence lock *shared* — a
   running server without the owner lock: an earlier release (so the first

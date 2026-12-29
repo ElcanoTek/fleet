@@ -84,8 +84,8 @@ type Store struct {
 	// takes that lock back (serverInstanceID).
 	serverInstanceMu sync.Mutex
 	serverInstance   string
-	// dsn opens lockDB, the connections that hold the server locks
-	// (lockConn), kept apart from db so the configured pool is all for
+	// dsn opens lockDB, the connections that hold a lock across other
+	// queries (lockConn), kept apart from db so the configured pool is all for
 	// queries.
 	dsn        string
 	lockDBOnce sync.Once
@@ -375,16 +375,21 @@ func (s *Store) Close() error {
 
 // lockDBMaxConns bounds the lock sessions one process holds at a time: a
 // server's owner and presence connections, each briefly with a second one
-// while it is taken again after a drop; a CLI account deletion holds one.
-const lockDBMaxConns = 4
+// while it is taken again after a drop, the model rollout lock and the shared
+// files namespace lock (the server runs one of each at a time); a CLI account
+// deletion holds one.
+const lockDBMaxConns = 6
 
-// lockConn opens a dedicated connection for holding a server lock (the owner
-// lock, the presence lock, a CLI account deletion's exclusive presence
-// lock). These come from a small database handle of their own, opened on
-// first use with the store's DSN, never from the configured pool: a lock
-// session is held for the life of the process, and taking it out of the
-// pool would leave a small pool (FLEET_CHAT_DB_MAX_CONNS=2, or 1) with no
-// connection for the server's own queries, the presence heartbeat first.
+// lockConn opens a dedicated connection for holding a lock while other
+// queries run: a server lock (the owner lock, the presence lock, a CLI account
+// deletion's exclusive presence lock), the model rollout lock or the shared
+// files namespace lock. These come from a small database handle of their own,
+// opened on first use with the store's DSN, never from the configured pool: a
+// server lock session is held for the life of the process, and taking it out
+// of the pool would leave a small pool (FLEET_CHAT_DB_MAX_CONNS=2, or 1) with
+// no connection for the server's own queries, the presence heartbeat first.
+// The other two are held across queries the pool answers, so taken from the
+// pool they would hold one connection while waiting for a second.
 // The caller discards the connection when it lets go (its session
 // settings must not be reused).
 func (s *Store) lockConn(ctx context.Context) (*sql.Conn, error) {
@@ -1128,12 +1133,13 @@ func discardSQLConn(conn *sql.Conn) {
 
 // AcquireModelRolloutLock acquires a session-scoped PostgreSQL advisory lock on
 // a dedicated connection so concurrent HTTP and CLI model rollouts serialize
-// across both the chat and scheduler phases.
+// across both the chat and scheduler phases. The connection is not the
+// pool's (lockConn): the rollout runs its own queries while it holds the lock.
 func (s *Store) AcquireModelRolloutLock(ctx context.Context) (func(), error) {
 	if s == nil || s.db == nil {
 		return func() {}, nil
 	}
-	conn, err := s.db.Conn(ctx)
+	conn, err := s.lockConn(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("acquire model rollout lock connection: %w", err)
 	}

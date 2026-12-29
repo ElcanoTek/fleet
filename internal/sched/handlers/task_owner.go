@@ -131,8 +131,13 @@ func (h *Handlers) SetTaskOwner(w http.ResponseWriter, r *http.Request) {
 	}
 	// Every row the reassignment rewrites is checked for the new owner, under
 	// the row locks the write takes — the chain's next occurrence may have been
-	// edited to a different selection than the task named here.
-	check := func(t *models.Task) error { return h.checkTaskMCPSelection(ctx, t) }
+	// edited to a different selection than the task named here. The transaction
+	// holds a scheduler connection meanwhile, so the owner's name goes along:
+	// looking it up would take a second one from the same pool.
+	check := func(t *models.Task) error {
+		t.CreatedByUsername = &owner.Username
+		return h.checkTaskMCPSelection(ctx, t)
+	}
 	updated, err := h.storage.SetTaskOwner(ctx, taskID, owner.ID, check)
 	if err != nil {
 		var refusal *storage.TaskOwnerCheckError
