@@ -247,6 +247,10 @@ test("a stopped turn still reads as stopped after a reload", async ({ page, cont
         pending_approvals: [],
         resolved_approvals: [],
         pending_memory_proposals: [],
+        // Which row the tab's own send became, when it asks.
+        sent: Object.fromEntries(
+          new URL(r.request().url()).searchParams.getAll("sent").map((id) => [id, { state: "completed", message_id: 1 }]),
+        ),
       },
     });
   });
@@ -723,10 +727,10 @@ for (const action of ["Retry", "Edit"] as const) {
     await composer.fill("Now in French");
     await composer.press("Enter");
     await expect(page.getByText(/rate limit/i).first()).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
 
     if (action === "Retry") {
-      await page.getByRole("button", { name: "Retry" }).click();
+      await page.getByRole("button", { name: "Retry", exact: true }).click();
     } else {
       await page.getByRole("button", { name: "Edit", exact: true }).last().click();
       const editBox = page.locator("textarea").first();
