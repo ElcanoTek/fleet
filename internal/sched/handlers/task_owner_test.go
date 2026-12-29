@@ -37,6 +37,8 @@ type ownershipEnv struct {
 	admin  *models.User
 	// checked records the owner each selection check ran for.
 	checked []*uuid.UUID
+	// checkedNames is the owner name each of those checks was given, nil when none was.
+	checkedNames []*string
 }
 
 const (
@@ -62,6 +64,7 @@ func setupOwnershipEnv(t *testing.T) *ownershipEnv {
 
 	h.SetMCPSelectionCheck(func(_ context.Context, task *models.Task) error {
 		env.checked = append(env.checked, task.CreatedBy)
+		env.checkedNames = append(env.checkedNames, task.CreatedByUsername)
 		var unknown []string
 		for _, c := range task.MCPSelection {
 			switch {
@@ -456,7 +459,18 @@ func TestSetTaskOwnerEndpoint(t *testing.T) {
 			t.Fatalf("task %s owner = %+v, want %s", id, got, env.owner.ID)
 		}
 	}
-	if last := env.checked[len(env.checked)-1]; last == nil || *last != env.owner.ID {
-		t.Fatalf("selection checked for %v, want the new owner %s", last, env.owner.ID)
+	env.assertLastChecked(t, env.owner)
+}
+
+// assertLastChecked asserts that the last selection check ran for owner, and
+// was given owner's name: a reassignment checks while it holds a scheduler
+// connection, so looking the name up would take a second one.
+func (e *ownershipEnv) assertLastChecked(t *testing.T, owner *models.User) {
+	t.Helper()
+	if last := e.checked[len(e.checked)-1]; last == nil || *last != owner.ID {
+		t.Fatalf("selection checked for %v, want the new owner %s", last, owner.ID)
+	}
+	if last := e.checkedNames[len(e.checkedNames)-1]; last == nil || *last != owner.Username {
+		t.Fatalf("selection checked with owner name %v, want %s", last, owner.Username)
 	}
 }
