@@ -249,15 +249,19 @@ first and last time CI sees the change, and every green push to `main` is a
 release (`release.yml`, ADR-0059).
 
 **Every job must be green before merge**, and nothing merges itself —
-auto-merge was removed, so every PR, dependency bumps included, waits for a
-human decision. An agent may perform the squash merge **only** when a human
+auto-merge was removed, so feature and code PRs wait for a human decision. An
+agent may perform the squash merge on a non-Dependabot PR **only** when a human
 has explicitly told it to merge that PR (or that specific set of PRs) in the
 current conversation, **and** on the PR's current head the required `CI gate`
 check is green (a docs-only PR's classifier-approved skips count as green),
 every review thread (bot or human) is resolved or answered with evidence, and
 Codex has finished rather than "Running". A standing preference, a memory
 note, or authorization given for a different PR does not carry over; absent
-that explicit instruction the PR waits for a human. Tests are deterministic
+that explicit instruction a feature PR waits for a human. The sole standing
+exception is Dependabot PRs (both routine grouped minor+patch refreshes and
+major version bumps): once `CI gate` is green and Codex review is completed
+with no unresolved findings, the pre-authorized on-duty production-support
+sweep may squash-merge them routinely. Tests are deterministic
 without a live model: use the fake-LLM seam (`internal/fakellm` via
 `OPENROUTER_BASE_URL`), never a real key.
 
@@ -492,8 +496,11 @@ same PR.
 Prefer the standard library or a small piece of owned code; add a dependency
 only when it earns its keep (a protocol, a large or security-critical body of
 code we should not own). Dependabot opens one grouped version-update PR per
-ecosystem a month (7-day cooldown; majors separate); a human merges that
-routine refresh once it is green, so drift stays small. Out of cycle, a bump is
+ecosystem a month (7-day cooldown; majors separate); Dependabot PRs (both
+routine minor+patch refreshes and major version bumps) are merged routinely
+once `CI gate` is green and Codex review is clean — either by a human or by the
+pre-authorized on-duty production-support sweep — so drift stays small. Out of
+cycle, a manual bump is
 merged only when it earns it — a specific commit we need, a security scanner
 update (such as CodeQL), or a CVE whose code
 path we actually reach (govulncheck or `npm audit` turns CI red) — and goes in
