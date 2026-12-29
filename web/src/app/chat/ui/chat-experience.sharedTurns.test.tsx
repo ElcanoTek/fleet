@@ -579,7 +579,7 @@ describe("a send whose answer was lost", () => {
 });
 
 describe("a turn that failed with only its prompt stored", () => {
-  it("offers Retry though a card from an earlier turn still waits", async () => {
+  it.each([["", false], [", and a notice was stored after it", true]])("offers Retry though a card from an earlier turn still waits%s", async (_, notice) => {
     const { s, fail, end } = server();
     s.approvals = ["ap-0"];
     await openChat();
@@ -589,6 +589,7 @@ describe("a turn that failed with only its prompt stored", () => {
     await pass(500);
     // The turn above it was deleted on the phone, so the return reads the chat.
     s.rows = s.rows.filter((r) => (r.id ?? 0) > 2);
+    if (notice) s.rows = [...s.rows, { id: 90, type: "notice", role: "system", content: { text: "Model changed." } }];
     await comeBack();
     expect(times("Hello.")).toBe(0);
     inOrder("Please run.", REASON);

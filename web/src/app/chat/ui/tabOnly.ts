@@ -295,8 +295,9 @@ export function mergeReload(
       if (lifted.has(t)) return above.get(t) ?? [];
       const [first, ...rest] = slice(t);
       // Its Retry is offered on the last message, so a card that waits is above.
-      const waits = rest.filter((m) => m.cardHolder);
-      return [...(above.get(t) ?? []), first, ...waits, ...(under.get(t) ?? []), ...rest.filter((m) => !m.cardHolder)];
+      // It is on a message of its own, or on a notice.
+      const waits = rest.filter((m) => besideTurn(m) && (m.approvals?.length || m.memoryProposals?.length));
+      return [...(above.get(t) ?? []), first, ...waits, ...(under.get(t) ?? []), ...rest.filter((m) => !waits.includes(m))];
     }),
     ...(above.get(undefined) ?? []),
     ...running,
