@@ -3,12 +3,18 @@ import { historyToMessages, type HistoryEntry, type Message } from "./history";
 import {
   answersPrompt,
   askingAfterSends,
+  awaitedPrompt,
+  beforeReplay,
   mergeReload,
   openPromptRow,
   parseSentInputs,
+  replySlot,
   splitUnsent,
+  storedTurnShown,
   unsentEnd,
   unsentPrompts,
+  withSentRows,
+  withTurnLast,
   type SentInput,
 } from "./tabOnly";
 import { persistedAnswersLocalTurn } from "./useTurnStream";
@@ -285,8 +291,8 @@ describe("asking what became of a send", () => {
   });
 
   it("reads the answer, and tells none given from none stored", () => {
-    expect(parseSentInputs({ a: { state: "completed", message_id: 7 }, b: { state: "queued" } })).toEqual(
-      sentMap({ a: { state: "completed", messageId: 7 }, b: { state: "queued", messageId: 0 } }),
+    expect(parseSentInputs({ a: { state: "completed", message_id: 7, turn_id: "t" }, b: { state: "queued" } })).toEqual(
+      sentMap({ a: { state: "completed", messageId: 7, turnId: "t" }, b: { state: "queued", messageId: 0 } }),
     );
     expect(parseSentInputs({})).toEqual(new Map());
     expect(parseSentInputs(undefined)).toBeUndefined();
@@ -315,6 +321,77 @@ describe("asking what became of a send", () => {
     expect(answersPrompt(historyToMessages([text(5, "user", "B"), ...SERVERS["a notice under it"], ...rows(20)]), 5)).toBe(false);
   });
 
+});
+
+describe("a turn told again by its stream", () => {
+  const own = user(3, "ask", { sentAs: "in-3" });
+  const thinking = (id: number, more: Partial<Message> = {}) => reply(id, "", { state: "thinking", madeHere: true, ...more });
+  const failed = reply(4, "", { failed: true, madeHere: true });
+
+  it("is on screen once its stored reply is, not when only its reason is", () => {
+    expect(storedTurnShown([...turn(1), ...turn(10)], 10)).toBe(true);
+    expect(storedTurnShown([...turn(1), user(10, "t10", { dbId: 10 }), failed], 10)).toBe(false);
+    expect(storedTurnShown([...turn(1)], 10)).toBe(false);
+  });
+
+  it("is waited for until its reply is over", () => {
+    expect(awaitedPrompt([...turn(1), own, thinking(4)])).toBe(own);
+    expect(awaitedPrompt([...turn(1), own, failed])).toBeUndefined();
+    expect(awaitedPrompt([...turn(1), own, failed, thinking(5)])).toBeUndefined();
+  });
+
+  it("goes below the unsent messages, wherever it was", () => {
+    const [prompt, answer] = turn(10);
+    expect(texts(withTurnLast([...turn(1), prompt, answer, ...unsent(30, "offline")], { row: 10 }))).toEqual([
+      "t1", "a1", "offline", "offline failed", "t10", "a10",
+    ]);
+    expect(texts(withTurnLast([own, failed, ...unsent(30, "offline")], { sentAs: "in-3" }))).toEqual([
+      "offline", "offline failed", "ask", "",
+    ]);
+    const same = [...turn(1), own];
+    expect(withTurnLast(same, { sentAs: "in-3" })).toBe(same);
+    expect(withTurnLast(same, { row: 99 })).toBe(same);
+    // It names nothing: no turn is moved.
+    expect(withTurnLast(same, {})).toBe(same);
+  });
+
+  it("is told in the reply it has here, and in no other's", () => {
+    expect(replySlot([own, thinking(4)], {})).toBe(4);
+    expect(replySlot([own, failed], { sentAs: "in-3" })).toBe(4);
+    expect(replySlot([own, failed], { sentAs: "in-other" })).toBeUndefined();
+    expect(replySlot(turn(10), { row: 10 })).toBeUndefined();
+    expect(replySlot([own], { sentAs: "in-3" })).toBeUndefined();
+  });
+
+  it("starts from an empty reply, and tells what was steered into it again", () => {
+    const steered = user(5, "also", { steered: true, madeHere: true });
+    const half = reply(6, "half", { state: "streaming", madeHere: true, toolCalls: [{ id: "c", name: "bash", input: "{}", state: "done" }] });
+    const before = [...turn(1), own, steered, half];
+    expect(beforeReplay(before, 6)).toEqual([...turn(1), own, { id: 6, role: "assistant", content: "", state: "streaming", madeHere: true }]);
+    // A stored steer stays, and a failed reply is in progress again.
+    const stored = { ...steered, dbId: 7 };
+    expect(beforeReplay([own, stored, failed], 4)).toEqual([own, stored, { id: 4, role: "assistant", content: "", state: "thinking", madeHere: true }]);
+    expect(beforeReplay(before, 99)).toBe(before);
+  });
+});
+
+describe("a send the server names a row for", () => {
+  it("is a stored message from then on", () => {
+    const messages = unsent(30, "lost");
+    const [prompt, answer] = withSentRows(messages, sentMap({ "in-30": { state: "completed", messageId: 9 } }));
+    expect(prompt).toMatchObject({ dbId: 9, notSent: false });
+    expect(unsentEnd([prompt, answer], 0)).toBe(-1);
+    expect(withSentRows(messages, sentMap({ "in-30": { state: "cancelled", messageId: 0 } }))).toBe(messages);
+    expect(withSentRows(messages, undefined)).toBe(messages);
+  });
+
+});
+
+describe("a reply in progress under a reply that is over", () => {
+  it("is not kept: nothing will finish it", () => {
+    const before = [...unsent(30, "offline"), reply(40, "", { state: "thinking", madeHere: true })];
+    expect(texts(mergeReload(before, turn(1), { sent: sentMap() }))).toEqual(["t1", "a1", "offline", "offline failed"]);
+  });
 });
 
 describe("an unsent message", () => {

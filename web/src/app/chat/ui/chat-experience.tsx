@@ -750,6 +750,9 @@ export function ChatExperience({
   // any other way: the server may then come back to the same answer (a turn
   // of this tab's, deleted elsewhere).
   const caughtUpToRef = useRef(new Map<string, string>());
+  // How often Edit or Retry deleted a turn of each conversation, so that a
+  // read of the chat begun before that is not put on screen after it.
+  const removalsRef = useRef(new Map<string, number>());
   // The "Load earlier messages" request of the conversation it was pressed
   // in: in flight, or failed (the control then offers it again).
   const [earlierLoad, setEarlierLoad] = useState<{
@@ -3475,6 +3478,7 @@ export function ChatExperience({
     // that chain replaces its slot, after which the chain finds its slot
     // missing and lets go (#1584).
     const recoveryTokenAtStart = recoveryTokenRef.current(conversationId);
+    const removalsAtStart = removalsRef.current.get(conversationId);
     const deleteAllSeqAtStart = deleteAllUnpinnedSeqRef.current;
     const draftGenAtStart = newChatDraftGenRef.current;
     // background: a warm-return revalidation already has the cached transcript
@@ -3600,6 +3604,8 @@ export function ChatExperience({
       if (recoveryTokenRef.current(conversationId) !== recoveryTokenAtStart)
         return;
       if (deletedConvIdsRef.current.has(conversationId)) return;
+      // Read before Retry or Edit deleted a turn: it would bring that turn back.
+      if (removalsRef.current.get(conversationId) !== removalsAtStart) return;
       if (options.mayApply && !options.mayApply()) return;
       // A BACKGROUND reload must not move the user. Recovery reconciles
       // conversations that are not on screen, and one finishing after the
@@ -6996,6 +7002,7 @@ export function ChatExperience({
     onHistoryRemoved: (convId) => {
       // Which rows went, or whether any did, only the server knows. A guess
       // would hide a turn this tab had missed, so the next look reads.
+      removalsRef.current.set(convId, (removalsRef.current.get(convId) ?? 0) + 1);
       heldMarksRef.current.delete(convId);
       caughtUpToRef.current.delete(convId);
     },

@@ -417,14 +417,14 @@ func TestSentInputs(t *testing.T) {
 	if bound, err := s.BindInputTurn(ctx, direct.ID, "t1"); err != nil || !bound {
 		t.Fatalf("bind: %v %v", bound, err)
 	}
-	if got := ask(me, "k1", "never"); len(got) != 1 || got["k1"] != (SentInput{State: InputStateRunning}) {
+	if got := ask(me, "k1", "never"); len(got) != 1 || got["k1"] != (SentInput{State: InputStateRunning, TurnID: "t1"}) {
 		t.Fatalf("before the prompt is stored = %+v", got)
 	}
 	row, err := s.CommitUserMessage(ctx, convID, "t1", windowEntry(t, "user", "text", agent.TextContent{Text: "do it"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := ask("U@Example.com", "k1")["k1"]; got != (SentInput{State: InputStateRunning, MessageID: row}) {
+	if got := ask("U@Example.com", "k1")["k1"]; got != (SentInput{State: InputStateRunning, MessageID: row, TurnID: "t1"}) {
 		t.Errorf("stored prompt = %+v, want row %d", got, row)
 	}
 	if got := ask("mate@example.com", "k1"); len(got) != 0 {
@@ -442,6 +442,16 @@ func TestSentInputs(t *testing.T) {
 	if got := ask(me, "steer")["steer"]; got != (SentInput{State: InputStateQueued}) {
 		t.Errorf("queued = %+v", got)
 	}
+	// Claimed by a drain that has not launched its turn yet.
+	if _, err := s.db.ExecContext(ctx, `UPDATE chat_input_queue SET turn_id = $1 WHERE id = 'q-steer'`, ClaimTurnPrefix+"x"); err != nil {
+		t.Fatal(err)
+	}
+	if got := ask(me, "steer")["steer"]; got != (SentInput{State: InputStateQueued}) {
+		t.Errorf("claimed = %+v, want no turn named yet", got)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE chat_input_queue SET turn_id = NULL WHERE id = 'q-steer'`); err != nil {
+		t.Fatal(err)
+	}
 	if ok, err := s.MarkInputInjected(ctx, "q-steer", "t1"); err != nil || !ok {
 		t.Fatalf("inject: %v %v", ok, err)
 	}
@@ -455,7 +465,7 @@ func TestSentInputs(t *testing.T) {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM messages WHERE id = $1`, row); err != nil {
 		t.Fatal(err)
 	}
-	if got := ask(me, "k1")["k1"]; got != (SentInput{State: InputStateCompleted}) {
+	if got := ask(me, "k1")["k1"]; got != (SentInput{State: InputStateCompleted, TurnID: "t1"}) {
 		t.Errorf("deleted since = %+v, want it completed with no row", got)
 	}
 }

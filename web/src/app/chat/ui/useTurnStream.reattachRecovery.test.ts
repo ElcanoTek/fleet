@@ -1479,6 +1479,8 @@ describe("recovery arms only for a submission the server accepted", () => {
 describe("a live turn is trusted even when the POST response was lost", () => {
   it("reattaches to an inflight turn although the POST threw", async () => {
     vi.useFakeTimers();
+    // /inflight names the send its turn was started for.
+    const live = { inflight: true, turn_id: "t-live", submission_id: "" };
     const h = makeHarness({
       initial: [],
       persisted: unansweredHistory(),
@@ -1492,15 +1494,17 @@ describe("a live turn is trusted even when the POST response was lost", () => {
           ]),
       ],
       // The probe reports a LIVE turn, not a retained one.
-      inflight: [{ inflight: true, turn_id: "t-live" }],
+      inflight: [live],
     });
     const orig = globalThis.fetch;
     (globalThis as { __origFetch?: typeof fetch }).__origFetch = orig;
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        if (String(input) === "/api/chat")
+        if (String(input) === "/api/chat") {
+          live.submission_id = (JSON.parse(String(init?.body)) as { submission_id: string }).submission_id;
           throw new TypeError("Failed to fetch");
+        }
         return (globalThis as { __origFetch?: typeof fetch }).__origFetch!(
           input,
           init,

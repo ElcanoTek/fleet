@@ -63,7 +63,7 @@ retention guarantee: after a terminal row is purged, reusing its
   send after the server settled the earlier one, ran or `cancelled`.
   A tab that reads its chat again asks about several inputs in that read
   instead: `GET /conversations/{id}?sent={input_id}` (repeatable), under the
-  same key rules, answers `"sent": {input_id: {state, message_id}}`
+  same key rules, answers `"sent": {input_id: {state, message_id, turn_id}}`
   ([CHAT-STREAM-RECOVERY.md](CHAT-STREAM-RECOVERY.md#coming-back-to-an-idle-chat)).
 - `DELETE /conversations/{id}/queue/{inputID}` — remove while still queued
   (409 once it ran).

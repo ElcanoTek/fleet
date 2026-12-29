@@ -40,7 +40,23 @@ import {
   type ToolCallState,
   type TurnOutcome,
 } from "./history";
-import { answersPrompt, askingAfterSends, cutOff, openPromptRow, parseSentInputs, splitUnsent, type SentInputs, unsentEnd } from "./tabOnly";
+import {
+  answersPrompt,
+  askingAfterSends,
+  awaitedPrompt,
+  beforeReplay,
+  cutOff,
+  openPromptRow,
+  parseSentInputs,
+  type SentInputs,
+  splitUnsent,
+  replySlot,
+  storedTurnShown,
+  unsentEnd,
+  withSentRows,
+  withTurnLast,
+  type RunningTurn,
+} from "./tabOnly";
 import {
   parseSseChunk,
   stepStreamDedup,
@@ -308,7 +324,14 @@ type PersistedReconcile = "adopted" | "absent" | "unreachable";
 // POST /chat submission the reported turn was started FOR (#1592); "" means
 // the server said nothing about it, which is no evidence rather than a denial.
 type InflightProbe =
-  | { kind: "answer"; inflight: boolean; turnID: string; submissionID: string }
+  | {
+      kind: "answer";
+      inflight: boolean;
+      turnID: string;
+      submissionID: string;
+      // The stored row of that turn's prompt, 0 when it is not known.
+      promptRow: number;
+    }
   | { kind: "unreachable" };
 
 // What the per-turn outcome endpoint said about the turn a slot is holding
@@ -695,7 +718,8 @@ export interface TurnStreamDeps {
   onUIAutoSubmitUpdated?: (convId: string, item: UIAutoSubmitState) => void;
   // The two ways this hook moves a chat's stored history itself, so the tab
   // does not later take its own turn for one that ran elsewhere (catchUp.ts):
-  // a followed turn named the rows it stored, and Edit or Retry deleted some.
+  // a followed turn named the rows it stored, and Edit or Retry deleted some
+  // (told before the request and after it: a chat read either side is stale).
   onHistoryPersisted?: (convId: string, ids: number[]) => void;
   onHistoryRemoved?: (convId: string) => void;
   onAutonomousAcceptanceRequired?: (convKey: string) => void;
@@ -1276,7 +1300,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       if (!res.ok) return "absent";
       const data = (await res.json()) as { history?: HistoryEntry[] | null; sent?: unknown };
       const local = messagesByConvRef.current.get(convId) ?? [];
-      if (!persistedAnswersLocalTurn(data.history, local, { ...options, sent: parseSentInputs(data.sent) }))
+      const sent = parseSentInputs(data.sent);
+      for (const [key, { turnId }] of sent ?? []) if (turnId) turnOfSendRef.current.set(key, turnId);
+      if (withSentRows(local, sent) !== local) setConvMessages(convId, (current) => withSentRows(current, sent));
+      if (!persistedAnswersLocalTurn(data.history, local, { ...options, sent }))
         return "absent";
       // Awaited, not returned: loadConversation makes its own request, and a
       // rejection from it has to become "unreachable" HERE. A recovery tick
@@ -1341,7 +1368,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       ? null
       : conversationApiUrl(convId, "/inflight");
     if (!url)
-      return { kind: "answer", inflight: false, turnID: "", submissionID: "" };
+      return { kind: "answer", inflight: false, turnID: "", submissionID: "", promptRow: 0 };
     try {
       const res = await fetch(url, {
         cache: "no-store",
@@ -1355,17 +1382,20 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           inflight: false,
           turnID: "",
           submissionID: "",
+          promptRow: 0,
         };
       const info = (await res.json()) as {
         inflight?: boolean;
         turn_id?: string;
         submission_id?: string;
+        prompt_id?: number;
       };
       return {
         kind: "answer",
         inflight: Boolean(info?.inflight),
         turnID: info?.turn_id ?? "",
         submissionID: info?.submission_id ?? "",
+        promptRow: info?.prompt_id ?? 0,
       };
     } catch {
       return { kind: "unreachable" };
@@ -1459,6 +1489,13 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     if (!midFlight && !emptyAfterGap) return null;
     return { slot, midFlight };
   };
+
+  // The turn the server started for a send, by its input_id, once a read has
+  // said (reconcileFromPersisted). A send whose response was lost learns its
+  // turn from no stream, and the ids below still name the turn before it.
+  const turnOfSendRef = useRef(new Map<string, string>());
+  const turnOfPrompt = (prompt: Message | undefined): string =>
+    (prompt?.sentAs && turnOfSendRef.current.get(prompt.sentAs)) || "";
 
   // The prompt a reply slot stands under.
   const promptOf = (convId: string, assistantId: number): Message | undefined => {
@@ -1820,6 +1857,17 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       scheduleSuccessorRetry(convId, 0);
       return;
     }
+    if (
+      probe.kind === "answer" &&
+      probe.promptRow > 0 &&
+      storedTurnShown(messagesByConvRef.current.get(convId) ?? [], probe.promptRow)
+    ) {
+      // Its question and answer are on screen; only the server's work after
+      // the reply goes on.
+      endSuccessorChase(convId);
+      handOffAfterChase(convId);
+      return;
+    }
     if (probe.kind === "answer" && !probe.inflight) {
       // Nothing live: the turn is over and has stored what it will store. The
       // server may still remember it (an hour, by default), and reattachToConv
@@ -1979,7 +2027,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           scheduleRecoveryRetry(convId, assistantId, gap, attempt + 1);
           return;
         }
-        const ownedTurnID = recoveryOwnedRef.current.get(convId)?.turnID ?? "";
+        const ask = promptOf(convId, assistantId);
+        const ownedTurnID = turnOfPrompt(ask) || (recoveryOwnedRef.current.get(convId)?.turnID ?? "");
         // adoptOurTurnThenFollow settles OUR slot from the canonical
         // transcript and then picks up whatever the server is running now.
         // Used when the live turn is demonstrably not the one this chain is
@@ -1997,16 +2046,20 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         // A send the server never took has no turn: whichever one it names is
         // another's, and `ownedTurnID` can only be the last turn's here. A
         // running one is followed; one it merely remembers is not waited for.
-        const ask = promptOf(convId, assistantId);
         const neverArrived =
           probe.turnID !== "" &&
           ask?.sentAs !== undefined &&
           ask.dbId === undefined &&
           (await submissionLanded(convId, ask.sentAs)) === "no";
         if (recoveryUnmountedRef.current || superseded()) return;
+        const askRow = awaitedPrompt(messagesByConvRef.current.get(convId) ?? [])?.dbId;
         if (
           probe.turnID !== "" &&
-          (neverArrived ? probe.inflight : ownedTurnID !== "" && probe.turnID !== ownedTurnID)
+          (neverArrived
+            ? probe.inflight
+            : (ownedTurnID !== "" && probe.turnID !== ownedTurnID) ||
+              // Or it answers another stored prompt than ours.
+              (probe.promptRow > 0 && askRow !== undefined && askRow !== probe.promptRow))
         ) {
           await adoptOurTurnThenFollow();
           return;
@@ -2029,6 +2082,14 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
             void followSuccessor(convId, 0, probe.turnID || undefined);
             return;
           }
+          // That read also said which turn our send became, if any. Another
+          // than the one the server names now is over: it has an outcome, and
+          // no answer to wait for.
+          const own = turnOfPrompt(ask);
+          if (own && own !== probe.turnID) {
+            await adoptOurTurnThenFollow();
+            return;
+          }
           // Postgres has no answer for our slot, so our turn is not over —
           // and yet the ids still cannot say whether the LIVE one is ours.
           // The submission id can (#1592): a turn the server started for a
@@ -2040,7 +2101,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
             answersOurSubmission(
               probe,
               submissionIdByConvRef.current.get(convId) ?? ask?.sentAs ?? "",
-            ) === false
+            ) === false ||
+            // Nor is a running one that names none (a patrol's), while the
+            // server has no row for our prompt.
+            (probe.inflight && !probe.submissionID && awaitedPrompt(messagesByConvRef.current.get(convId) ?? [])?.notSent)
           ) {
             scheduleRecoveryRetry(convId, assistantId, gap, attempt + 1);
             return;
@@ -2329,7 +2393,9 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   ): Promise<"wait" | "settled" | "silent"> => {
     // The server is not known to have taken the prompt, so its turn, if it has
     // one, has no id here: the ids below still name the turn before it.
-    if (promptOf(convId, assistantId)?.notSent) return "silent";
+    const prompt = promptOf(convId, assistantId);
+    const own = turnOfPrompt(prompt);
+    if (!own && prompt?.notSent) return "silent";
     const outcome = await fetchTurnOutcome(
       convId,
       // `||` rather than `??`, for the reason above: an owned turn id of ""
@@ -2337,10 +2403,11 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       // fall through to whatever the chain has since learned. With `??` a
       // turn that failed before answering settled as the generic
       // connection-drop verdict, because this asked about no turn at all.
-      preferredTurnID(
-        recoveryOwnedRef.current.get(convId)?.turnID,
-        currentTurnIdByConvRef.current.get(convId),
-      ),
+      own ||
+        preferredTurnID(
+          recoveryOwnedRef.current.get(convId)?.turnID,
+          currentTurnIdByConvRef.current.get(convId),
+        ),
     );
     if (
       outcome.kind === "unreachable" ||
@@ -3517,6 +3584,12 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         }
         lastEventIdByConvRef.current.set(ctx.target, state.lastEventId);
         if (drop) continue;
+        // A replay from the start tells the whole reply again. The slot can
+        // hold part of it already: the page was left and come back to, which
+        // keeps the transcript and forgets how far its stream had got.
+        if (ctx.isReattach && prev.lastEventId === 0 && state.lastEventId > 0) {
+          setConvMessages(ctx.target, (current) => beforeReplay(current, ctx.assistantId));
+        }
 
         await applyStreamEvent(event, payload, ctx);
       }
@@ -3570,6 +3643,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         turn_id?: string;
         last_event_id?: number;
         submission_id?: string;
+        prompt_id?: number;
       };
       // The hook can have unmounted while that probe was in flight. The
       // parent's controller cleanup has already run, so a stream opened from
@@ -3618,15 +3692,29 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       //     conversation still looks attached — so under concurrency it
       //     survives, which is why this surfaced as an intermittent orphan
       //     rather than a reliable one.
+      const running: RunningTurn = { row: info.prompt_id, sentAs: info.submission_id };
       if (info.turn_id) {
         const alreadyStreamedThisTurn =
           currentTurnIdByConvRef.current.get(convId) === info.turn_id &&
           (lastEventIdByConvRef.current.get(convId) ?? 0) > 0;
         if (!info.inflight || alreadyStreamedThisTurn) {
-          const existing = messagesByConvRef.current.get(convId) ?? [];
-          const last = existing[existing.length - 1];
+          const last = withTurnLast(messagesByConvRef.current.get(convId) ?? [], running).at(-1);
           if (last && last.role === "assistant" && last.state === "done")
             return false;
+        }
+      }
+
+      if (info.prompt_id) {
+        const shown = messagesByConvRef.current.get(convId) ?? [];
+        // A load has put the turn on screen from its rows. The server's work
+        // after the reply (title, memory, escalation) still counts as
+        // running, and a replay would show the whole turn a second time.
+        if (storedTurnShown(shown, info.prompt_id)) return false;
+        // Nor is it written into a reply to another prompt.
+        const awaited = awaitedPrompt(shown);
+        if (awaited && awaited.dbId !== info.prompt_id) {
+          if (awaited.dbId !== undefined || shown.some((m) => m.dbId === info.prompt_id)) return false;
+          if (awaited.sentAs && awaited.sentAs !== info.submission_id) return false;
         }
       }
 
@@ -3649,21 +3737,18 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       }
 
       // Find or create the assistant slot for this turn.
-      const existing = messagesByConvRef.current.get(convId) ?? [];
-      const last = existing[existing.length - 1];
+      const existing = withTurnLast(messagesByConvRef.current.get(convId) ?? [], running);
+      const slot = replySlot(existing, running);
       let assistantId: number;
-      if (
-        last &&
-        last.role === "assistant" &&
-        (last.state === "streaming" || last.state === "thinking")
-      ) {
-        assistantId = last.id;
+      if (slot !== undefined) {
+        assistantId = slot;
+        setConvMessages(convId, (curr) => withTurnLast(curr, running));
       } else {
         // Reserve a pair: the replayed user.message bubble takes
         // assistantId - 1, and both must be unique in the conversation.
         assistantId = allocMessageIds(2) + 1;
         setConvMessages(convId, (curr) => [
-          ...curr,
+          ...withTurnLast(curr, running),
           {
             id: assistantId,
             role: "assistant",
@@ -4652,6 +4737,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         }
       } catch {
         /* non-fatal */
+      } finally {
+        deps.onHistoryRemoved?.(targetKey);
       }
     }
 
@@ -4709,6 +4796,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       } catch {
         // Non-fatal — the turn still works, history just contains the
         // cancelled tail (the model can handle it).
+      } finally {
+        deps.onHistoryRemoved?.(targetKey);
       }
     }
 
@@ -5497,6 +5586,12 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         //     the dead SSE missed; the slot lands at state="done"
         //     instead of "failed".
         const probe = await probeInflightTurn(target);
+        // Whether the turn it names was started for another send than ours. The
+        // server names the send of every turn it starts for one: a running turn
+        // that names none is a patrol's, or fleet's own.
+        const anothers =
+          answersOurSubmission(probe, submissionId) === false ||
+          (probe.kind === "answer" && probe.inflight && !probe.submissionID && !accepted.value);
         if (probe.kind === "unreachable") {
           // The socket died AND the server cannot be reached right now — the
           // phone-unlock signature: the OS severed the stream while the radio
@@ -5515,7 +5610,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           );
           attachedConvIdsRef.current.delete(target);
           scheduleRecoveryRetry(target, assistantId, false);
-        } else if (answersOurSubmission(probe, submissionId) === false) {
+        } else if (anothers) {
           // The server is running a turn it started for a DIFFERENT
           // submission (#1592). We believed this conversation was idle, so we
           // posted directly; the server knew better and queued our input

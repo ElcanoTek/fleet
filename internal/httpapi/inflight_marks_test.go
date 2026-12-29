@@ -178,3 +178,32 @@ func TestFailedTurnNamesTheRowsItStored(t *testing.T) {
 		t.Fatalf("history.persisted names %+v, want all %d stored rows", last.Entries, stored)
 	}
 }
+
+// A turn goes on after its reply is stored, and /inflight says so. The probe
+// names the turn's prompt row, by which a tab that has loaded the reply from
+// the history knows not to replay the same turn beside it.
+func TestInflightNamesTheTurnsPromptRow(t *testing.T) {
+	srv, st := newSpendHarness(t, fakellm.Scenario{Steps: []fakellm.Step{fakellm.TextStep("done")}})
+	body := postSpendTurn(t, srv, map[string]any{"message": "say it", "model": spendTestModel})
+	conv := st.recordedTurnMetrics()[0].ConversationID
+	_, stored, _ := strings.Cut(body, `event: history.persisted
+data: `)
+	line, _, _ := strings.Cut(stored, "\n")
+	var first struct {
+		Entries []struct{ ID int64 } `json:"entries"`
+	}
+	if err := json.Unmarshal([]byte(line), &first); err != nil || len(first.Entries) != 1 {
+		t.Fatalf("the prompt's history.persisted = %q (%v)", line, err)
+	}
+	var probe struct {
+		TurnID   string `json:"turn_id"`
+		PromptID int64  `json:"prompt_id"`
+	}
+	w := do(t, srv.Routes(), http.MethodGet, "/conversations/"+conv+"/inflight", nil, "u@x.com")
+	if err := json.Unmarshal(w.Body.Bytes(), &probe); err != nil {
+		t.Fatalf("inflight: %v in %s", err, w.Body.String())
+	}
+	if probe.TurnID == "" || probe.PromptID != first.Entries[0].ID {
+		t.Errorf("inflight = %s, want prompt_id %d", w.Body.String(), first.Entries[0].ID)
+	}
+}

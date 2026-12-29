@@ -855,10 +855,11 @@ func (s *Store) LookupInput(ctx context.Context, convID, clientID string) (*Inpu
 // SentInput is what became of a send: its row's state, and the message row
 // its prompt was stored as. MessageID is 0 while it is not stored, once that
 // message was deleted, and for a steer, which is stored among the rows of the
-// turn that took it.
+// turn that took it. TurnID is the turn started for it, "" when none was.
 type SentInput struct {
 	State     string `json:"state"`
 	MessageID int64  `json:"message_id,omitempty"`
+	TurnID    string `json:"turn_id,omitempty"`
 }
 
 // SentInputs answers, for the given client_input_ids, what became of the
@@ -869,12 +870,14 @@ func (s *Store) SentInputs(ctx context.Context, userEmail, convID string, client
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT q.client_input_id, q.state,
 		        COALESCE((SELECT m.id FROM messages m
-		                   WHERE m.turn_id = q.turn_id AND m.turn_seq = 1 AND m.conversation_id = q.conversation_id
-		                     AND q.injected_seq IS NULL AND q.state <> 'injected'), 0)
+		                   WHERE m.turn_id = own.turn_id AND m.turn_seq = 1 AND m.conversation_id = q.conversation_id), 0),
+		        COALESCE(own.turn_id, '')
 		   FROM chat_input_queue q
+		   CROSS JOIN LATERAL (SELECT CASE WHEN q.injected_seq IS NULL AND q.state <> 'injected'
+		                                    AND q.turn_id NOT LIKE $4 THEN q.turn_id END AS turn_id) own
 		  WHERE q.conversation_id = $1 AND q.client_input_id = ANY($2)
 		    AND LOWER(q.user_email) = LOWER($3)`,
-		convID, clientIDs, strings.TrimSpace(userEmail))
+		convID, clientIDs, strings.TrimSpace(userEmail), ClaimTurnPrefix+"%")
 	if err != nil {
 		return nil, err
 	}
@@ -882,7 +885,7 @@ func (s *Store) SentInputs(ctx context.Context, userEmail, convID string, client
 	for rows.Next() {
 		var key string
 		var in SentInput
-		if err := rows.Scan(&key, &in.State, &in.MessageID); err != nil {
+		if err := rows.Scan(&key, &in.State, &in.MessageID, &in.TurnID); err != nil {
 			return nil, err
 		}
 		out[key] = in

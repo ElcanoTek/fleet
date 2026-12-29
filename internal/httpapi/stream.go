@@ -177,7 +177,7 @@ func replayEventsFromDB(w http.ResponseWriter, events []store.TurnEvent, caps ma
 // handleInflight is a cheap JSON probe the client calls on mount /
 // visibilitychange / online to decide whether to open a reattach
 // stream. Returns {inflight, turn_id?, last_event_id?, submission_id?,
-// history_mark, open_cards}.
+// prompt_id?, history_mark, open_cards}.
 //
 // The turn fields come from this process's memory: a finished turn is gone
 // from them after bufferRetainTTL, and at once after a restart. history_mark
@@ -192,6 +192,11 @@ func replayEventsFromDB(w http.ResponseWriter, events []store.TurnEvent, caps ma
 // turn id cannot, because a client in that position has no earlier id to
 // compare against. Omitted when the turn carries none, so "absent" reads as
 // no evidence rather than as "not yours".
+//
+// prompt_id is the message row the turn's prompt is stored as (left out until
+// it is). A turn reads as inflight until its post-turn work is done, well after
+// its reply is stored, so a client that has just loaded that reply knows by
+// this row not to replay the turn beside it.
 func (s *Server) handleInflight(w http.ResponseWriter, r *http.Request, convID string) {
 	user := userFromCtx(r.Context())
 	if _, ok := s.conversationOr404(w, r, user, convID, true, "conversation not found"); !ok {
@@ -205,6 +210,9 @@ func (s *Server) handleInflight(w http.ResponseWriter, r *http.Request, convID s
 		probe["last_event_id"] = entry.buf.HighestID()
 		if entry.submissionID != "" {
 			probe["submission_id"] = entry.submissionID
+		}
+		if row := entry.buf.promptRow.Load(); row > 0 {
+			probe["prompt_id"] = row
 		}
 	}
 	s.addStoredMarks(r.Context(), probe, user, convID)

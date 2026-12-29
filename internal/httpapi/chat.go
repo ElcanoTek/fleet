@@ -1481,6 +1481,7 @@ func (s *Server) runTurnAsync(
 		// this sends no other, and without the id its prompt could not be
 		// named for Edit or Retry to delete.
 		onUserCommitted: func(id int64) {
+			buf.promptRow.Store(id)
 			buf.Emit("history.persisted", map[string]any{
 				"entries": []map[string]any{{"id": id, "role": "user"}},
 			})
