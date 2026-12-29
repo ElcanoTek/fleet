@@ -9,11 +9,18 @@
 //   A background reload replaces what the server stores and nothing else.
 //   What only this tab has stays, once, in its place among the messages it
 //   was among, until the server has it, or until the turn it belongs to is
-//   deleted.
+//   deleted. And no reply is left in progress without something that will
+//   finish it: a stream, or recovery.
+//
+// What this tab made is marked where it is made (Message.sentAs on a prompt it
+// sent, Message.madeHere on a reply it is writing), never deduced from what a
+// message lacks: a stored row can lack an id too. The second sentence is
+// loadConversation's to keep, since only the server can say how a turn ended.
 //
 // Which stored row a send became is never guessed from its text: the reload
 // asks by the input_id the message was sent with (Message.sentAs, ?sent=).
 
+import { t as tr } from "@/app/lib/i18n";
 import { isAssistantReply, type Message } from "./history";
 import { keepLiveNotes } from "./transcriptCards";
 
@@ -66,18 +73,31 @@ const settledReply = (m: Message): boolean =>
   Boolean(
     m.failed || m.cancelled || m.modelRequired || m.content.trim() || m.reasoning?.trim() || m.toolCalls?.length,
   );
-// Rows the server stores have an id once stored; a holder is made by a load
-// for the server's cards.
-const tabOnly = (m: Message): boolean => m.dbId === undefined && !m.cardHolder && m.kind !== "summary";
+const tabOnly = (m: Message): boolean => m.madeHere === true && m.dbId === undefined;
+
+/** A reply whose turn is over and never said how. What arrived of it stays. */
+export const cutOff = (m: Message): Message => ({
+  ...m,
+  content: m.content || tr("The connection dropped before the response finished."),
+  state: "done",
+  failed: true,
+});
 
 /**
- * Whether the turn a tab is waiting on has no stored prompt, by the server's
- * word: then no stored reply can be its answer.
+ * The stored row of the prompt whose reply this tab is waiting for: 0 when the
+ * server has none, undefined when that is not known or nothing is waited for.
  */
-export function openTurnNotStored(messages: readonly Message[], sent: SentInputs | undefined): boolean {
+export function openPromptRow(messages: readonly Message[], sent?: SentInputs): number | undefined {
   const { prompt, rest } = turnsOf(messages).at(-1) ?? { rest: [] };
-  if (!sent || !prompt?.sentAs || prompt.dbId !== undefined || rest.some(settledReply)) return false;
-  return !sent.get(prompt.sentAs)?.messageId;
+  if (!prompt || rest.length === 0 || rest.some(settledReply)) return undefined;
+  if (prompt.dbId !== undefined) return prompt.dbId;
+  return sent && prompt.sentAs ? (sent.get(prompt.sentAs)?.messageId ?? 0) : undefined;
+}
+
+/** Whether `loaded` holds a finished reply in the turn of the prompt stored as `row`. */
+export function answersPrompt(loaded: readonly Message[], row: number): boolean {
+  const turn = turnsOf(loaded).find((t) => t.prompt?.dbId === row);
+  return turn?.rest.some((m) => isAssistantReply(m) && m.state === "done" && !m.failed) ?? false;
 }
 
 /**
@@ -88,11 +108,12 @@ export function openTurnNotStored(messages: readonly Message[], sent: SentInputs
  * above the next message it was above, or at the end, but above a prompt that
  * is new here and has no reply yet: that turn is running, and its reply is
  * streamed in at the end. A turn whose reply is still streaming in stays last
- * for the same reason.
+ * for the same reason; when the server went on to a later prompt that turn is
+ * over, and its reply ends where it stands.
  *
  * `freshId`, when given, keeps the ids of the rows on screen (withHeldIds).
- * `adopt` is recovery replacing the turn it could not follow with the server's
- * copy: an unfinished reply is then not this tab's to keep.
+ * `adopt` is the reply's owner, recovery, replacing the turn it could not
+ * follow with the server's copy: the unfinished reply goes.
  */
 export function mergeReload(
   before: Message[],
@@ -103,6 +124,7 @@ export function mergeReload(
   const rowOf = (m: Message): number | undefined =>
     m.dbId ?? ((m.sentAs && sent?.get(m.sentAs)?.messageId) || undefined);
   const loadedTurns = turnsOf(loaded);
+  const lastTurn = loadedTurns.at(-1);
   const byRow = new Map(loadedTurns.flatMap((t) => (t.prompt?.dbId === undefined ? [] : [[t.prompt.dbId, t] as const])));
   const shown = new Set<string>();
   for (const m of loaded) for (const c of [...(m.approvals ?? []), ...(m.memoryProposals ?? [])]) shown.add(c.id);
@@ -110,12 +132,11 @@ export function mergeReload(
   // What stays of each turn on screen, and the server's copy of its prompt.
   const kept = turnsOf(before).map(({ prompt, rest }) => {
     const copy = prompt && byRow.get(rowOf(prompt) ?? NaN);
-    const own = rest
-      .filter(tabOnly)
-      .filter((m) => !(adopt && inProgress(m)))
-      .map((m) => withoutCards(m, shown));
+    let own = rest.filter(tabOnly).map((m) => withoutCards(m, shown));
     if (copy) {
       const replaced = copy.rest.some((m) => isAssistantReply(m) && !m.cardHolder);
+      if (adopt) own = own.filter((m) => !inProgress(m));
+      if (copy !== lastTurn) own = own.map((m) => (inProgress(m) ? cutOff(m) : m));
       return { copy, own: !replaced && own.some((m) => inProgress(m) || settledReply(m)) ? own : [] };
     }
     if (!prompt || prompt.sentAs === undefined || prompt.dbId !== undefined) return { own: [] };
@@ -124,7 +145,7 @@ export function mergeReload(
     const elsewhere = record !== undefined && !record.messageId && !["running", "cancelled"].includes(record.state);
     // No word from the server: recovery adopts only a copy that covers the
     // turn it was waiting on.
-    const covered = adopt && !sent && !rest.some(settledReply);
+    const covered = adopt && !sent && rest.some(inProgress);
     return { own: elsewhere || covered ? [] : [prompt, ...own] };
   });
 
@@ -133,7 +154,6 @@ export function mergeReload(
   const rows = keepLiveNotes(before, ided);
   if (keptIds.size === 0) return rows;
 
-  const lastTurn = loadedTurns.at(-1);
   const awaiting =
     lastTurn?.prompt && !lastTurn.rest.some((m) => isAssistantReply(m) && !m.cardHolder) && !kept.some((k) => k.copy === lastTurn);
   const above = new Map<Turn | undefined, Message[]>();

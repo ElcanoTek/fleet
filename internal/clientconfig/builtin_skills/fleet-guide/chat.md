@@ -866,7 +866,8 @@ elsewhere is there without a reload. If you are editing a message in the chat,
 it waits until you are done. A message that failed to send stays in the chat
 until you send it or open the chat again; in a chat you own, it keeps its
 **Retry** and **Edit** even when later messages have appeared below it. A reply
-that failed keeps saying why in the same way.
+that failed before the assistant had done anything keeps saying why until then
+too.
 
 Each reply from the assistant is laid out in a fixed order, top to bottom, so
 your eye lands on the answer and then on anything that needs you:

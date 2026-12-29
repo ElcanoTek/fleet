@@ -126,6 +126,10 @@ func TestConversationReadSaysWhatBecameOfASend(t *testing.T) {
 	if got, want := string(keys["sent"]), `{"in-1":{"state":"running"},"in-2":{"state":"running"}}`; got != want {
 		t.Errorf("sent = %s, want %s", got, want)
 	}
+	// Keys Postgres refuses to compare with are unknown ones, not an error.
+	if _, keys = getConversation(t, h, id, "?limit=80&sent=a%00b&sent=%ff%fe&sent=in-1"); string(keys["sent"]) != `{"in-1":{"state":"running"}}` {
+		t.Errorf("beside a NUL and invalid UTF-8, sent = %s", keys["sent"])
+	}
 	if _, keys = getConversation(t, h, id, "?limit=80&sent=never"); string(keys["sent"]) != "{}" {
 		t.Errorf("sent = %s, want an empty answer, not a missing one", keys["sent"])
 	}

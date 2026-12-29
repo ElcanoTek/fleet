@@ -46,8 +46,9 @@ function mockBackend(opts: { patrol?: boolean } = {}) {
     readsDown: false,
     inflightDown: 0,
     // What happens to the next sends: they run; never arrive; are stored and
-    // then fail; or run with the response lost.
-    sends: "run" as "run" | "refused" | "fail" | "lost",
+    // then fail; run with the response lost; or are stored, and nothing more
+    // is heard of them.
+    sends: "run" as "run" | "refused" | "fail" | "lost" | "stall",
     // The server cannot say what became of a send.
     sentDown: false,
     truncateDown: false,
@@ -55,7 +56,10 @@ function mockBackend(opts: { patrol?: boolean } = {}) {
     inputs: new Map<string, { state: string; message_id?: number }>(),
     lookups: "ok" as "ok" | "hang",
     // The finished turn the server still remembers, if any.
-    remembers: {} as { turn_id?: string; submission_id?: string },
+    remembers: {} as { inflight?: boolean; turn_id?: string; submission_id?: string },
+    // What the server says became of any turn it is asked about.
+    outcome: null as Record<string, unknown> | null,
+    sessionDown: false,
   };
   const gates: Array<{ url: string; open: () => void }> = [];
   let gated: string | null = null;
@@ -92,6 +96,7 @@ function mockBackend(opts: { patrol?: boolean } = {}) {
         const prompt = store("user", text);
         state.inputs.set(inputId, { state: "completed", message_id: prompt.id });
         await send("history.persisted", { entries: [prompt] });
+        if (state.sends === "stall") return;
         if (fails) {
           await send("turn.error", { message: "The model is not available." });
           controller.close();
@@ -189,6 +194,15 @@ function mockBackend(opts: { patrol?: boolean } = {}) {
       return known ? json({ input: { state: known.state } }) : json({}, 404);
     }
     if (url.includes("/queue")) return json({ items: [] });
+    if (url.includes("/turns/")) return state.outcome ? json(state.outcome) : json({}, 404);
+    // The remembered turn, replayed.
+    if (url.includes("/stream")) {
+      const frames = [["text.delta", { text: "Replayed answer." }], ["turn.completed", {}]] as const;
+      return new Response(frames.map(([event, data], i) => `id: ${i + 1}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join(""), {
+        status: 200, headers: { "Content-Type": "text/event-stream" },
+      });
+    }
+    if (url === "/api/session") return state.sessionDown ? json({}, 503) : json({ email: "user@example.com" });
     return json({}, 404);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -771,6 +785,63 @@ describe("a turn that failed", () => {
     expect(screen.getAllByText("Please run.")).toHaveLength(1);
   });
 
+  it("shows a notice written under it once, however often the chat is read again", async () => {
+    const backend = mockBackend({ patrol: true });
+    await openChat();
+    await failTurnHere(backend, () => type("Please run."));
+    const notice = { id: 90, type: "notice", role: "system", content: { kind: "admin", text: "Your administrator changed the model." } };
+    backend.state.history = [...backend.state.history, notice as unknown as HistoryEntry];
+    for (let i = 0; i < 3; i++) {
+      await advance(PATROL_TURN_POLL_MS + 50);
+      expect(screen.getAllByText(/administrator changed the model/)).toHaveLength(1);
+      backend.state.history = [...backend.state.history,
+        { id: 100 + 2 * i, type: "text", role: "user", content: { text: `Check ${i}` } },
+        { id: 101 + 2 * i, type: "text", role: "assistant", content: { text: `Quiet ${i}` } }];
+    }
+    expect(screen.getByText(REASON)).toBeInTheDocument();
+  });
+
+  it("is said to have failed at once when it never arrived, though another turn is running", async () => {
+    const backend = mockBackend();
+    await openChat();
+    await runTurnHere();
+    backend.state.remembers = { inflight: true, turn_id: backend.lastTurnId(), submission_id: backend.sentIds()[0] };
+    backend.state.outcome = { state: "running" };
+    await failSendHere(backend, "Never arrived.");
+    const all = ["Never arrived.", "The connection dropped before the response finished."];
+    expect(order(...all)).toEqual(all);
+  });
+
+  it.each([
+    ["a notice", { type: "notice", role: "system", content: { kind: "admin", text: "Your administrator changed the model." } }],
+    ["an empty reply", { type: "turn_summary", role: "assistant", content: { cost_usd: 0.01 } }],
+  ])("is not taken for one in progress when the chat ends in %s", async (_, row) => {
+    const backend = mockBackend();
+    backend.state.history = [...backend.state.history,
+      { id: 50, type: "text", role: "user", content: { text: "Please run." } }, { id: 51, ...row } as unknown as HistoryEntry];
+    await openChat();
+    // Back from Patrols: the transcript is held while the chat is read again.
+    cleanup();
+    render(<ChatExperience initialUserEmail="user@example.com" />);
+    for (let t = 0; t < 3_000; t += 100) {
+      await advance(100);
+      expect(screen.queryByRole("button", { name: "Stop generating" })).not.toBeInTheDocument();
+    }
+    expect(screen.getByText("Please run.")).toBeInTheDocument();
+    expect(screen.queryByText("The connection dropped before the response finished.")).not.toBeInTheDocument();
+  });
+
+  it("does not lend its reason to a later message that never arrived", async () => {
+    const backend = mockBackend();
+    await openChat();
+    await failTurnHere(backend, () => type("Please run."));
+    backend.state.outcome = { state: "failed", reason: "error", detail: { message: "Out of credits." }, user_committed: true };
+    await failSendHere(backend, "Never arrived.");
+    await advance(10_000);
+    expect(screen.queryByText(/Out of credits/)).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Retry" }).length).toBeGreaterThan(0);
+  });
+
   it("keeps its reason above a turn that ran elsewhere since", async () => {
     const backend = mockBackend();
     await openChat();
@@ -779,6 +850,95 @@ describe("a turn that failed", () => {
     await comeBack();
     const all = ["Please run.", REASON, "Answered on the phone."];
     expect(order(...all)).toEqual(all);
+  });
+});
+
+describe("a turn in progress when the person leaves for Patrols or Background tasks", () => {
+  const CUT = "The connection dropped before the response finished.";
+  // The route unmounts the chat, with its streams and its recovery.
+  async function leaveAndReturn(meanwhile: () => void = () => {}) {
+    cleanup();
+    await advance(1_000);
+    meanwhile();
+    render(<ChatExperience initialUserEmail="user@example.com" />);
+    await play(4_000);
+  }
+  const settledWithRetry = (backend: ReturnType<typeof mockBackend>, prompt: string) => {
+    expect(screen.getByText(CUT)).toBeInTheDocument();
+    expect(screen.getAllByText(prompt)).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Stop generating" })).not.toBeInTheDocument();
+    backend.state.sends = "run";
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  };
+
+  it("ends with a reason and Retry when it failed, and the server has forgotten it", async () => {
+    const backend = mockBackend();
+    await openChat();
+    backend.state.sends = "stall";
+    type("Please run.");
+    await play(1_000);
+    await leaveAndReturn();
+    settledWithRetry(backend, "Please run.");
+    await play(1_000);
+    expect(screen.getByText("Answer to: Please run.")).toBeInTheDocument();
+    expect(screen.getAllByText("Please run.")).toHaveLength(1);
+  });
+
+  it("ends where it stands when another turn ran since", async () => {
+    const backend = mockBackend();
+    await openChat();
+    backend.state.sends = "stall";
+    type("Please run.");
+    await play(1_000);
+    await leaveAndReturn(() => backend.turnElsewhere("From my phone.", "Answered on the phone."));
+    const all = ["Please run.", CUT, "From my phone.", "Answered on the phone."];
+    expect(order(...all)).toEqual(all);
+    expect(screen.queryByRole("button", { name: "Stop generating" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["", {}, false],
+    [", with the turn before it still remembered", { turn_id: "turn-2" }, false],
+    [", with a patrol's run still remembered", { turn_id: "patrol" }, false],
+    [", and is asked about once the server answers again", {}, true],
+  ])("ends with a reason and Retry when it never arrived%s", async (_, remembers, sessionDown) => {
+    const backend = mockBackend();
+    await openChat();
+    await runTurnHere();
+    backend.state.sends = "refused";
+    backend.state.inflightDown = 99;
+    type("Offline send.");
+    await advance(500);
+    await leaveAndReturn(() => Object.assign(backend.state, { inflightDown: 0, remembers, sessionDown }));
+    expect(screen.queryByText("Replayed answer.")).not.toBeInTheDocument();
+    settledWithRetry(backend, "Offline send.");
+    await play(1_000);
+    expect(screen.getByText("Answer to: Offline send.")).toBeInTheDocument();
+  });
+
+  it("ends the same way in a chat that has no id yet", async () => {
+    const backend = mockBackend();
+    await openChat();
+    fireEvent.click(screen.getAllByRole("button", { name: /new chat/i })[0]);
+    await advance(100);
+    backend.state.sends = "refused";
+    backend.state.inflightDown = 99;
+    type("Offline send.");
+    cleanup();
+    await leaveAndReturn(() => (backend.state.inflightDown = 0));
+    expect(screen.queryByRole("button", { name: "Stop generating" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+
+  it("is followed on when it still runs", async () => {
+    const backend = mockBackend();
+    await openChat();
+    backend.state.sends = "stall";
+    type("Please run.");
+    await play(1_000);
+    await leaveAndReturn(() => (backend.state.remembers = { turn_id: backend.lastTurnId(), submission_id: backend.sentIds()[0] }));
+    expect(screen.getByText("Replayed answer.")).toBeInTheDocument();
+    expect(screen.getAllByText("Please run.")).toHaveLength(1);
   });
 });
 

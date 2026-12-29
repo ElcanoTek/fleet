@@ -67,6 +67,11 @@ messages (not history rows) is the comparison that survives
 `historyToMessages`' grouping — it merges an assistant's text/tool_call/
 tool_result rows into one message but never merges user rows.
 
+The count is for a prompt whose stored row is not known. Usually it is: the tab
+holds the row, or the read that asks says it (`sent`). Then only a finished
+reply in that prompt's own turn answers it (`answersPrompt`), so the answer to
+an earlier message whose response was lost is not taken for this one's.
+
 Only a turn's reply counts as the assistant message (`isAssistantReply` in
 `history.ts`). `historyToMessages` also draws a compaction summary and a
 message that only carries fleet's notices (an administrator's notice, a model
@@ -220,7 +225,9 @@ finished successor; adopting there would abandon a turn that is running.
 names is then another's, and the id the chain holds is the previous turn's. So
 before it compares ids, the chain asks what became of a prompt with no known
 row (`GET …/queue/inputs/{input_id}`). A 404 settles the slot at once, with
-**Retry**; a turn that is running is then followed.
+**Retry**; a turn that is running is then followed. The outcome of a turn
+(`GET …/turns/{id}`) is not asked for such a prompt either: the only id at hand
+is the previous turn's, whose reason would be shown for this message.
 
 Ownership (`recoveryOwnedRef`) spans the chain's whole life, not merely a
 pending timer: it is set when the chain is armed and released only when the
@@ -464,7 +471,25 @@ recovery that adopts the stored transcript alike:
 
 > A background reload replaces what the server stores and nothing else. What
 > only this tab has stays, once, in its place among the messages it was among,
-> until the server has it, or until the turn it belongs to is deleted.
+> until the server has it, or until the turn it belongs to is deleted. And no
+> reply is left in progress without something that will finish it: a stream, or
+> recovery.
+
+- **What the tab has** is marked where the tab makes it: a prompt it sent
+  (`Message.sentAs`), a reply it is writing or a message steered into it
+  (`Message.madeHere`). It is never deduced from a missing row id: the loader
+  gives some stored rows none, such as a notice under a turn that failed. The
+  marks live as long as the page, like the snapshot that carries the chat over a
+  visit to Patrols or Background tasks.
+- **An owner for a reply in progress.** Leaving the chat for Patrols or
+  Background tasks, which loads no new page, drops its streams and its recovery,
+  and keeps the transcript. So every reload that is not recovery's own ends in
+  `followOpenReply`, and so does a reload that failed: it attaches to the running turn, or arms the recovery chain, which
+  ends the reply with a reason and **Retry**. A turn the server merely names is
+  not written into a reply whose prompt is not known to be stored, unless it
+  names that prompt's submission: it may be the turn before. When the server
+  went on to a later prompt, the reply's turn is over, and it ends where it
+  stands.
 
 - **Its place.** A kept reply stays under its stored prompt. A kept message
   stays above the message it was above, or at the end, but above a prompt that
@@ -749,9 +774,10 @@ itself, because a chain must never hang on a grant that is not coming.
   send and turns that failed; and each thing that must stop it.
   `tabOnly.test.ts` holds the rule for what only the tab has against every
   combination of what became of the prompt, its reply, what stands below it and
-  what the server returns. `web/e2e/live/open-chat-catch-up.spec.ts` does a turn
-  and a card from elsewhere, a send that never arrived and one whose response
-  was lost with two real browsers. Go: `history_mark_test.go`,
+  what the server returns, over several reloads in a row.
+  `web/e2e/live/open-chat-catch-up.spec.ts` does a turn and a card from
+  elsewhere, a send that never arrived (also over a visit to Patrols) and one
+  whose response was lost, in real browsers. Go: `history_mark_test.go`,
   `inflight_marks_test.go`, `TestSentInputs`.
 
 - Go: `capabilities_test.go` covers the advertised cadence in both the header

@@ -3342,6 +3342,7 @@ export function ChatExperience({
   // refs, synced once the hook has run, instead of reading the hook's results
   // before they are declared.
   const reattachToConvRef = useRef<UseTurnStream["reattachToConv"]>(async () => false);
+  const followOpenReplyRef = useRef<UseTurnStream["followOpenReply"]>(async () => {});
   const refreshQueueRef = useRef<UseTurnStream["refreshQueue"]>(async () => null);
   const followApprovalResumeRef = useRef<UseTurnStream["followApprovalResume"]>(async () => {});
   const loadConversation = async (
@@ -3906,7 +3907,7 @@ export function ChatExperience({
     // and this call would be attached here, unbound, and its replay rendered
     // under the previous turn's prompt (#1584). The recovery caller attaches
     // itself, with the id it means.
-    if (!options.adopt) void reattachToConvRef.current(conversationId);
+    if (!options.adopt) void followOpenReplyRef.current(conversationId);
     if (!options.adopt && followResume) {
       void followApprovalResumeRef.current(conversationId, approvalResumeFollowExecutingMs);
     }
@@ -7009,6 +7010,7 @@ export function ChatExperience({
   } satisfies TurnStreamDeps;
   const {
     reattachToConv,
+    followOpenReply,
     isRecoveringConv,
     recoveryToken,
     nudgeRecovery,
@@ -7039,6 +7041,7 @@ export function ChatExperience({
       : null;
   useLayoutEffect(() => {
     reattachToConvRef.current = reattachToConv;
+    followOpenReplyRef.current = followOpenReply;
     refreshQueueRef.current = refreshQueue;
     followApprovalResumeRef.current = followApprovalResume;
   });
@@ -8157,7 +8160,7 @@ export function ChatExperience({
         .get(convId)
         ?.some((m) => m.state === "streaming" || m.state === "thinking");
       if (midTurn) {
-        await reattachToConvRef.current(convId);
+        await reattachToConvRef.current(convId, undefined, true);
         if (attachedConvIdsRef.current.has(convId)) return;
       }
 
@@ -8187,7 +8190,7 @@ export function ChatExperience({
       void loadConversationRef.current(convId, {
         preserveScroll: true,
         restore: true,
-      });
+      }).catch(() => followOpenReplyRef.current(convId));
     };
     const handle = (event: Event) => {
       if (document.visibilityState !== "visible") return;
@@ -8697,6 +8700,13 @@ export function ChatExperience({
     // while we were away (a completed turn, a new conversation, a persona
     // change) is missed. See ./chatSessionStore.
     const revalidateInBackground = async () => {
+      const activeId = activeConversationIdRef.current;
+      // The unmount dropped the stream or the recovery of a reply that was in
+      // progress. The reload below finds it an owner again; where there is no
+      // reload (offline, a chat with no id yet), this does.
+      const followHere = () => {
+        if (!cancelled && activeId) void followOpenReplyRef.current(activeId);
+      };
       try {
         const sessionResponse = await fetch("/api/session", {
           cache: "no-store",
@@ -8710,6 +8720,8 @@ export function ChatExperience({
           );
           if (dest) {
             window.location.replace(dest);
+          } else {
+            followHere();
           }
           return;
         }
@@ -8724,6 +8736,7 @@ export function ChatExperience({
       } catch {
         // Offline / transient: keep showing the cached session; the next
         // return (or the visibility-refresh listener) will try again.
+        followHere();
         return;
       }
       // Refresh both sidebar lists (cheap, no chat repaint).
@@ -8733,12 +8746,14 @@ export function ChatExperience({
       // (queued below) left them; background so it never flashes the spinner.
       // loadConversation also re-attaches to any turn that is still in flight
       // server-side, so a stream that was aborted on unmount resumes on return.
-      const activeId = activeConversationIdRef.current;
-      if (isRealConvId(activeId)) {
-        void loadConversationRef.current(activeId, {
+      const shownId = activeConversationIdRef.current;
+      if (isRealConvId(shownId)) {
+        void loadConversationRef.current(shownId, {
           preserveScroll: true,
           background: true,
-        });
+        }).catch(followHere);
+      } else {
+        followHere();
       }
     };
 

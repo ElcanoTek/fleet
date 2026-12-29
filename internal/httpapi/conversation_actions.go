@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -131,7 +132,8 @@ func (s *Server) sentInputs(ctx context.Context, user, convID string, asked []st
 	}
 	keys := make([]string, 0, 2*min(len(asked), maxSentInputsAsked))
 	for _, raw := range asked[:min(len(asked), maxSentInputsAsked)] {
-		if key := strings.TrimSpace(raw); key != "" && len(key) <= maxInputIDLen {
+		// A key Postgres would refuse is one no send was stored under.
+		if key := strings.TrimSpace(raw); key != "" && len(key) <= maxInputIDLen && utf8.ValidString(key) && pgtext.Content(key) == key {
 			keys = append(keys, key, effectiveMultiplayerInputID(user, key))
 		}
 	}

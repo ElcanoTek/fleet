@@ -1188,6 +1188,12 @@ export type Message = {
    * server is asked by while its stored row is not known (tabOnly.ts).
    */
   sentAs?: string;
+  /**
+   * Client-only: this tab wrote the message while following a turn (a reply,
+   * or a message steered into it); no load made it. Until its stored row is
+   * known (dbId) only this tab has it, and a reload keeps it (tabOnly.ts).
+   */
+  madeHere?: boolean;
   state: MessageState;
   reasoning?: string;
   /**

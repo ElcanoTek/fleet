@@ -1,15 +1,17 @@
 import { describe, expect, it } from "vitest";
-import type { Message } from "./history";
+import { historyToMessages, type HistoryEntry, type Message } from "./history";
 import {
+  answersPrompt,
   askingAfterSends,
   mergeReload,
-  openTurnNotStored,
+  openPromptRow,
   parseSentInputs,
   splitUnsent,
   unsentEnd,
   unsentPrompts,
   type SentInput,
 } from "./tabOnly";
+import { persistedAnswersLocalTurn } from "./useTurnStream";
 
 const user = (id: number, content: string, more: Partial<Message> = {}): Message => ({
   id, role: "user", content, state: "done", ...more,
@@ -23,16 +25,27 @@ const turn = (row: number, text = `t${row}`): Message[] => [
 ];
 const unsent = (id: number, text: string): Message[] => [
   user(id, text, { sentAs: `in-${id}`, notSent: true }),
-  reply(id + 1, `${text} failed`, { failed: true }),
+  reply(id + 1, `${text} failed`, { failed: true, madeHere: true }),
 ];
 const texts = (messages: readonly Message[]) => messages.map((m) => m.content);
 const sentMap = (o: Record<string, SentInput> = {}) => new Map(Object.entries(o));
 
-// The rule, over every combination: P is the turn under test (its stored row,
-// when it has one, is 10), between a stored turn above it and what `position`
-// puts below it.
+// The rule, over every combination. P is the turn under test (row 10 when it
+// is stored), between a stored turn and what `position` puts below it. What the
+// server answers is made of rows by the loader itself, so that anything the
+// loader can produce is taken for what it is: the server's.
 const MODEL = { reason: "fatal" as const, failedModel: "m", statusCode: 400, message: "pick" };
-const PROMPTS = ["stored", "never stored", "stored, row not known yet", "server did not say"] as const;
+const card = (id: string) => ({ id, status: "pending" }) as NonNullable<Message["approvals"]>[number];
+const text = (id: number, role: "user" | "assistant", content: string): HistoryEntry =>
+  ({ id, type: "text", role, content: { text: content } });
+const rows = (row: number): HistoryEntry[] => [text(row, "user", `t${row}`), text(row + 1, "assistant", `a${row}`)];
+const PROMPTS = {
+  stored: { dbId: 10, sentAs: "in-P" },
+  "another person's": { dbId: 10 },
+  "never stored": { sentAs: "in-P" },
+  "stored, row not known yet": { sentAs: "in-P" },
+  "server did not say": { sentAs: "in-P" },
+};
 const REPLIES: Record<string, Partial<Message> | null> = {
   none: null,
   streaming: { state: "streaming" },
@@ -40,87 +53,153 @@ const REPLIES: Record<string, Partial<Message> | null> = {
   failed: { failed: true },
   cancelled: { cancelled: true },
   "model required": { failed: true, modelRequired: MODEL },
+  "failed, holding a card": { failed: true, approvals: [card("c1"), card("c2")] },
 };
 const POSITIONS = ["last", "above a stored turn", "above another unsent message"] as const;
-const SERVERS = ["the same", "a turn more above", "a turn more below", "the turn removed", "a copy of the text"] as const;
+// What the server has besides. The last four are rows right under P.
+const SERVERS: Record<string, HistoryEntry[]> = {
+  "the same": [],
+  "a turn more above": rows(5),
+  "a turn more below": rows(30),
+  "a copy of the text": [text(40, "user", "P"), text(41, "assistant", "a40")],
+  "the turn removed": [],
+  "its answer": [text(11, "assistant", "stored reply of P")],
+  "a notice under it": [{ id: 12, type: "notice", role: "system", content: { text: "note", kind: "x" } } as unknown as HistoryEntry],
+  "a summary under it": [{ id: 13, type: "summary", role: "assistant", content: { text: "sum" } } as unknown as HistoryEntry],
+  "a card under it": [],
+};
+const UNDER = ["its answer", "a notice under it", "a summary under it", "a card under it"];
 
-const cases = PROMPTS.flatMap((prompt) =>
+const cases = Object.keys(PROMPTS).flatMap((prompt) =>
   Object.keys(REPLIES).flatMap((state) =>
-    POSITIONS.flatMap((position) =>
-      SERVERS.flatMap((server) =>
-        // Whether the server has a reply for P too: only when it has P.
-        (prompt.startsWith("stored") && server !== "the turn removed" ? [false, true] : [false]).map((answered) => ({
-          prompt, state, position, server, answered,
-        })),
+    [false, true].flatMap((steered) =>
+      POSITIONS.flatMap((position) =>
+        Object.keys(SERVERS)
+          .filter((server) => !UNDER.includes(server) || !["never stored", "server did not say"].includes(prompt))
+          .flatMap((server) => [false, true].map((adopt) => ({ prompt, state, steered, position, server, adopt }))),
       ),
     ),
   ),
-);
+).filter((c) => !c.steered || REPLIES[c.state]);
+type Case = (typeof cases)[number];
+
+function setUp(c: Case) {
+  const stored = !["never stored", "server did not say"].includes(c.prompt);
+  const removed = c.server === "the turn removed";
+  const more = REPLIES[c.state];
+  const before: Message[] = [
+    ...historyToMessages(rows(1)),
+    user(1000, "P", PROMPTS[c.prompt as keyof typeof PROMPTS]),
+    ...(c.steered ? [user(1002, "steer", { steered: true, madeHere: true })] : []),
+    ...(more ? [reply(1001, "reply of P", { madeHere: true, ...more })] : []),
+    ...(c.position === "above a stored turn" ? historyToMessages(rows(20)).map((m) => ({ ...m, id: m.id + 100 })) : []),
+    ...(c.position === "above another unsent message" ? unsent(1010, "X") : []),
+  ];
+  const extra = SERVERS[c.server];
+  const load = (later: HistoryEntry[] = []): Message[] => {
+    const loaded = historyToMessages([
+      ...(removed && !stored ? [] : rows(1)),
+      ...(c.server === "a turn more above" ? extra : []),
+      ...(stored && !removed ? [text(10, "user", "P")] : []),
+      ...(UNDER.includes(c.server) ? extra : []),
+      ...(c.position === "above a stored turn" ? rows(20) : []),
+      ...(["a turn more below", "a copy of the text"].includes(c.server) ? extra : []),
+      ...later,
+    ]);
+    if (c.server !== "a card under it") return loaded;
+    const at = loaded.findIndex((m) => m.dbId === 10) + 1;
+    return [...loaded.slice(0, at), reply(900, "", { cardHolder: true, approvals: [card("c1")] }), ...loaded.slice(at)];
+  };
+  const sent = c.prompt === "server did not say" ? undefined
+    : sentMap(c.prompt === "stored, row not known yet" ? { "in-P": { state: "completed", messageId: removed ? 0 : 10 } } : {});
+  return { before, load, sent, stored, removed, more };
+}
+const cards = (messages: Message[]) => messages.flatMap((m) => m.approvals ?? []).map((a) => a.id);
 
 describe("mergeReload keeps what only this tab has, once and in place", () => {
-  it.each(cases)("$prompt / $state / $position / $server / answered: $answered", (c) => {
-    const isStored = c.prompt.startsWith("stored");
-    const removed = c.server === "the turn removed";
-    const more = REPLIES[c.state];
-    const before = [
-      ...turn(1),
-      user(1000, "P", { sentAs: "in-P", ...(c.prompt === "stored" ? { dbId: 10 } : {}) }),
-      ...(more ? [reply(1001, "reply of P", more)] : []),
-      ...(c.position === "above a stored turn" ? turn(20) : []),
-      ...(c.position === "above another unsent message" ? unsent(1010, "X") : []),
-    ];
-    const loaded = [
-      ...(removed && !isStored ? [] : turn(1)),
-      ...(c.server === "a turn more above" ? turn(5) : []),
-      ...(isStored && !removed ? [user(10, "P", { dbId: 10 }), ...(c.answered ? [reply(11, "stored reply of P", { dbId: 11 })] : [])] : []),
-      ...(c.position === "above a stored turn" ? turn(20) : []),
-      ...(c.server === "a turn more below" ? turn(30) : []),
-      ...(c.server === "a copy of the text" ? [user(40, "P", { dbId: 40 }), reply(41, "a40", { dbId: 41 })] : []),
-    ].map((m, i) => ({ ...m, id: i + 1 }));
-    const sent = c.prompt === "server did not say" ? undefined
-      : sentMap(c.prompt === "stored, row not known yet" ? { "in-P": { state: "completed", messageId: removed ? 0 : 10 } } : {});
+  it.each(cases)("$prompt / $state / steered: $steered / $position / $server / adopt: $adopt", (c) => {
+    const { before, load, sent, stored, removed, more } = setUp(c);
+    const loaded = load();
+    const out = mergeReload(before, loaded, { sent, freshId: 5000, adopt: c.adopt });
+    const count = (t: string) => texts(out).filter((x) => x === t).length;
+    const open = c.state === "streaming";
 
-    const out = mergeReload(before, loaded, { sent, freshId: 5000 });
-    const count = (text: string) => texts(out).filter((t) => t === text).length;
-    const where = (m: Message) => out.findIndex((o) => (m.dbId === undefined ? o.content === m.content : o.dbId === m.dbId));
+    // P is gone only with the server's copy of it, or when recovery, told
+    // nothing about it, puts the server's transcript in the place of its turn.
+    const gone = (stored && removed) || (c.prompt === "server did not say" && open && c.adopt);
+    // Its reply also when the server has one, or when recovery replaces it.
+    const kept = Boolean(more) && !gone && c.server !== "its answer" && !(open && c.adopt && stored);
+    // The server went on to a later prompt: P's turn is over.
+    const over = stored && (c.position === "above a stored turn" || ["a turn more below", "a copy of the text"].includes(c.server));
+    const streams = kept && open && !over;
 
-    // The server's messages: all of them, once, in its order.
-    const streamsOn = c.state === "streaming" && !(isStored && (removed || c.answered));
-    const settled = loaded.filter((m) => !(streamsOn && m.dbId === 10));
-    expect(settled.map(where)).toEqual(settled.map(where).toSorted((a, b) => a - b));
-    for (const m of loaded) expect(out.filter((o) => o.dbId === m.dbId)).toHaveLength(1);
+    // Everything the server has: once, in its order.
+    const serverAt = loaded.map((m) =>
+      out.findIndex((o) => (m.dbId !== undefined ? o.dbId === m.dbId : o.content === m.content && o.notices?.length === m.notices?.length && !o.madeHere)));
+    expect(serverAt).not.toContain(-1);
+    expect(new Set(serverAt).size).toBe(loaded.length);
+    // But for P itself, and what the server has under it, while it is lifted
+    // to the end with a reply still streaming in.
+    const below = (at: number) => texts(out).indexOf("P") <= at;
+    const inPlace = serverAt.filter((at) => !(streams && below(at)));
+    expect(inPlace).toEqual(inPlace.toSorted((a, b) => a - b));
+    expect(out).toHaveLength(
+      loaded.length + (gone || stored ? 0 : 1) + (kept ? 1 : 0) + (kept && c.steered ? 1 : 0) + (!gone && !stored && !kept && c.steered ? 1 : 0) +
+        (c.position === "above another unsent message" ? 2 : 0),
+    );
 
-    // P and its reply: here unless the server deleted the turn, and the reply
-    // only until the server has one.
-    const gone = isStored && removed;
+    // P, its reply and what was steered into it.
     expect(count("P")).toBe((gone ? 0 : 1) + (c.server === "a copy of the text" ? 1 : 0));
-    expect(count("reply of P")).toBe(more && !gone && !c.answered ? 1 : 0);
-    if (count("reply of P") > 0) {
+    expect(count("reply of P")).toBe(kept ? 1 : 0);
+    if (kept) {
       const at = texts(out).indexOf("reply of P");
-      expect(out[at - 1].content).toBe("P");
-      expect(out[at]).toMatchObject({ id: 1001, ...more });
+      const underP = out.slice(texts(out).lastIndexOf("P", at) + 1, at);
+      expect(texts(underP.filter((m) => m.madeHere))).toEqual(c.steered ? ["steer"] : []);
+      // Only a reply still streaming in has the server's rows above it.
+      expect(underP.filter((m) => !m.madeHere)).toHaveLength(streams && UNDER.includes(c.server) ? 1 : 0);
+      expect(out[at]).toMatchObject(open && over ? { state: "done", failed: true } : { state: open ? "streaming" : "done", id: 1001 });
+      if (streams) expect(at).toBe(out.length - 1);
     }
+    // Nothing is left in progress that is not last: only there does recovery
+    // or a stream find it.
+    expect(out.slice(0, -1).filter((m) => m.state !== "done")).toEqual([]);
     if (c.position === "above another unsent message") {
       expect([count("X"), count("X failed")]).toEqual([1, 1]);
-      expect(where(before.at(-1)!)).toBe(where(before.at(-2)!) + 1);
+      expect(texts(out).indexOf("X failed")).toBe(texts(out).indexOf("X") + 1);
     }
+    expect(cards(out).length).toBe(new Set(cards(out)).size);
+    expect(cards(out).includes("c2")).toBe(kept && c.state.includes("card"));
 
-    // What was on screen and still is keeps its order, but for a reply still
-    // streaming in, which is last.
-    const p = (m: Message) => m.content === "P" || m.content === "reply of P";
-    const outAt = (m: Message) => (p(m) && m.role === "user" ? out.findIndex((o) => o.id === 1000) : where(m));
-    const order = before.filter((m) => !(streamsOn && p(m))).map(outAt).filter((at) => at >= 0);
-    expect(order).toEqual(order.toSorted((a, b) => a - b));
-    if (streamsOn) expect(texts(out.slice(-2))).toEqual(["P", "reply of P"]);
-
-    // Rows are keyed by id, and the same answer again changes nothing.
+    // What was on screen and still is keeps its order, but for a turn still
+    // being answered, which is last.
+    const key = (m: Message) => (m.dbId === 10 || m.content === "P" && m.dbId !== 40 ? "P" : m.dbId ? `row ${m.dbId}` : m.content);
+    const seen = before.map(key);
+    const now = out.map(key).filter((k) => seen.includes(k));
+    const mine = ["P", "steer", "reply of P"];
+    const was = seen.filter((k) => now.includes(k));
+    expect(now).toEqual(streams ? [...was.filter((k) => !mine.includes(k)), ...was.filter((k) => mine.includes(k))] : was);
     expect(new Set(out.map((m) => m.id)).size).toBe(out.length);
-    expect(texts(mergeReload(out, loaded, { sent, freshId: 9000 }))).toEqual(texts(out));
+
+    // Again, with nothing new on the server: nothing changes. Then with a turn
+    // more each time: that turn is added, and nothing else changes.
+    let shown = out;
+    for (let n = 2; n <= 3; n++) {
+      shown = mergeReload(shown, load(), { sent, freshId: 5000 + 100 * n });
+      expect(shown.map((m) => [m.content, m.notices?.length, m.state, m.failed])).toEqual(out.map((m) => [m.content, m.notices?.length, m.state, m.failed]));
+    }
+    for (let n = 1; n <= 2; n++) {
+      const later = [...rows(60), ...rows(70)].slice(0, 2 * n);
+      shown = mergeReload(shown, load(later), { sent, freshId: 6000 + 100 * n });
+      const added = shown.filter((m) => (m.dbId ?? 0) >= 60);
+      expect(added).toHaveLength(2 * n);
+      expect(texts(shown.filter((m) => !added.includes(m))).toSorted()).toEqual(texts(out).toSorted());
+      expect(shown.slice(0, -1).filter((m) => m.state !== "done")).toEqual([]);
+    }
   });
 });
 
 describe("mergeReload", () => {
-  const failed = reply(1001, "no credit", { failed: true });
+  const failed = reply(1001, "no credit", { failed: true, madeHere: true });
 
   it("leaves a prompt that is new here and unanswered last: its reply streams in under it", () => {
     const loaded = [...turn(1), user(3, "running", { dbId: 3 })];
@@ -143,7 +222,7 @@ describe("mergeReload", () => {
   });
 
   it("keeps a message steered into the turn that failed, and drops an empty reply", () => {
-    const before = [user(1000, "P", { dbId: 10 }), user(1002, "and this", { steered: true }), failed];
+    const before = [user(1000, "P", { dbId: 10 }), user(1002, "and this", { steered: true, madeHere: true }), failed];
     expect(texts(mergeReload(before, [user(10, "P", { dbId: 10 })]))).toEqual(["P", "and this", "no credit"]);
     expect(texts(mergeReload([before[0], reply(1001, "")], [user(10, "P", { dbId: 10 })]))).toEqual(["P"]);
   });
@@ -159,13 +238,19 @@ describe("mergeReload", () => {
   });
 
   it("lets recovery replace the turn it waited on, but not lose a prompt the server lacks", () => {
-    const before = [...unsent(90, "First"), user(100, "Second", { sentAs: "in-100" }), reply(101, "Sec", { state: "streaming" })];
+    const before = [...unsent(90, "First"), user(100, "Second", { sentAs: "in-100" }), reply(101, "Sec", { state: "streaming", madeHere: true })];
     const loaded = turn(3, "Second");
     const landed = sentMap({ "in-100": { state: "completed", messageId: 3 } });
     expect(texts(mergeReload(before, loaded, { sent: landed, adopt: true }))).toEqual(["First", "First failed", "Second", "a3"]);
     expect(texts(mergeReload(before, loaded, { adopt: true }))).toEqual(["Second", "a3", "First", "First failed"]);
     expect(texts(mergeReload(before, turn(3, "other"), { sent: sentMap(), adopt: true })))
-      .toEqual(["other", "a3", "First", "First failed", "Second"]);
+      .toEqual(["other", "a3", "First", "First failed", "Second", "Sec"]);
+  });
+
+  it("keeps two unsent messages apart when the turn between them is deleted elsewhere", () => {
+    const before = [...turn(1), ...unsent(100, "x"), ...turn(3), ...unsent(200, "y"), ...turn(5)];
+    expect(texts(mergeReload(before, [...turn(1), ...turn(5), ...turn(7)], { sent: sentMap() })))
+      .toEqual(["t1", "a1", "x", "x failed", "y", "y failed", "t5", "a5", "t7", "a7"]);
   });
 
   it("keeps the ids of the rows on screen, a landed send's too, and takes unused ones for the rest", () => {
@@ -207,14 +292,29 @@ describe("asking what became of a send", () => {
     expect(parseSentInputs(undefined)).toBeUndefined();
   });
 
-  it("knows when the turn being waited on has no stored prompt", () => {
+  it("knows the stored prompt a reply is awaited for", () => {
     const open = [...turn(1), user(100, "x", { sentAs: "in-100" }), reply(101, "", { state: "streaming" })];
-    expect(openTurnNotStored(open, sentMap())).toBe(true);
-    expect(openTurnNotStored(open, sentMap({ "in-100": { state: "running", messageId: 3 } }))).toBe(false);
-    expect(openTurnNotStored(open, undefined)).toBe(false);
-    expect(openTurnNotStored([...turn(1), ...unsent(100, "x")], sentMap())).toBe(false);
-    expect(openTurnNotStored(turn(1), sentMap())).toBe(false);
+    expect(openPromptRow(open, sentMap())).toBe(0);
+    expect(openPromptRow(open, sentMap({ "in-100": { state: "running", messageId: 3 } }))).toBe(3);
+    expect(openPromptRow(open, undefined)).toBeUndefined();
+    expect(openPromptRow([user(100, "x", { dbId: 7 }), open[3]], undefined)).toBe(7);
+    // Nothing is awaited.
+    expect(openPromptRow([...turn(1), ...unsent(100, "x")], sentMap())).toBeUndefined();
+    expect(openPromptRow(turn(1), sentMap())).toBeUndefined();
   });
+
+  it("takes only a finished reply in that prompt's own turn for its answer", () => {
+    const loaded = historyToMessages([...rows(1), text(3, "user", "A"), text(4, "assistant", "for A"), text(5, "user", "B")]);
+    expect([1, 3, 5, 0, 99].map((row) => answersPrompt(loaded, row))).toEqual([true, true, false, false, false]);
+    // The one above has the same: as many prompts as here, and an answer. The
+    // lost send A is not counted here, and is stored after all.
+    const local = [...turn(1), ...unsent(100, "A"), user(102, "B", { sentAs: "b", dbId: 5 }), reply(103, "half", { state: "streaming" })];
+    const history = [...rows(1), text(3, "user", "A"), text(4, "assistant", "for A"), text(5, "user", "B")];
+    expect(persistedAnswersLocalTurn(history, local)).toBe(false);
+    expect(persistedAnswersLocalTurn([...history, text(6, "assistant", "for B")], local)).toBe(true);
+    expect(answersPrompt(historyToMessages([text(5, "user", "B"), ...SERVERS["a notice under it"], ...rows(20)]), 5)).toBe(false);
+  });
+
 });
 
 describe("an unsent message", () => {

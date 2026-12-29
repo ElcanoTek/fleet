@@ -153,6 +153,30 @@ test.describe("live chat: an open chat catches up", () => {
     }
   });
 
+  test("a message that never arrived ends with Retry after a visit to Patrols", async ({ page, login }) => {
+    test.setTimeout(120_000);
+    await login();
+    await send(page, "hello from the desk");
+    await expect(conversation(page)).toContainText(REPLY, { timeout: 60_000 });
+
+    // Offline for the chat: the send is lost, and nobody can be asked about it.
+    await page.route("**/api/chat", (route) => route.abort());
+    await page.route("**/inflight", (route) => route.abort());
+    await send(page, "sent while offline");
+    await expect(conversation(page)).toContainText("sent while offline");
+    await page.getByTestId("nav-to-patrols").click();
+    await expect(page).toHaveURL(/\/patrols/);
+    await page.unrouteAll();
+    await page.goBack();
+
+    const retry = conversation(page).getByRole("button", { name: "Retry", exact: true });
+    await expect(retry).toBeVisible({ timeout: 15_000 });
+    await expect(conversation(page).getByText(REPLY)).toHaveCount(1);
+    await retry.click();
+    await expect(conversation(page).getByText(REPLY)).toHaveCount(2, { timeout: 60_000 });
+    await expect(conversation(page).getByText("sent while offline", { exact: true })).toHaveCount(1);
+  });
+
   test("an approval answered in another browser is settled here on return", async ({
     page, login, browser, authenticatedCookies,
   }) => {
