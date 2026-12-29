@@ -44,10 +44,12 @@ GET /conversations/{id}?limit=N&before=ID    the page older than ID
 GET /conversations/{id}?from=ID              everything from ID's turn onward
 ```
 
-A request that names none of these gets the whole history and exactly the
-response it always got: no new key, no changed value. `limit` is clamped to
-500; a malformed parameter is a 400. The browser gateway forwards
-`omit_history`, `limit`, `before` and `from` on this route and nothing else
+A request that names none of these gets the whole history in the response it
+always got. Either way the response carries `history_mark`, how far the stored
+history went when it was read
+([CHAT-STREAM-RECOVERY.md](CHAT-STREAM-RECOVERY.md#coming-back-to-an-idle-chat)).
+`limit` is clamped to 500; a malformed parameter is a 400. The browser gateway forwards
+`omit_history`, `limit`, `before`, `from` and `sent` on this route and nothing else
 (`approval_id` and the terminal's review flags stay off it).
 
 A windowed response adds one key:

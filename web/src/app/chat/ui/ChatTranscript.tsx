@@ -110,6 +110,7 @@ import {
   turnSendersByMessageId,
   type TranscriptRow,
 } from "./transcriptRows";
+import { unsentPrompts } from "./tabOnly";
 import { useStickToBottom, requestHoldPosition } from "./stickToBottom";
 import { assistantDisplayContent } from "./turnNarration";
 import { ReplyBubble, SubmissionBubble } from "./genui/SubmissionBubble";
@@ -213,7 +214,7 @@ export type ChatTranscriptProps = {
   // resendUserMessage would refuse now (useTurnStream's resendBlocked): the
   // inline editor stays open with the edit behind a disabled Resend.
   resendBlocked: boolean;
-  retryLastUserMessage: (opts?: { model?: string }) => void | Promise<void>;
+  retryLastUserMessage: (opts?: { model?: string; messageId?: number }) => void | Promise<void>;
   // An approval card of a critical_tool_resume tool resolved: fleet starts a
   // turn on its own (docs/RESUME-AFTER-APPROVAL.md). executing = the call is
   // still running, so that turn starts only when its result lands.
@@ -222,7 +223,7 @@ export type ChatTranscriptProps = {
   // turn (approvalMayHaveChangedSchedules): re-read the chat's schedules so
   // the Patrol bar and the composer's clock show it.
   onSchedulesChanged?: (convId: string) => void;
-  regenerateLastAssistant: () => void | Promise<void>;
+  regenerateLastAssistant: (messageId?: number) => void | Promise<void>;
   // "Save as workflow" under a finished reply — writes the whole chat up as a
   // reusable template (see chat-experience.savePromptFromMessage).
   savePromptFromMessage: () => void;
@@ -452,14 +453,20 @@ export function ChatTranscript({
   // replays its slide-in — only genuinely new turns animate. See
   // VirtualTranscriptRow for how the gate is applied.
   // Switch & retry, held until the stream closes (docs/CHAT-ESCALATION.md).
-  const switchAndRetry = useQueuedSwitchRetry(isStreaming, currentConvKey, retryLastUserMessage);
+  // Named to the retry, which else takes the last message: an unsent one can
+  // stand below the last turn.
+  const lastTurnPromptId = lastUserMessageId ?? undefined;
+  const switchAndRetry = useQueuedSwitchRetry(isStreaming, currentConvKey, (opts) =>
+    retryLastUserMessage({ ...opts, messageId: lastTurnPromptId }),
+  );
   // Retry with the advanced model, unless a lockdown allow-list excludes it.
   const canRetryWithAdvanced = advancedRetryAllowed(isLockdown || lockdownOnly, lockdownAllowedModels, currentAdvancedModel());
   // A switch card still waiting anywhere in the chat hides Retry with: the
   // card's Switch & retry answers it, and the server offers no new card
   // while one is pending.
   const switchSuggestionPending = anySwitchSuggestionPending(messages);
-  // Every retry, and Edit, re-sends the conversation's last user turn. A turn
+  // Every retry, and Edit, re-sends the conversation's last user turn (or a
+  // message the server never stored, unsentPrompts below). A turn
   // fleet started itself (a patrol run, an automatic continue), an
   // administrator's message, or a teammate's message in a Multiplayer chat is
   // not the viewer's prompt to re-send (isResendablePrompt), so then no Retry,
@@ -474,6 +481,11 @@ export function ChatTranscript({
     if (lastUserMessage === undefined) return false;
     return isResendableAt(messages, messages.indexOf(lastUserMessage), viewerEmail);
   }, [messages, lastUserMessage, viewerEmail]);
+
+  // A message the server never stored keeps its Retry and Edit under later
+  // turns: re-sending it deletes nothing (unsentEnd).
+  const unsentPromptByReply = useMemo(() => unsentPrompts(messages), [messages]);
+  const unsentPromptIds = useMemo(() => new Set(unsentPromptByReply.values()), [unsentPromptByReply]);
 
   const animatedIdsRef = useRef<Set<number>>(new Set());
   useEffect(() => {
@@ -1001,10 +1013,14 @@ export function ChatTranscript({
                     // turn, so they are offered only under it, only when that
                     // turn is the owner's own prompt (canRetryTurn), and only
                     // to the conversation owner (truncation is owner-scoped).
-                    const canRetry =
+                    const canRetryLast =
                       isConversationOwner &&
                       lastPromptResendable &&
                       canRetryTurn(message, lastAssistantMessageId, isStreaming, lastUserMessage, viewerEmail);
+                    const unsentPromptId = unsentPromptByReply.get(message.id);
+                    const canRetry =
+                      canRetryLast || (isConversationOwner && !isStreaming && unsentPromptId !== undefined);
+                    const retryTurn = () => void retryLastUserMessage({ messageId: unsentPromptId ?? lastTurnPromptId });
                     // Two signals feed the thinking indicator:
                     //
                     //   activity — the tools this turn is on: every
@@ -1085,8 +1101,8 @@ export function ChatTranscript({
                               message={message}
                               isLastUser={
                                 isConversationOwner &&
-                                message.id === lastUserMessageId &&
-                                lastPromptResendable
+                                ((message.id === lastUserMessageId && lastPromptResendable) ||
+                                  unsentPromptIds.has(message.id))
                               }
                               isStreaming={isStreaming}
                               resendBlocked={resendBlocked}
@@ -1393,7 +1409,7 @@ export function ChatTranscript({
                                     <button
                                       type="button"
                                       className="underline hover:text-[var(--color-text-primary)]"
-                                      onClick={() => void retryLastUserMessage()}
+                                      onClick={retryTurn}
                                     >
                                       {tr("Retry")}
                                     </button>
@@ -1447,7 +1463,7 @@ export function ChatTranscript({
                                         <button
                                           type="button"
                                           className="underline hover:text-[var(--color-text-primary)]"
-                                          onClick={() => void retryLastUserMessage()}
+                                          onClick={retryTurn}
                                         >
         {rich("Retry with {0}", shortModelName(selectedModel))}
       </button>
@@ -1471,7 +1487,7 @@ export function ChatTranscript({
                                         <button
                                           type="button"
                                           className="underline hover:text-[var(--color-text-primary)]"
-                                          onClick={() => void retryLastUserMessage()}
+                                          onClick={retryTurn}
                                         >
         {rich("Retry with {0}", shortModelName(selectedModel))}
       </button>
@@ -1483,7 +1499,7 @@ export function ChatTranscript({
                                         <button
                                           type="button"
                                           className="font-medium text-[var(--color-text-primary)] underline hover:text-[var(--color-accent)]"
-                                          onClick={() => void retryLastUserMessage()}
+                                          onClick={retryTurn}
                                         >
         {rich("Retry with {0}", shortModelName(selectedModel))}
       </button>
@@ -1514,7 +1530,7 @@ export function ChatTranscript({
                                     <button
                                       type="button"
                                       className="underline hover:text-[var(--color-text-primary)]"
-                                      onClick={() => void retryLastUserMessage()}
+                                      onClick={retryTurn}
                                     >
                                       {tr("Retry")}
                                     </button>
@@ -1546,7 +1562,7 @@ export function ChatTranscript({
                                     <button
                                       type="button"
                                       className="underline hover:text-[var(--color-text-primary)]"
-                                      onClick={() => void retryLastUserMessage()}
+                                      onClick={retryTurn}
                                     >
                                       {tr("Retry")}
                                     </button>
@@ -1693,12 +1709,12 @@ export function ChatTranscript({
                                       return body ? serializeElementForClipboard(body) : null;
                                     }}
                                   />
-                                  {!message.cancelled && !message.failed && canRetry ? (
+                                  {!message.cancelled && !message.failed && canRetryLast ? (
                                     <button
                                       type="button"
                                       className="reply-action"
                                       title={tr("Ask again and replace this reply")}
-                                      onClick={() => void regenerateLastAssistant()}
+                                      onClick={() => void regenerateLastAssistant(lastTurnPromptId)}
                                     >
                                       {tr("Regenerate")}
                                     </button>
@@ -1715,7 +1731,7 @@ export function ChatTranscript({
                                       below has not re-rendered selectedModel yet. Hidden
                                       while a switch card is pending: the card's Switch &
                                       retry resolves it, this would orphan it. */}
-                                  {!message.cancelled && !message.failed && canRetry && canRetryWithAdvanced && selectedModel !== currentAdvancedModel() && !switchSuggestionPending ? (
+                                  {!message.cancelled && !message.failed && canRetryLast && canRetryWithAdvanced && selectedModel !== currentAdvancedModel() && !switchSuggestionPending ? (
                                     <button
                                       type="button"
                                       className="reply-action"
@@ -1724,7 +1740,7 @@ export function ChatTranscript({
                                       onClick={() => {
                                         const advanced = currentAdvancedModel();
                                         setSelectedModel(advanced);
-                                        void retryLastUserMessage({ model: advanced });
+                                        void retryLastUserMessage({ model: advanced, messageId: lastTurnPromptId });
                                       }}
                                     >
                                       <ReplyActionBody
@@ -2069,6 +2085,9 @@ function UserBubble({
           </span>
           <textarea
             ref={textareaRef}
+            // What a background reload of the chat waits for (catchUp in
+            // chat-experience.tsx).
+            data-prompt-editor=""
             // m-0 + border-0 + p-0 strip the textarea's UA defaults so it
             // aligns pixel-for-pixel with the mirror. Padding/font/leading
             // live on the wrapper; both children inherit them.

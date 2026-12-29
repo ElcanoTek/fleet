@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import {
   ChatExperience,
   MULTIPLAYER_POLL_MS,
@@ -48,6 +48,8 @@ function mockBackend(multiplayer: boolean) {
     { id: 1, type: "text", role: "user", content: { text: "Hello room." } },
     { id: 2, type: "text", role: "assistant", content: { text: "Hello." } },
   ];
+  // What the server says is stored (GET .../inflight and the chat read).
+  const mark = () => ({ last_id: history[history.length - 1].id, rows: history.length, id_sum: history.reduce((n, e) => n + (e.id ?? 0), 0) });
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = withoutHistoryWindow(String(input));
     if (init?.method && init.method !== "GET") return json({}, 500);
@@ -59,7 +61,7 @@ function mockBackend(multiplayer: boolean) {
         state.failNextRead = false;
         return json({ error: "temporary error" }, 503);
       }
-      return json({ conversation: conv, history: [...history], schedules: [] });
+      return json({ conversation: conv, history: [...history], history_mark: mark(), schedules: [] });
     }
     if (url === "/api/conversations/conv-a/inflight") {
       if (state.stallNextInflight) {
@@ -70,11 +72,13 @@ function mockBackend(multiplayer: boolean) {
           });
         });
       }
-      return json(
-        state.turn
+      return json({
+        ...(state.turn
           ? { inflight: state.inflight, turn_id: state.turn, last_event_id: 9 }
-          : { inflight: false },
-      );
+          : { inflight: false }),
+        history_mark: mark(),
+        open_cards: { approvals: [], running: [], memories: [] },
+      });
     }
     if (url.startsWith("/api/conversations/conv-a/stream")) {
       const sse = [
@@ -83,6 +87,12 @@ function mockBackend(multiplayer: boolean) {
         'id: 3\nevent: text.delta\ndata: {"text":"Hi Carol."}\n\n',
         'id: 4\nevent: turn.completed\ndata: {"turn_id":"turn-carol"}\n\n',
       ].join("");
+      // A turn that is over is stored.
+      if (state.inflight) {
+        const said = { text: "Carol live.", sender_email: "carol@example.com" };
+        if (!history.some((r) => (r.content as { text?: string }).text === said.text)) history.push({ id: 6, type: "text", role: "user", content: said });
+        history.push({ id: 7, type: "text", role: "assistant", content: { text: "Hi Carol." } });
+      }
       state.inflight = false;
       return new Response(sse, {
         status: 200,
@@ -108,13 +118,18 @@ function mockBackend(multiplayer: boolean) {
     state.turn = "turn-carol";
     state.inflight = true;
   };
+  const liveTurnStored = () => {
+    state.turn = "turn-carol";
+    state.inflight = true;
+    history.push({ id: 5, type: "text", role: "user", content: { text: "Carol live." } });
+  };
   const failNextRead = () => {
     state.failNextRead = true;
   };
   const stallNextInflight = () => {
     state.stallNextInflight = true;
   };
-  return { reads, teammateTurn, liveTurnAfterMissed, failNextRead, stallNextInflight };
+  return { reads, teammateTurn, liveTurnAfterMissed, liveTurnStored, failNextRead, stallNextInflight };
 }
 
 let visibility: DocumentVisibilityState = "visible";
@@ -219,6 +234,30 @@ describe("an open Multiplayer chat follows a teammate's turn", () => {
     expect(screen.getByText("Bob here.")).toBeInTheDocument();
     expect(screen.getByText("Hi Bob.")).toBeInTheDocument();
     expect(screen.getByText("Carol live.")).toBeInTheDocument();
+  });
+
+  it("follows both, finished and live, with a message on screen that failed to send", async () => {
+    const backend = mockBackend(true);
+    await openChat();
+    const composer = screen.getByRole("textbox", { name: /message/i });
+    fireEvent.change(composer, { target: { value: "Never arrived." } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await advance(3_000);
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+
+    backend.teammateTurn();
+    await advance(MULTIPLAYER_POLL_MS);
+    await waitFor(() => expect(screen.getByText("Hi Bob.")).toBeInTheDocument());
+    expect(screen.getAllByText("Never arrived.")).toHaveLength(1);
+
+    // Carol's turn is running, its prompt stored: the reply streams in under
+    // that prompt, which is not repeated.
+    backend.liveTurnStored();
+    await advance(MULTIPLAYER_POLL_MS);
+    await waitFor(() => expect(screen.getByText("Hi Carol.")).toBeInTheDocument());
+    expect(screen.getAllByText("Carol live.")).toHaveLength(1);
+    expect(screen.getAllByText("Never arrived.")).toHaveLength(1);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument());
   });
 
   it("aborts a stalled poll request so a later poll can deliver the turn", async () => {

@@ -147,6 +147,13 @@ function mockBackend(stream?: ReturnType<typeof controlledStream>) {
         conversation: archived ? { ...CONV, archived_at: 1767225700 } : CONV,
         history: [...history],
         schedules: [patrol(archived ? "paused" : "active")],
+        // Which row the tab's own send became (?sent=).
+        sent: Object.fromEntries(
+          new URL(String(input), "http://x").searchParams.getAll("sent").map((id) => [
+            id,
+            { state: "completed", message_id: history.find((e) => e.content.text === PROMPT)?.id },
+          ]),
+        ),
       };
       if (held) {
         const wait = held;

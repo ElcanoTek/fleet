@@ -852,6 +852,47 @@ func (s *Store) LookupInput(ctx context.Context, convID, clientID string) (*Inpu
 	return &row, nil
 }
 
+// SentInput is what became of a send: its row's state, and the message row
+// its prompt was stored as. MessageID is 0 while it is not stored, once that
+// message was deleted, and for a steer, which is stored among the rows of the
+// turn that took it. TurnID is the turn started for it, "" when none was.
+type SentInput struct {
+	State     string `json:"state"`
+	MessageID int64  `json:"message_id,omitempty"`
+	TurnID    string `json:"turn_id,omitempty"`
+}
+
+// SentInputs answers, for the given client_input_ids, what became of the
+// person's sends in a conversation. A key it holds no input of theirs under is
+// left out.
+func (s *Store) SentInputs(ctx context.Context, userEmail, convID string, clientIDs []string) (map[string]SentInput, error) {
+	out := make(map[string]SentInput, len(clientIDs))
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT q.client_input_id, q.state,
+		        COALESCE((SELECT m.id FROM messages m
+		                   WHERE m.turn_id = own.turn_id AND m.turn_seq = 1 AND m.conversation_id = q.conversation_id), 0),
+		        COALESCE(own.turn_id, '')
+		   FROM chat_input_queue q
+		   CROSS JOIN LATERAL (SELECT CASE WHEN q.injected_seq IS NULL AND q.state <> 'injected'
+		                                    AND q.turn_id NOT LIKE $4 THEN q.turn_id END AS turn_id) own
+		  WHERE q.conversation_id = $1 AND q.client_input_id = ANY($2)
+		    AND LOWER(q.user_email) = LOWER($3)`,
+		convID, clientIDs, strings.TrimSpace(userEmail), ClaimTurnPrefix+"%")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var key string
+		var in SentInput
+		if err := rows.Scan(&key, &in.State, &in.MessageID, &in.TurnID); err != nil {
+			return nil, err
+		}
+		out[key] = in
+	}
+	return out, rows.Err()
+}
+
 // LookupInputForUser returns the most recent row holding a caller idempotency
 // key for this user across all of their conversations, or nil. A first
 // submission names no conversation — the server creates it — so its resend

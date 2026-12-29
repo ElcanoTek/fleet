@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -118,6 +119,35 @@ func (s *Server) loadConversationHistoryForGet(ctx context.Context, id, user, ow
 	return historyForParticipant(history, user, owner), nil, nil
 }
 
+// maxSentInputsAsked bounds the ?sent= keys one conversation read answers for.
+const maxSentInputsAsked = 100
+
+// sentInputs answers ?sent=<input_id> (repeatable) of the conversation read:
+// what became of each of the caller's sends, by the input_id it was sent with.
+// A key without an entry is a send the server never took. nil: none was asked
+// about. Both key forms are looked up, as lookupInputByKey does.
+func (s *Server) sentInputs(ctx context.Context, user, convID string, asked []string) (map[string]store.SentInput, error) {
+	if len(asked) == 0 {
+		return nil, nil
+	}
+	keys := make([]string, 0, 2*min(len(asked), maxSentInputsAsked))
+	for _, raw := range asked[:min(len(asked), maxSentInputsAsked)] {
+		// A key Postgres would refuse is one no send was stored under.
+		if key := strings.TrimSpace(raw); key != "" && len(key) <= maxInputIDLen && utf8.ValidString(key) && pgtext.Content(key) == key {
+			keys = append(keys, key, effectiveMultiplayerInputID(user, key))
+		}
+	}
+	rows, err := s.store.SentInputs(ctx, user, convID, keys)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]store.SentInput, len(rows))
+	for key, in := range rows {
+		out[externalClientInputID(key)] = in
+	}
+	return out, nil
+}
+
 func (s *Server) formatPendingApprovalCards(pending []store.Approval, id string, approvalIndex, isAutonomousConv, ownPrivate bool) []map[string]any {
 	// Shape pending approvals the same way tool.approval_required
 	// events do, so the frontend reuses its render path.
@@ -170,7 +200,29 @@ func (s *Server) handleConversationGet(w http.ResponseWriter, r *http.Request, u
 		http.Error(w, werr.Error(), http.StatusBadRequest)
 		return
 	}
+	// Read before the history, so a turn that commits in between leaves the
+	// mark behind what the response holds (the client reads the chat once more
+	// than it had to), never ahead of it (it would miss that turn). It only
+	// helps a later comparison, so a failed read leaves the key out and the
+	// chat still opens.
+	var mark *store.HistoryMark
+	if !omitHistory {
+		if m, err := s.store.HistoryMark(r.Context(), id); err == nil {
+			mark = &m
+		} else if r.Context().Err() == nil {
+			logging.From(r.Context()).Warn("conversation: history mark not read", "conv_id", safe.LogSafe(id), "err", safe.LogSafe(err.Error()))
+		}
+	}
 	historyPayload, page, err := s.loadConversationHistoryForGet(r.Context(), id, user, conv.UserEmail, omitHistory, windowed, window)
+	if err != nil {
+		writeInternalError(w, r, err)
+		return
+	}
+	// Read after the history: a send stored in between is then named by a row
+	// the history does not hold yet, and the client keeps its own copy. A read
+	// that fails fails the request, unlike the mark's: only a tab re-reading a
+	// chat it shows asks, and it must not guess what became of a message.
+	sent, err := s.sentInputs(r.Context(), user, id, r.URL.Query()["sent"])
 	if err != nil {
 		writeInternalError(w, r, err)
 		return
@@ -308,8 +360,14 @@ func (s *Server) handleConversationGet(w http.ResponseWriter, r *http.Request, u
 		"autonomous_accepted":       autonomousAccepted,
 		"autonomous_policy_version": store.CurrentAutonomousPolicyVersion,
 	}
-	// Only a windowed read names its page, so the whole-history response
-	// keeps exactly the keys it always had.
+	// What GET /conversations/{id}/inflight is compared with later.
+	if mark != nil {
+		body["history_mark"] = mark
+	}
+	if sent != nil {
+		body["sent"] = sent
+	}
+	// Only a windowed read names its page.
 	if page != nil {
 		body["history_page"] = page
 	}

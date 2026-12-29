@@ -1481,10 +1481,12 @@ func (s *Server) runTurnAsync(
 		// this sends no other, and without the id its prompt could not be
 		// named for Edit or Retry to delete.
 		onUserCommitted: func(id int64) {
+			buf.promptRow.Store(id)
 			buf.Emit("history.persisted", map[string]any{
 				"entries": []map[string]any{{"id": id, "role": "user"}},
 			})
 		},
+		onTerminalCommitted: func() { buf.replyStored.Store(true) },
 	}
 	turnCtx, turnPersona, personaLayer, turnStager, availableOptional, senderEmail, injectedContext := s.prepareTurnExecutionContext(
 		turnCtx, conv, user, inputKind, userInput, injectedContext, buf, commits.hasCommittedUser,
@@ -1582,6 +1584,11 @@ func (s *Server) runTurnAsync(
 		logging.From(turnCtx).Error("RunTurn error", "user", safe.LogSafe(user), "conv_id", safe.LogSafe(conv.ID), "err", safe.LogSafe(err.Error()))
 		if !errors.Is(err, ErrModelSelectionRequired) {
 			buf.Emit("turn.error", map[string]any{"message": turnErrorMessage(err), "user_email": user})
+		}
+		// The rows a failed turn did store, named like a finished turn's
+		// (below), so the client that followed it knows them for its own.
+		if entries := commits.failedTurnEntries(); entries != nil {
+			buf.Emit("history.persisted", map[string]any{"entries": entries})
 		}
 		return
 	}

@@ -351,12 +351,13 @@ func chatRoutes() []chatRoute {
 		{"GET /api/sidebar", fixed("/sidebar"), noBody, textJSON},
 		{"PUT /api/sidebar", fixed("/sidebar"), jsonBodyIfAny, textJSON},
 		{"DELETE /api/sidebar", fixed("/sidebar"), jsonBodyIfAny, textJSON},
-		// omit_history, and the history window (limit/before/from,
-		// docs/CHAT-HISTORY-WINDOW.md): the only parameters of the read a
+		// omit_history, the history window (limit/before/from,
+		// docs/CHAT-HISTORY-WINDOW.md) and the sends asked about (sent,
+		// docs/CHAT-STREAM-RECOVERY.md): the only parameters of the read a
 		// browser may name. approval_id and the terminal's review flags stay
 		// off this route, as they always were.
 		{"GET /api/conversations/{id}", func(r *http.Request) string {
-			return conv(r) + passThroughQuery(r, "omit_history", "limit", "before", "from")
+			return conv(r) + passThroughQuery(r, "omit_history", "limit", "before", "from", "sent")
 		}, noBody, textJSON},
 		{"DELETE /api/conversations/{id}", conv, noBody, textOK},
 		{"POST /api/conversations/{id}/approval-groups/{groupId}", func(r *http.Request) string {

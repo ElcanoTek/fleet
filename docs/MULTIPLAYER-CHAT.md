@@ -329,9 +329,10 @@ Operators can enable **Multiplayer team chats by default** via
   [TEAM-SHARING.md](TEAM-SHARING.md#team-shared-chats).
 - **An open chat follows the others' turns.** An idle, visible tab asks
   `GET /conversations/{id}/inflight` every 5 seconds: a teammate's running turn
-  streams in, and one that started and finished between two polls is read once
-  from the chat (`followOutsideTurn`). A hidden tab asks nothing until it is
-  shown again. Until QA #2101 only a chat with a patrol did this, so a
+  streams in, and one that has finished is read once from the chat, however
+  long ago it ran (`catchUp`; see
+  [CHAT-STREAM-RECOVERY.md](CHAT-STREAM-RECOVERY.md#coming-back-to-an-idle-chat)).
+  A hidden tab asks nothing until it is shown again. Until QA #2101 only a chat with a patrol did this, so a
   teammate's message needed a reload.
 - `GET /conversations/{id}/multiplayer` & `POST /conversations/{id}/multiplayer`:
   returns the multiplayer state + team roster (`roster`, `participants`,

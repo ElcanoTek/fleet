@@ -119,6 +119,10 @@ type chatStore interface {
 	LoadHistoryTail(ctx context.Context, convID string, limit int, beforeID int64) (store.HistoryWindow, error)
 	LoadHistoryFrom(ctx context.Context, convID string, fromID int64) (store.HistoryWindow, error)
 	LoadHistoryOutline(ctx context.Context, convID string, beforeID int64) ([]agent.HistoryEntry, error)
+	// What a client that holds a transcript compares it with, to learn whether
+	// the chat moved on elsewhere (GET /conversations/{id}/inflight).
+	HistoryMark(ctx context.Context, convID string) (store.HistoryMark, error)
+	ListOpenCards(ctx context.Context, userEmail, convID string) (store.OpenCards, error)
 	AppendHistory(ctx context.Context, convID string, entries []agent.HistoryEntry) ([]int64, error)
 	// Durable turn journal + gated canonical projection (#798).
 	CommitUserMessage(ctx context.Context, convID, turnID string, entry agent.HistoryEntry) (int64, error)
@@ -150,6 +154,7 @@ type chatStore interface {
 	PromoteQueuedInput(ctx context.Context, userEmail, convID, id string) (bool, error)
 	BindInputTurn(ctx context.Context, id, turnID string) (bool, error)
 	LookupInput(ctx context.Context, convID, clientID string) (*store.InputQueueRow, error)
+	SentInputs(ctx context.Context, userEmail, convID string, clientIDs []string) (map[string]store.SentInput, error)
 	LookupInputForUser(ctx context.Context, userEmail, clientID string) (*store.InputQueueRow, error)
 	SettleTurnInputs(ctx context.Context, turnID, drainedID string) (requeued, cancelled int, err error)
 	ReplaceSummary(ctx context.Context, userEmail, convID string, entry agent.HistoryEntry, snap store.SummarySnapshot) error

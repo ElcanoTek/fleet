@@ -164,6 +164,8 @@ const makeHarness = (opts: {
   // The POST /api/chat itself rejects — the lost-acknowledgement shape: the
   // server may well have taken the submission, we just never heard back.
   chatPostRejects?: boolean;
+  // Messages only this tab has, which a reload leaves at the end.
+  unsent?: Message[];
 }): Harness => {
   const store: Store = new Map([[CONV, opts.initial]]);
   for (const extra of opts.extraConvs ?? []) {
@@ -205,7 +207,7 @@ const makeHarness = (opts: {
   const loadConversation = async (convId: string) => {
     loadConversationCalls.push(convId);
     const { historyToMessages } = await import("./history");
-    store.set(convId, historyToMessages(opts.persisted));
+    store.set(convId, [...historyToMessages(opts.persisted), ...(opts.unsent ?? [])]);
     // loadConversation ends by re-probing for an in-flight turn; onLoaded lets
     // a test stand in for that trailing reattach claiming the conversation.
     opts.onLoaded?.();
@@ -1477,6 +1479,8 @@ describe("recovery arms only for a submission the server accepted", () => {
 describe("a live turn is trusted even when the POST response was lost", () => {
   it("reattaches to an inflight turn although the POST threw", async () => {
     vi.useFakeTimers();
+    // /inflight names the send its turn was started for.
+    const live = { inflight: true, turn_id: "t-live", submission_id: "" };
     const h = makeHarness({
       initial: [],
       persisted: unansweredHistory(),
@@ -1490,15 +1494,17 @@ describe("a live turn is trusted even when the POST response was lost", () => {
           ]),
       ],
       // The probe reports a LIVE turn, not a retained one.
-      inflight: [{ inflight: true, turn_id: "t-live" }],
+      inflight: [live],
     });
     const orig = globalThis.fetch;
     (globalThis as { __origFetch?: typeof fetch }).__origFetch = orig;
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        if (String(input) === "/api/chat")
+        if (String(input) === "/api/chat") {
+          live.submission_id = (JSON.parse(String(init?.body)) as { submission_id: string }).submission_id;
           throw new TypeError("Failed to fetch");
+        }
         return (globalThis as { __origFetch?: typeof fetch }).__origFetch!(
           input,
           init,
@@ -2128,6 +2134,39 @@ describe("chasing a successor is owned, gated and cancellable", () => {
     // composer must stop offering Stop.
     expect(h.streaming.has(CONV)).toBe(false);
     expect(convSlot(h, CONV).some((m) => m.failed)).toBe(false);
+  }, 20000);
+
+  it("lands a send made during the chase although an unsent message stands below it", async () => {
+    vi.useFakeTimers();
+    const h = makeHarness({
+      initial: [],
+      persisted: answeredHistory().map((e, i) => ({ ...e, id: i + 1 })),
+      unsent: [
+        { id: 900, role: "user", content: "never arrived", state: "done", sentAs: "in-900" },
+        { id: 901, role: "assistant", content: "Failed to fetch", state: "done", failed: true },
+      ],
+      streamBodies: [() => severedStream([])],
+      // The chase cannot reach the server (2, 3) until it answers that
+      // nothing runs any more.
+      inflightRejectAt: [0, 2, 3],
+      inflight: [{ inflight: true, turn_id: "t-successor" }, { inflight: false }],
+    });
+
+    const { result } = renderHook(() => useTurnStream(h.deps));
+    await result.current.submitPrompt("run the long job");
+    await vi.advanceTimersByTimeAsync(1110);
+    expect(h.streaming.has(CONV)).toBe(true);
+    // Sent while the chase holds the chat busy; the server runs it directly,
+    // and it is the last prompt it stores.
+    h.deps.streamingConvsRef.current.add(CONV);
+    await result.current.submitPrompt("run the long job");
+    h.deps.streamingConvsRef.current.delete(CONV);
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    expect(h.streaming.has(CONV)).toBe(false);
+    const reloads = h.loadConversationCalls.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(h.loadConversationCalls).toHaveLength(reloads);
   }, 20000);
 
   it("stops chasing when the user presses Stop", async () => {

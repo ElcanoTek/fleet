@@ -367,6 +367,9 @@ type cardGetStore struct {
 	resolved []store.Approval
 }
 
+func (s *cardGetStore) HistoryMark(context.Context, string) (store.HistoryMark, error) {
+	return store.HistoryMark{}, nil
+}
 func (s *cardGetStore) LoadHistory(context.Context, string) ([]agent.HistoryEntry, error) {
 	return nil, nil
 }

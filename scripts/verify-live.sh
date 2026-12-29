@@ -48,10 +48,12 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # ── 1. scrub the environment (allowlist, re-exec once) ──
 # An allowlist, not a denylist: a credential nobody thought to name must not
 # reach the server either. Everything the toolchain, Podman and Playwright need
-# is kept, plus the two knobs a caller may set (E2E_DATABASE_DSN,
-# E2E_BROWSER_CHANNEL); other E2E_* variables a shell may export (E2E_REUSE_DB,
-# E2E_SKIP_WEB, E2E_CANARY, ...) are dropped, since this script sets the ones it
-# needs and any other would change what it tests.
+# is kept, plus the knobs a caller may set (E2E_DATABASE_DSN,
+# E2E_BROWSER_CHANNEL, and FLEET_SSE_BUFFER_DURATION, with which
+# open-chat-catch-up runs against a server that forgot its turns); other E2E_*
+# variables a shell may export (E2E_REUSE_DB, E2E_SKIP_WEB, E2E_CANARY, ...) are
+# dropped, since this script sets the ones it needs and any other would change
+# what it tests.
 if [[ "${VERIFY_LIVE_SCRUBBED:-0}" != "1" ]]; then
   keep=(PATH HOME USER LOGNAME SHELL LANG LC_ALL TERM TMPDIR TZ XDG_RUNTIME_DIR
     XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME DBUS_SESSION_BUS_ADDRESS
@@ -59,6 +61,7 @@ if [[ "${VERIFY_LIVE_SCRUBBED:-0}" != "1" ]]; then
     GOPATH GOROOT GOCACHE GOMODCACHE GOFLAGS GOPROXY GONOSUMDB GOPRIVATE GOTOOLCHAIN
     NPM_CONFIG_CACHE PLAYWRIGHT_BROWSERS_PATH CI FLOW FLEET_SANDBOX_IMAGE
     FLEET_TEST_DATABASE_URL E2E_DATABASE_DSN E2E_BROWSER_CHANNEL
+    FLEET_SSE_BUFFER_DURATION
     MISE_DATA_DIR MISE_CONFIG_DIR MISE_SHELL)
   args=()
   for name in "${keep[@]}"; do

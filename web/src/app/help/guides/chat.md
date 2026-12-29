@@ -860,6 +860,15 @@ message that you did not type, such as an attached file or a note from the share
 file library, it appears as a collapsed note beside your message rather than
 inside it, so what you wrote and what was added stay visibly separate.
 
+A chat you left open catches up when you come back to its tab: a message you
+sent from another device and its reply, a patrol's run, or a card you answered
+elsewhere is there without a reload. If you are editing a message in the chat,
+it waits until you are done. A message that failed to send stays in the chat
+until you send it or open the chat again; in a chat you own, it keeps its
+**Retry** and **Edit** even when later messages have appeared below it. A reply
+that failed before the assistant had done anything keeps saying why until then
+too.
+
 Each reply from the assistant is laid out in a fixed order, top to bottom, so
 your eye lands on the answer and then on anything that needs you:
 
@@ -2541,7 +2550,7 @@ row below.
 | --- | --- |
 | **Retrying** | A connection or a service hiccupped, and the turn is retrying by itself with a short countdown. Wait. It usually clears on its own. |
 | Nothing at all for a while | A model that reasons before it writes can be silent for a minute or more, and that is not a fault. By default the platform gives a model about a minute and a quarter to start. If it still has not started, you will see **Retrying** while the platform tries again by itself, and your deployment may try a backup model after that — which usually just answers, with nothing more for you to do. If the last attempt also never starts, a card says the model did not start responding. Retry from the card, or pick a different model. |
-| **Turn failed** | The turn did not complete. The reply or the banner says why when it can. On the latest turn, **Retry** resends your last message; it is not offered when that turn was a patrol run, an automatic continue, a message from an administrator or a teammate's message in a Multiplayer chat, so send a new message instead. If it fails the same way twice, change something: the model, the ask, or the attachment. |
+| **Turn failed** | The turn did not complete. The reply or the banner says why when it can. On the latest turn, or a message of yours that never reached the server, **Retry** resends it; it is not offered when that turn was a patrol run, an automatic continue, a message from an administrator or a teammate's message in a Multiplayer chat, so send a new message instead. If it fails the same way twice, change something: the model, the ask, or the attachment. |
 | *"The workspace is at capacity right now"* | Every agent this workspace can run at once is busy, usually because several scheduled tasks start at the same time. The indicator above your account menu is red when this is the case, and a strip along the top of the message box says so. Wait a minute and send the message again. If it happens often, ask whoever owns the scheduled tasks to start them at different times. |
 | **Out of credits** | The deployment's API key has run out of credits or reached its spend limit. Top up the API key, or use **Contact licensing@elcanotek.com** on the card to add credits, then press **Retry**. |
 | Reply seems to stop | On a phone that locked, or a laptop that slept, the screen can lose the connection while the assistant keeps working. Wait a few seconds after the connection is back: the page re-checks by itself and either resumes the live stream or drops in the finished reply. If the turn had already failed while you were away, the page says what went wrong and offers **Retry** — or **Pick a different model**, when that is what the turn needed. After a long outage those checks space themselves out, so clicking back into the tab prompts one straight away. Refresh only if it is still stuck after that. The work was never lost either way. |

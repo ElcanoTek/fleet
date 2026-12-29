@@ -67,6 +67,11 @@ messages (not history rows) is the comparison that survives
 `historyToMessages`' grouping — it merges an assistant's text/tool_call/
 tool_result rows into one message but never merges user rows.
 
+The count is for a prompt whose stored row is not known. Usually it is: the tab
+holds the row, or the read that asks says it (`sent`). Then only a finished
+reply in that prompt's own turn answers it (`answersPrompt`), so the answer to
+an earlier message whose response was lost is not taken for this one's.
+
 Only a turn's reply counts as the assistant message (`isAssistantReply` in
 `history.ts`). `historyToMessages` also draws a compaction summary and a
 message that only carries fleet's notices (an administrator's notice, a model
@@ -207,10 +212,33 @@ unless a live stream has taken over, and an unexpected throw books the next
 tick rather than stranding a registered chase with no timer.
 
 It may adopt the persisted transcript **only** when `/inflight` reports
-nothing live and nothing retained. A turn is registered and exposed before its
+nothing live. A turn the server merely remembers is over and has stored its
+rows, so it is adopted and not waited for: attaching declines a finished turn,
+and until 2026-12 the chase then held the conversation busy until the server
+forgot it (`FLEET_SSE_BUFFER_DURATION`, an hour by default). A live turn is
+registered and exposed before its
 user message is committed, so during that window the canonical transcript
 still ends at the predecessor's completed answer and reads exactly like a
 finished successor; adopting there would abandon a turn that is running.
+
+**A send that never arrived has no turn to chase.** Whatever turn `/inflight`
+names is then another's, and the id the chain holds is the previous turn's. So
+before it compares ids, the chain asks what became of a prompt with no known
+row (`GET …/queue/inputs/{input_id}`). A 404 settles the slot at once, with
+**Retry**; a turn that is running is then followed. The outcome of a turn
+(`GET …/turns/{id}`) is not asked for such a prompt either: the only id at hand
+is the previous turn's, whose reason would be shown for this message.
+
+**A send that did arrive has a turn of its own to ask about**, even when the
+answer was lost before the tab learned its id and the server has gone on to
+another turn. The read that asks after the send names it (`sent`, `turn_id`), so
+the slot ends with that turn's own outcome, and the running turn is followed.
+
+**A running turn that names no send is not this one's.** The server names the
+send of every turn it starts for one; a patrol's turn, or one fleet starts itself,
+names none. Its answer is not written under the person's message, whether that
+message waits in the queue or never arrived, and also not while the server
+cannot be asked which.
 
 Ownership (`recoveryOwnedRef`) spans the chain's whole life, not merely a
 pending timer: it is set when the chain is armed and released only when the
@@ -379,6 +407,178 @@ events replayed. Beyond it there is no buffer, and `/inflight` legitimately
 reports nothing about a turn that completed perfectly. Recovery therefore does
 not depend on the retain window at all: the buffer is a fast path, Postgres is
 the source of truth, and the reconcile path is the one that always works.
+
+## Coming back to an idle chat
+
+Everything above is about a turn this tab was following. A chat also moves on
+without the tab: the person goes on with it on their phone, a patrol runs in
+it at 6 am, a teammate writes, an approval card is answered elsewhere. Nothing
+in the tab then looks unfinished, so until 2026-12 a tab return refreshed the
+chat list and left the transcript as it was. The Multiplayer and patrol poll
+did look, but learned of a finished turn only from the retained buffer, so a
+run older than `FLEET_SSE_BUFFER_DURATION`, or from before a restart, was
+never shown.
+
+`GET /conversations/{id}/inflight` now also says what is stored, read from the
+database on every call:
+
+```json
+"history_mark": { "last_id": 4182, "rows": 96, "id_sum": 392448 },
+"open_cards":   { "approvals": ["…"], "running": [], "memories": [] }
+```
+
+- `history_mark` is the newest message row's id, the number of rows and the sum
+  of their ids. A new turn, a notice, a summary, and rows deleted by an Edit or
+  Retry all move it.
+  A rename or a pin does not, which is why it is not
+  `conversations.updated_at`. The outcome row of a settled approval is left
+  out: the card itself shows that, and it would tell the tab that pressed
+  **Approve & run** that its own click was news.
+- `open_cards` lists the ids of the caller's own cards that are pending or
+  running, since settling one changes no message that `history_mark` counts.
+- If either read fails, both keys are missing and the probe answers the rest.
+  A client that does not know the keys ignores them.
+
+`GET /conversations/{id}` returns the `history_mark` its history was read at,
+except with `omit_history=1`. The mark is read before the history, so a turn
+stored between the two reads is noticed next time, never missed. If it cannot
+be read, the chat opens without it, and the next look reads the chat.
+
+**The comparison** (`web/src/app/chat/ui/catchUp.ts`). The tab keeps the mark of
+what it shows. A load sets it, and a turn the tab follows advances it by the
+rows `history.persisted` names, so its own turn is not news; a turn that
+failed after storing rows names them too, for that reason. What the tab missed
+*before* its own turn still shows: a turn added or deleted leaves the count
+different, and one run again elsewhere (as many rows, with higher ids) the
+sum. An Edit or Retry in the tab deletes rows only the server can name, so the
+tab forgets its mark and the next look reads the chat once. Cards are compared with those on screen. Only a difference, or a running turn the
+tab is not following, reads the chat again (`catchUp` in
+`chat-experience.tsx`): in the background, keeping the scroll position, the
+loaded older pages and the mounted rows.
+
+**When it looks:** on a tab return, once for the `visibilitychange` and
+`focus` that arrive together; when the browser comes back online; and on the
+poll (5 seconds in a Multiplayer chat, 15 in one with an active patrol). An
+idle return costs one probe and the chat lists.
+
+**When it does not touch the chat:**
+
+- a stream is attached, or a recovery chain owns the chat;
+- the person has opened another chat, or is opening one;
+- a message is being edited or an older page is loading. A tab return looks
+  again every 2 seconds, without a request, until that is over;
+- the server refuses the probe (403, 404): what is on screen stays, as before.
+
+These are checked again when the chat's response arrives. A probe that failed
+(a waking phone is often not online yet) is retried after 2, 5, 15 and 30
+seconds, then left to the next return.
+
+**What only the tab has.** Some of what is on screen is in no table: a message
+whose send failed, with the failed reply under it; and the reply of a turn that
+gave up before it stored anything but its prompt, which holds the reason,
+**Retry** and the model picker. One rule covers all of it, applied in one place
+(`mergeReload` in `web/src/app/chat/ui/tabOnly.ts`), for a catch-up and for a
+recovery that adopts the stored transcript alike:
+
+> A background reload replaces what the server stores and nothing else. What
+> only this tab has stays, once, in its place among the messages it was among,
+> until the server has it, or until the turn it belongs to is deleted. And no
+> reply is left in progress without something that will finish it: a stream, or
+> recovery.
+
+The known cases in which that last sentence does not hold are listed below, under
+"What it does not cover".
+
+- **What the tab has** is marked where the tab makes it: a prompt it sent
+  (`Message.sentAs`), a reply it is writing or a message steered into it
+  (`Message.madeHere`). A prompt it learns of from a turn's stream is marked with
+  the send `/inflight` names, when it is the person's own; a teammate's or a
+  patrol's is not theirs to send again, and goes when the server has no row for
+  it. So does a message the person sent again (Edit or Retry) while its first
+  turn, already failed, was still finishing on the server: the second send has
+  it now. It is never deduced from a missing row id: the loader
+  gives some stored rows none, such as a notice under a turn that failed. The
+  marks live as long as the page, like the snapshot that carries the chat over a
+  visit to Patrols or Background tasks.
+- **An owner for a reply in progress.** Leaving the chat for Patrols or
+  Background tasks, which loads no new page, drops its streams and its recovery,
+  and keeps the transcript. So every reload that is not recovery's own ends in
+  `followOpenReply`, and so does a reload that failed: it attaches to the running turn, or arms the recovery chain, which
+  ends the reply with a reason and **Retry**. A turn the server merely names is
+  not written into a reply whose prompt is not known to be stored, unless it
+  names that prompt's submission: it may be the turn before. When the server
+  went on to a later prompt, the reply's turn is over, and it ends where it
+  stands. A reply slot that is left under a reply that is over (its stream never
+  opened) goes: if that turn still runs, it is attached to anew.
+- **One turn, once.** A turn reads as `inflight` until its work after the reply
+  (title, memory, escalation) is done, seconds after its rows are stored, so a
+  load can show a turn whose events can still be replayed. `/inflight` therefore
+  names the turn's prompt: its stored row (`prompt_id`, left out until it is
+  stored) and the send it was started for (`submission_id`). It also says when
+  the turn's own rows are stored (`reply_stored`: set as they are committed, for a
+  turn that finished, failed or was stopped). The tab does not attach to a turn
+  only when the server says that **and** the stored reply is on screen
+  (`storedTurnShown`). A row under the prompt is not proof: the outcome of an
+  answered card, and a notice, are stored the moment they happen, also while the
+  turn runs. Any other turn on screen is told in the reply it already has there, a
+  failed one's included (`replySlot`), or in the message made of such rows
+  (`withTurnLast`), which is where a load puts them once the turn is over. A
+  turn whose stored prompt has a later one below it is over too, and is not
+  attached to.
+- **Its own prompt.** A turn that fails right after its prompt is stored leaves
+  that prompt with no reply, and the next turn streams in right below it. The
+  message above a reply is taken for the turn's own prompt only if the row or the
+  send `/inflight` named does not say otherwise (`promptAbove`). A running turn
+  with no `prompt_id` yet is not the one of a prompt that is already stored. If
+  a load brought its prompt just after `/inflight` said so, `history.persisted`
+  names the row, and the copy the replay added goes.
+- **A replay from the first event** starts by emptying that reply
+  (`beforeReplay`): after a visit to Patrols the tab holds half a reply and no
+  longer knows which event it had come to. Its cards and notices stay: the replay
+  announces a card as it was before the person answered it, and must not ask
+  again.
+- **Its place.** A kept reply stays under its stored prompt, below a card that
+  still waits there, since Retry is offered on the last message. A kept message
+  stays above the message it was above. One that was last goes below a turn from
+  elsewhere that has finished, and stays above one that is still running, whose
+  reply streams in at the end.
+- **Whether the server has it** is never guessed from the text: the same words
+  can come from the phone. The read names each send whose row the tab does not
+  know by the `input_id` it was sent with (`?sent=ID`, repeatable, 100 at most),
+  and the answer comes with the history:
+  `"sent": {"ID": {"state": "completed", "message_id": 4183, "turn_id": "…"}}`. No
+  entry means the server never took the send; the message stays. `message_id`
+  names its stored prompt, which replaces the tab's copy; when no load follows,
+  the tab's message takes the row, so that Retry deletes the stored turn before it
+  sends it again. One that waits in the queue, was
+  steered into a running turn, or was stored and deleted since is not kept
+  either. If the server cannot say, that read fails as a whole and the next look
+  tries again; a read that asks nothing, such as opening the chat, is not
+  affected.
+- **Retry and Edit** work on an unsent message wherever it stands, since
+  re-sending it deletes nothing, and Regenerate stays on the last turn above it.
+  A read of the chat that began before one of them deleted a turn is dropped: it
+  would bring that turn back.
+
+Opening the chat again starts from the server's copy, as before.
+
+**What it does not cover:**
+
+- A chat that is neither Multiplayer nor has an active patrol is not polled, so
+  it catches up on a return and not while it stays in view.
+- A reply can still be left in progress: when a turn stops for want of a model
+  (`turn.model_required`) and the next read fails; and when a tab was following on
+  from its own turn and the turn elsewhere failed with only its prompt stored.
+  When a message is sent in the moment after the stream of another turn failed to
+  open, and then fails too, that turn's reply reads "Thinking" until the next
+  return.
+- For a tool the bundle lists in `critical_tool_resume`: the outcome of a command
+  approved while its turn runs, whose card reads "Command running" after a visit
+  to Patrols, and the turn fleet then starts, show only on the next return.
+- The note that a memory was saved by itself, with its **Undo**, comes only over
+  the stream, after the reply is stored. A tab that loaded the stored reply
+  does not attach, so it does not show the note; a page reload never did. Before,
+  it stood beside a second copy of the reply.
 
 ## Reattaching to a turn that is already on screen
 
@@ -631,6 +831,22 @@ itself, because a chain must never hang on a grant that is not coming.
   nudge's claim, the fail-open on a refused lock, the parked beat's deadline,
   the chain's report of what its probe learned, or the election-leave in
   `releaseRecovery` each fails a named test.
+
+- `catchUp.test.ts` and `chat-experience.catchUp.test.tsx` — an idle chat
+  catching up: a turn from another device, a deleted turn, a card settled
+  elsewhere and a patrol run the server no longer holds in memory; what was
+  missed before the tab's own turn, Edit or Regenerate; messages that failed to
+  send and turns that failed; and each thing that must stop it.
+  `tabOnly.test.ts` holds the rule for what only the tab has against every
+  combination of what became of the prompt, its reply, what stands below it and
+  what the server returns, over several reloads in a row.
+  `chat-experience.sharedTurns.test.tsx` holds the sequences in which a turn is
+  on screen from its rows and from its stream; they were found by random walks
+  over the chat against a model of the server, which are not in the repository.
+  `web/e2e/live/open-chat-catch-up.spec.ts` does a turn and a card from
+  elsewhere, a send that never arrived (also over a visit to Patrols) and one
+  whose response was lost, in real browsers. Go: `history_mark_test.go`,
+  `inflight_marks_test.go`, `TestSentInputs`.
 
 - Go: `capabilities_test.go` covers the advertised cadence in both the header
   and the `fleet.capabilities` frame, and that keepalives-off advertises `0`.
