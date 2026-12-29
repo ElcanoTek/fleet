@@ -82,7 +82,7 @@ function startup(): Plugin {
     apply: "build",
     generateBundle(_options, bundle) {
       const problems = startupProblems(bundle);
-      if (problems.length) this.error(`too much to download before a page renders:\n  ${problems.join("\n  ")}`);
+      if (problems.length) this.error(`too much to download before a page renders (budgets: web/tools/startup-budget.ts):\n  ${problems.join("\n  ")}`);
     },
     transformIndexHtml: {
       order: "post",

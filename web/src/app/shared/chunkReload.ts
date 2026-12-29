@@ -5,8 +5,9 @@
 // that load can fail: the build it belongs to may be gone, or the network may
 // have dropped mid-request. React then throws into the nearest error boundary.
 // A reload fetches the current page and its current chunks, which is the fix,
-// so the error boundary in App.tsx does it for the reader, ONCE. If the reload lands on the same failure the boundary shows its
-// Reload button instead of reloading in a loop.
+// so the error boundary in App.tsx does it for the reader, ONCE, and so does
+// bootFailure.ts when the app itself did not load. If the reload lands on the
+// same failure they show a Reload button instead of reloading in a loop.
 
 // AUTO_RELOAD_WINDOW_MS is how recently an automatic reload counts as "this
 // same failure again". A page that fails again inside it is not reloaded; one
