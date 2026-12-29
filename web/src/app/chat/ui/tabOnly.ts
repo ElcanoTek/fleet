@@ -1,0 +1,259 @@
+// What only this tab has, and the one step that keeps it.
+//
+// A chat on screen is the server's transcript plus what the server does not
+// store: a message whose send failed, with the failed reply under it, and the
+// reply of a turn that gave up before it stored anything but its prompt (its
+// reason, its Retry, its model picker). A background reload reads the server's
+// part again. The rule it follows (mergeReload):
+//
+//   A background reload replaces what the server stores and nothing else.
+//   What only this tab has stays, once, in its place among the messages it
+//   was among, until the server has it, or until the turn it belongs to is
+//   deleted.
+//
+// Which stored row a send became is never guessed from its text: the reload
+// asks by the input_id the message was sent with (Message.sentAs, ?sent=).
+
+import { isAssistantReply, type Message } from "./history";
+import { keepLiveNotes } from "./transcriptCards";
+
+/**
+ * What the server holds of a send (store.SentInput). messageId is the row its
+ * prompt is stored as, 0 for none.
+ */
+export type SentInput = { state: string; messageId: number };
+/** By input_id. No entry: the server never took that send. */
+export type SentInputs = ReadonlyMap<string, SentInput>;
+
+/** The `sent` object of a chat read; undefined when the server gave none. */
+export function parseSentInputs(v: unknown): SentInputs | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  return new Map(
+    Object.entries(v as Record<string, { state?: unknown; message_id?: unknown } | null>).map(([key, s]) => [
+      key,
+      { state: String(s?.state ?? ""), messageId: typeof s?.message_id === "number" ? s.message_id : 0 },
+    ]),
+  );
+}
+
+// The server answers for this many (maxSentInputsAsked).
+const MAX_ASKED = 100;
+
+/** The chat read's URL, asking what became of each send with no known row. */
+export function askingAfterSends(url: string, messages: readonly Message[]): string {
+  const asked = messages.flatMap((m) => (m.sentAs && m.dbId === undefined ? [`sent=${encodeURIComponent(m.sentAs)}`] : []));
+  if (asked.length === 0) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}${asked.slice(-MAX_ASKED).join("&")}`;
+}
+
+type Turn = { prompt?: Message; rest: Message[]; at: number };
+
+// A turn is a prompt and what follows it, messages steered into it included.
+function turnsOf(messages: readonly Message[]): Turn[] {
+  const turns: Turn[] = [];
+  messages.forEach((m, at) => {
+    if (m.role === "user" && !m.steered) turns.push({ prompt: m, rest: [], at });
+    else if (turns.length > 0) turns[turns.length - 1].rest.push(m);
+    else turns.push({ rest: [m], at });
+  });
+  return turns;
+}
+
+const inProgress = (m: Message): boolean => m.role === "assistant" && m.state !== "done";
+const settledReply = (m: Message): boolean =>
+  m.role === "assistant" &&
+  m.state === "done" &&
+  Boolean(
+    m.failed || m.cancelled || m.modelRequired || m.content.trim() || m.reasoning?.trim() || m.toolCalls?.length,
+  );
+// Rows the server stores have an id once stored; a holder is made by a load
+// for the server's cards.
+const tabOnly = (m: Message): boolean => m.dbId === undefined && !m.cardHolder && m.kind !== "summary";
+
+/**
+ * Whether the turn a tab is waiting on has no stored prompt, by the server's
+ * word: then no stored reply can be its answer.
+ */
+export function openTurnNotStored(messages: readonly Message[], sent: SentInputs | undefined): boolean {
+  const { prompt, rest } = turnsOf(messages).at(-1) ?? { rest: [] };
+  if (!sent || !prompt?.sentAs || prompt.dbId !== undefined || rest.some(settledReply)) return false;
+  return !sent.get(prompt.sentAs)?.messageId;
+}
+
+/**
+ * mergeReload puts what only this tab has of `before` into `loaded`, the
+ * server's copy (the rule above).
+ *
+ * Placement: a kept reply stays under its stored prompt. A kept message stays
+ * above the next message it was above, or at the end, but above a prompt that
+ * is new here and has no reply yet: that turn is running, and its reply is
+ * streamed in at the end. A turn whose reply is still streaming in stays last
+ * for the same reason.
+ *
+ * `freshId`, when given, keeps the ids of the rows on screen (withHeldIds).
+ * `adopt` is recovery replacing the turn it could not follow with the server's
+ * copy: an unfinished reply is then not this tab's to keep.
+ */
+export function mergeReload(
+  before: Message[],
+  loaded: Message[],
+  options: { sent?: SentInputs; freshId?: number; adopt?: boolean } = {},
+): Message[] {
+  const { sent, freshId, adopt = false } = options;
+  const rowOf = (m: Message): number | undefined =>
+    m.dbId ?? ((m.sentAs && sent?.get(m.sentAs)?.messageId) || undefined);
+  const loadedTurns = turnsOf(loaded);
+  const byRow = new Map(loadedTurns.flatMap((t) => (t.prompt?.dbId === undefined ? [] : [[t.prompt.dbId, t] as const])));
+  const shown = new Set<string>();
+  for (const m of loaded) for (const c of [...(m.approvals ?? []), ...(m.memoryProposals ?? [])]) shown.add(c.id);
+
+  // What stays of each turn on screen, and the server's copy of its prompt.
+  const kept = turnsOf(before).map(({ prompt, rest }) => {
+    const copy = prompt && byRow.get(rowOf(prompt) ?? NaN);
+    const own = rest
+      .filter(tabOnly)
+      .filter((m) => !(adopt && inProgress(m)))
+      .map((m) => withoutCards(m, shown));
+    if (copy) {
+      const replaced = copy.rest.some((m) => isAssistantReply(m) && !m.cardHolder);
+      return { copy, own: !replaced && own.some((m) => inProgress(m) || settledReply(m)) ? own : [] };
+    }
+    if (!prompt || prompt.sentAs === undefined || prompt.dbId !== undefined) return { own: [] };
+    const record = sent?.get(prompt.sentAs);
+    // In the queue, steered into a running turn, or stored and deleted since.
+    const elsewhere = record !== undefined && !record.messageId && !["running", "cancelled"].includes(record.state);
+    // No word from the server: recovery adopts only a copy that covers the
+    // turn it was waiting on.
+    const covered = adopt && !sent && !rest.some(settledReply);
+    return { own: elsewhere || covered ? [] : [prompt, ...own] };
+  });
+
+  const keptIds = new Set(kept.flatMap((k) => k.own.map((m) => m.id)));
+  const ided = freshId === undefined ? loaded : withHeldIds(before.filter((m) => !keptIds.has(m.id)), loaded, rowOf, freshId);
+  const rows = keepLiveNotes(before, ided);
+  if (keptIds.size === 0) return rows;
+
+  const lastTurn = loadedTurns.at(-1);
+  const awaiting =
+    lastTurn?.prompt && !lastTurn.rest.some((m) => isAssistantReply(m) && !m.cardHolder) && !kept.some((k) => k.copy === lastTurn);
+  const above = new Map<Turn | undefined, Message[]>();
+  const under = new Map<Turn, Message[]>();
+  const running: Message[] = [];
+  const lifted = new Set<Turn>();
+  const slice = (t: Turn) => rows.slice(t.at, t.at + (t.prompt ? 1 : 0) + t.rest.length);
+  let next = awaiting ? lastTurn : undefined;
+  for (const { copy, own } of kept.toReversed()) {
+    if (own.some(inProgress)) {
+      if (copy) lifted.add(copy);
+      running.unshift(...(copy ? slice(copy) : []), ...own);
+      continue;
+    }
+    if (copy) {
+      under.set(copy, own);
+      next = copy;
+    } else if (own.length > 0) {
+      above.set(next, [...own, ...(above.get(next) ?? [])]);
+    }
+  }
+  return [
+    ...loadedTurns.flatMap((t) => {
+      if (lifted.has(t)) return above.get(t) ?? [];
+      const [first, ...rest] = slice(t);
+      return [...(above.get(t) ?? []), first, ...(under.get(t) ?? []), ...rest];
+    }),
+    ...(above.get(undefined) ?? []),
+    ...running,
+  ];
+}
+
+// A card the server's copy shows is not shown on the kept reply too.
+function withoutCards(m: Message, shown: ReadonlySet<string>): Message {
+  const has = (c: { id: string }) => shown.has(c.id);
+  if (!m.approvals?.some(has) && !m.memoryProposals?.some(has)) return m;
+  return {
+    ...m,
+    approvals: m.approvals?.filter((c) => !has(c)),
+    memoryProposals: m.memoryProposals?.filter((c) => !has(c)),
+  };
+}
+
+// withHeldIds gives the messages of a reload the ids they already have on
+// screen. A row is keyed by its message's id, and a reload numbers its
+// messages afresh, so without this every row is mounted anew: an opened tool
+// result closes, a form half filled in empties, and the reader's place moves.
+// A user message is matched by its stored row, a reply by its position after
+// one (its own last row changes when a card in it settles). A message that is
+// new takes an id from `freshId` on, which must be unused.
+function withHeldIds(
+  before: readonly Message[],
+  loaded: Message[],
+  rowOf: (m: Message) => number | undefined,
+  freshId: number,
+): Message[] {
+  const held = new Map<string, number>();
+  for (const [key, m] of rowKeys(before, rowOf)) {
+    if (!held.has(key)) held.set(key, m.id);
+  }
+  if (held.size === 0) return loaded;
+  let next = freshId;
+  return rowKeys(loaded, rowOf).map(([key, m]) => {
+    const id = held.get(key);
+    held.delete(key);
+    return { ...m, id: id ?? next++ };
+  });
+}
+
+function rowKeys(messages: readonly Message[], rowOf: (m: Message) => number | undefined): Array<[string, Message]> {
+  let anchor = "start";
+  let n = 0;
+  return messages.map((m, i): [string, Message] => {
+    if (m.role === "user" || m.kind === "summary") {
+      const row = rowOf(m);
+      anchor = row === undefined ? `local:${i}:${m.id}` : `row:${row}`;
+      n = 0;
+      return [anchor, m];
+    }
+    n += 1;
+    return [`${anchor}/${n}`, m];
+  });
+}
+
+const gaveUp = (m: Message): boolean =>
+  m.state === "done" && m.dbId === undefined && Boolean(m.failed || m.cancelled || m.modelRequired);
+
+/**
+ * Where the unsent message at idx ends (its replies included), or -1 when the
+ * message there is not one: a prompt this tab sent, with no stored row, whose
+ * reply has given up. A send still in progress, or being recovered, is not.
+ * Re-sending an unsent message deletes nothing on the server, so it keeps its
+ * Retry and Edit wherever later turns leave it.
+ */
+export function unsentEnd(messages: readonly Message[], idx: number): number {
+  const m = messages[idx];
+  if (!m || m.role !== "user" || m.sentAs === undefined || m.dbId !== undefined || m.steered) return -1;
+  let end = idx + 1;
+  while (end < messages.length && messages[end].role !== "user" && gaveUp(messages[end])) end++;
+  return end > idx + 1 ? end : -1;
+}
+
+/** The reply's id → its prompt's id, for every unsent message. */
+export function unsentPrompts(messages: readonly Message[]): Map<number, number> {
+  const out = new Map<number, number>();
+  messages.forEach((m, i) => {
+    for (let j = i + 1; j < unsentEnd(messages, i); j++) out.set(messages[j].id, m.id);
+  });
+  return out;
+}
+
+/** The transcript split into its unsent messages and all the rest. */
+export function splitUnsent(messages: readonly Message[]): { unsent: Message[]; rest: Message[] } {
+  const unsent: Message[] = [];
+  const rest: Message[] = [];
+  for (let i = 0; i < messages.length; ) {
+    const end = unsentEnd(messages, i);
+    if (end > 0) unsent.push(...messages.slice(i, end));
+    else rest.push(messages[i]);
+    i = end > 0 ? end : i + 1;
+  }
+  return { unsent, rest };
+}

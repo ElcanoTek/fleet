@@ -96,6 +96,7 @@ var chatQueryReads = map[string]chatQueryRead{
 	// One chat: the history window (docs/CHAT-HISTORY-WINDOW.md), and an
 	// approval card's read, whose id the browser names in the path.
 	"Server.handleConversationGet omit_history": {routes: chatRead},
+	"Server.handleConversationGet sent":         {routes: chatRead},
 	"parseHistoryWindow limit":                  {routes: chatRead},
 	"parseHistoryWindow before":                 {routes: chatRead},
 	"parseHistoryWindow from":                   {routes: chatRead},

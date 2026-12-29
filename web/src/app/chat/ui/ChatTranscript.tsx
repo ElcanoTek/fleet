@@ -110,7 +110,7 @@ import {
   turnSendersByMessageId,
   type TranscriptRow,
 } from "./transcriptRows";
-import { unsentPrompts } from "./unsent";
+import { unsentPrompts } from "./tabOnly";
 import { useStickToBottom, requestHoldPosition } from "./stickToBottom";
 import { assistantDisplayContent } from "./turnNarration";
 import { ReplyBubble, SubmissionBubble } from "./genui/SubmissionBubble";
@@ -223,7 +223,7 @@ export type ChatTranscriptProps = {
   // turn (approvalMayHaveChangedSchedules): re-read the chat's schedules so
   // the Patrol bar and the composer's clock show it.
   onSchedulesChanged?: (convId: string) => void;
-  regenerateLastAssistant: () => void | Promise<void>;
+  regenerateLastAssistant: (messageId?: number) => void | Promise<void>;
   // "Save as workflow" under a finished reply — writes the whole chat up as a
   // reusable template (see chat-experience.savePromptFromMessage).
   savePromptFromMessage: () => void;
@@ -453,7 +453,12 @@ export function ChatTranscript({
   // replays its slide-in — only genuinely new turns animate. See
   // VirtualTranscriptRow for how the gate is applied.
   // Switch & retry, held until the stream closes (docs/CHAT-ESCALATION.md).
-  const switchAndRetry = useQueuedSwitchRetry(isStreaming, currentConvKey, retryLastUserMessage);
+  // Named to the retry, which else takes the last message: an unsent one can
+  // stand below the last turn.
+  const lastTurnPromptId = lastUserMessageId ?? undefined;
+  const switchAndRetry = useQueuedSwitchRetry(isStreaming, currentConvKey, (opts) =>
+    retryLastUserMessage({ ...opts, messageId: lastTurnPromptId }),
+  );
   // Retry with the advanced model, unless a lockdown allow-list excludes it.
   const canRetryWithAdvanced = advancedRetryAllowed(isLockdown || lockdownOnly, lockdownAllowedModels, currentAdvancedModel());
   // A switch card still waiting anywhere in the chat hides Retry with: the
@@ -478,7 +483,7 @@ export function ChatTranscript({
   }, [messages, lastUserMessage, viewerEmail]);
 
   // A message the server never stored keeps its Retry and Edit under later
-  // turns: re-sending it deletes nothing (unsent.ts).
+  // turns: re-sending it deletes nothing (unsentEnd).
   const unsentPromptByReply = useMemo(() => unsentPrompts(messages), [messages]);
   const unsentPromptIds = useMemo(() => new Set(unsentPromptByReply.values()), [unsentPromptByReply]);
 
@@ -1015,10 +1020,7 @@ export function ChatTranscript({
                     const unsentPromptId = unsentPromptByReply.get(message.id);
                     const canRetry =
                       canRetryLast || (isConversationOwner && !isStreaming && unsentPromptId !== undefined);
-                    const retryTurn = () =>
-                      void retryLastUserMessage(
-                        unsentPromptId === undefined ? undefined : { messageId: unsentPromptId },
-                      );
+                    const retryTurn = () => void retryLastUserMessage({ messageId: unsentPromptId ?? lastTurnPromptId });
                     // Two signals feed the thinking indicator:
                     //
                     //   activity — the tools this turn is on: every
@@ -1712,7 +1714,7 @@ export function ChatTranscript({
                                       type="button"
                                       className="reply-action"
                                       title={tr("Ask again and replace this reply")}
-                                      onClick={() => void regenerateLastAssistant()}
+                                      onClick={() => void regenerateLastAssistant(lastTurnPromptId)}
                                     >
                                       {tr("Regenerate")}
                                     </button>
@@ -1738,7 +1740,7 @@ export function ChatTranscript({
                                       onClick={() => {
                                         const advanced = currentAdvancedModel();
                                         setSelectedModel(advanced);
-                                        void retryLastUserMessage({ model: advanced });
+                                        void retryLastUserMessage({ model: advanced, messageId: lastTurnPromptId });
                                       }}
                                     >
                                       <ReplyActionBody

@@ -54,7 +54,7 @@ type OpenCards struct {
 }
 
 // ListOpenCards reads the person's open cards in a conversation: ids only, no
-// card bodies.
+// card bodies, in a fixed order (the client compares answers as text).
 func (s *Store) ListOpenCards(ctx context.Context, userEmail, convID string) (OpenCards, error) {
 	out := OpenCards{Approvals: []string{}, Running: []string{}, Memories: []string{}}
 	rows, err := s.db.QueryContext(ctx,
@@ -64,7 +64,8 @@ func (s *Store) ListOpenCards(ctx context.Context, userEmail, convID string) (Op
 		    AND (status = 'pending' OR (status = 'approved' AND is_err IS NULL AND result_text = $3))
 		 UNION ALL
 		 SELECT 'memory', id FROM memories
-		  WHERE user_email = $4 AND conversation_id = $1 AND source = 'proposed'`,
+		  WHERE user_email = $4 AND conversation_id = $1 AND source = 'proposed'
+		  ORDER BY 1, 2`,
 		convID, strings.TrimSpace(userEmail), ApprovalExecutingSentinel, normalizeEmail(userEmail),
 	)
 	if err != nil {

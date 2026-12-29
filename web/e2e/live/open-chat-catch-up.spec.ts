@@ -107,6 +107,52 @@ test.describe("live chat: an open chat catches up", () => {
     }
   });
 
+  test("a message that never arrived stays, and one whose response was lost is shown once", async ({
+    page, login, browser, authenticatedCookies,
+  }) => {
+    test.setTimeout(180_000);
+    await login();
+    await send(page, "hello from the desk");
+    await expect(conversation(page)).toContainText(REPLY, { timeout: 60_000 });
+    const id = await conversationId(page);
+
+    // The server runs the first and its response is lost; the second never
+    // reaches it.
+    await page.route("**/api/chat", async (route) => {
+      await route.fetch();
+      await route.abort();
+    }, { times: 1 });
+    await send(page, "answered unseen");
+    await expect(conversation(page).getByText(REPLY)).toHaveCount(2, { timeout: 60_000 });
+    await page.route("**/api/chat", (route) => route.abort(), { times: 1 });
+    await send(page, "say it twice");
+    const retry = conversation(page).getByRole("button", { name: "Retry", exact: true });
+    await expect(retry).toHaveCount(1, { timeout: 30_000 });
+
+    const phone = await browser.newContext({ baseURL: new URL(page.url()).origin });
+    try {
+      await phone.addCookies(authenticatedCookies);
+      const other = await otherDevice(phone, "answered unseen");
+      await send(other, "say it twice");
+      await expect(conversation(other).getByText(REPLY)).toHaveCount(3, { timeout: 60_000 });
+      await turnForgotten(page, id);
+
+      await comeBack(page);
+      await expect(conversation(page).getByText(REPLY)).toHaveCount(3, { timeout: 15_000 });
+      await expect(conversation(page).getByText("say it twice", { exact: true })).toHaveCount(2);
+      await expect(conversation(page).getByText("answered unseen", { exact: true })).toHaveCount(1);
+      await expect(retry).toHaveCount(1);
+
+      // Sent for good, it takes nothing else with it.
+      await retry.click();
+      await expect(conversation(page).getByText(REPLY)).toHaveCount(4, { timeout: 60_000 });
+      await expect(conversation(page).getByText("say it twice", { exact: true })).toHaveCount(2);
+      await expect(retry).toHaveCount(0);
+    } finally {
+      await phone.close();
+    }
+  });
+
   test("an approval answered in another browser is settled here on return", async ({
     page, login, browser, authenticatedCookies,
   }) => {

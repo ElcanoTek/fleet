@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/ElcanoTek/fleet/internal/agent"
 )
 
 func claimDirect(t *testing.T, s *Store, convID, clientID string) (InputQueueRow, bool) {
@@ -394,4 +396,66 @@ func TestCancelStoppedDrain_OnlyAnInputThatNeverRan(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("direct", "csd-6", &direct, "t-csd-stopped", false)
+}
+
+func TestSentInputs(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	ctx := context.Background()
+	convID := seedConvAndTurn(t, s, "t1")
+	const me = "u@example.com"
+	ask := func(user string, keys ...string) map[string]SentInput {
+		t.Helper()
+		got, err := s.SentInputs(ctx, user, convID, keys)
+		if err != nil {
+			t.Fatalf("SentInputs: %v", err)
+		}
+		return got
+	}
+
+	direct, _ := claimDirect(t, s, convID, "k1")
+	if bound, err := s.BindInputTurn(ctx, direct.ID, "t1"); err != nil || !bound {
+		t.Fatalf("bind: %v %v", bound, err)
+	}
+	if got := ask(me, "k1", "never"); len(got) != 1 || got["k1"] != (SentInput{State: InputStateRunning}) {
+		t.Fatalf("before the prompt is stored = %+v", got)
+	}
+	row, err := s.CommitUserMessage(ctx, convID, "t1", windowEntry(t, "user", "text", agent.TextContent{Text: "do it"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ask("U@Example.com", "k1")["k1"]; got != (SentInput{State: InputStateRunning, MessageID: row}) {
+		t.Errorf("stored prompt = %+v, want row %d", got, row)
+	}
+	if got := ask("mate@example.com", "k1"); len(got) != 0 {
+		t.Errorf("a teammate reads another person's send: %+v", got)
+	}
+
+	// A steer is stored inside the turn that took it: that turn's prompt is
+	// not its row.
+	if _, _, err := s.EnqueueInput(ctx, InputQueueRow{
+		ID: "q-steer", ConversationID: convID, UserEmail: me, ClientInputID: "steer",
+		Message: "also this", Attachments: "[]", Mode: InputModeSteer,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := ask(me, "steer")["steer"]; got != (SentInput{State: InputStateQueued}) {
+		t.Errorf("queued = %+v", got)
+	}
+	if ok, err := s.MarkInputInjected(ctx, "q-steer", "t1"); err != nil || !ok {
+		t.Fatalf("inject: %v %v", ok, err)
+	}
+	if got := ask(me, "steer")["steer"]; got != (SentInput{State: InputStateInjected}) {
+		t.Errorf("injected = %+v, want no row of its own", got)
+	}
+
+	if err := s.SettleDirectInput(ctx, direct.ID, "t1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM messages WHERE id = $1`, row); err != nil {
+		t.Fatal(err)
+	}
+	if got := ask(me, "k1")["k1"]; got != (SentInput{State: InputStateCompleted}) {
+		t.Errorf("deleted since = %+v, want it completed with no row", got)
+	}
 }

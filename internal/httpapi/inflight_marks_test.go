@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -97,9 +98,54 @@ func TestChatOpensWithoutItsHistoryMark(t *testing.T) {
 	}
 }
 
+type sentDownStore struct{ chatStore }
+
+func (sentDownStore) SentInputs(context.Context, string, string, []string) (map[string]store.SentInput, error) {
+	return nil, errors.New("statement timeout")
+}
+
+// ?sent= tells a tab re-reading a chat which of its own sends were stored, and
+// as which row, so it never has to match messages by their text.
+func TestConversationReadSaysWhatBecameOfASend(t *testing.T) {
+	t.Parallel()
+	s := serverFixture(t)
+	h := s.Routes()
+	id := newRouteProbeConversationAs(t, h)
+	ctx := context.Background()
+	// The second key is stored under a Multiplayer participant's form.
+	for i, key := range []string{"in-1", effectiveMultiplayerInputID(windowTestOwner, "in-2")} {
+		if _, _, err := s.store.ClaimDirectInput(ctx, store.InputQueueRow{
+			ID: fmt.Sprintf("d-%d", i), ConversationID: id, UserEmail: windowTestOwner,
+			ClientInputID: key, Message: "hi", Attachments: "[]",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	_, keys := getConversation(t, h, id, "?limit=80&sent=in-1&sent=in-2&sent=never")
+	if got, want := string(keys["sent"]), `{"in-1":{"state":"running"},"in-2":{"state":"running"}}`; got != want {
+		t.Errorf("sent = %s, want %s", got, want)
+	}
+	if _, keys = getConversation(t, h, id, "?limit=80&sent=never"); string(keys["sent"]) != "{}" {
+		t.Errorf("sent = %s, want an empty answer, not a missing one", keys["sent"])
+	}
+	if _, keys = getConversation(t, h, id, "?limit=80"); keys["sent"] != nil {
+		t.Errorf("sent = %s though none was asked about", keys["sent"])
+	}
+
+	// Not known is not "never stored": the read fails and the tab asks again.
+	s.store = sentDownStore{s.store}
+	if w := do(t, h, http.MethodGet, "/conversations/"+id+"?limit=80&sent=in-1", nil, windowTestOwner); w.Code != http.StatusInternalServerError {
+		t.Errorf("with the lookup down = %d, want 500", w.Code)
+	}
+	if w := do(t, h, http.MethodGet, "/conversations/"+id+"?limit=80", nil, windowTestOwner); w.Code != http.StatusOK {
+		t.Errorf("opening the chat = %d, want 200", w.Code)
+	}
+}
+
 // A turn that fails after its side effects were stored names those rows, as a
-// finished turn does: the tab that followed it then knows them for its own
-// and does not read the chat again over the failure it shows.
+// finished turn does: the tab that followed it then knows them for its own,
+// and does not take them for news from elsewhere.
 func TestFailedTurnNamesTheRowsItStored(t *testing.T) {
 	srv, st := newSpendHarness(t, fakellm.Scenario{Steps: []fakellm.Step{
 		fakellm.BashStep("call-1", "echo hi"),

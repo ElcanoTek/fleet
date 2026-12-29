@@ -96,14 +96,13 @@ import {
   advanceHeldMark,
   cardsMoved,
   historyMoved,
-  keepRowIds,
   parseHistoryMark,
   parseStoredState,
   type StoredState,
   type HistoryMark,
 } from "./catchUp";
 import { allocMessageIds } from "./messageIds";
-import { carryUnsent, unsentInputIds, type SendOutcome } from "./unsent";
+import { askingAfterSends, mergeReload, parseSentInputs, splitUnsent } from "./tabOnly";
 import {
   attachDeferredApprovals,
   attachTranscriptCards,
@@ -3489,14 +3488,16 @@ export function ChatExperience({
     try {
       // A navigation starts over with the newest window; any other load
       // re-reads exactly what is held (historyReadQuery).
-      const url = conversationApiUrl(
+      const held = messagesByConvRef.current.get(conversationId) ?? [];
+      const readUrl = conversationApiUrl(
         conversationId,
         historyReadQuery(historyWindowsRef.current.get(conversationId), {
           startOver: claimsView,
-          heldWhole:
-            (messagesByConvRef.current.get(conversationId)?.length ?? 0) > 0,
+          heldWhole: held.length > 0,
         }),
       );
+      // A re-read keeps what only this tab has (mergeReload).
+      const url = readUrl && !claimsView ? askingAfterSends(readUrl, held) : readUrl;
       if (!url) throw new Error(tr("Unable to load conversation."));
       const acceptEpoch = autonomousAcceptedEpochRef.current;
       const response = await fetch(url, {
@@ -3585,19 +3586,8 @@ export function ChatExperience({
         admin_note?: AdminNoteState | null;
         ui_autosubmits?: UIAutoSubmitState[] | null;
         autonomous_accepted?: boolean;
+        sent?: unknown;
       };
-      // What became of the messages this tab could not send, for carryUnsent.
-      // Asked after the history was read: one the server says it stored is
-      // then in it, or stored since, which the next look finds. Before the
-      // checks below, so that they still see the present.
-      const sends = new Map<string, SendOutcome>();
-      if (!claimsView) {
-        await Promise.all(
-          unsentInputIds(messagesByConvRef.current.get(conversationId) ?? []).map(async (id) => {
-            sends.set(id, await submissionLandedRef.current(conversationId, id));
-          }),
-        );
-      }
       // The attach check at the top ran BEFORE the fetch. A reload that took
       // long enough for recovery to give up waiting on it — and for a queued
       // successor to attach in the meantime — must touch NOTHING: not the
@@ -3851,15 +3841,19 @@ export function ChatExperience({
       if (!options.preserveScroll && isCurrentLoad()) {
         pendingHistoryScrollRef.current = data.conversation.id;
       }
-      // A reload the reader did not ask for keeps their rows (keepRowIds). A
+      // A reload the reader did not ask for keeps their rows (mergeReload). A
       // navigation starts the chat over, and recovery's adoption replaces the
       // slot it was holding. The ids are drawn here, not in the updater,
       // which must stay pure.
       const keepRows = !claimsView && !options.adopt;
       const freshIds = keepRows ? allocMessageIds(next.length + 1) : 0;
       setConvMessages(data.conversation.id, (before) => {
-        const rows = keepLiveNotes(before, keepRows ? keepRowIds(before, next, freshIds) : next);
-        return claimsView ? rows : carryUnsent(before, rows, sends, userEmail);
+        if (claimsView) return keepLiveNotes(before, next);
+        return mergeReload(before, next, {
+          sent: parseSentInputs(data.sent),
+          freshId: keepRows ? freshIds : undefined,
+          adopt: options.adopt,
+        });
       });
       const mark = parseHistoryMark(data.history_mark);
       if (mark) heldMarksRef.current.set(data.conversation.id, mark);
@@ -4321,6 +4315,16 @@ export function ChatExperience({
       if (isAssistantReply(messages[i])) return messages[i].id;
     }
     return null;
+  }, [messages]);
+
+  // The last turn the server can run again (Regenerate, Edit). An unsent
+  // message below it has its own Retry and Edit and does not take them away.
+  const lastTurn = useMemo(() => {
+    const { rest } = splitUnsent(messages);
+    return {
+      userId: rest.findLast((m) => m.role === "user")?.id ?? null,
+      replyId: rest.findLast(isAssistantReply)?.id ?? null,
+    };
   }, [messages]);
 
   // summarizeConversation triggers the user-initiated "summarize and
@@ -7016,7 +7020,6 @@ export function ChatExperience({
     resendBlocked,
     resendUserMessage,
     retryLastUserMessage,
-    submissionLanded,
     queuedInputs,
     refreshQueue,
     removeQueuedInput,
@@ -7783,14 +7786,12 @@ export function ChatExperience({
   const isRecoveringConvRef = useRef(isRecoveringConv);
   const recoveryTokenRef = useRef(recoveryToken);
   const nudgeRecoveryRef = useRef(nudgeRecovery);
-  const submissionLandedRef = useRef(submissionLanded);
   // Synced after commit rather than written during render; a layout effect,
   // so they are current before any passive effect or timer reads them.
   useLayoutEffect(() => {
     isRecoveringConvRef.current = isRecoveringConv;
     recoveryTokenRef.current = recoveryToken;
     nudgeRecoveryRef.current = nudgeRecovery;
-    submissionLandedRef.current = submissionLanded;
   });
   const refreshConversationsRef = useRef(refreshConversations);
   const loadMcpServerCatalogPreviewRef = useRef(loadMcpServerCatalogPreview);
@@ -9990,8 +9991,8 @@ export function ChatExperience({
               currentConvKey={currentConvKey}
               realConvId={realConvId}
               isStreaming={isStreaming}
-              lastUserMessageId={lastUserMessageId}
-              lastAssistantMessageId={lastAssistantMessageId}
+              lastUserMessageId={lastTurn.userId}
+              lastAssistantMessageId={lastTurn.replyId}
               editLastUserSignal={editLastUserSignal}
               lockdownAllowedModels={serverConfig.lockdownAllowedModels}
               lockdownOnly={serverConfig.lockdownOnly}

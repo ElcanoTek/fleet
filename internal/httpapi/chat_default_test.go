@@ -2107,6 +2107,10 @@ func (s *fakeChatStore) BindInputTurn(_ context.Context, id, turnID string) (boo
 	return bound, nil
 }
 
+func (s *fakeChatStore) SentInputs(context.Context, string, string, []string) (map[string]store.SentInput, error) {
+	return map[string]store.SentInput{}, nil
+}
+
 func (s *fakeChatStore) LookupInputForUser(_ context.Context, userEmail, clientID string) (*store.InputQueueRow, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

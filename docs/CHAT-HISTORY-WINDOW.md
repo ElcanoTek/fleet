@@ -49,7 +49,7 @@ always got. Either way the response carries `history_mark`, how far the stored
 history went when it was read
 ([CHAT-STREAM-RECOVERY.md](CHAT-STREAM-RECOVERY.md#coming-back-to-an-idle-chat)).
 `limit` is clamped to 500; a malformed parameter is a 400. The browser gateway forwards
-`omit_history`, `limit`, `before` and `from` on this route and nothing else
+`omit_history`, `limit`, `before`, `from` and `sent` on this route and nothing else
 (`approval_id` and the terminal's review flags stay off it).
 
 A windowed response adds one key:

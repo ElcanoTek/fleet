@@ -3,15 +3,11 @@ import {
   advanceHeldMark,
   cardsMoved,
   historyMoved,
-  keepRowIds,
   parseStoredState,
   type OpenCards,
 } from "./catchUp";
 import type { Approval, Message } from "./history";
 
-const user = (id: number, dbId?: number, more: Partial<Message> = {}): Message => ({
-  id, dbId, role: "user", content: `u${id}`, state: "done", ...more,
-});
 const reply = (id: number, dbId?: number, more: Partial<Message> = {}): Message => ({
   id, dbId, role: "assistant", content: `a${id}`, state: "done", ...more,
 });
@@ -98,28 +94,5 @@ describe("parseStoredState", () => {
     expect(parseStoredState({ history_mark: { last_id: "1", rows: 1, id_sum: 1 }, open_cards: {} })).toBeNull();
     expect(parseStoredState({ history_mark: { last_id: 1, rows: 1 }, open_cards: {} })).toBeNull();
     expect(parseStoredState(null)).toBeNull();
-  });
-});
-
-describe("keepRowIds", () => {
-  it("keeps the ids on screen and gives new messages unused ones", () => {
-    const before = [user(1, 1), reply(2, 4), user(1700, 5), reply(1701, 8)];
-    // A reload numbers from 1; the last reply's row moved when its card
-    // settled, and a turn ran elsewhere.
-    const loaded = [user(1, 1), reply(2, 4), user(3, 5), reply(4, 9), user(5, 10), reply(6, 12)];
-    const out = keepRowIds(before, loaded, 5000);
-    expect(out.map((m) => m.id)).toEqual([1, 2, 1700, 1701, 5000, 5001]);
-    expect(out.map((m) => m.dbId)).toEqual([1, 4, 5, 9, 10, 12]);
-  });
-
-  it("does not hand a removed turn's ids to another turn", () => {
-    const before = [user(1, 1), reply(2, 2), user(3, 3), reply(4, 4)];
-    const out = keepRowIds(before, [user(1, 3), reply(2, 4)], 5000);
-    expect(out.map((m) => m.id)).toEqual([3, 4]);
-  });
-
-  it("leaves a first load as it is", () => {
-    const loaded = [user(1, 1), reply(2, 2)];
-    expect(keepRowIds([], loaded, 5000)).toBe(loaded);
   });
 });
