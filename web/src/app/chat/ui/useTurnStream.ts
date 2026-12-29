@@ -3389,7 +3389,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           uIdx >= 0 &&
           !next[uIdx].dbId
         ) {
-          next[uIdx] = { ...next[uIdx], dbId: userMax };
+          // A load can have brought the prompt after /inflight said that none
+          // was stored, and the replay then told it a second time.
+          if (next.some((m) => m.role === "user" && m.dbId === userMax)) next.splice(uIdx, 1);
+          else next[uIdx] = { ...next[uIdx], dbId: userMax };
         }
         return next;
       });

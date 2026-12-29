@@ -53,6 +53,8 @@ function server(mode: "plain" | "multiplayer" | "patrol" = "plain") {
     offline: false,
     // Chat reads wait here once taken: the answer is what was stored then.
     holdReads: false,
+    // The /inflight answer this many from now waits there too.
+    holdProbe: 0,
     held: [] as Array<() => void>,
     requests: [] as string[],
   };
@@ -200,12 +202,14 @@ function server(mode: "plain" | "multiplayer" | "patrol" = "plain") {
     }
     const t = s.turn;
     if (url === `${CHAT}/inflight`) {
-      return json({
+      const body = json({
         inflight: t?.running ?? false,
         ...(t ? { turn_id: t.id, last_event_id: t.frames.length, submission_id: t.input, prompt_id: t.row, reply_stored: t.stored } : {}),
         history_mark,
         open_cards: { approvals: s.approvals, running: [], memories: [] },
       });
+      if (s.holdProbe > 0 && --s.holdProbe === 0) await new Promise<void>((go) => s.held.push(go));
+      return body;
     }
     if (url.includes("/stream")) {
       if (s.streamDown) throw new TypeError("network down");
@@ -369,6 +373,27 @@ describe("a turn is on screen once", () => {
       expect(busy()).toBe(false);
     },
   );
+
+  it("when its prompt was read from the chat after /inflight had said that none was stored", async () => {
+    const { s, store, say, start, answer, end } = server("multiplayer");
+    await openChat();
+    const t = start("From my phone.", { stored: false });
+    // The check asks once before it reads the chat, and once to follow the turn.
+    s.holdProbe = 2;
+    await pass(MULTIPLAYER_POLL_MS);
+    expect(s.held).toHaveLength(1);
+    t.row = store("user", "From my phone.");
+    say("history.persisted", { entries: [{ id: t.row, role: "user" }] });
+    await pass(MULTIPLAYER_POLL_MS);
+    expect([times("From my phone."), busy()]).toEqual([1, false]);
+    s.held.forEach((go) => go());
+    await pass(500);
+    expect([times("From my phone."), busy()]).toEqual([1, true]);
+    answer("Answered on the phone.");
+    end();
+    await pass(4_000);
+    inOrder("Hello.", "From my phone.", "Answered on the phone.");
+  });
 
   it.each([
     ["the person leaves and comes back", () => leaveAndReturn()],

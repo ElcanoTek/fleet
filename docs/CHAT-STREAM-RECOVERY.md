@@ -529,7 +529,9 @@ The known cases in which that last sentence does not hold are listed below, unde
   that prompt with no reply, and the next turn streams in right below it. The
   message above a reply is taken for the turn's own prompt only if the row or the
   send `/inflight` named does not say otherwise (`promptAbove`). A running turn
-  with no `prompt_id` yet is not the one of a prompt that is already stored.
+  with no `prompt_id` yet is not the one of a prompt that is already stored. If
+  a load brought its prompt just after `/inflight` said so, `history.persisted`
+  names the row, and the copy the replay added goes.
 - **A replay from the first event** starts by emptying that reply
   (`beforeReplay`): after a visit to Patrols the tab holds half a reply and no
   longer knows which event it had come to. Its cards and notices stay: the replay
