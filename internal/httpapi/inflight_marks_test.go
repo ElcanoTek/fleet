@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/fakellm"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
@@ -179,31 +181,104 @@ func TestFailedTurnNamesTheRowsItStored(t *testing.T) {
 	}
 }
 
-// A turn goes on after its reply is stored, and /inflight says so. The probe
-// names the turn's prompt row, by which a tab that has loaded the reply from
-// the history knows not to replay the same turn beside it.
-func TestInflightNamesTheTurnsPromptRow(t *testing.T) {
-	srv, st := newSpendHarness(t, fakellm.Scenario{Steps: []fakellm.Step{fakellm.TextStep("done")}})
-	body := postSpendTurn(t, srv, map[string]any{"message": "say it", "model": spendTestModel})
-	conv := st.recordedTurnMetrics()[0].ConversationID
-	_, stored, _ := strings.Cut(body, `event: history.persisted
-data: `)
-	line, _, _ := strings.Cut(stored, "\n")
-	var first struct {
-		Entries []struct{ ID int64 } `json:"entries"`
+// probingStore asks /inflight about a turn from inside it: when the rest of its
+// rows are about to be stored, and in the work after them.
+type probingStore struct {
+	chatStore
+	probe  func(convID string) turnProbe
+	before []turnProbe
+	after  []turnProbe
+}
+
+type turnProbe struct {
+	Inflight    bool   `json:"inflight"`
+	TurnID      string `json:"turn_id"`
+	PromptID    int64  `json:"prompt_id"`
+	ReplyStored bool   `json:"reply_stored"`
+}
+
+func (s *probingStore) CommitTurnHistory(ctx context.Context, convID, turnID string, entries []agent.HistoryEntry) ([]int64, error) {
+	s.before = append(s.before, s.probe(convID))
+	return s.chatStore.CommitTurnHistory(ctx, convID, turnID, entries)
+}
+
+func (s *probingStore) RecordTurn(ctx context.Context, m store.TurnMetric) error {
+	s.after = append(s.after, s.probe(m.ConversationID))
+	return s.chatStore.RecordTurn(ctx, m)
+}
+
+// A turn goes on after its rows are stored, and /inflight says it runs. The
+// probe names the turn's prompt row, and says whether the rest is stored: by
+// the two a tab that has loaded the reply knows not to replay the same turn
+// beside it. However the turn ended, and not before.
+func TestInflightSaysWhatOfTheTurnIsStored(t *testing.T) {
+	bash := fakellm.BashStep("call-1", "echo hi")
+	for _, tc := range []struct {
+		name   string
+		steps  []fakellm.Step
+		stored bool
+	}{
+		{"completed", []fakellm.Step{bash, fakellm.TextStep("done")}, true},
+		{"failed after a tool ran", []fakellm.Step{bash, {Kind: fakellm.StepStatus, Status: http.StatusBadRequest}}, true},
+		{"stopped", []fakellm.Step{fakellm.BashStep("call-1", "sleep 30")}, true},
+		{"its rows refused", []fakellm.Step{bash, fakellm.TextStep("done")}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, st := newSpendHarness(t, fakellm.Scenario{Steps: tc.steps})
+			if !tc.stored {
+				st.commitTurnErr = errors.New("database unavailable")
+			}
+			probes := &probingStore{chatStore: st}
+			probes.probe = func(convID string) (p turnProbe) {
+				w := do(t, srv.Routes(), http.MethodGet, "/conversations/"+convID+"/inflight", nil, "u@x.com")
+				if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil {
+					t.Errorf("inflight: %v in %s", err, w.Body.String())
+				}
+				return p
+			}
+			srv.store = probes
+			done := make(chan string, 1)
+			go func() {
+				done <- postChatRequest(t, srv, map[string]any{"message": "say it", "model": spendTestModel}).Body.String()
+			}()
+			if tc.name == "stopped" {
+				stopWhenAToolRuns(t, srv)
+			}
+			body := <-done
+
+			_, first, _ := strings.Cut(body, "event: history.persisted\ndata: ")
+			line, _, _ := strings.Cut(first, "\n")
+			var prompt struct {
+				Entries []struct{ ID int64 } `json:"entries"`
+			}
+			if err := json.Unmarshal([]byte(line), &prompt); err != nil || len(prompt.Entries) != 1 {
+				t.Fatalf("the prompt's history.persisted = %q (%v)", line, err)
+			}
+			if len(probes.before) == 0 || len(probes.after) != 1 {
+				t.Fatalf("probed %d times before the commit and %d after, want 1 of each", len(probes.before), len(probes.after))
+			}
+			want := turnProbe{Inflight: true, TurnID: probes.before[0].TurnID, PromptID: prompt.Entries[0].ID}
+			if want.TurnID == "" || probes.before[0] != want {
+				t.Errorf("before the commit /inflight = %+v, want %+v", probes.before[0], want)
+			}
+			want.ReplyStored = tc.stored
+			if probes.after[0] != want {
+				t.Errorf("in the work after the turn /inflight = %+v, want %+v", probes.after[0], want)
+			}
+		})
 	}
-	if err := json.Unmarshal([]byte(line), &first); err != nil || len(first.Entries) != 1 {
-		t.Fatalf("the prompt's history.persisted = %q (%v)", line, err)
-	}
-	var probe struct {
-		TurnID   string `json:"turn_id"`
-		PromptID int64  `json:"prompt_id"`
-	}
-	w := do(t, srv.Routes(), http.MethodGet, "/conversations/"+conv+"/inflight", nil, "u@x.com")
-	if err := json.Unmarshal(w.Body.Bytes(), &probe); err != nil {
-		t.Fatalf("inflight: %v in %s", err, w.Body.String())
-	}
-	if probe.TurnID == "" || probe.PromptID != first.Entries[0].ID {
-		t.Errorf("inflight = %s, want prompt_id %d", w.Body.String(), first.Entries[0].ID)
-	}
+}
+
+func stopWhenAToolRuns(t *testing.T, srv *Server) {
+	waitForCond(t, 10*time.Second, func() bool {
+		srv.inflightMu.Lock()
+		defer srv.inflightMu.Unlock()
+		for _, e := range srv.inflight {
+			if e.buf != nil && bufferHasEvent(e.buf, "tool.call") {
+				e.cancel()
+				return true
+			}
+		}
+		return false
+	})
 }

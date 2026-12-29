@@ -8,6 +8,7 @@ import {
   mergeReload,
   openPromptRow,
   parseSentInputs,
+  promptAbove,
   replySlot,
   splitUnsent,
   storedTurnShown,
@@ -62,7 +63,7 @@ const REPLIES: Record<string, Partial<Message> | null> = {
   "failed, holding a card": { failed: true, approvals: [card("c1"), card("c2")] },
 };
 const POSITIONS = ["last", "above a stored turn", "above another unsent message"] as const;
-// What the server has besides. The last four are rows right under P.
+// What the server has besides. The last five are rows right under P.
 const SERVERS: Record<string, HistoryEntry[]> = {
   "the same": [],
   "a turn more above": rows(5),
@@ -73,8 +74,9 @@ const SERVERS: Record<string, HistoryEntry[]> = {
   "a notice under it": [{ id: 12, type: "notice", role: "system", content: { text: "note", kind: "x" } } as unknown as HistoryEntry],
   "a summary under it": [{ id: 13, type: "summary", role: "assistant", content: { text: "sum" } } as unknown as HistoryEntry],
   "a card under it": [],
+  "a card's outcome under it": [{ id: 14, type: "tool_result", role: "tool", content: { id: "call-0", name: "bash", text: "ok", is_err: false } }],
 };
-const UNDER = ["its answer", "a notice under it", "a summary under it", "a card under it"];
+const UNDER = ["its answer", "a notice under it", "a summary under it", "a card under it", "a card's outcome under it"];
 
 const cases = Object.keys(PROMPTS).flatMap((prompt) =>
   Object.keys(REPLIES).flatMap((state) =>
@@ -112,6 +114,7 @@ function setUp(c: Case) {
       ...(["a turn more below", "a copy of the text"].includes(c.server) ? extra : []),
       ...later,
     ]);
+    if (c.server === "a card's outcome under it") return loaded.map((m) => (m.dbId === 14 ? { ...m, approvals: [card("c1")] } : m));
     if (c.server !== "a card under it") return loaded;
     const at = loaded.findIndex((m) => m.dbId === 10) + 1;
     return [...loaded.slice(0, at), reply(900, "", { cardHolder: true, approvals: [card("c1")] }), ...loaded.slice(at)];
@@ -125,8 +128,8 @@ const cards = (messages: Message[]) => messages.flatMap((m) => m.approvals ?? []
 describe("mergeReload keeps what only this tab has, once and in place", () => {
   it.each(cases)("$prompt / $state / steered: $steered / $position / $server / adopt: $adopt", (c) => {
     const { before, load, sent, stored, removed, more } = setUp(c);
-    const loaded = load();
-    const out = mergeReload(before, loaded, { sent, freshId: 5000, adopt: c.adopt });
+    const everything = load();
+    const out = mergeReload(before, everything, { sent, freshId: 5000, adopt: c.adopt });
     const count = (t: string) => texts(out).filter((x) => x === t).length;
     const open = c.state === "streaming";
 
@@ -138,6 +141,12 @@ describe("mergeReload keeps what only this tab has, once and in place", () => {
     // The server went on to a later prompt: P's turn is over.
     const over = stored && (c.position === "above a stored turn" || ["a turn more below", "a copy of the text"].includes(c.server));
     const streams = kept && open && !over;
+
+    // The message made of a card's outcome says nothing: P's own reply, when it
+    // stays, has the card.
+    const folded = kept && c.server === "a card's outcome under it";
+    const loaded = everything.filter((m) => !folded || m.dbId !== 14);
+    if (UNDER.slice(3).includes(c.server)) expect(cards(out)).toContain("c1");
 
     // Everything the server has: once, in its order.
     const serverAt = loaded.map((m) =>
@@ -161,8 +170,10 @@ describe("mergeReload keeps what only this tab has, once and in place", () => {
       const at = texts(out).indexOf("reply of P");
       const underP = out.slice(texts(out).lastIndexOf("P", at) + 1, at);
       expect(texts(underP.filter((m) => m.madeHere))).toEqual(c.steered ? ["steer"] : []);
-      // Only a reply still streaming in has the server's rows above it.
-      expect(underP.filter((m) => !m.madeHere)).toHaveLength(streams && UNDER.includes(c.server) ? 1 : 0);
+      // Only a reply still streaming in has the server's rows above it, and any
+      // reply a card that waits: Retry is offered on the last message.
+      const above = (streams && UNDER.includes(c.server) && !folded) || c.server === "a card under it";
+      expect(underP.filter((m) => !m.madeHere)).toHaveLength(above ? 1 : 0);
       expect(out[at]).toMatchObject(open && over ? { state: "done", failed: true } : { state: open ? "streaming" : "done", id: 1001 });
       if (streams) expect(at).toBe(out.length - 1);
     }
@@ -332,6 +343,16 @@ describe("a turn told again by its stream", () => {
     expect(storedTurnShown([...turn(1), ...turn(10)], 10)).toBe(true);
     expect(storedTurnShown([...turn(1), user(10, "t10", { dbId: 10 }), failed], 10)).toBe(false);
     expect(storedTurnShown([...turn(1)], 10)).toBe(false);
+    // Nor when only a card's outcome, or a notice, is under its prompt: those
+    // are stored while it runs.
+    for (const beside of ["a card's outcome under it", "a notice under it"]) {
+      const loaded = historyToMessages([...rows(1), text(10, "user", "P"), ...SERVERS[beside]]);
+      expect(loaded.at(-1)?.role).toBe("assistant");
+      expect([storedTurnShown(loaded, 10), answersPrompt(loaded, 10)]).toEqual([false, false]);
+    }
+    // A turn that ended with no written reply is over all the same.
+    const summary: HistoryEntry = { id: 11, type: "turn_summary", role: "assistant", content: { cost_usd: 0 } };
+    expect(storedTurnShown(historyToMessages([text(10, "user", "P"), summary]), 10)).toBe(true);
   });
 
   it("is waited for until its reply is over", () => {
@@ -355,6 +376,26 @@ describe("a turn told again by its stream", () => {
     expect(withTurnLast(same, {})).toBe(same);
   });
 
+  it("is told where what was stored beside it stands", () => {
+    const beside = [...SERVERS["a card's outcome under it"], ...SERVERS["a notice under it"]];
+    const loaded = historyToMessages([...rows(1), text(10, "user", "P"), ...beside]);
+    const [slot] = withTurnLast(loaded, { row: 10 }).slice(-1);
+    expect(slot).toMatchObject({ state: "thinking", madeHere: true, notices: ["note"] });
+    expect(slot.dbId).toBeUndefined();
+    expect(replySlot(withTurnLast(loaded, { row: 10 }), { row: 10 })).toBe(slot.id);
+    // Another turn's stays as it is.
+    expect(withTurnLast(loaded, { row: 99 })).toBe(loaded);
+    // A reply this tab already has is the turn's, below them.
+    const reply: Message = { id: 7, role: "assistant", content: "half", state: "done", madeHere: true };
+    const [prompt, holder] = loaded.slice(-2);
+    const last = withTurnLast([prompt, reply, holder], { row: 10 });
+    expect(last).toEqual([prompt, holder, reply]);
+    expect(replySlot(last, { row: 10 })).toBe(7);
+    // Its prompt is found above them, and no other message is taken for it.
+    expect(promptAbove(last, 7)).toBe(0);
+    expect(promptAbove([...turn(1), holder, reply], 7)).toBe(-1);
+  });
+
   it("is told in the reply it has here, and in no other's", () => {
     expect(replySlot([own, thinking(4)], {})).toBe(4);
     expect(replySlot([own, failed], { sentAs: "in-3" })).toBe(4);
@@ -368,6 +409,16 @@ describe("a turn told again by its stream", () => {
     const half = reply(6, "half", { state: "streaming", madeHere: true, toolCalls: [{ id: "c", name: "bash", input: "{}", state: "done" }] });
     const before = [...turn(1), own, steered, half];
     expect(beforeReplay(before, 6)).toEqual([...turn(1), own, { id: 6, role: "assistant", content: "", state: "streaming", madeHere: true }]);
+    // What the person did with its cards stays too: no replay tells that.
+    const held = {
+      approvals: [{ ...card("c1"), status: "approved" as const }],
+      memoryProposals: [{ id: "m1", content: "tea", status: "saved" }] as unknown as Message["memoryProposals"],
+      autoSavedMemories: [{ id: "m2", content: "milk", undone: true }] as unknown as Message["autoSavedMemories"],
+      connectorReauths: [{ id: "r1", dismissed: true }] as unknown as Message["connectorReauths"],
+      notices: ["note"],
+      noticeItems: [{ text: "note" }],
+    };
+    expect(beforeReplay([own, { ...half, ...held }], 6)[1]).toEqual({ id: 6, role: "assistant", content: "", state: "streaming", madeHere: true, ...held });
     // A stored steer stays, and a failed reply is in progress again.
     const stored = { ...steered, dbId: 7 };
     expect(beforeReplay([own, stored, failed], 4)).toEqual([own, stored, { id: 4, role: "assistant", content: "", state: "thinking", madeHere: true }]);

@@ -1486,6 +1486,7 @@ func (s *Server) runTurnAsync(
 				"entries": []map[string]any{{"id": id, "role": "user"}},
 			})
 		},
+		onTerminalCommitted: func() { buf.replyStored.Store(true) },
 	}
 	turnCtx, turnPersona, personaLayer, turnStager, availableOptional, senderEmail, injectedContext := s.prepareTurnExecutionContext(
 		turnCtx, conv, user, inputKind, userInput, injectedContext, buf, commits.hasCommittedUser,

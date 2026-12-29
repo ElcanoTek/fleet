@@ -72,10 +72,12 @@ type turnBuffer struct {
 	// the Stop was for.
 	stoppedByKey atomic.Bool
 	// promptRow is the message row the turn's prompt is stored as, 0 until it
-	// is. /inflight names it, so a client can tell a turn whose reply it has
+	// is, and replyStored says the rest of the turn's rows are stored too.
+	// /inflight gives both, so a client can tell a turn whose reply it has
 	// already loaded: the turn goes on (title, memory, escalation) and reads
 	// as running for seconds after its rows are stored.
-	promptRow atomic.Int64
+	promptRow   atomic.Int64
+	replyStored atomic.Bool
 	// stoppedSteers lists the injected steer rows a Stop by key named while
 	// this turn carried them (guarded by mu): the settlement cancels them
 	// rather than return an uncommitted one to the queue.

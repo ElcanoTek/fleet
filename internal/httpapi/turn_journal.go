@@ -108,6 +108,11 @@ type turnCommits struct {
 	// delete it (store.TruncateUserTurn).
 	onUserCommitted func(id int64)
 
+	// onTerminalCommitted, when set, is told that the rest of the turn's rows
+	// are stored, however the turn ended. A turn that stored nothing after its
+	// prompt never says so.
+	onTerminalCommitted func()
+
 	mu      sync.Mutex
 	userID  int64
 	ids     []int64
@@ -147,11 +152,15 @@ var errJournalIncomplete = errors.New("the turn journal lost a write; refusing t
 // commitTerminal transactionally projects the turn's transcript before the
 // terminal event is advertised (TurnInput.CommitTerminal). A degraded journal
 // refuses success outright: the turn's side-effect record is incomplete.
-func (c *turnCommits) commitTerminal(entries []agent.HistoryEntry, _ bool) error {
+func (c *turnCommits) commitTerminal(entries []agent.HistoryEntry, _ bool) (err error) {
+	defer func() {
+		if err == nil && c.onTerminalCommitted != nil {
+			c.onTerminalCommitted()
+		}
+	}()
 	if c.journal.Degraded() {
 		return errJournalIncomplete
 	}
-	var err error
 	for attempt := 1; attempt <= 3; attempt++ {
 		cctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		var ids []int64

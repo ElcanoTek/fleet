@@ -87,6 +87,12 @@ function mockBackend(multiplayer: boolean) {
         'id: 3\nevent: text.delta\ndata: {"text":"Hi Carol."}\n\n',
         'id: 4\nevent: turn.completed\ndata: {"turn_id":"turn-carol"}\n\n',
       ].join("");
+      // A turn that is over is stored.
+      if (state.inflight) {
+        const said = { text: "Carol live.", sender_email: "carol@example.com" };
+        if (!history.some((r) => (r.content as { text?: string }).text === said.text)) history.push({ id: 6, type: "text", role: "user", content: said });
+        history.push({ id: 7, type: "text", role: "assistant", content: { text: "Hi Carol." } });
+      }
       state.inflight = false;
       return new Response(sse, {
         status: 200,
@@ -251,7 +257,7 @@ describe("an open Multiplayer chat follows a teammate's turn", () => {
     await waitFor(() => expect(screen.getByText("Hi Carol.")).toBeInTheDocument());
     expect(screen.getAllByText("Carol live.")).toHaveLength(1);
     expect(screen.getAllByText("Never arrived.")).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument());
   });
 
   it("aborts a stalled poll request so a later poll can deliver the turn", async () => {

@@ -25,7 +25,7 @@ vi.mock("@tanstack/react-virtual", () => ({
 
 const CHAT = "/api/conversations/conv-a";
 const REASON = "The model is not available.";
-type Turn = { id: string; input?: string; row?: number; frames: string[]; running: boolean; readers: Set<(f: string | null) => void> };
+type Turn = { id: string; input?: string; row?: number; stored?: boolean; frames: string[]; running: boolean; readers: Set<(f: string | null) => void> };
 
 function server(mode: "plain" | "multiplayer" | "patrol" = "plain") {
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -40,9 +40,13 @@ function server(mode: "plain" | "multiplayer" | "patrol" = "plain") {
     inputs: new Map<string, { state: string; message_id?: number; turn_id?: string }>(),
     outcomes: new Map<string, unknown>(),
     approvals: [] as string[],
+    settled: [] as Array<{ approval_id: string; tool_call_id: string }>,
+    latency: 10,
+    // The next chat read fails.
+    readDown: false,
     // What becomes of the next sends: they start a turn (or wait in the queue
-    // while one runs); start one whose response is lost, after a while; start one that has yet to store its prompt; or never
-    // arrive.
+    // while one runs); start one whose response is lost, after a while; start one
+    // that has yet to store its prompt; or never arrive.
     sends: "run" as "run" | "lost" | "unstored" | "refused" | "503",
     streamDown: false,
     lookupsDown: false,
@@ -58,19 +62,27 @@ function server(mode: "plain" | "multiplayer" | "patrol" = "plain") {
     s.rows = [...s.rows, { id: seq, type: "text", role, content: { text, ...(role === "user" ? sender : {}), ...content } }];
     return seq;
   };
+  // Answering a card stores its outcome at once, as a row of no turn, also
+  // while a turn runs.
+  const settle = (id: string, call: string) => {
+    s.approvals = s.approvals.filter((a) => a !== id);
+    s.settled = [...s.settled, { approval_id: id, tool_call_id: call }];
+    seq += 1;
+    s.rows = [...s.rows, { id: seq, type: "tool_result", role: "tool", content: { id: call, name: "bash", text: "pushed", is_err: false } }];
+  };
   const say = (event: string, data: unknown) => {
     const t = s.turn!;
     const frame = `id: ${t.frames.length + 1}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
     t.frames.push(frame);
     for (const r of t.readers) r(frame);
   };
-  const start = (text: string, o: { input?: string; stored?: boolean; kind?: string } = {}) => {
+  const start = (text: string, o: { input?: string; stored?: boolean; kind?: string; from?: string } = {}) => {
     // A patrol's turn is started for no send.
     const input = o.input ?? (o.kind ? undefined : `phone-${turns}`);
     const t: Turn = { id: `turn-${++turns}`, input, frames: [], running: true, readers: new Set() };
     s.turn = t;
     say("turn.started", { turn_id: t.id });
-    say("user.message", { text, ...sender, ...(o.kind ? { kind: o.kind } : {}) });
+    say("user.message", { text, ...sender, ...(o.from ? { sender_email: o.from } : {}), ...(o.kind ? { kind: o.kind } : {}) });
     if (input) s.inputs.set(input, { state: "running", turn_id: t.id });
     if (o.stored === false) return t;
     t.row = store("user", text, o.kind ? { kind: o.kind } : {});
@@ -83,6 +95,7 @@ function server(mode: "plain" | "multiplayer" | "patrol" = "plain") {
     const t = s.turn!;
     say("text.delta", { text });
     const id = store("assistant", soFar + text);
+    t.stored = true;
     say("turn.completed", { turn_id: t.id });
     say("history.persisted", { entries: [{ id: t.row, role: "user" }, { id, role: "assistant" }] });
   };
@@ -98,6 +111,7 @@ function server(mode: "plain" | "multiplayer" | "patrol" = "plain") {
   };
   const stream = (t: Turn, after: number, signal?: AbortSignal | null) => {
     const encoder = new TextEncoder();
+    let left = () => {};
     return new Response(
       new ReadableStream<Uint8Array>({
         start(c) {
@@ -109,8 +123,10 @@ function server(mode: "plain" | "multiplayer" | "patrol" = "plain") {
             c.close();
           };
           t.readers.add(read);
-          signal?.addEventListener("abort", () => t.readers.delete(read));
+          left = () => t.readers.delete(read);
+          signal?.addEventListener("abort", left);
         },
+        cancel: () => left(),
       }),
       { status: 200, headers: { "Content-Type": "text/event-stream", "X-Fleet-Conversation-Id": "conv-a" } },
     );
@@ -120,7 +136,7 @@ function server(mode: "plain" | "multiplayer" | "patrol" = "plain") {
     const query = new URL(String(input), "http://x").searchParams;
     s.requests.push(`${init?.method ?? "GET"} ${url}`);
     // Time for React to render the answer before this one.
-    await new Promise((r) => setTimeout(r, 10));
+    if (s.latency > 0) await new Promise((r) => setTimeout(r, s.latency));
     if (url === "/api/chat") {
       const sent = JSON.parse(String(init?.body)) as { message: string; input_id: string };
       if (s.sends === "refused") throw new TypeError("network down");
@@ -143,8 +159,13 @@ function server(mode: "plain" | "multiplayer" | "patrol" = "plain") {
       s.rows = s.rows.filter((_, i) => i < from || (next >= 0 && i >= next));
       return json({});
     }
+    if (init?.method === "POST" && url === `${CHAT}/approvals/ap-1`) {
+      settle("ap-1", "call-1");
+      return json({ status: "approved", is_err: false, result_text: "pushed-ok" });
+    }
     if (init?.method && init.method !== "GET") return json({}, 500);
-    const ids = s.rows.map((r) => r.id ?? 0);
+    // The mark leaves the outcomes of cards out (store.HistoryMark).
+    const ids = s.rows.filter((r) => r.type !== "tool_result").map((r) => r.id ?? 0);
     const history_mark = { last_id: Math.max(0, ...ids), rows: ids.length, id_sum: ids.reduce((a, b) => a + b, 0) };
     const conversation = {
       id: "conv-a", title: "Alpha chat", persona: "assistant", model: "vendor/one", pinned: false, updated_at: 1767225600,
@@ -154,6 +175,10 @@ function server(mode: "plain" | "multiplayer" | "patrol" = "plain") {
     if (url === "/api/conversations?archived=true") return json({ conversations: [] });
     if (url === "/api/personas") return json({ personas: ["assistant"], default: "assistant" });
     if (url === "/api/session") return json({ email: "user@example.com" });
+    if (url === CHAT && s.readDown) {
+      s.readDown = false;
+      return json({}, 502);
+    }
     if (url === CHAT) {
       const body = json({
         conversation,
@@ -161,6 +186,9 @@ function server(mode: "plain" | "multiplayer" | "patrol" = "plain") {
         history_mark,
         sent: Object.fromEntries(query.getAll("sent").flatMap((id) => (s.inputs.has(id) ? [[id, s.inputs.get(id)]] : []))),
         pending_approvals: s.approvals.map((id) => ({ approval_id: id, tool: "bash", summary: { command: "git push" }, tool_call_id: "" })),
+        resolved_approvals: s.settled.map((c) => ({
+          ...c, tool: "bash", summary: { command: "git push" }, status: "approved", is_err: false, result_text: "pushed-ok",
+        })),
         schedules: mode === "patrol"
           ? [{ id: "s1", conversation_id: "conv-a", kind: "interval", interval_seconds: 86400, prompt: "p", title: "Daily", status: "active", next_run_at: 4102444800, run_count: 1 }]
           : [],
@@ -172,7 +200,7 @@ function server(mode: "plain" | "multiplayer" | "patrol" = "plain") {
     if (url === `${CHAT}/inflight`) {
       return json({
         inflight: t?.running ?? false,
-        ...(t ? { turn_id: t.id, last_event_id: t.frames.length, submission_id: t.input, prompt_id: t.row } : {}),
+        ...(t ? { turn_id: t.id, last_event_id: t.frames.length, submission_id: t.input, prompt_id: t.row, reply_stored: t.stored } : {}),
         history_mark,
         open_cards: { approvals: s.approvals, running: [], memories: [] },
       });
@@ -200,7 +228,7 @@ function server(mode: "plain" | "multiplayer" | "patrol" = "plain") {
     }
     return json({}, 404);
   }));
-  return { s, store, say, start, answer, fail, end };
+  return { s, store, settle, say, start, answer, fail, end };
 }
 
 let visibility: DocumentVisibilityState = "visible";
@@ -322,10 +350,115 @@ describe("a turn is on screen once", () => {
     inOrder("Hello.", "From my phone.", "Answered on the phone.");
   });
 
-  it.each([["stored", true], ["never stored", false]])(
-    "when it failed, its prompt %s, and it still counts as running as the person comes back",
+  it.each([["its rows are stored", true], ["it runs", false]])(
+    "when %s, and the server names it before the page has drawn what it read",
     async (_, stored) => {
+      const { s, start, answer, end } = server();
+      await openChat();
+      start("From my phone.");
+      if (stored) answer("Answered on the phone.");
+      s.latency = 0;
+      await comeBack();
+      expect(times("From my phone.")).toBe(1);
+      if (!stored) answer("Answered on the phone.");
+      end();
+      await pass(4_000);
+      inOrder("Hello.", "From my phone.", "Answered on the phone.");
+      expect(busy()).toBe(false);
+    },
+  );
+
+  it.each([
+    ["the person leaves and comes back", () => leaveAndReturn()],
+    ["the page is loaded again", async () => {
+      clearChatSession();
+      await leaveAndReturn();
+    }],
+  ])("when a card in it was approved while it runs, and %s", async (_, look) => {
+    const { s, say, answer, end } = server();
+    await openChat();
+    await send("Please push.");
+    say("tool.call", { id: "call-1", name: "bash", input: "{}" });
+    s.approvals = ["ap-1"];
+    say("tool.approval_required", { approval_id: "ap-1", tool: "bash", summary: { command: "git push" } });
+    say("tool.result", { id: "call-1", name: "bash", text: "APPROVAL_REQUIRED", is_err: false });
+    await pass(200);
+    fireEvent.click(button(/^approve/i)[0]);
+    await pass(200);
+    await look();
+    expect(button("Stop generating")).toHaveLength(1);
+    inOrder("Please push.", "pushed-ok");
+    expect(transcript()).not.toContain("finished without a written reply");
+    answer("Pushed.");
+    end();
+    await pass(4_000);
+    await comeBack();
+    inOrder("Please push.", "Pushed.");
+    expect([times("pushed-ok"), button(/^approve/i).length, busy()]).toEqual([1, 0, false]);
+  });
+
+  it.each([
+    ["it is opened", async (open: () => Promise<void>) => open()],
+    ["the person comes back", async (open: () => Promise<void>, start: () => void) => {
+      await open();
+      start();
+      await comeBack();
+    }],
+  ])("when an earlier card was answered or waits, or a notice was stored, while it runs elsewhere, and %s", async (when, look) => {
+    for (const beside of ["card", "waiting card", "notice"] as const) {
+      const { s, settle, start, answer, end } = server();
+      const run = () => {
+        start("From my phone.");
+        if (beside === "card") settle("ap-0", "call-0");
+        else if (beside === "waiting card") s.approvals = ["ap-0"];
+        else s.rows = [...s.rows, { id: 90, type: "notice", role: "system", content: { text: "Model changed." } }];
+      };
+      if (when === "it is opened") run();
+      await look(openChat, run);
+      expect([beside, button("Stop generating").length, times("From my phone.")]).toEqual([beside, 1, 1]);
+      expect(transcript()).not.toContain("finished without a written reply");
+      answer("Answered on the phone.");
+      end();
+      await pass(4_000);
+      inOrder("Hello.", "From my phone.", "Answered on the phone.");
+      if (beside === "notice") expect(times("Model changed.")).toBe(1);
+      expect(button(/^approve/i)).toHaveLength(beside === "waiting card" ? 1 : 0);
+      expect(busy()).toBe(false);
+      cleanup();
+      clearChatSession();
+    }
+  });
+
+  it("when a card in it was approved and the chat cannot be read as the person returns", async () => {
+    const { s, say, answer, end } = server();
+    await openChat();
+    await send("Please push.");
+    say("tool.call", { id: "call-1", name: "bash", input: "{}" });
+    s.approvals = ["ap-1"];
+    say("tool.approval_required", { approval_id: "ap-1", tool: "bash", summary: { command: "git push" } });
+    say("memory.auto_saved", { id: "mem-1", content: "Likes tea." });
+    await pass(200);
+    fireEvent.click(button(/^approve/i)[0]);
+    await pass(200);
+    s.readDown = true;
+    await leaveAndReturn();
+    // Told again from its start, the turn does not ask for the card again.
+    expect([button(/^approve/i).length, times("pushed-ok"), times("Likes tea.")]).toEqual([0, 1, 1]);
+    answer("Pushed.");
+    end();
+    await pass(4_000);
+    inOrder("Please push.", "Pushed.");
+  });
+
+  it.each([
+    ["stored", true, []],
+    ["never stored", false, []],
+    ["stored, with an earlier card still waiting", true, ["ap-0"]],
+  ] as const)(
+    "when it failed, its prompt %s, and it still counts as running as the person comes back",
+    async (_, stored, waiting) => {
       const { s, fail, end } = server();
+      s.approvals = [...waiting];
       await openChat();
       if (!stored) s.sends = "unstored";
       await send("Please run.");
@@ -445,6 +578,73 @@ describe("a send whose answer was lost", () => {
   });
 });
 
+describe("a turn that failed with only its prompt stored", () => {
+  it("offers Retry though a card from an earlier turn still waits", async () => {
+    const { s, fail, end } = server();
+    s.approvals = ["ap-0"];
+    await openChat();
+    await send("Please run.");
+    fail();
+    end();
+    await pass(500);
+    // The turn above it was deleted on the phone, so the return reads the chat.
+    s.rows = s.rows.filter((r) => (r.id ?? 0) > 2);
+    await comeBack();
+    expect(times("Hello.")).toBe(0);
+    inOrder("Please run.", REASON);
+    expect([button("Retry").length, button(/^approve/i).length]).toEqual([1, 1]);
+  });
+});
+
+describe("a message whose turn failed before it was stored", () => {
+  it("stays, with Retry, when the page was loaded again while it ran", async () => {
+    const { s, start, answer, fail, end } = server();
+    await openChat();
+    s.sends = "unstored";
+    await send("Please run.");
+    // Only the turn's stream tells the new page of the message.
+    clearChatSession();
+    await leaveAndReturn();
+    expect(times("Please run.")).toBe(1);
+    fail();
+    end();
+    await pass(500);
+    start("From my phone.");
+    answer("Answered on the phone.");
+    end();
+    await comeBack();
+    inOrder("Hello.", "From my phone.", "Answered on the phone.", "Please run.", REASON);
+    s.sends = "run";
+    fireEvent.click(button("Retry")[0]);
+    await pass(200);
+    answer("Done.");
+    end();
+    await pass(500);
+    inOrder("Answered on the phone.", "Please run.", "Done.");
+  });
+
+  it.each([
+    ["a teammate's", "multiplayer", { from: "mate@example.com" }, MULTIPLAYER_POLL_MS],
+    ["a patrol's", "patrol", { kind: CHAT_PATROL_KIND }, PATROL_TURN_POLL_MS],
+  ] as const)("is not left as an unsent one of the person's own when it was %s", async (_, mode, by, poll) => {
+    const { start, answer, fail, end } = server(mode);
+    await openChat();
+    start("Not mine.", { ...by, input: undefined, stored: false });
+    await pass(poll + 500);
+    expect([times("Not mine."), button("Stop generating").length]).toEqual([1, 1]);
+    fail();
+    end();
+    await pass(500);
+    expect(button("Retry")).toHaveLength(0);
+    start("From my phone.");
+    answer("Answered on the phone.");
+    end();
+    await comeBack();
+    inOrder("From my phone.", "Answered on the phone.");
+    expect(times("Not mine.")).toBe(0);
+  });
+});
+
 describe("a message that never arrived", () => {
   it("has no reply in progress left under it when the next message's stream fails to open", async () => {
     const { s, start, answer, end } = server();
@@ -472,6 +672,30 @@ describe("a message that never arrived", () => {
       expect([text, times(text)]).toEqual([text, 1]);
     expect(busy()).toBe(false);
   });
+
+  it.each([["stored", true], ["yet to be stored", false]])(
+    "stays, with Retry, when a patrol starts just then, its prompt %s, and the server cannot be asked about it",
+    async (_, stored) => {
+      const { s, store, say, start, answer, end } = server("patrol");
+      await openChat();
+      s.lookupsDown = true;
+      s.sends = "503";
+      await send("From here.", 0);
+      const patrol = start("Morning check.", { kind: CHAT_PATROL_KIND, stored });
+      await pass(200);
+      if (!stored) {
+        patrol.row = store("user", "Morning check.", { kind: CHAT_PATROL_KIND });
+        say("history.persisted", { entries: [{ id: patrol.row, role: "user" }] });
+      }
+      await pass(3_000);
+      s.lookupsDown = false;
+      await leaveAndReturn();
+      answer("All quiet.");
+      end();
+      await pass(4_000);
+      expect([times("Morning check."), times("All quiet."), times("From here."), button("Retry").length]).toEqual([1, 1, 1, 1]);
+    },
+  );
 
   it.each([
     ["", false],

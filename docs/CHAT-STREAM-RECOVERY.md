@@ -486,9 +486,15 @@ recovery that adopts the stored transcript alike:
 > reply is left in progress without something that will finish it: a stream, or
 > recovery.
 
+The known cases in which that last sentence does not hold are listed below, under
+"What it does not cover".
+
 - **What the tab has** is marked where the tab makes it: a prompt it sent
   (`Message.sentAs`), a reply it is writing or a message steered into it
-  (`Message.madeHere`). It is never deduced from a missing row id: the loader
+  (`Message.madeHere`). A prompt it learns of from a turn's stream is marked with
+  the send `/inflight` names, when it is the person's own; a teammate's or a
+  patrol's is not theirs to send again, and goes when the server has no row for
+  it. It is never deduced from a missing row id: the loader
   gives some stored rows none, such as a notice under a turn that failed. The
   marks live as long as the page, like the snapshot that carries the chat over a
   visit to Patrols or Background tasks.
@@ -506,13 +512,22 @@ recovery that adopts the stored transcript alike:
   (title, memory, escalation) is done, seconds after its rows are stored, so a
   load can show a turn whose events can still be replayed. `/inflight` therefore
   names the turn's prompt: its stored row (`prompt_id`, left out until it is
-  stored) and the send it was started for (`submission_id`). The tab does not
-  attach to a turn whose stored reply is on screen (`storedTurnShown`). Any other
-  turn on screen is told in the reply it already has there, a failed one's
-  included (`replySlot`), and a replay from the first event starts by emptying
-  that reply (`beforeReplay`): after a visit to Patrols the tab holds half a reply
-  and no longer knows which event it had come to.
-- **Its place.** A kept reply stays under its stored prompt. A kept message
+  stored) and the send it was started for (`submission_id`). It also says when
+  the turn's own rows are stored (`reply_stored`: set as they are committed, for a
+  turn that finished, failed or was stopped). The tab does not attach to a turn
+  only when the server says that **and** the stored reply is on screen
+  (`storedTurnShown`). A row under the prompt is not proof: the outcome of an
+  answered card, and a notice, are stored the moment they happen, also while the
+  turn runs. Any other turn on screen is told in the reply it already has there, a
+  failed one's included (`replySlot`), or in the message made of such rows
+  (`withTurnLast`), which is where a load puts them once the turn is over.
+- **A replay from the first event** starts by emptying that reply
+  (`beforeReplay`): after a visit to Patrols the tab holds half a reply and no
+  longer knows which event it had come to. Its cards and notices stay: the replay
+  announces a card as it was before the person answered it, and must not ask
+  again.
+- **Its place.** A kept reply stays under its stored prompt, below a card that
+  still waits there, since Retry is offered on the last message. A kept message
   stays above the message it was above, or at the end, but above a prompt that
   is new to the tab and still waits for its reply. A turn whose reply is
   streaming in is last.
@@ -536,9 +551,20 @@ recovery that adopts the stored transcript alike:
 
 Opening the chat again starts from the server's copy, as before.
 
-**What it does not cover:** a chat that is neither Multiplayer nor has an
-active patrol is not polled, so it catches up on a return and not while it
-stays in view.
+**What it does not cover:**
+
+- A chat that is neither Multiplayer nor has an active patrol is not polled, so
+  it catches up on a return and not while it stays in view.
+- A reply can still be left in progress: when a turn stops for want of a model
+  (`turn.model_required`) and the next read fails; and when a tab was following on
+  from its own turn and the turn elsewhere failed with only its prompt stored.
+  When a message is sent in the moment after the stream of another turn failed to
+  open, and then fails too, that turn's reply reads "Thinking" until the next
+  return.
+- The note that a memory was saved by itself, with its **Undo**, comes only over
+  the stream, after the reply is stored. A tab that loaded the stored reply
+  does not attach, so it does not show the note; a page reload never did. Before,
+  it stood beside a second copy of the reply.
 
 ## Reattaching to a turn that is already on screen
 
