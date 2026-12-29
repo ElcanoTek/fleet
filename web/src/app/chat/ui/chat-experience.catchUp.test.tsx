@@ -46,19 +46,73 @@ function mockBackend(opts: { patrol?: boolean } = {}) {
     readsDown: false,
     inflightDown: 0,
     refuseSend: false,
-    ownTurn: [] as string[],
+    truncateDown: false,
+    // What the server knows of each send, by its input_id.
+    inputs: new Map<string, string>(),
+    lastInputId: "",
   };
   const gates: Array<{ url: string; open: () => void }> = [];
   let gated: string | null = null;
-  const mark = () => ({ last_id: Math.max(...state.history.map((e) => e.id ?? 0)), rows: state.history.length });
+  const ids = () => state.history.map((e) => e.id ?? 0);
+  const mark = () => ({
+    last_id: Math.max(0, ...ids()),
+    rows: state.history.length,
+    id_sum: ids().reduce((a, b) => a + b, 0),
+  });
+  // Ids only rise, deleted rows' too.
+  let seq = 2;
+  const store = (role: "user" | "assistant", text: string) => {
+    seq += 1;
+    state.history = [...state.history, { id: seq, type: "text", role, content: { text } }];
+    return { id: seq, role };
+  };
+  // A turn as the server streams it, each frame on its own: in one chunk the
+  // tab settles the reply by reading the chat, which hides what it missed.
+  const streamTurn = (text: string) => {
+    const encoder = new TextEncoder();
+    const turnId = `turn-${seq}`;
+    let n = 0;
+    const body = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const send = async (event: string, data: unknown) => {
+          n += 1;
+          controller.enqueue(encoder.encode(`id: ${n}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+          await new Promise((r) => setTimeout(r, 60));
+        };
+        await send("turn.started", { turn_id: turnId });
+        const prompt = store("user", text);
+        await send("history.persisted", { entries: [prompt] });
+        await send("text.delta", { text: `Answer to: ${text}` });
+        const answer = store("assistant", `Answer to: ${text}`);
+        await send("turn.completed", { turn_id: turnId });
+        await send("history.persisted", { entries: [prompt, answer] });
+        controller.close();
+      },
+    });
+    return new Response(body, {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream", "X-Fleet-Conversation-Id": "conv-a" },
+    });
+  };
+  // mode=edit_last&row=N: that prompt and its turn, up to the next prompt.
+  const truncate = (row: number) => {
+    const from = state.history.findIndex((e) => e.id === row);
+    const next = state.history.findIndex((e, i) => i > from && e.role === "user");
+    state.history = state.history.filter((_, i) => i < from || (next >= 0 && i >= next));
+  };
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = withoutHistoryWindow(String(input));
     if (url === "/api/chat") {
+      const sent = JSON.parse(String(init?.body)) as { message: string; input_id: string };
+      state.lastInputId = sent.input_id;
       if (state.refuseSend) throw new TypeError("network down");
-      return new Response(state.ownTurn.join(""), {
-        status: 200,
-        headers: { "Content-Type": "text/event-stream", "X-Fleet-Conversation-Id": "conv-a" },
-      });
+      state.inputs.set(sent.input_id, "completed");
+      return streamTurn(sent.message);
+    }
+    if (url.includes("/truncate")) {
+      if (state.truncateDown) return json({}, 500);
+      truncate(Number(new URL(url, "http://x").searchParams.get("row")));
+      return json({});
     }
     if (init?.method && init.method !== "GET") return json({}, 500);
     if (gated === url) {
@@ -105,6 +159,10 @@ function mockBackend(opts: { patrol?: boolean } = {}) {
       });
     }
     if (url.endsWith("/inflight")) return json({ inflight: false });
+    if (url.includes("/queue/inputs/")) {
+      const known = state.inputs.get(url.split("/").pop() ?? "");
+      return known ? json({ input: { state: known } }) : json({}, 404);
+    }
     if (url.includes("/queue")) return json({ items: [] });
     return json({}, 404);
   });
@@ -116,14 +174,12 @@ function mockBackend(opts: { patrol?: boolean } = {}) {
     reads: () => count(CHAT),
     probes: () => count(`${CHAT}/inflight`),
     lists: () => count("/api/conversations"),
+    sends: () => fetchMock.mock.calls.filter(([u]) => String(u) === "/api/chat").length,
     turnElsewhere: (prompt: string, answer: string) => {
-      const next = mark().last_id + 1;
-      state.history = [
-        ...state.history,
-        { id: next, type: "text", role: "user", content: { text: prompt } },
-        { id: next + 1, type: "text", role: "assistant", content: { text: answer } },
-      ];
+      store("user", prompt);
+      store("assistant", answer);
     },
+    truncate,
     hold: (url: string) => {
       gated = url;
     },
@@ -137,6 +193,13 @@ async function advance(ms: number) {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
   });
+}
+// Time passing while a turn streams: in small steps, so that each frame is on
+// screen before the next, as in a browser. In one step React commits nothing
+// until the end, and the tab reads the chat to settle a reply it takes for cut
+// off, which hides what it missed.
+async function play(ms: number) {
+  for (let t = 0; t < ms; t += 20) await advance(20);
 }
 // The tab is left and shown again. A browser fires both events.
 async function comeBack(away = 60_000) {
@@ -158,23 +221,30 @@ async function openChat() {
 }
 const composer = () => screen.getByRole("textbox", { name: /message/i });
 
-// A turn this tab sends and follows to its end, stored under the next two ids.
-async function runTurnHere(backend: ReturnType<typeof mockBackend>) {
-  const prompt = Math.max(...backend.state.history.map((e) => e.id ?? 0)) + 1;
-  const rows = [{ id: prompt, role: "user" }, { id: prompt + 1, role: "assistant" }];
-  backend.state.ownTurn = [
-    ["turn.started", { turn_id: "turn-own" }],
-    ["history.persisted", { entries: rows.slice(0, 1) }],
-    ["text.delta", { text: "Own answer." }],
-    ["turn.completed", { turn_id: "turn-own" }],
-    ["history.persisted", { entries: rows }],
-  ].map(([event, data], i) => `id: ${i + 1}\nevent: ${event as string}\ndata: ${JSON.stringify(data)}\n\n`);
-  fireEvent.change(composer(), { target: { value: "From here." } });
+function type(text: string) {
+  fireEvent.change(composer(), { target: { value: text } });
   fireEvent.keyDown(composer(), { key: "Enter" });
-  await waitFor(() => expect(screen.getByText("Own answer.")).toBeInTheDocument());
-  backend.turnElsewhere("From here.", "Own answer.");
-  await advance(2_000);
 }
+// A turn this tab sends and follows to its end.
+async function runTurnHere(text = "From here.") {
+  type(text);
+  await play(1_000);
+  expect(screen.getByText(`Answer to: ${text}`)).toBeInTheDocument();
+}
+// A send whose request never reached the server.
+async function failSendHere(backend: ReturnType<typeof mockBackend>, text: string) {
+  backend.state.refuseSend = true;
+  type(text);
+  await advance(3_000);
+  expect(screen.getByText(text)).toBeInTheDocument();
+  backend.state.refuseSend = false;
+}
+// The transcript's text, top to bottom, as far as `wanted` names it.
+const order = (...wanted: string[]) => {
+  const seen = screen.getByRole("region", { name: "Conversation" }).textContent ?? "";
+  return wanted.map((w) => [seen.indexOf(w), w] as const).filter(([at]) => at >= 0).sort((a, b) => a[0] - b[0]).map(([, w]) => w);
+};
+const articleOf = (text: string) => screen.getByText(text).closest("article")!;
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -236,10 +306,10 @@ describe("coming back to an idle chat", () => {
     await comeBack();
     await waitFor(() => expect(screen.getByText("Answered on the phone.")).toBeInTheDocument());
     const caughtUpWith = backend.state.history;
-    await runTurnHere(backend);
+    await runTurnHere();
     backend.state.history = caughtUpWith;
     await comeBack();
-    await waitFor(() => expect(screen.queryByText("Own answer.")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText("Answer to: From here.")).not.toBeInTheDocument());
     expect(screen.getByText("Answered on the phone.")).toBeInTheDocument();
   });
 
@@ -273,8 +343,7 @@ describe("coming back to an idle chat", () => {
   it("does not take the turn this tab just ran for news", async () => {
     const backend = mockBackend();
     await openChat();
-    await runTurnHere(backend);
-    // Settling the turn's own row may read the chat; the return may not.
+    await runTurnHere();
     const reads = backend.reads();
     await comeBack();
     expect(backend.reads()).toBe(reads);
@@ -330,20 +399,6 @@ describe("coming back to an idle chat", () => {
     await waitFor(() => expect(screen.getByText("Answered on the phone.")).toBeInTheDocument());
   });
 
-  it("keeps a message the server never took", async () => {
-    const backend = mockBackend();
-    await openChat();
-    backend.state.refuseSend = true;
-    fireEvent.change(composer(), { target: { value: "Never arrived." } });
-    fireEvent.keyDown(composer(), { key: "Enter" });
-    await waitFor(() => expect(screen.getAllByText("Never arrived.").length).toBeGreaterThan(0));
-    await advance(5_000);
-    backend.turnElsewhere("From my phone.", "Answered on the phone.");
-    await comeBack();
-    await advance(CATCH_UP_WAIT_MS * 2);
-    expect(screen.getAllByText("Never arrived.").length).toBeGreaterThan(0);
-  });
-
   it("leaves a chat opened during the check alone", async () => {
     const backend = mockBackend();
     await openChat();
@@ -387,6 +442,19 @@ describe("coming back to an idle chat", () => {
     await waitFor(() => expect(screen.getByText("Answered on the phone.")).toBeInTheDocument());
   });
 
+  it("asks nothing more once the page is gone", async () => {
+    const backend = mockBackend();
+    await openChat();
+    backend.hold(`${CHAT}/inflight`);
+    await comeBack();
+    const probes = backend.probes();
+    backend.state.inflightDown = 1;
+    cleanup();
+    backend.release(`${CHAT}/inflight`);
+    await advance(60_000);
+    expect(backend.probes()).toBe(probes);
+  });
+
   it("leaves what is on screen when the chat is no longer the viewer's", async () => {
     const backend = mockBackend();
     await openChat();
@@ -398,6 +466,136 @@ describe("coming back to an idle chat", () => {
     expect(screen.getByText("Hello.")).toBeInTheDocument();
     expect(backend.probes()).toBe(probes + 1);
     expect(backend.reads()).toBe(reads);
+  });
+});
+
+describe("what this tab missed before its own turn", () => {
+  const phone = ["From my phone.", "Answered on the phone."] as const;
+  const press = (name: RegExp | string) => fireEvent.click(screen.getByRole("button", { name }));
+  async function editTo(text: string) {
+    press(/^edit/i);
+    const editor = screen.getByDisplayValue("Hello there.");
+    fireEvent.change(editor, { target: { value: text } });
+    fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true });
+    await play(1_000);
+    expect(screen.getByText(`Answer to: ${text}`)).toBeInTheDocument();
+  }
+
+  it.each([["stored", false], ["refused by the server", true]])(
+    "is shown after an Edit whose delete is %s",
+    async (_, down) => {
+      const backend = mockBackend();
+      await openChat();
+      backend.turnElsewhere(...phone);
+      backend.state.truncateDown = down;
+      await editTo("Hello again.");
+      expect(screen.queryByText(phone[1])).not.toBeInTheDocument();
+      await comeBack();
+      expect(screen.getByText(phone[1])).toBeInTheDocument();
+      expect(screen.getByText("Answer to: Hello again.")).toBeInTheDocument();
+    },
+  );
+
+  it("is shown after a Regenerate", async () => {
+    const backend = mockBackend();
+    await openChat();
+    backend.turnElsewhere(...phone);
+    await runTurnHere();
+    press("Regenerate");
+    await play(1_000);
+    expect(screen.queryByText(phone[1])).not.toBeInTheDocument();
+    await comeBack();
+    expect(screen.getByText(phone[1])).toBeInTheDocument();
+  });
+
+  it("is shown when it was the last turn, run again with as many rows", async () => {
+    const backend = mockBackend();
+    await openChat();
+    backend.truncate(1);
+    backend.turnElsewhere("Hello there.", "A better hello.");
+    await runTurnHere();
+    await comeBack();
+    expect(screen.getByText("A better hello.")).toBeInTheDocument();
+    expect(screen.queryByText("Hello.")).not.toBeInTheDocument();
+  });
+
+  it("is dropped again when it was deleted after the read that showed it", async () => {
+    const backend = mockBackend();
+    await openChat();
+    backend.turnElsewhere("Kept.", "Kept answer.");
+    backend.hold(CHAT);
+    await comeBack();
+    // Stored after the probe, so in the chat read alone.
+    const probed = backend.state.history;
+    backend.turnElsewhere(...phone);
+    backend.release(CHAT);
+    await advance(50);
+    expect(screen.getByText(phone[1])).toBeInTheDocument();
+    backend.state.history = probed;
+    await comeBack();
+    expect(screen.queryByText(phone[1])).not.toBeInTheDocument();
+    expect(screen.getByText("Kept answer.")).toBeInTheDocument();
+  });
+});
+
+describe("a message the server never took", () => {
+  it("stays under what came from elsewhere, and its Retry sends it once", async () => {
+    const backend = mockBackend();
+    await openChat();
+    await failSendHere(backend, "Never arrived.");
+    backend.turnElsewhere("From my phone.", "Answered on the phone.");
+    await comeBack();
+    expect(order("Never arrived.", "Answered on the phone.", "Hello.")).toEqual([
+      "Hello.", "Answered on the phone.", "Never arrived.",
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await play(1_000);
+    expect(screen.getByText("Answer to: Never arrived.")).toBeInTheDocument();
+    expect(screen.getAllByText("Never arrived.")).toHaveLength(1);
+    expect(backend.sends()).toBe(2);
+    expect(screen.getByText("Answered on the phone.")).toBeInTheDocument();
+  });
+
+  it("does not keep a patrol's runs away, and can still be retried or edited under later turns", async () => {
+    const backend = mockBackend({ patrol: true });
+    await openChat();
+    await failSendHere(backend, "Never arrived.");
+    await failSendHere(backend, "Nor did this.");
+    await runTurnHere("This one did.");
+    backend.turnElsewhere("Morning check.", "All quiet at 6 am.");
+    await advance(PATROL_TURN_POLL_MS + 50);
+    const all = ["Hello.", "Never arrived.", "Nor did this.", "Answer to: This one did.", "All quiet at 6 am."];
+    expect(order(...all)).toEqual(all);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Retry" })[0]);
+    await play(1_000);
+    expect(screen.getAllByText("Never arrived.")).toHaveLength(1);
+    expect(order(...all, "Answer to: Never arrived.")).toEqual([
+      "Hello.", "Nor did this.", "Answer to: This one did.", "All quiet at 6 am.", "Never arrived.", "Answer to: Never arrived.",
+    ]);
+
+    fireEvent.click(articleOf("Nor did this.").querySelector('button[aria-label="Edit"]')!);
+    const editor = screen.getByDisplayValue("Nor did this.");
+    fireEvent.change(editor, { target: { value: "But now it does." } });
+    fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true });
+    await play(1_000);
+    expect(screen.queryByText("Nor did this.")).not.toBeInTheDocument();
+    expect(screen.getByText("Answer to: But now it does.")).toBeInTheDocument();
+    // Nothing that was stored went with either.
+    expect(screen.getByText("Answer to: This one did.")).toBeInTheDocument();
+    expect(backend.state.history.map((e) => e.content.text)).toContain("All quiet at 6 am.");
+  });
+
+  it("is not shown twice when it did arrive", async () => {
+    const backend = mockBackend();
+    await openChat();
+    await failSendHere(backend, "Arrived late.");
+    backend.turnElsewhere("Arrived late.", "Late answer.");
+    backend.state.inputs.set(backend.state.lastInputId, "completed");
+    await comeBack();
+    expect(screen.getByText("Late answer.")).toBeInTheDocument();
+    expect(screen.getAllByText("Arrived late.")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 });
 

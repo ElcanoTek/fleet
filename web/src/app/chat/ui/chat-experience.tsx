@@ -96,13 +96,14 @@ import {
   advanceHeldMark,
   cardsMoved,
   historyMoved,
-  holdsUnsentMessage,
   keepRowIds,
   parseHistoryMark,
   parseStoredState,
-  type HeldMark,
+  type StoredState,
+  type HistoryMark,
 } from "./catchUp";
 import { allocMessageIds } from "./messageIds";
+import { carryUnsent, unsentInputIds, type SendOutcome } from "./unsent";
 import {
   attachDeferredApprovals,
   attachTranscriptCards,
@@ -743,7 +744,7 @@ export function ChatExperience({
   // How far the stored history each conversation's transcript reflects goes
   // (catchUp.ts): set by every load, moved by the turns this tab follows. No
   // entry: not known, and the next look reads the chat.
-  const heldMarksRef = useRef(new Map<string, HeldMark>());
+  const heldMarksRef = useRef(new Map<string, HistoryMark>());
   // What the server said about each conversation when catchUp last read it. A
   // difference that survives that read (a card the chat read does not serve)
   // is not one another read can settle. Dropped when the transcript moves in
@@ -1989,7 +1990,7 @@ export function ChatExperience({
     // A chat this tab just started: nothing of it is stored but what the
     // stream goes on to name.
     if (isPendingKey(oldKey) && !heldMarksRef.current.has(newKey)) {
-      heldMarksRef.current.set(newKey, { lastId: 0, rows: 0 });
+      heldMarksRef.current.set(newKey, { lastId: 0, rows: 0, idSum: 0 });
     }
     setMessagesByConv((prev) => {
       const slot = prev.get(oldKey);
@@ -3585,6 +3586,18 @@ export function ChatExperience({
         ui_autosubmits?: UIAutoSubmitState[] | null;
         autonomous_accepted?: boolean;
       };
+      // What became of the messages this tab could not send, for carryUnsent.
+      // Asked after the history was read: one the server says it stored is
+      // then in it, or stored since, which the next look finds. Before the
+      // checks below, so that they still see the present.
+      const sends = new Map<string, SendOutcome>();
+      if (!claimsView) {
+        await Promise.all(
+          unsentInputIds(messagesByConvRef.current.get(conversationId) ?? []).map(async (id) => {
+            sends.set(id, await submissionLandedRef.current(conversationId, id));
+          }),
+        );
+      }
       // The attach check at the top ran BEFORE the fetch. A reload that took
       // long enough for recovery to give up waiting on it — and for a queued
       // successor to attach in the meantime — must touch NOTHING: not the
@@ -3844,9 +3857,10 @@ export function ChatExperience({
       // which must stay pure.
       const keepRows = !claimsView && !options.adopt;
       const freshIds = keepRows ? allocMessageIds(next.length + 1) : 0;
-      setConvMessages(data.conversation.id, (before) =>
-        keepLiveNotes(before, keepRows ? keepRowIds(before, next, freshIds) : next),
-      );
+      setConvMessages(data.conversation.id, (before) => {
+        const rows = keepLiveNotes(before, keepRows ? keepRowIds(before, next, freshIds) : next);
+        return claimsView ? rows : carryUnsent(before, rows, sends, userEmail);
+      });
       const mark = parseHistoryMark(data.history_mark);
       if (mark) heldMarksRef.current.set(data.conversation.id, mark);
       else heldMarksRef.current.delete(data.conversation.id);
@@ -6975,7 +6989,9 @@ export function ChatExperience({
       caughtUpToRef.current.delete(convId);
     },
     onHistoryRemoved: (convId) => {
-      heldMarksRef.current.set(convId, { lastId: 0, rows: null });
+      // Which rows went, or whether any did, only the server knows. A guess
+      // would hide a turn this tab had missed, so the next look reads.
+      heldMarksRef.current.delete(convId);
       caughtUpToRef.current.delete(convId);
     },
     onAutonomousAcceptanceRequired: (convKey) => {
@@ -7000,6 +7016,7 @@ export function ChatExperience({
     resendBlocked,
     resendUserMessage,
     retryLastUserMessage,
+    submissionLanded,
     queuedInputs,
     refreshQueue,
     removeQueuedInput,
@@ -7766,12 +7783,14 @@ export function ChatExperience({
   const isRecoveringConvRef = useRef(isRecoveringConv);
   const recoveryTokenRef = useRef(recoveryToken);
   const nudgeRecoveryRef = useRef(nudgeRecovery);
+  const submissionLandedRef = useRef(submissionLanded);
   // Synced after commit rather than written during render; a layout effect,
   // so they are current before any passive effect or timer reads them.
   useLayoutEffect(() => {
     isRecoveringConvRef.current = isRecoveringConv;
     recoveryTokenRef.current = recoveryToken;
     nudgeRecoveryRef.current = nudgeRecovery;
+    submissionLandedRef.current = submissionLanded;
   });
   const refreshConversationsRef = useRef(refreshConversations);
   const loadMcpServerCatalogPreviewRef = useRef(loadMcpServerCatalogPreview);
@@ -7997,11 +8016,9 @@ export function ChatExperience({
         loadConversationSettledGenRef.current === navGenAtStart &&
         !attachedConvIdsRef.current.has(convId) &&
         !isRecoveringConvRef.current(convId);
-      // A message the server never took lives only here; an older page in
-      // flight would no longer fit what is loaded; and new turns under an
-      // open editor would refuse its Resend.
+      // An older page in flight would no longer fit what is loaded, and new
+      // turns under an open editor would refuse its Resend.
       const inUse = () =>
-        holdsUnsentMessage(messagesByConvRef.current.get(convId) ?? []) ||
         earlierLoadingRef.current.has(convId) ||
         document.querySelector("[data-prompt-editor]") !== null;
       const url = conversationApiUrl(convId, "/inflight");
@@ -8030,23 +8047,18 @@ export function ChatExperience({
           void reattachToConvRef.current(convId);
           return "settled";
         }
-        const saw = JSON.stringify(stored);
+        // What was read, for the next look to compare with.
+        const signature = (state: StoredState | null) => JSON.stringify(state);
         const moved =
           stored !== null &&
-          saw !== caughtUpToRef.current.get(convId) &&
+          signature(stored) !== caughtUpToRef.current.get(convId) &&
           (historyMoved(heldMarksRef.current.get(convId), stored.mark) ||
             cardsMoved(
               messagesByConvRef.current.get(convId) ?? [],
               stored.cards,
               historyWindowsRef.current.get(convId)?.deferredApprovals,
             ));
-        if (!running && !moved) {
-          // The count this tab could not know after its own Edit or Retry.
-          if (stored && !historyMoved(heldMarksRef.current.get(convId), stored.mark)) {
-            heldMarksRef.current.set(convId, stored.mark);
-          }
-          return "settled";
-        }
+        if (!running && !moved) return "settled";
         if (inUse()) return "waiting";
         let applied = false;
         await loadConversationRef.current(convId, {
@@ -8057,7 +8069,9 @@ export function ChatExperience({
           mayApply: () => ours() && !inUse(),
           onApplied: () => {
             applied = true;
-            caughtUpToRef.current.set(convId, saw);
+            // The history as it was read, which may be newer than the probe's.
+            const mark = heldMarksRef.current.get(convId) ?? stored?.mark;
+            if (stored && mark) caughtUpToRef.current.set(convId, signature({ ...stored, mark }));
           },
         });
         if (applied || !ours()) return "settled";
@@ -8081,12 +8095,13 @@ export function ChatExperience({
   useEffect(() => {
     let lastReturnAt = -Infinity;
     let timer: number | undefined;
+    let disposed = false;
     // Tab-return catch-up, seen through: an ordinary chat is not polled, so a
     // look that could not finish has to come back by itself.
     const catchUpOnReturn = async (convId: string, failures = 0): Promise<void> => {
       window.clearTimeout(timer);
       const outcome = await catchUp(convId);
-      if (outcome === "settled") return;
+      if (outcome === "settled" || disposed) return;
       const wait = outcome === "waiting" ? CATCH_UP_WAIT_MS : CATCH_UP_RETRY_MS[failures];
       if (wait === undefined) return;
       window.clearTimeout(timer);
@@ -8187,6 +8202,7 @@ export function ChatExperience({
     window.addEventListener("focus", handle);
     window.addEventListener("online", handle);
     return () => {
+      disposed = true;
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", handle);
       window.removeEventListener("focus", handle);

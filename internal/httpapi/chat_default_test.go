@@ -400,6 +400,7 @@ func (s *fakeChatStore) HistoryMark(_ context.Context, convID string) (store.His
 	mark := store.HistoryMark{Rows: int64(len(s.history[convID]))}
 	for _, e := range s.history[convID] {
 		mark.LastID = max(mark.LastID, e.ID)
+		mark.IDSum += e.ID
 	}
 	return mark, nil
 }

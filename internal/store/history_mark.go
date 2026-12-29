@@ -21,19 +21,23 @@ type HistoryMark struct {
 	// LastID is the newest counted entry's id, 0 when there is none. Ids are
 	// never reused.
 	LastID int64 `json:"last_id"`
-	// Rows is how many entries are counted. With LastID it also covers rows
-	// deleted, or added by a turn the client did not see, before the newest.
-	Rows int64 `json:"rows"`
+	// Rows and IDSum are how many entries are counted and the sum of their
+	// ids. A client that followed a turn knows that turn's rows and adds them
+	// to what it held, so these give away what changed before that turn: rows
+	// it did not see, rows deleted, and, by the sum alone, a turn run again
+	// (as many rows as it replaced, always with higher ids).
+	Rows  int64 `json:"rows"`
+	IDSum int64 `json:"id_sum"`
 }
 
 // HistoryMark reads a conversation's mark. Callers check access first.
 func (s *Store) HistoryMark(ctx context.Context, convID string) (HistoryMark, error) {
 	var m HistoryMark
 	err := s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(max(id), 0), count(*) FROM messages
+		`SELECT COALESCE(max(id), 0), count(*), COALESCE(sum(id), 0)::bigint FROM messages
 		 WHERE conversation_id = $1 AND NOT (type = 'tool_result' AND turn_id IS NULL)`,
 		convID,
-	).Scan(&m.LastID, &m.Rows)
+	).Scan(&m.LastID, &m.Rows, &m.IDSum)
 	return m, err
 }
 

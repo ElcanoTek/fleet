@@ -3,7 +3,6 @@ import {
   advanceHeldMark,
   cardsMoved,
   historyMoved,
-  holdsUnsentMessage,
   keepRowIds,
   parseStoredState,
   type OpenCards,
@@ -21,34 +20,36 @@ const card = (id: string, more: Partial<Approval> = {}): Approval => ({
 });
 const none: OpenCards = { approvals: [], running: [], memories: [] };
 
+const markOf = (...ids: number[]) => ({
+  lastId: Math.max(0, ...ids),
+  rows: ids.length,
+  idSum: ids.reduce((a, b) => a + b, 0),
+});
+
 describe("the held mark", () => {
   it("follows this tab's own turn, whose prompt is named twice", () => {
-    let held = { lastId: 10, rows: 10 as number | null };
-    held = advanceHeldMark(held, [11]);
-    held = advanceHeldMark(held, [11, 12, 13]);
-    held = advanceHeldMark(held, [11, 12, 13]); // a replay
-    expect(held).toEqual({ lastId: 13, rows: 13 });
-    expect(historyMoved(held, { lastId: 13, rows: 13 })).toBe(false);
+    let held = markOf(1, 2);
+    held = advanceHeldMark(held, [3]);
+    held = advanceHeldMark(held, [3, 4, 5]);
+    held = advanceHeldMark(held, [3, 4, 5]); // a replay
+    expect(held).toEqual(markOf(1, 2, 3, 4, 5));
+    expect(historyMoved(held, markOf(1, 2, 3, 4, 5))).toBe(false);
   });
 
-  it("gives away a turn missed before this tab's own", () => {
-    // 11..14 ran elsewhere; this tab then ran 15..16.
-    const held = advanceHeldMark({ lastId: 10, rows: 10 }, [15, 16]);
-    expect(historyMoved(held, { lastId: 16, rows: 16 })).toBe(true);
+  it("gives away what this tab missed before its own turn", () => {
+    const held = advanceHeldMark(markOf(1, 2), [5, 6]);
+    expect(historyMoved(held, markOf(1, 2, 3, 4, 5, 6))).toBe(true); // a turn added
+    expect(historyMoved(held, markOf(5, 6))).toBe(true); // one deleted
+    // One run again elsewhere: as many rows, and the same newest one.
+    expect(historyMoved(held, markOf(3, 4, 5, 6))).toBe(true);
   });
 
   it("sees a new turn, a removed tail and a turn removed before the newest", () => {
-    const held = { lastId: 10, rows: 10 };
-    expect(historyMoved(held, { lastId: 14, rows: 14 })).toBe(true);
-    expect(historyMoved(held, { lastId: 8, rows: 8 })).toBe(true);
-    expect(historyMoved(held, { lastId: 10, rows: 6 })).toBe(true);
-    expect(historyMoved(undefined, { lastId: 10, rows: 10 })).toBe(true);
-  });
-
-  it("leaves the count open after this tab's own Edit or Retry", () => {
-    const held = advanceHeldMark({ lastId: 0, rows: null }, [15, 16]);
-    expect(historyMoved(held, { lastId: 16, rows: 7 })).toBe(false);
-    expect(historyMoved(held, { lastId: 18, rows: 9 })).toBe(true);
+    const held = markOf(1, 2, 3, 4);
+    expect(historyMoved(held, markOf(1, 2, 3, 4, 5, 6))).toBe(true);
+    expect(historyMoved(held, markOf(1, 2))).toBe(true);
+    expect(historyMoved(held, markOf(3, 4))).toBe(true);
+    expect(historyMoved(undefined, held)).toBe(true);
   });
 });
 
@@ -93,18 +94,10 @@ describe("cardsMoved", () => {
 describe("parseStoredState", () => {
   it("is null for a server that does not say", () => {
     expect(parseStoredState({ inflight: false })).toBeNull();
-    expect(parseStoredState({ history_mark: { last_id: 1, rows: 1 } })).toBeNull();
-    expect(parseStoredState({ history_mark: { last_id: "1", rows: 1 }, open_cards: {} })).toBeNull();
+    expect(parseStoredState({ history_mark: { last_id: 1, rows: 1, id_sum: 1 } })).toBeNull();
+    expect(parseStoredState({ history_mark: { last_id: "1", rows: 1, id_sum: 1 }, open_cards: {} })).toBeNull();
+    expect(parseStoredState({ history_mark: { last_id: 1, rows: 1 }, open_cards: {} })).toBeNull();
     expect(parseStoredState(null)).toBeNull();
-  });
-});
-
-describe("holdsUnsentMessage", () => {
-  it("is a prompt the server never took, not one whose stored turn failed", () => {
-    expect(holdsUnsentMessage([user(1, 1), reply(2, 2), user(3, undefined, { notSent: true }), reply(4)])).toBe(true);
-    expect(holdsUnsentMessage([user(3), reply(4, undefined, { failed: true })])).toBe(true);
-    expect(holdsUnsentMessage([user(3, 3), reply(4, undefined, { failed: true })])).toBe(false);
-    expect(holdsUnsentMessage([user(3), reply(4, 4)])).toBe(false);
   });
 });
 

@@ -97,6 +97,17 @@ describe("persistedAnswersLocalTurn", () => {
     expect(persistedAnswersLocalTurn(history, localMidTurn(["first", "second"]))).toBe(true);
   });
 
+  it("does not count an earlier message the server never stored as a turn", () => {
+    const history = [user("first"), assistant("one"), user("second"), assistant("two")];
+    const [firstPrompt, firstReply, ...rest] = localMidTurn(["first", "second"]);
+    const failed: Message[] = [
+      { id: 90, role: "user", content: "lost", state: "done", sentAs: "in-90", notSent: true },
+      { id: 91, role: "assistant", content: "Failed to fetch", state: "done", failed: true },
+    ];
+    expect(persistedAnswersLocalTurn(history, [firstPrompt, firstReply, ...failed, ...rest])).toBe(true);
+    expect(persistedAnswersLocalTurn(history.slice(0, 2), [firstPrompt, firstReply, ...failed, ...rest])).toBe(false);
+  });
+
   it("refuses a persisted turn the server recorded as failed", () => {
     // historyToMessages only marks `failed` from an explicit error row; a
     // transcript ending in a user prompt is the common not-yet-answered

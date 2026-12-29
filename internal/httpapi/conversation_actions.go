@@ -172,13 +172,15 @@ func (s *Server) handleConversationGet(w http.ResponseWriter, r *http.Request, u
 	}
 	// Read before the history, so a turn that commits in between leaves the
 	// mark behind what the response holds (the client reads the chat once more
-	// than it had to), never ahead of it (it would miss that turn).
-	var mark store.HistoryMark
+	// than it had to), never ahead of it (it would miss that turn). It only
+	// helps a later comparison, so a failed read leaves the key out and the
+	// chat still opens.
+	var mark *store.HistoryMark
 	if !omitHistory {
-		var err error
-		if mark, err = s.store.HistoryMark(r.Context(), id); err != nil {
-			writeInternalError(w, r, err)
-			return
+		if m, err := s.store.HistoryMark(r.Context(), id); err == nil {
+			mark = &m
+		} else if r.Context().Err() == nil {
+			logging.From(r.Context()).Warn("conversation: history mark not read", "conv_id", safe.LogSafe(id), "err", safe.LogSafe(err.Error()))
 		}
 	}
 	historyPayload, page, err := s.loadConversationHistoryForGet(r.Context(), id, user, conv.UserEmail, omitHistory, windowed, window)
@@ -320,7 +322,7 @@ func (s *Server) handleConversationGet(w http.ResponseWriter, r *http.Request, u
 		"autonomous_policy_version": store.CurrentAutonomousPolicyVersion,
 	}
 	// What GET /conversations/{id}/inflight is compared with later.
-	if !omitHistory {
+	if mark != nil {
 		body["history_mark"] = mark
 	}
 	// Only a windowed read names its page.

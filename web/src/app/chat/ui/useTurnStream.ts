@@ -40,6 +40,7 @@ import {
   type ToolCallState,
   type TurnOutcome,
 } from "./history";
+import { unsentEnd, type SendOutcome } from "./unsent";
 import {
   parseSseChunk,
   stepStreamDedup,
@@ -76,7 +77,7 @@ import {
 // waits or its turn runs, "yes" once it ran (completed: its user entry is
 // stored; injected: a running turn took it as steering), "no" once the
 // server settled it as never run (cancelled). Anything else is "unknown".
-export function inputOutcome(state: unknown): "queued" | "yes" | "no" | "unknown" {
+export function inputOutcome(state: unknown): SendOutcome {
   if (state === "queued" || state === "running") return "queued";
   if (state === "completed" || state === "injected") return "yes";
   if (state === "cancelled") return "no";
@@ -90,7 +91,7 @@ export function inputOutcome(state: unknown): "queued" | "yes" | "no" | "unknown
 type AcceptRecord = {
   value: boolean;
   queued?: boolean;
-  ack?: "queued" | "yes" | "no" | "unknown";
+  ack?: SendOutcome;
   onCommitted?: () => void;
   // The server took the POST (a stream or a queue acknowledgement started).
   onAccepted?: () => void;
@@ -548,8 +549,10 @@ export function persistedAnswersLocalTurn(
   ) {
     return false;
   }
+  // A message the server never stored is no turn to be covered: counting it
+  // would keep every later answer from being recovered.
   const userTurns = (messages: Message[]) =>
-    messages.reduce((n, m) => n + (m.role === "user" ? 1 : 0), 0);
+    messages.reduce((n, m, i) => n + (m.role === "user" && unsentEnd(messages, i) < 0 ? 1 : 0), 0);
   return userTurns(persisted.slice(0, idx + 1)) >= userTurns(localMessages);
 }
 
@@ -790,7 +793,10 @@ export interface UseTurnStream {
   ) => Promise<void>;
   // opts.model sends the retry on that model (and pins it, as any turn's
   // model does), for a switch the selected-model state has not caught up with.
-  retryLastUserMessage: (opts?: { model?: string }) => Promise<void>;
+  // Re-sends the last prompt, or the unsent one `messageId` names (unsent.ts).
+  retryLastUserMessage: (opts?: { model?: string; messageId?: number }) => Promise<void>;
+  // What the server says became of a send, by its input_id.
+  submissionLanded: (convId: string, inputId: string) => Promise<SendOutcome>;
   // #785 pending-input queue: per-conversation snapshot + mutations.
   //
   // A Map, not a Record: the key is a conversation id that arrives from the URL
@@ -1284,7 +1290,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   const submissionLanded = async (
     convId: string,
     inputId: string,
-  ): Promise<"queued" | "yes" | "no" | "unknown"> => {
+  ): Promise<SendOutcome> => {
     const url = conversationApiPath(convId, "queue", "inputs", inputId);
     if (!url) return "unknown";
     try {
@@ -4535,6 +4541,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   // row>). That does not need the steered row's own id, which a turn stopped
   // or failed after the steer never sends.
   const resendPlan = (history: Message[], idx: number): { kept: Message[]; truncateUrl: string | null } => {
+    // Nothing of an unsent message is stored, and turns that ran since it
+    // failed stay below the place it leaves.
+    const end = unsentEnd(history, idx);
+    if (end > 0) return { kept: [...history.slice(0, idx), ...history.slice(end)], truncateUrl: null };
     let cut = idx;
     let param = "row";
     const opening = history[idx].steered ? turnOpeningIndex(history, idx) : -1;
@@ -4569,8 +4579,9 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // Only the LAST user turn: mode=edit_last deletes the conversation's last
     // user turn on the server, so editing an older one (an editor held open
     // while a newer turn ran) would drop it and everything after it here
-    // while the server deleted the newer turn instead.
-    if (history.slice(idx + 1).some((m) => m.role === "user")) return;
+    // while the server deleted the newer turn instead. An unsent message
+    // deletes nothing.
+    if (unsentEnd(history, idx) < 0 && history.slice(idx + 1).some((m) => m.role === "user")) return;
 
     // Drop the edited user bubble and everything after it client-side (for a
     // steered message, from its turn's reply on: resendPlan); submitPrompt
@@ -4598,18 +4609,19 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     await submitPrompt(trimmedContent);
   };
 
-  const retryLastUserMessage = async (retryOpts?: { model?: string }) => {
+  const retryLastUserMessage = async (retryOpts?: { model?: string; messageId?: number }) => {
     // Check the send gate BEFORE deleting anything (sendBlocked). An
     // explicit model bypasses the selected model's error.
     if (isStreaming || sendBlocked(retryOpts?.model)) return;
     const targetKey = activeConversationIdRef.current ?? PENDING_CONV_KEY;
     const history = getConvMessages(targetKey);
     let lastUser: Message | undefined;
-    for (let i = history.length - 1; i >= 0; i--) {
-      if (history[i].role === "user") {
-        lastUser = history[i];
-        break;
-      }
+    if (retryOpts?.messageId !== undefined) {
+      const at = history.findIndex((m) => m.id === retryOpts.messageId);
+      if (unsentEnd(history, at) < 0) return;
+      lastUser = history[at];
+    } else {
+      lastUser = history.findLast((m) => m.role === "user");
     }
     // A turn fleet started itself, an administrator's message or a teammate's
     // message is not the owner's prompt to re-send (isResendablePrompt).
@@ -5207,6 +5219,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         role: "user",
         content: value,
         injectedContext: attachmentReceipt,
+        // The input_id the body below names, when it names one.
+        sentAs: convId && !isPendingKey(convId) ? sendId : "",
         state: "done",
       },
       { id: assistantId, role: "assistant", content: "", state: "thinking" },
@@ -5837,6 +5851,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     resendBlocked,
     resendUserMessage,
     retryLastUserMessage,
+    submissionLanded,
     queuedInputs,
     followQueueDrain,
     followApprovalResume,

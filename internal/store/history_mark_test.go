@@ -51,13 +51,19 @@ func TestHistoryMark(t *testing.T) {
 		return append([]int64{user}, rest...)
 	}
 
+	sum := func(ids ...int64) (n int64) {
+		for _, id := range ids {
+			n += id
+		}
+		return n
+	}
 	if got := mark(); got != (HistoryMark{}) {
 		t.Fatalf("empty chat's mark = %+v, want zero", got)
 	}
 	first := turn("t1")
 	second := turn("t2")
 	after2 := mark()
-	if want := (HistoryMark{LastID: second[3], Rows: 8}); after2 != want {
+	if want := (HistoryMark{LastID: second[3], Rows: 8, IDSum: sum(first...) + sum(second...)}); after2 != want {
 		t.Fatalf("mark = %+v, want %+v: every row of a turn counts, its tool result too", after2, want)
 	}
 
@@ -84,14 +90,14 @@ func TestHistoryMark(t *testing.T) {
 	if err := s.TruncateUserTurn(ctx, owner, convID, first[0], false); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := mark(), (HistoryMark{LastID: second[3], Rows: 4}); got != want {
+	if got, want := mark(), (HistoryMark{LastID: second[3], Rows: 4, IDSum: sum(second...)}); got != want {
 		t.Errorf("mark after an older turn was deleted = %+v, want %+v", got, want)
 	}
 	// A deleted tail and a notice move it too.
 	if err := s.TruncateAfter(ctx, owner, convID, second[0]); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := mark(), (HistoryMark{LastID: second[0], Rows: 1}); got != want {
+	if got, want := mark(), (HistoryMark{LastID: second[0], Rows: 1, IDSum: second[0]}); got != want {
 		t.Errorf("mark after the tail was deleted = %+v, want %+v", got, want)
 	}
 	if err := s.AppendApprovalResumeDroppedNotice(ctx, convID); err != nil {

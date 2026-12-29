@@ -1183,6 +1183,12 @@ export type Message = {
    * editable) from an accepted one whose turn then failed (stays answered).
    */
   notSent?: boolean;
+  /**
+   * Client-only: this tab sent the message, under this input_id ("" when the
+   * send named none: the first message of a chat). What the server is asked
+   * by when the message has no stored row (unsent.ts).
+   */
+  sentAs?: string;
   state: MessageState;
   reasoning?: string;
   /**

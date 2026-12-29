@@ -395,12 +395,13 @@ never shown.
 database on every call:
 
 ```json
-"history_mark": { "last_id": 4182, "rows": 96 },
+"history_mark": { "last_id": 4182, "rows": 96, "id_sum": 392448 },
 "open_cards":   { "approvals": ["…"], "running": [], "memories": [] }
 ```
 
-- `history_mark` is the newest message row's id and the number of rows. A new
-  turn, a notice, a summary, and rows deleted by an Edit or Retry all move it.
+- `history_mark` is the newest message row's id, the number of rows and the sum
+  of their ids. A new turn, a notice, a summary, and rows deleted by an Edit or
+  Retry all move it.
   A rename or a pin does not, which is why it is not
   `conversations.updated_at`. The outcome row of a settled approval is left
   out: the card itself shows that, and it would tell the tab that pressed
@@ -412,14 +413,17 @@ database on every call:
 
 `GET /conversations/{id}` returns the `history_mark` its history was read at,
 except with `omit_history=1`. The mark is read before the history, so a turn
-stored between the two reads is noticed next time, never missed.
+stored between the two reads is noticed next time, never missed. If it cannot
+be read, the chat opens without it, and the next look reads the chat.
 
 **The comparison** (`web/src/app/chat/ui/catchUp.ts`). The tab keeps the mark of
 what it shows. A load sets it, and a turn the tab follows advances it by the
 rows `history.persisted` names, so its own turn is not news; a turn that
-failed after storing rows names them too, for that reason. A turn missed
-*before* the tab's own leaves the row count short, which gives it away. Cards
-are compared with those on screen. Only a difference, or a running turn the
+failed after storing rows names them too, for that reason. What the tab missed
+*before* its own turn still shows: a turn added or deleted leaves the count
+different, and one run again elsewhere (as many rows, with higher ids) the
+sum. An Edit or Retry in the tab deletes rows only the server can name, so the
+tab forgets its mark and the next look reads the chat once. Cards are compared with those on screen. Only a difference, or a running turn the
 tab is not following, reads the chat again (`catchUp` in
 `chat-experience.tsx`): in the background, keeping the scroll position, the
 loaded older pages and the mounted rows.
@@ -433,19 +437,30 @@ idle return costs one probe and the chat lists.
 
 - a stream is attached, or a recovery chain owns the chat;
 - the person has opened another chat, or is opening one;
-- a message is being edited, an older page is loading, or the transcript holds
-  a message the server never took. A tab return looks again every 2 seconds,
-  without a request, until that is over;
+- a message is being edited or an older page is loading. A tab return looks
+  again every 2 seconds, without a request, until that is over;
 - the server refuses the probe (403, 404): what is on screen stays, as before.
 
 These are checked again when the chat's response arrives. A probe that failed
 (a waking phone is often not online yet) is retried after 2, 5, 15 and 30
 seconds, then left to the next return.
 
+**Messages the server never stored** exist only in the tab, so a background
+reload carries them over with their failed reply (`carryUnsent` in
+`unsent.ts`). Each stays above the message it was above, or at the end, but
+above a prompt whose reply is still to come. The owner's Retry and Edit work on it
+wherever it stands, since re-sending it deletes nothing. A send whose response was lost
+may have been stored after all: before the reload is applied, the server is
+asked about each by its `input_id` (`GET …/queue/inputs/{input_id}`,
+[INPUT-QUEUE.md](INPUT-QUEUE.md)), and one it holds is not carried. The first
+message of a chat is sent without an `input_id`; that one, or any the server
+could not be asked about, counts as stored when the viewer's own prompt with
+the same text appears that was not on screen. Opening the chat again starts
+from the server's copy and drops them, as before.
+
 **What it does not cover:** a chat that is neither Multiplayer nor has an
 active patrol is not polled, so it catches up on a return and not while it
-stays in view. A message that failed to send holds catching up back until it
-is sent again or edited.
+stays in view.
 
 ## Reattaching to a turn that is already on screen
 
@@ -701,8 +716,9 @@ itself, because a chain must never hang on a grant that is not coming.
 
 - `catchUp.test.ts` and `chat-experience.catchUp.test.tsx` — an idle chat
   catching up: a turn from another device, a deleted turn, a card settled
-  elsewhere and a patrol run the server no longer holds in memory; and each
-  thing that must stop it. `web/e2e/live/open-chat-catch-up.spec.ts` does the
+  elsewhere and a patrol run the server no longer holds in memory; what was
+  missed before the tab's own turn, Edit or Regenerate; messages that failed to
+  send (also `unsent.test.ts`); and each thing that must stop it. `web/e2e/live/open-chat-catch-up.spec.ts` does the
   first and third with two real browsers. Go: `history_mark_test.go`,
   `inflight_marks_test.go`.
 

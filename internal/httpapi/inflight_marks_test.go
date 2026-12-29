@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -63,6 +65,35 @@ func TestInflightReportsStoredMarks(t *testing.T) {
 	var cards store.OpenCards
 	if err := json.Unmarshal(after["open_cards"], &cards); err != nil || len(cards.Approvals) != 1 || cards.Approvals[0] != card.ID {
 		t.Errorf("open_cards = %s, want the pending approval %s", after["open_cards"], card.ID)
+	}
+}
+
+type markDownStore struct{ chatStore }
+
+func (markDownStore) HistoryMark(context.Context, string) (store.HistoryMark, error) {
+	return store.HistoryMark{}, errors.New("statement timeout")
+}
+
+// The mark is a helper: when it cannot be read, the chat opens and the probe
+// answers, both without it.
+func TestChatOpensWithoutItsHistoryMark(t *testing.T) {
+	t.Parallel()
+	s := serverFixture(t)
+	h := s.Routes()
+	id := newRouteProbeConversationAs(t, h)
+	appendEntries(t, s.store, id, windowTurn(t, 0, ""))
+	s.store = markDownStore{s.store}
+
+	_, keys := getConversation(t, h, id, "?limit=80")
+	if len(keys["history"]) < 3 {
+		t.Errorf("history = %s, want the stored turn", keys["history"])
+	}
+	if mark, ok := keys["history_mark"]; ok {
+		t.Errorf("history_mark = %s, want it left out", mark)
+	}
+	w := do(t, h, http.MethodGet, "/conversations/"+id+"/inflight", nil, windowTestOwner)
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "history_mark") || !strings.Contains(w.Body.String(), `"inflight":false`) {
+		t.Errorf("inflight = %d %s", w.Code, w.Body.String())
 	}
 }
 

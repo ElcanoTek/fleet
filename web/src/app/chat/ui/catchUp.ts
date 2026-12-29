@@ -10,15 +10,11 @@
 
 import type { Approval, Message } from "./history";
 
-/** The server's history_mark (store.HistoryMark). */
-export type HistoryMark = { lastId: number; rows: number };
-
 /**
- * What this tab holds of a conversation's stored history. `rows` is null when
- * this tab removed a turn itself (Edit, Retry): how many rows went is the
- * server's to say, and the next comparison takes its count.
+ * The server's history_mark (store.HistoryMark), and what this tab holds of a
+ * conversation's stored history in the same terms.
  */
-export type HeldMark = { lastId: number; rows: number | null };
+export type HistoryMark = { lastId: number; rows: number; idSum: number };
 
 /** The server's open_cards (store.OpenCards). */
 export type OpenCards = { approvals: string[]; running: string[]; memories: string[] };
@@ -29,8 +25,10 @@ const isCount = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 
 export function parseHistoryMark(v: unknown): HistoryMark | null {
-  const m = v as { last_id?: unknown; rows?: unknown } | null | undefined;
-  return m && isCount(m.last_id) && isCount(m.rows) ? { lastId: m.last_id, rows: m.rows } : null;
+  const m = v as { last_id?: unknown; rows?: unknown; id_sum?: unknown } | null | undefined;
+  return m && isCount(m.last_id) && isCount(m.rows) && isCount(m.id_sum)
+    ? { lastId: m.last_id, rows: m.rows, idSum: m.id_sum }
+    : null;
 }
 
 /** The stored half of an /inflight answer; null when the server left it out. */
@@ -46,23 +44,24 @@ export function parseStoredState(probe: unknown): StoredState | null {
 /**
  * The held mark after a turn this tab followed named the rows it stored
  * (history.persisted). Ids only rise, so a row already counted (the prompt is
- * named twice, a replay names all of them again) is not counted again. A turn
- * this tab missed before its own leaves the count short of the server's,
- * which is what gives it away.
+ * named twice, a replay names all of them again) is not counted again. What
+ * this tab missed before its own turn (a turn added, deleted or run again)
+ * leaves the count or the sum different from the server's, which is what
+ * gives it away.
  */
-export function advanceHeldMark(held: HeldMark, ids: readonly number[]): HeldMark {
+export function advanceHeldMark(held: HistoryMark, ids: readonly number[]): HistoryMark {
   const added = new Set(ids.filter((id) => id > held.lastId));
   if (added.size === 0) return held;
   return {
     lastId: Math.max(...added),
-    rows: held.rows === null ? null : held.rows + added.size,
+    rows: held.rows + added.size,
+    idSum: [...added].reduce((sum, id) => sum + id, held.idSum),
   };
 }
 
-/** Whether the stored history is not the one this tab holds. */
-export function historyMoved(held: HeldMark | undefined, stored: HistoryMark): boolean {
-  if (!held) return true;
-  return held.lastId !== stored.lastId || (held.rows !== null && held.rows !== stored.rows);
+/** Whether the stored history is not, or may not be, the one this tab holds. */
+export function historyMoved(held: HistoryMark | undefined, stored: HistoryMark): boolean {
+  return !held || held.lastId !== stored.lastId || held.rows !== stored.rows || held.idSum !== stored.idSum;
 }
 
 /**
@@ -93,18 +92,6 @@ export function cardsMoved(
     }
   }
   return [...approvals, ...running, ...memories].some((id) => !shown.has(id));
-}
-
-/**
- * Whether the transcript holds a message the server never took. It exists only
- * here, with its Retry, so a reload would lose it.
- */
-export function holdsUnsentMessage(messages: readonly Message[]): boolean {
-  return messages.some(
-    (m, i) =>
-      m.role === "user" &&
-      (m.notSent === true || (m.dbId === undefined && !m.steered && messages[i + 1]?.failed === true)),
-  );
 }
 
 /**
