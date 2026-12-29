@@ -1,20 +1,4 @@
-import es from "./es.json";
-import pt from "./pt.json";
-import de from "./de.json";
-import fr from "./fr.json";
-import it from "./it.json";
-import hi from "./hi.json";
-import bn from "./bn.json";
-import uk from "./uk.json";
-import zh from "./zh.json";
-import ja from "./ja.json";
-import ko from "./ko.json";
-import ru from "./ru.json";
-import ar from "./ar.json";
-import he from "./he.json";
-import pl from "./pl.json";
-import nl from "./nl.json";
-import tr from "./tr.json";
+import { loadedCatalog, type Catalog } from "./catalogs";
 import { readPref, writePref } from "@/app/shared/lib/storage";
 
 export type Language = "en" | "es" | "pt" | "de" | "fr" | "it" | "hi" | "bn" | "uk" | "zh" | "ja" | "ko" | "ru" | "ar" | "he" | "pl" | "nl" | "tr";
@@ -111,7 +95,16 @@ export function changeLanguage(next: Language): void {
   window.location.assign(languageURL(next, window.location.href));
 }
 
-const catalogs: Record<Language, Readonly<Record<string, string>>> = { en: {}, es, pt, de, fr, it, hi, bn, uk, zh, ja, ko, ru, ar, he, pl, nl, tr };
+// The engine catalog of a language. This page's own is loaded before any app
+// module runs (main.tsx), so a missing one means code asked too early, or for
+// a language the page never loaded, and would show English by mistake. That
+// fails loudly under the dev server and in the tests; in production English
+// text is better than no page.
+function engineCatalog(locale: Language): Catalog {
+  const catalog = loadedCatalog(locale);
+  if (!catalog && import.meta.env.DEV) throw new Error(`the ${locale} catalog is not loaded yet (docs/LOCALIZATION.md)`);
+  return catalog ?? {};
+}
 
 // Bootstrap contains public branding copy for everyone, and the full bundle
 // catalog only after /client-config has authorized this session. Read it
@@ -137,7 +130,7 @@ export function setBundleLocalizations(localizations?: Record<string, Record<str
   bundleCatalog = localizations?.[language] ?? {};
 }
 
-function lookup(catalog: Readonly<Record<string, string>>, source: string): string | undefined {
+function lookup(catalog: Catalog, source: string): string | undefined {
   if (!Object.hasOwn(catalog, source)) return undefined;
   const value = catalog[source];
   return typeof value === "string" ? value : undefined;
@@ -235,14 +228,14 @@ function englishText(source: string): string {
 
 export function translate(locale: Language, source: string, values: readonly unknown[] = []): string {
   if (typeof source !== "string") return "";
-  return interpolate(lookup(catalogs[locale], source) ?? englishText(source), values);
+  return interpolate(lookup(engineCatalog(locale), source) ?? englishText(source), values);
 }
 
 /** Only for bundle-owned branding and metadata, never engine UI or user records.
  * A deployment's wording wins over the engine's translation of the same key. */
 export function bundleText(source: string, values: readonly unknown[] = []): string {
   if (typeof source !== "string") return "";
-  return interpolate(lookup(bundleCatalog, source) ?? lookup(catalogs[language], source) ?? englishText(source), values);
+  return interpolate(lookup(bundleCatalog, source) ?? lookup(engineCatalog(language), source) ?? englishText(source), values);
 }
 
 function interpolate(message: string, values: readonly unknown[]): string {

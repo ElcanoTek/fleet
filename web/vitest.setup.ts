@@ -8,6 +8,19 @@ import { configure } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { _resetMeForTests } from "@/app/shared/lib/account";
 
+// Every catalog is loaded in tests. The app loads the one catalog its page
+// needs before it starts (src/main.tsx); a test imports a component on its
+// own, often in several languages, and reads its text at once. The loading
+// itself is tested with the real module: src/main.test.ts, and Playwright.
+vi.mock("@/app/lib/i18n/catalogs", async () => {
+  const files = import.meta.glob<Record<string, string>>("./src/app/lib/i18n/??.json", { import: "default" });
+  const all: Record<string, Record<string, string>> = { en: {} };
+  await Promise.all(Object.entries(files).map(async ([file, load]) => {
+    all[file.slice(-7, -5)] = await load();
+  }));
+  return { loadedCatalog: (language: string) => all[language], loadCatalog: async () => {}, leaveInEnglish: () => {} };
+});
+
 // Radix UI (@floating-ui/dom, ScrollArea, Select, Switch, Dialog) and cmdk
 // rely on browser DOM APIs that jsdom omits by default. Install safe fallbacks
 // only when absent so individual tests that spy on or save/restore them keep

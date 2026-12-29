@@ -65,6 +65,12 @@ Before this change:
     instead of looping.
   - When session storage is unavailable it never reloads by itself.
 
+- **The same recovery before the app has started.** A page first loads its
+  language's catalog and the app's script (docs/LOCALIZATION.md), and a deploy
+  can replace those files between the HTML and the request for them. The error
+  boundary is not there yet, so `web/src/bootFailure.ts` does the same without
+  React: one automatic reload (the same guard), then a card with **Reload**.
+
 ## Deliberately not done
 
 - **No automatic reload on drift.** An earlier version of chat's probe reloaded
@@ -92,6 +98,8 @@ Before this change:
   probing.
 - `shared/chunkReload.test.ts` and `shared/ui/ErrorScreen.test.tsx`: error
   recognition, a single automatic reload with its loop guard, and the buttons.
+- `src/main.test.ts` and `e2e/mocked/localization.spec.ts`: a catalog or app
+  script that does not load, one automatic reload, then the card.
 - `e2e/mocked/update-notice.spec.ts`, at a phone viewport: the notice on
   Settings fits the width and dismisses; chat shows it outside the drawer; no
   notice when nothing changed.
