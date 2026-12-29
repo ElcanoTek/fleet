@@ -4,6 +4,7 @@ import { execSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { appPreloads, startupProblems } from "./tools/startup-budget";
 
 // The web tier is a static single-page app compiled into the fleet binary
 // (ADR-0091): `vite build` writes ../internal/webui/bundle/dist, which
@@ -71,6 +72,31 @@ function checkCssUrls(): Plugin {
   };
 }
 
+// startup keeps what a page downloads before it renders small
+// (tools/startup-budget.ts): index.html preloads the app's scripts, and the
+// build fails when they outgrow their budget or a translation catalog is
+// bundled with them.
+function startup(): Plugin {
+  return {
+    name: "fleet-startup",
+    apply: "build",
+    generateBundle(_options, bundle) {
+      const problems = startupProblems(bundle);
+      if (problems.length) this.error(`too much to download before a page renders (budgets: web/tools/startup-budget.ts):\n  ${problems.join("\n  ")}`);
+    },
+    transformIndexHtml: {
+      order: "post",
+      handler: (_html, { bundle }) =>
+        bundle &&
+        appPreloads(bundle).map((file) => ({
+          tag: "link",
+          attrs: { rel: "modulepreload", crossorigin: true, href: `/${file}` },
+          injectTo: "head" as const,
+        })),
+    },
+  };
+}
+
 // buildIdFor is the id baked into the client. Only a production build carries
 // the real one (matching build-id.txt, which the Go server stamps as
 // X-App-Version). Under the dev server (`make dev`) the gateway has no bundle
@@ -81,7 +107,7 @@ export function buildIdFor(command: "build" | "serve"): string {
 }
 
 export default defineConfig(({ command }) => ({
-  plugins: [react(), writeBuildId(), checkCssUrls()],
+  plugins: [react(), writeBuildId(), checkCssUrls(), startup()],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

@@ -22,6 +22,12 @@ in `web/` runs on the server.
   `src/app/lib/bootstrap.ts`. The CSP is `script-src 'self'` — never add an
   inline script; `public/theme-init.js` is the one pre-paint script and is a
   file for that reason.
+- **`src/main.tsx` loads the language, then the app** (`src/start.tsx`): the
+  one translation catalog the page needs is in place before any module that
+  calls `t()` loads, so import nothing into `main.tsx` that translates. Never
+  import a catalog statically. `npm run build` fails when the entry script, the
+  app shell or a page outgrows `tools/startup-budget.ts`
+  ([`../docs/LOCALIZATION.md`](../docs/LOCALIZATION.md)).
 - **Routing is in-house**: `src/App.tsx` is the route table (lazy pages),
   `src/app/lib/navigation.tsx` provides `usePathname`/`useRouter`/`navigate`,
   `src/app/lib/Link.tsx` the link component. Paths that need a server-side

@@ -35,7 +35,14 @@ for (const lang of LANGUAGES) {
       await page.setViewportSize({ width, height: 800 });
       await save.scrollIntoViewIfNeeded();
       await expect(hint).toBeVisible();
-      const [s, r, h] = [(await save.boundingBox())!, (await reset.boundingBox())!, (await hint.boundingBox())!];
+      // All three boxes in one read: the page is still moving after the resize,
+      // and one call per box could land on either side of a shift.
+      const [s, r, h] = await save.evaluate((button) =>
+        [button, button.previousElementSibling!, document.getElementById(button.getAttribute("aria-describedby")!)!].map((el) => {
+          const { x, y, width, height } = el.getBoundingClientRect();
+          return { x, y, width, height };
+        }),
+      );
       expect(Math.abs(s.y + s.height / 2 - (r.y + r.height / 2)), `${width}: one line`).toBeLessThan(1);
       for (const [name, box] of Object.entries({ save: s, reset: r, hint: h })) {
         expect(box.x, `${width}: ${name} starts on screen`).toBeGreaterThanOrEqual(0);

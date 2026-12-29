@@ -9,7 +9,7 @@ import type { SidebarItem } from "./layout";
 // load. Moving around inside fleet afterwards never jumps back to Home, so
 // clicking Chat still opens Chat.
 //
-// The address is captured when the app's code first runs (main.tsx calls
+// The address is captured when the app's code first runs (start.tsx calls
 // captureEntryAddress), before any page strips its link parameters.
 
 // Parameters that are about how the page looks, not what it opens.

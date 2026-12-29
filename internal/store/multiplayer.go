@@ -516,49 +516,99 @@ func (s *Store) GetMultiplayerConversation(ctx context.Context, callerEmail, con
 	return &c, nil
 }
 
+// multiplayerCaller is what the Multiplayer access rule needs to know about
+// the person asking. It depends on nobody's chat, so a listing reads it once
+// (loadMultiplayerCaller) and decides every row from it.
+type multiplayerCaller struct {
+	email string
+	// enabled is false for a disabled account and for an address with none.
+	enabled bool
+	role    string
+	team    string
+	// teamID is the id the caller's team name stands for now; not valid when
+	// the caller has no team or no team holds the name.
+	teamID sql.NullInt64
+}
+
+// loadMultiplayerCaller reads callerEmail's account row and, for a team
+// member, the team's current id. An address with no account is not an error:
+// the zero account it returns is admitted nowhere but to its own chats.
+func loadMultiplayerCaller(ctx context.Context, q rowQueryer, callerEmail string) (multiplayerCaller, error) {
+	caller := multiplayerCaller{email: normalizeEmail(callerEmail)}
+	if caller.email == "" {
+		return caller, nil
+	}
+	var team sql.NullString
+	err := q.QueryRowContext(ctx,
+		`SELECT enabled, role, team_id FROM core.users WHERE email = $1`, caller.email,
+	).Scan(&caller.enabled, &caller.role, &team)
+	if errors.Is(err, sql.ErrNoRows) {
+		return multiplayerCaller{email: caller.email}, nil
+	}
+	if err != nil {
+		return multiplayerCaller{email: caller.email}, err
+	}
+	caller.team = strings.TrimSpace(team.String)
+	if caller.team == "" {
+		return caller, nil
+	}
+	err = q.QueryRowContext(ctx, `SELECT id FROM teams WHERE name = $1`, caller.team).Scan(&caller.teamID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return multiplayerCaller{email: caller.email}, err
+	}
+	return caller, nil
+}
+
+// canParticipateInMultiplayer applies the access rule (multiplayerAdmits) to
+// one chat. q is the transaction when the caller holds one. An account that
+// cannot be read takes part in nobody else's chat.
 func (s *Store) canParticipateInMultiplayer(ctx context.Context, q rowQueryer, callerEmail string, c *Conversation, sharedTeam string, sharedTeamID sql.NullInt64) bool {
-	callerEmail = normalizeEmail(callerEmail)
-	if callerEmail == "" || c == nil || !c.Multiplayer || c.ArchivedAt != nil || c.Lockdown {
+	caller, err := loadMultiplayerCaller(ctx, q, callerEmail)
+	if err != nil {
+		caller = multiplayerCaller{email: normalizeEmail(callerEmail)}
+	}
+	return multiplayerAdmits(caller, c, sharedTeam, sharedTeamID)
+}
+
+// multiplayerAdmits is the Multiplayer access rule: whether caller may take
+// part in c, which is stamped to sharedTeam (and sharedTeamID). It reads
+// nothing, so a listing can ask it for every row while its rows are open.
+func multiplayerAdmits(caller multiplayerCaller, c *Conversation, sharedTeam string, sharedTeamID sql.NullInt64) bool {
+	if caller.email == "" || c == nil || !c.Multiplayer || c.ArchivedAt != nil || c.Lockdown {
 		return false
 	}
-	ownerEmail := normalizeEmail(c.UserEmail)
-	if callerEmail == ownerEmail {
+	if caller.email == normalizeEmail(c.UserEmail) {
 		return true
 	}
 	// Explicitly removed by the owner.
-	if containsEmail(c.MultiplayerExcluded, callerEmail) {
+	if containsEmail(c.MultiplayerExcluded, caller.email) {
 		return false
 	}
 	// Require a live, enabled non-viewer user row so a deleted, disabled, or
 	// read-only viewer user cannot gain interactive multiplayer access through
 	// a pre-revocation session cookie, explicit participant list, or teamless
 	// conversation.
-	var callerTeam sql.NullString
-	if err := q.QueryRowContext(ctx,
-		`SELECT team_id FROM core.users WHERE email = $1 AND enabled = TRUE AND role <> 'viewer'`, callerEmail,
-	).Scan(&callerTeam); err != nil {
+	if !caller.enabled || caller.role == RoleViewer {
 		return false
 	}
 	// Explicitly added by the owner.
-	if containsEmail(c.MultiplayerParticipants, callerEmail) {
+	if containsEmail(c.MultiplayerParticipants, caller.email) {
 		return true
 	}
-	cTeam := strings.TrimSpace(callerTeam.String)
 	// Default whole-team / whole-fleet inclusion:
 	// - When the conversation is stamped to a specific team (sharedTeam != ""),
 	//   only members of that same team are included by default (plus anyone
-	//   explicitly added in MultiplayerParticipants above).
+	//   explicitly added in MultiplayerParticipants above). The stamped id must
+	//   be the team's id now: a team deleted and formed again under the same
+	//   name is another team.
 	// - When the conversation has no team stamp (sharedTeam == ""), anyone on
 	//   this Fleet instance can participate unless excluded.
 	if sharedTeam != "" {
-		if cTeam != sharedTeam {
+		if caller.team != sharedTeam {
 			return false
 		}
-		if sharedTeamID.Valid {
-			var currentTeamID int64
-			if err := q.QueryRowContext(ctx, `SELECT id FROM teams WHERE name = $1`, sharedTeam).Scan(&currentTeamID); err != nil || currentTeamID != sharedTeamID.Int64 {
-				return false
-			}
+		if sharedTeamID.Valid && caller.teamID != sharedTeamID {
+			return false
 		}
 	}
 	return true
@@ -588,12 +638,23 @@ func (s *Store) ListMultiplayerRoster(ctx context.Context, callerEmail, convID s
 		team = strings.TrimSpace(ownerTeam.String)
 	}
 
+	// Everyone on the team (or the instance), and the people the chat names —
+	// the caller, participants and exclusions — whatever their team, in one
+	// read. A stored entry holding a NUL (written before entries were checked)
+	// names no account and cannot be sent to Postgres.
+	named := make([]string, 0, 1+len(conv.MultiplayerParticipants)+len(conv.MultiplayerExcluded))
+	for _, list := range [][]string{{callerEmail}, conv.MultiplayerParticipants, conv.MultiplayerExcluded} {
+		for _, e := range list {
+			if e = normalizeEmail(e); e != "" && !strings.ContainsRune(e, 0) {
+				named = append(named, e)
+			}
+		}
+	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT email FROM core.users
 		WHERE enabled = TRUE
 		  AND role <> 'viewer'
-		  AND ($1 = '' OR team_id = $1)
-		ORDER BY email ASC`, team)
+		  AND ($1 = '' OR team_id = $1 OR email = ANY($2::text[]))`, team, named)
 	if err != nil {
 		return nil, err
 	}
@@ -607,29 +668,13 @@ func (s *Store) ListMultiplayerRoster(ctx context.Context, callerEmail, convID s
 			out = append(out, e)
 		}
 	}
-	addIfEnabled := func(e string) {
-		e = normalizeEmail(e)
-		if e == "" || seen[e] {
-			return
-		}
-		var isEligible bool
-		if err := s.db.QueryRowContext(ctx, `SELECT (enabled = TRUE AND role <> 'viewer') FROM core.users WHERE email = $1`, e).Scan(&isEligible); err == nil && isEligible {
-			add(e)
-		}
-	}
 	add(conv.UserEmail)
-	addIfEnabled(callerEmail)
 	for rows.Next() {
 		var e string
-		if err := rows.Scan(&e); err == nil {
-			add(e)
+		if err := rows.Scan(&e); err != nil {
+			return nil, err
 		}
-	}
-	for _, p := range conv.MultiplayerParticipants {
-		addIfEnabled(p)
-	}
-	for _, ex := range conv.MultiplayerExcluded {
-		addIfEnabled(ex)
+		add(e)
 	}
 	sort.Strings(out)
 	return out, rows.Err()
@@ -669,14 +714,20 @@ func (s *Store) sharedAndMultiplayerConversations(ctx context.Context, callerEma
 	if callerEmail == "" {
 		return []Conversation{}, nil
 	}
-	u, err := s.GetUser(ctx, callerEmail)
-	if errors.Is(err, ErrUserNotFound) || u == nil {
-		return []Conversation{}, nil
-	}
+	// Read once, before the listing's rows are open: a read per row would
+	// need a second pool connection while the rows hold one, and enough
+	// listings at once then wait for each other with the pool empty. A failed
+	// read fails the listing: answering it as "takes part in nothing" would
+	// drop the caller's Multiplayer chats from the list as if access had been
+	// taken away.
+	caller, err := loadMultiplayerCaller(ctx, s.db, callerEmail)
 	if err != nil {
 		return nil, err
 	}
-	callerTeam := strings.TrimSpace(u.TeamID)
+	if !caller.enabled {
+		return []Conversation{}, nil
+	}
+	callerTeam := caller.team
 	// The participant and excluded lists are JSON text. A list stored with
 	// the \u0000 sequence (an entry written before participants were checked)
 	// cannot be cast to jsonb, and one such row would fail the whole query,
@@ -734,7 +785,7 @@ func (s *Store) sharedAndMultiplayerConversations(ctx context.Context, callerEma
 		c.MultiplayerParticipants = scanEmailJSONArray(mpParticipantsRaw)
 		c.MultiplayerExcluded = scanEmailJSONArray(mpExcludedRaw)
 		if c.Multiplayer {
-			if containsEmail(c.MultiplayerExcluded, callerEmail) || !s.canParticipateInMultiplayer(ctx, s.db, callerEmail, &c, strings.TrimSpace(sharedTeam), sharedTeamID) {
+			if containsEmail(c.MultiplayerExcluded, callerEmail) || !multiplayerAdmits(caller, &c, strings.TrimSpace(sharedTeam), sharedTeamID) {
 				if c.TeamVisible && callerTeam != "" && strings.TrimSpace(sharedTeam) == callerTeam {
 					c.Multiplayer = false
 				} else {

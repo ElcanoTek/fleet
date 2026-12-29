@@ -1576,10 +1576,18 @@ func (r *Runner) CheckTaskMCPSelection(ctx context.Context, task *models.Task) e
 	if denyAll {
 		return nil
 	}
-	email, err := r.ownerEmail(ctx, *task.CreatedBy)
-	if err != nil {
-		logging.From(ctx).Error("mcp selection check: cannot resolve owner email", "err", err)
-		return nil
+	var email string
+	if task.CreatedByUsername != nil {
+		// The caller already read the owner's username, which is the address
+		// ownerEmail resolves the id to (an owner change checks each row while
+		// its transaction holds a scheduler connection).
+		email = *task.CreatedByUsername
+	} else {
+		var err error
+		if email, err = r.ownerEmail(ctx, *task.CreatedBy); err != nil {
+			logging.From(ctx).Error("mcp selection check: cannot resolve owner email", "err", err)
+			return nil
+		}
 	}
 	if email == "" {
 		return unknownMCPSelectionError(pins)

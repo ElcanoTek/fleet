@@ -314,7 +314,11 @@ Operators can enable **Multiplayer team chats by default** via
 
 - `GET /conversations?scope=shared`: lists conversations shared with the caller
   via Multiplayer mode or team visibility, powering the **Team chats** sidebar
-  section (with a **Live** badge on multiplayer threads).
+  section (with a **Live** badge on multiplayer threads). It reads the
+  caller's account once and decides every chat from it (`multiplayerAdmits`,
+  the same rule `GetMultiplayerConversation` applies), so it sends the same
+  few queries however many chats there are, one at a time. When the account
+  cannot be read the listing fails instead of answering with fewer chats.
 - **Every door opens it live.** A participant reaches the live chat — never the
   read-only team view and its Branch action — from a Team chats row, the
   project home, a search hit, a team link (`GET /conversations/{id}/team-link`

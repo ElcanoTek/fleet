@@ -37,6 +37,36 @@ fails when a copy differs from its catalog in any language, and
 `TestPageTitlesMatchCatalog` renders every titled page in every language
 and expects the catalog's title.
 
+## How a page gets its language
+
+Each catalog is about a megabyte, so a page downloads one at most: English is
+the source text and needs none. `web/src/main.tsx`, the entry script, is small
+and does only this: it reads the language, sets `lang` and `dir`, loads that
+catalog (`loadCatalog`, `lib/i18n/catalogs.ts`) and then imports the app
+(`src/start.tsx`). The order matters, because many modules translate their
+labels once, as they load. So nothing `main.tsx` imports may do that:
+`t()` before the catalog is there, or `translate()` for a language the page did
+not load, throws under the dev server and in the tests, and falls back to
+English in production. `index.html` preloads the app's script, so it downloads
+while the catalog does.
+
+The build writes each catalog to `/assets/` as a file of its own, named by the
+hash of its content and cached for a year, so a release that does not change a
+catalog does not make anyone download it again. `web/tools/startup-budget.ts`
+fails `npm run build` when a catalog is bundled with other code or imported
+statically, and when the entry script, the app shell or any one page's scripts
+outgrow their budget.
+
+If the catalog (or the app's script) does not download, the page reloads itself
+once and then shows a card with a **Reload** button, in English when it is the
+catalog that is missing ([STALE-CLIENTS.md](STALE-CLIENTS.md)). The saved
+language is kept. In vitest every catalog is loaded up front
+(`vitest.setup.ts`); `src/main.test.ts` and `e2e/mocked/localization.spec.ts`
+cover the real loading.
+
+A new language needs a line in `LANGUAGES` and in `catalogs.ts` (the type check
+fails without the second).
+
 ## Translated surfaces
 
 The interface catalogs cover chat, projects, approvals, tools, background
