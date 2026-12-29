@@ -152,15 +152,11 @@ var errJournalIncomplete = errors.New("the turn journal lost a write; refusing t
 // commitTerminal transactionally projects the turn's transcript before the
 // terminal event is advertised (TurnInput.CommitTerminal). A degraded journal
 // refuses success outright: the turn's side-effect record is incomplete.
-func (c *turnCommits) commitTerminal(entries []agent.HistoryEntry, _ bool) (err error) {
-	defer func() {
-		if err == nil && c.onTerminalCommitted != nil {
-			c.onTerminalCommitted()
-		}
-	}()
+func (c *turnCommits) commitTerminal(entries []agent.HistoryEntry, _ bool) error {
 	if c.journal.Degraded() {
 		return errJournalIncomplete
 	}
+	var err error
 	for attempt := 1; attempt <= 3; attempt++ {
 		cctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		var ids []int64
@@ -170,6 +166,7 @@ func (c *turnCommits) commitTerminal(entries []agent.HistoryEntry, _ bool) (err 
 			c.mu.Lock()
 			c.ids, c.entries = ids, entries
 			c.mu.Unlock()
+			c.terminalCommitted()
 			// Steered inputs became canonical with this commit (#785): settle
 			// their queue rows now, so injected-but-uncommitted rows keep
 			// their durable next-turn fallback on crash. Fresh context — the
@@ -184,10 +181,11 @@ func (c *turnCommits) commitTerminal(entries []agent.HistoryEntry, _ bool) (err 
 		if errors.Is(err, store.ErrTurnHistoryCommitted) {
 			// A retry after an ambiguous commit outcome: the projection landed;
 			// only the row ids are unknown (dbId backfill for this turn arrives
-			// on reload instead of live — benign). The injected queue rows
-			// still need settling — SettleTurnInputs skips them (history IS
-			// committed), so without this they stay 'injected' in every queue
-			// snapshot until the next boot recovery.
+			// on reload instead of live — benign).
+			c.terminalCommitted()
+			// The injected queue rows still need settling — SettleTurnInputs
+			// skips them (history IS committed), so without this they stay
+			// 'injected' in every queue snapshot until the next boot recovery.
 			qctx, qcancel := context.WithTimeout(detachedCtx("", c.convID, c.turnID), 5*time.Second)
 			if cerr := c.store.CompleteInjectedInputs(qctx, c.turnID); cerr != nil {
 				logging.From(qctx).Error("complete injected inputs failed", "turn_id", safe.LogSafe(c.turnID), "err", cerr)
@@ -198,6 +196,14 @@ func (c *turnCommits) commitTerminal(entries []agent.HistoryEntry, _ bool) (err 
 		time.Sleep(time.Duration(attempt) * 200 * time.Millisecond)
 	}
 	return err
+}
+
+// terminalCommitted says the turn's rows are stored, the moment they are: a
+// failure to settle its queue rows after that does not take them back.
+func (c *turnCommits) terminalCommitted() {
+	if c.onTerminalCommitted != nil {
+		c.onTerminalCommitted()
+	}
 }
 
 // persisted returns the captured row ids (user entry id, terminal ids).

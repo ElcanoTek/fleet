@@ -103,12 +103,32 @@ const storedReply = (m: Message): boolean =>
 const besideTurn = (m: Message): boolean =>
   m.role === "assistant" && m.kind !== "summary" && m.state === "done" && !m.madeHere && !settledReply(m) && !m.summary;
 
+/**
+ * The turn /inflight names: the row of its prompt (0 while that is not stored,
+ * undefined when the server did not say), and the send it was started for.
+ */
+export type RunningTurn = { row?: number; sentAs?: string };
+
+const isPromptOf = ({ row, sentAs }: RunningTurn, m: Message | undefined): boolean =>
+  Boolean(m && ((row && m.dbId === row) || (sentAs && m.sentAs === sentAs)));
+// Known to be another turn's prompt. One whose turn failed is stored with no
+// reply, and the next turn's reply is right below it.
+const isOthers = (running: RunningTurn, m: Message): boolean =>
+  !m.steered &&
+  !isPromptOf(running, m) &&
+  (m.dbId !== undefined ? running.row !== undefined : Boolean(m.sentAs && running.sentAs));
+
 /** Where the prompt answered in `slotId` stands, right above it but for what
  * was stored beside the turn; -1 when another message stands there. */
-export function promptAbove(messages: readonly Message[], slotId: number): number {
+export function promptAbove(messages: readonly Message[], slotId: number, running: RunningTurn = {}): number {
   let i = messages.findIndex((m) => m.id === slotId) - 1;
   while (i >= 0 && besideTurn(messages[i])) i -= 1;
-  return i >= 0 && messages[i].role === "user" ? i : -1;
+  return i >= 0 && messages[i].role === "user" && !isOthers(running, messages[i]) ? i : -1;
+}
+
+/** Whether a prompt stored after `row` is on screen: the turn of `row` is over. */
+export function laterPromptShown(messages: readonly Message[], row: number): boolean {
+  return turnsOf(messages).some((t) => (t.prompt?.dbId ?? 0) > row);
 }
 
 /** The prompt whose reply this tab is waiting for, undefined for none. */
@@ -122,12 +142,6 @@ export function storedTurnShown(messages: readonly Message[], row: number): bool
   const turn = turnsOf(messages).find((t) => t.prompt?.dbId === row);
   return turn?.rest.some(storedReply) ?? false;
 }
-
-/** The turn /inflight names: the row of its prompt, and the send it was started for. */
-export type RunningTurn = { row?: number; sentAs?: string };
-
-const isPromptOf = ({ row, sentAs }: RunningTurn, m: Message | undefined): boolean =>
-  Boolean(m && ((row && m.dbId === row) || (sentAs && m.sentAs === sentAs)));
 
 /**
  * The transcript with the running turn last, where its reply streams in. Only

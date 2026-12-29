@@ -50,6 +50,7 @@ function server(mode: "plain" | "multiplayer" | "patrol" = "plain") {
     sends: "run" as "run" | "lost" | "unstored" | "refused" | "503",
     streamDown: false,
     lookupsDown: false,
+    offline: false,
     // Chat reads wait here once taken: the answer is what was stored then.
     holdReads: false,
     held: [] as Array<() => void>,
@@ -137,6 +138,7 @@ function server(mode: "plain" | "multiplayer" | "patrol" = "plain") {
     s.requests.push(`${init?.method ?? "GET"} ${url}`);
     // Time for React to render the answer before this one.
     if (s.latency > 0) await new Promise((r) => setTimeout(r, s.latency));
+    if (s.offline) throw new TypeError("network down");
     if (url === "/api/chat") {
       const sent = JSON.parse(String(init?.body)) as { message: string; input_id: string };
       if (s.sends === "refused") throw new TypeError("network down");
@@ -597,7 +599,89 @@ describe("a turn that failed with only its prompt stored", () => {
   });
 });
 
+describe("a prompt whose turn failed right after it was stored", () => {
+  const failElsewhere = ({ start, fail, end }: ReturnType<typeof server>, text = "Failed ask.") => {
+    start(text);
+    fail();
+    end();
+  };
+
+  it.each([
+    ["", async () => {}],
+    [", where a turn was deleted", async ({ s, answer, end }: ReturnType<typeof server>) => {
+      await send("Please run.");
+      answer("Done.");
+      end();
+      await pass(500);
+      s.rows = s.rows.slice(0, 2);
+    }],
+  ])("stays above the turn stored after it, though the server still names it%s", async (_, before) => {
+    const srv = server();
+    await openChat();
+    await before(srv);
+    failElsewhere(srv);
+    srv.store("user", "Asked later.");
+    srv.store("assistant", "Answered later.");
+    await comeBack();
+    inOrder("Hello.", "Failed ask.", "Asked later.", "Answered later.");
+    await pass(4_000);
+    inOrder("Hello.", "Failed ask.", "Asked later.", "Answered later.");
+    expect(srv.s.requests.filter((r) => r.includes("/stream"))).toEqual([]);
+    expect([times("Please run."), busy()]).toEqual([0, false]);
+  });
+
+  it.each([
+    ["stored, and the person comes back", "plain", true, () => comeBack()],
+    ["yet to be stored, and the person comes back", "plain", false, () => comeBack()],
+    ["yet to be stored, and the Multiplayer check finds it", "multiplayer", false, () => pass(MULTIPLAYER_POLL_MS + 500)],
+  ] as const)("does not take the next turn's answer for its own: that turn runs, its prompt %s", async (_, mode, stored, look) => {
+    const srv = server(mode);
+    const { store, say, start, answer, end } = srv;
+    await openChat();
+    failElsewhere(srv);
+    const next = start("Next ask.", { stored });
+    await look();
+    inOrder("Hello.", "Failed ask.", "Next ask.");
+    if (!stored) {
+      next.row = store("user", "Next ask.");
+      say("history.persisted", { entries: [{ id: next.row, role: "user" }] });
+    }
+    answer("Next answer.");
+    end();
+    await pass(4_000);
+    inOrder("Hello.", "Failed ask.", "Next ask.", "Next answer.");
+    await comeBack();
+    await pass(500);
+    inOrder("Hello.", "Failed ask.", "Next ask.", "Next answer.");
+    expect(busy()).toBe(false);
+  });
+});
+
 describe("a message whose turn failed before it was stored", () => {
+  it("is on screen once when Retry was pressed while the server still counted that turn as running", async () => {
+    const { s, start, fail, answer, end } = server();
+    await openChat();
+    s.sends = "unstored";
+    await send("Please run.");
+    fail();
+    await pass(200);
+    // Offline, the page that opens again cannot follow the turn.
+    s.offline = true;
+    await leaveAndReturn();
+    s.offline = false;
+    fireEvent.click(button("Retry")[0]);
+    await pass(200);
+    expect(times("Please run.")).toBe(1);
+    end();
+    start("Please run.", { input: [...s.inputs].find(([, i]) => i.state === "queued")![0] });
+    await pass(4_000);
+    answer("Done.");
+    end();
+    await pass(4_000);
+    inOrder("Please run.", "Done.");
+    expect([times(REASON), busy()]).toEqual([0, false]);
+  });
+
   it("stays, with Retry, when the page was loaded again while it ran", async () => {
     const { s, start, answer, fail, end } = server();
     await openChat();

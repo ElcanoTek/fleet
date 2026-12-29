@@ -49,6 +49,7 @@ import {
   cutOff,
   openPromptRow,
   parseSentInputs,
+  laterPromptShown,
   promptAbove,
   type SentInputs,
   splitUnsent,
@@ -868,6 +869,12 @@ const TERMINAL_TURN_EVENTS: ReadonlySet<string> = new Set([
   "turn.error",
   "turn.model_required",
 ]);
+
+// The sends the person replaced with Edit or Retry, by input_id. The turn of
+// one can go on for a while after it failed, and a page that opens meanwhile
+// follows it: its message is shown then, but not kept as an unsent one. Of the
+// page and not of the hook, for the visit to Patrols in between.
+const resentSends = new Set<string>();
 
 export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   // Destructure into the SAME local names the moved bodies already use, so
@@ -2548,7 +2555,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       // (COMMIT_EVIDENCE).
       onCommitted?: () => void;
       // The send a turn attached to was started for, as /inflight names it.
-      startedFor?: string;
+      running?: RunningTurn;
     },
   ) => {
     if (ctx.onCommitted && COMMIT_EVIDENCE.has(event.event)) {
@@ -2741,10 +2748,12 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         });
         return;
       }
+      const startedFor = ctx.running?.sentAs;
+      const spareId = allocMessageIds();
       setConvMessages(ctx.target, (current) => {
         const assistantIdx = current.findIndex((m) => m.id === ctx.assistantId);
         if (assistantIdx < 0) return current;
-        const promptIdx = promptAbove(current, ctx.assistantId);
+        const promptIdx = promptAbove(current, ctx.assistantId, ctx.running);
         if (promptIdx >= 0) {
           const prev = current[promptIdx];
           // The optimistic row submitPrompt inserted. It is already showing the
@@ -2782,11 +2791,13 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         }
         // The person's own message is asked about by the send it is
         // (Message.sentAs): when its turn fails before it is stored, only this
-        // tab has it. The server says nothing of anybody else's.
+        // tab has it, unless they sent it again meanwhile: that send has it
+        // now. The server says nothing of anybody else's.
         const own = !resumeKind && isResendablePrompt({ role: "user", senderEmail } as Message, userEmail);
         const userMsg: Message = {
-          ...(own && ctx.startedFor ? { sentAs: ctx.startedFor, madeHere: true } : {}),
-          id: ctx.assistantId - 1,
+          ...(own && startedFor && !resentSends.has(startedFor) ? { sentAs: startedFor, madeHere: true } : {}),
+          // A slot taken over from another turn has that turn's prompt at this id.
+          id: current.some((m) => m.id === ctx.assistantId - 1) ? spareId : ctx.assistantId - 1,
           ...(sentAt ? { createdAt: sentAt } : {}),
           role: "user",
           content: text,
@@ -3372,7 +3383,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         }
         // Only fill a missing dbId (an edited/branched historical message
         // keeps its own).
-        const uIdx = promptAbove(next, ctx.assistantId);
+        const uIdx = promptAbove(next, ctx.assistantId, ctx.running);
         if (
           userMax &&
           uIdx >= 0 &&
@@ -3443,7 +3454,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       // Runs once, on the first event that shows this turn stored its input
       // (COMMIT_EVIDENCE).
       onCommitted?: () => void;
-      startedFor?: string;
+      running?: RunningTurn;
     },
   ) => {
     if (!response.body) {
@@ -3623,6 +3634,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         submission_id?: string;
         prompt_id?: number;
         reply_stored?: boolean;
+        history_mark?: unknown;
       };
       // The hook can have unmounted while that probe was in flight. The
       // parent's controller cleanup has already run, so a stream opened from
@@ -3680,7 +3692,11 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       //     conversation still looks attached — so under concurrency it
       //     survives, which is why this surfaced as an intermittent orphan
       //     rather than a reliable one.
-      const running: RunningTurn = { row: info.prompt_id, sentAs: info.submission_id };
+      // A server that names no prompt_id but gives the history_mark has none stored.
+      const running: RunningTurn = {
+        row: info.prompt_id ?? (info.history_mark ? 0 : undefined),
+        sentAs: info.submission_id,
+      };
       if (info.turn_id) {
         const alreadyStreamedThisTurn =
           currentTurnIdByConvRef.current.get(convId) === info.turn_id &&
@@ -3700,6 +3716,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         info.reply_stored &&
         storedTurnShown(messagesByConvRef.current.get(convId) ?? [], info.prompt_id)
       )
+        return false;
+      // Nor is a turn the server went on from: what is stored of it is in its
+      // place, and a replay would tell it below the turns that followed.
+      if (info.prompt_id && laterPromptShown(messagesByConvRef.current.get(convId) ?? [], info.prompt_id))
         return false;
 
       // Nor is it written into the reply to another send.
@@ -3825,7 +3845,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         sawTerminal: false,
         evicted: false,
         gap: false,
-        startedFor: info.submission_id,
+        running,
       };
       try {
         await pumpStreamResponse(response, ctx);
@@ -4657,6 +4677,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   // row>). That does not need the steered row's own id, which a turn stopped
   // or failed after the steer never sends.
   const resendPlan = (history: Message[], idx: number): { kept: Message[]; truncateUrl: string | null } => {
+    if (history[idx].sentAs) resentSends.add(history[idx].sentAs);
     // Nothing of an unsent message is stored, and turns that ran since it
     // failed stay below the place it leaves.
     const end = unsentEnd(history, idx);

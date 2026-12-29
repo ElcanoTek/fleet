@@ -182,11 +182,13 @@ func TestFailedTurnNamesTheRowsItStored(t *testing.T) {
 }
 
 // probingStore asks /inflight about a turn from inside it: when the rest of its
-// rows are about to be stored, and in the work after them.
+// rows are about to be stored, right after that, and in the work that follows.
 type probingStore struct {
 	chatStore
+	convID string
 	probe  func(convID string) turnProbe
 	before []turnProbe
+	settle []turnProbe
 	after  []turnProbe
 }
 
@@ -198,8 +200,14 @@ type turnProbe struct {
 }
 
 func (s *probingStore) CommitTurnHistory(ctx context.Context, convID, turnID string, entries []agent.HistoryEntry) ([]int64, error) {
+	s.convID = convID
 	s.before = append(s.before, s.probe(convID))
 	return s.chatStore.CommitTurnHistory(ctx, convID, turnID, entries)
+}
+
+func (s *probingStore) CompleteInjectedInputs(ctx context.Context, turnID string) error {
+	s.settle = append(s.settle, s.probe(s.convID))
+	return s.chatStore.CompleteInjectedInputs(ctx, turnID)
 }
 
 func (s *probingStore) RecordTurn(ctx context.Context, m store.TurnMetric) error {
@@ -262,6 +270,15 @@ func TestInflightSaysWhatOfTheTurnIsStored(t *testing.T) {
 				t.Errorf("before the commit /inflight = %+v, want %+v", probes.before[0], want)
 			}
 			want.ReplyStored = tc.stored
+			// Settling the steered messages can wait on a slow database.
+			for _, got := range probes.settle {
+				if got != want {
+					t.Errorf("right after the commit /inflight = %+v, want %+v", got, want)
+				}
+			}
+			if tc.stored && len(probes.settle) == 0 {
+				t.Error("not probed right after the commit")
+			}
 			if probes.after[0] != want {
 				t.Errorf("in the work after the turn /inflight = %+v, want %+v", probes.after[0], want)
 			}

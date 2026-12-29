@@ -6,6 +6,7 @@ import {
   awaitedPrompt,
   beforeReplay,
   mergeReload,
+  laterPromptShown,
   openPromptRow,
   parseSentInputs,
   promptAbove,
@@ -16,6 +17,7 @@ import {
   unsentPrompts,
   withSentRows,
   withTurnLast,
+  type RunningTurn,
   type SentInput,
 } from "./tabOnly";
 import { persistedAnswersLocalTurn } from "./useTurnStream";
@@ -394,6 +396,21 @@ describe("a turn told again by its stream", () => {
     // Its prompt is found above them, and no other message is taken for it.
     expect(promptAbove(last, 7)).toBe(0);
     expect(promptAbove([...turn(1), holder, reply], 7)).toBe(-1);
+  });
+
+  it("is not taken for the prompt above it that another turn failed on", () => {
+    const failedAsk = user(10, "failed ask", { dbId: 10 });
+    const at = (prompt: Message, running?: RunningTurn) => promptAbove([...turn(1), prompt, thinking(50)], 50, running);
+    // Its own, by row or by send.
+    expect([at(failedAsk, { row: 10 }), at(own, { row: 0, sentAs: "in-3" }), at(own, { row: 10, sentAs: "in-3" })]).toEqual([2, 2, 2]);
+    // Another turn's: by the row, and by the send while nothing is stored yet.
+    expect([at(failedAsk, { row: 12 }), at(failedAsk, { row: 0, sentAs: "in-3" }), at(own, { row: 0, sentAs: "in-4" })]).toEqual([-1, -1, -1]);
+    // Its stream stands there before the row has a name, and an older server
+    // names neither: then the message above is the turn's.
+    expect([at(user(3, "ask"), { row: 0, sentAs: "in-3" }), at(failedAsk), at(failedAsk, { sentAs: "in-3" })]).toEqual([2, 2, 2]);
+    // What is steered into a turn is part of it.
+    expect(at(user(11, "also", { dbId: 11, steered: true }), { row: 10 })).toBe(2);
+    expect([laterPromptShown([...turn(1), failedAsk, ...turn(12)], 10), laterPromptShown([...turn(1), failedAsk], 10)]).toEqual([true, false]);
   });
 
   it("is told in the reply it has here, and in no other's", () => {

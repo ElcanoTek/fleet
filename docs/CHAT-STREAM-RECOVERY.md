@@ -494,7 +494,9 @@ The known cases in which that last sentence does not hold are listed below, unde
   (`Message.madeHere`). A prompt it learns of from a turn's stream is marked with
   the send `/inflight` names, when it is the person's own; a teammate's or a
   patrol's is not theirs to send again, and goes when the server has no row for
-  it. It is never deduced from a missing row id: the loader
+  it. So does a message the person sent again (Edit or Retry) while its first
+  turn, already failed, was still finishing on the server: the second send has
+  it now. It is never deduced from a missing row id: the loader
   gives some stored rows none, such as a notice under a turn that failed. The
   marks live as long as the page, like the snapshot that carries the chat over a
   visit to Patrols or Background tasks.
@@ -520,7 +522,14 @@ The known cases in which that last sentence does not hold are listed below, unde
   answered card, and a notice, are stored the moment they happen, also while the
   turn runs. Any other turn on screen is told in the reply it already has there, a
   failed one's included (`replySlot`), or in the message made of such rows
-  (`withTurnLast`), which is where a load puts them once the turn is over.
+  (`withTurnLast`), which is where a load puts them once the turn is over. A
+  turn whose stored prompt has a later one below it is over too, and is not
+  attached to.
+- **Its own prompt.** A turn that fails right after its prompt is stored leaves
+  that prompt with no reply, and the next turn streams in right below it. The
+  message above a reply is taken for the turn's own prompt only if the row or the
+  send `/inflight` named does not say otherwise (`promptAbove`). A running turn
+  with no `prompt_id` yet is not the one of a prompt that is already stored.
 - **A replay from the first event** starts by emptying that reply
   (`beforeReplay`): after a visit to Patrols the tab holds half a reply and no
   longer knows which event it had come to. Its cards and notices stay: the replay
@@ -528,9 +537,9 @@ The known cases in which that last sentence does not hold are listed below, unde
   again.
 - **Its place.** A kept reply stays under its stored prompt, below a card that
   still waits there, since Retry is offered on the last message. A kept message
-  stays above the message it was above, or at the end, but above a prompt that
-  is new to the tab and still waits for its reply. A turn whose reply is
-  streaming in is last.
+  stays above the message it was above. One that was last goes below a turn from
+  elsewhere that has finished, and stays above one that is still running, whose
+  reply streams in at the end.
 - **Whether the server has it** is never guessed from the text: the same words
   can come from the phone. The read names each send whose row the tab does not
   know by the `input_id` it was sent with (`?sent=ID`, repeatable, 100 at most),
@@ -561,6 +570,9 @@ Opening the chat again starts from the server's copy, as before.
   When a message is sent in the moment after the stream of another turn failed to
   open, and then fails too, that turn's reply reads "Thinking" until the next
   return.
+- For a tool the bundle lists in `critical_tool_resume`: the outcome of a command
+  approved while its turn runs, whose card reads "Command running" after a visit
+  to Patrols, and the turn fleet then starts, show only on the next return.
 - The note that a memory was saved by itself, with its **Undo**, comes only over
   the stream, after the reply is stored. A tab that loaded the stored reply
   does not attach, so it does not show the note; a page reload never did. Before,
