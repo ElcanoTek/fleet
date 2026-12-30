@@ -19,7 +19,7 @@ import type {
 } from "@/app/chat/ui/history";
 import { conversationApiPath } from "@/app/lib/conversationApiUrl";
 import { responseErrorText } from "@/app/lib/responseError";
-import { budgetRunRefusal, parseBudgetRefusal } from "./budgetRefusal";
+import { budgetRunRefusal, readBudgetRefusal } from "./budgetRefusal";
 
 export type PatrolResponse = {
   /** The schedule a create made. */
@@ -76,7 +76,7 @@ async function send(
   const res = await fetch(path, init);
   if (!res.ok) {
     if (res.status === 402 || res.status === 503) {
-      const refusal = parseBudgetRefusal(res.status, await res.clone().text().catch(() => ""));
+      const refusal = await readBudgetRefusal(res);
       if (refusal) throw new PatrolApiError(budgetRunRefusal(refusal), res.status);
     }
     throw new PatrolApiError(await responseErrorText(res, fallback), res.status);

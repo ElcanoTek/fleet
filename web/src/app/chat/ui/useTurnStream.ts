@@ -142,7 +142,7 @@ export type QueuedInput = {
   budget_held_until?: number;
 };
 import { budgetHolds } from "./QueuedInputs";
-import { parseBudgetRefusal, type BudgetRefusal } from "@/app/shared/lib/budgetRefusal";
+import { parseBudgetRefusal, readBudgetRefusal, type BudgetRefusal } from "@/app/shared/lib/budgetRefusal";
 import { formatBytes } from "./formatters";
 import { requestFollowBottom } from "./stickToBottom";
 import { joinTextSegments } from "./textSegments";
@@ -1203,7 +1203,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       }
       if (!res.ok) {
         // Refused before anything was stopped: the row is still queued.
-        const refusal = parseBudgetRefusal(res.status, await res.text().catch(() => ""));
+        const refusal = await readBudgetRefusal(res);
         if (refusal) putBudgetNotice(convId, refusal);
         return undefined;
       }
@@ -4761,7 +4761,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   // room for would be over budget. It deleted nothing.
   const refusedByBudget = async (res: Response, key: string): Promise<boolean> => {
     if (res.ok) return false;
-    const refusal = parseBudgetRefusal(res.status, await res.text().catch(() => ""));
+    const refusal = await readBudgetRefusal(res);
     if (refusal) putBudgetNotice(key, refusal);
     return refusal !== null;
   };
@@ -5246,7 +5246,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           return false;
         }
         const kind = classifyQueueSubmitResponse(res);
-        const overBudget = kind === "error" ? parseBudgetRefusal(res.status, await res.text().catch(() => "")) : null;
+        const overBudget = kind === "error" ? await readBudgetRefusal(res) : null;
         if (overBudget) {
           putBudgetNotice(composerKey, overBudget);
           if (!fromCard) restorePrompt(composerKey, value);

@@ -35,6 +35,7 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
   "chat/ui/ApprovalCards.tsx": { count: 2, why: "a refused decision and a refused email edit go inside a sentence, through localizeError" },
   "chat/ui/teamSharing.ts": { count: 1, why: "a refusal is thrown through localizeError; a bare one is marked" },
   "chat/ui/useTurnStream.ts": { count: 1, why: "JSON refusals are read first; the rest is shown with errorMessage" },
+  "shared/lib/budgetRefusal.ts": { count: 1, why: "parsed for a budget's refusal, which the browser words itself" },
   "settings/admin/users/page.tsx": {
     count: 1,
     why: "the delete refusal is parsed for its projects, then DeleteRefusal shows it through localizeError",

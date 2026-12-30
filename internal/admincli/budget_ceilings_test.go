@@ -28,8 +28,12 @@ func noFleetUnit(t *testing.T) {
 func TestSchedBudgetCreateWarnsAboveTheCeiling(t *testing.T) {
 	d := fleetEnv(t)
 	noFleetUnit(t)
-	t.Setenv("FLEET_MAX_COST_USD", "")
-	t.Setenv("FLEET_MAX_TOTAL_TOKENS", "")
+	for _, k := range []string{"FLEET_MAX_COST_USD", "FLEET_MAX_TOTAL_TOKENS"} {
+		t.Setenv(k, "") // restores it afterwards
+		if err := os.Unsetenv(k); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	ctx := context.Background()
 	sched := storage.New()

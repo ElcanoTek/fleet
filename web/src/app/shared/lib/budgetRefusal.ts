@@ -28,6 +28,13 @@ export function parseBudgetRefusal(status: number, body: string): BudgetRefusal 
   return { kind: "reached", person: typeof parsed.person === "string" ? parsed.person : "", opensAt: parsed.opens_at };
 }
 
+/** The refusal in a failed response, or null when it is something else. The
+ * response can still be read afterwards. */
+export async function readBudgetRefusal(res: Response): Promise<BudgetRefusal | null> {
+  if (res.status !== 402 && res.status !== 503) return null;
+  return parseBudgetRefusal(res.status, await res.clone().text().catch(() => ""));
+}
+
 /** When a budget opens, in the reader's language and time zone. */
 export function budgetOpensAt(unixSeconds: number): string {
   return formatDate(unixSeconds * 1000, { dateStyle: "medium", timeStyle: "short" });
