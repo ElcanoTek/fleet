@@ -368,23 +368,50 @@ func TestQueueLifecycleGuards(t *testing.T) {
 	}
 }
 
-func TestCancelQueuedInputs_CoversQueueOnly(t *testing.T) {
+// The whole chat's Stop (StopInputsOf with no sender: the owner's, or an
+// administrator's) covers every sender's uncommitted input: a queued one is
+// cancelled, and a drained one bound to the stopped turn before its user
+// entry committed, and a steer injected into that turn, are stamped so the
+// turn's settlement cancels them rather than return them to the queue.
+func TestStopInputsOf_WholeChatCoversEverySendersUncommittedInputs(t *testing.T) {
 	t.Parallel()
 
 	s := newTestStore(t)
 	ctx := context.Background()
 	convID := seedConvAndTurn(t, s, "t1")
-	enqueue(t, s, convID, "cli-1", "a", InputModeQueued)
-	enqueue(t, s, convID, "cli-2", "b", InputModeQueued)
-	claimed, _ := s.ClaimNextQueuedInput(ctx, convID, "turn-a")
-
-	n, err := s.CancelQueuedInputs(ctx, "u@example.com", convID, s.AcceptedInputSeq())
-	if err != nil || n != 1 {
-		t.Fatalf("cancelled %d err=%v, want 1 (the still-queued row)", n, err)
+	drained := enqueue(t, s, convID, "cli-drained", "a", InputModeQueued)
+	if row, err := s.ClaimNextQueuedInput(ctx, convID, ClaimTurnPrefix+"0"); err != nil || row == nil || row.ID != drained.ID {
+		t.Fatalf("ClaimNextQueuedInput = %+v, %v", row, err)
 	}
-	items, _ := s.ListQueuedInputs(ctx, "u@example.com", convID)
-	if len(items) != 1 || items[0].ID != claimed.ID {
-		t.Fatalf("running row must survive Stop: %+v", items)
+	if ok, err := s.BindInputTurn(ctx, drained.ID, "t1"); err != nil || !ok {
+		t.Fatalf("BindInputTurn = %v, %v", ok, err)
+	}
+	steer := enqueue(t, s, convID, "cli-steer", "b", InputModeSteer)
+	if ok, err := s.MarkInputInjected(ctx, steer.ID, "t1"); err != nil || !ok {
+		t.Fatalf("MarkInputInjected = %v, %v", ok, err)
+	}
+	queued := enqueue(t, s, convID, "cli-queued", "c", InputModeQueued)
+	// Another sender's row is covered too: the whole chat's Stop names none.
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE chat_input_queue SET user_email = 'other@example.com' WHERE id = $1`, queued.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := s.StopInputsOf(ctx, "", convID, s.AcceptedInputSeq())
+	if err != nil || n != 3 {
+		t.Fatalf("stopped %d err=%v, want 3 (queued, drained, steer)", n, err)
+	}
+	if got := inputByID(t, s, convID, queued.ID); got.State != InputStateCancelled {
+		t.Fatalf("queued row is %q, want cancelled", got.State)
+	}
+	requeued, _, err := s.SettleTurnInputs(ctx, "t1", drained.ID)
+	if err != nil || requeued != 0 {
+		t.Fatalf("SettleTurnInputs = %d re-queued, %v; want none", requeued, err)
+	}
+	for _, row := range []InputQueueRow{drained, steer} {
+		if got := inputByID(t, s, convID, row.ID); got.State != InputStateCancelled {
+			t.Errorf("%s settled %q, want cancelled", row.ClientInputID, got.State)
+		}
 	}
 }
 
@@ -393,7 +420,7 @@ func TestCancelQueuedInputs_CoversQueueOnly(t *testing.T) {
 // same wall-clock second — must keep its acknowledgement, and the key the
 // sweep compares is the acceptance sequence EnqueueInput allocates, not
 // created_at.
-func TestCancelQueuedInputs_SparesRowsAcceptedAfterStop(t *testing.T) {
+func TestStopInputsOf_SparesRowsAcceptedAfterStop(t *testing.T) {
 	t.Parallel()
 
 	s := newTestStore(t)
@@ -409,7 +436,7 @@ func TestCancelQueuedInputs_SparesRowsAcceptedAfterStop(t *testing.T) {
 		t.Fatalf("rows unexpectedly far apart in time: %d vs %d", before.CreatedAt, after.CreatedAt)
 	}
 
-	n, err := s.CancelQueuedInputs(ctx, "u@example.com", convID, stop)
+	n, err := s.StopInputsOf(ctx, "", convID, stop)
 	if err != nil || n != 1 {
 		t.Fatalf("cancelled %d err=%v, want 1 (only the pre-Stop row)", n, err)
 	}
@@ -551,7 +578,7 @@ func TestStopInputsOf_CoversOnlyTheSendersUncommittedInputs(t *testing.T) {
 
 // A row written without accepted_seq (an older binary mid-deploy) reads back
 // as 0 and is inside every Stop's swept set — the pre-#1477 behaviour for it.
-func TestCancelQueuedInputs_LegacyRowsAlwaysSwept(t *testing.T) {
+func TestStopInputsOf_LegacyRowsAlwaysSwept(t *testing.T) {
 	t.Parallel()
 
 	s := newTestStore(t)
@@ -567,7 +594,7 @@ func TestCancelQueuedInputs_LegacyRowsAlwaysSwept(t *testing.T) {
 		t.Fatalf("legacy AcceptedSeq fallback: got=%v err=%v, want 0", got, err)
 	}
 	// Even a Stop that saw no acceptances at all sweeps it.
-	if n, err := s.CancelQueuedInputs(ctx, "u@example.com", convID, 0); err != nil || n != 1 {
+	if n, err := s.StopInputsOf(ctx, "", convID, 0); err != nil || n != 1 {
 		t.Fatalf("Stop swept %d legacy rows (err=%v), want 1", n, err)
 	}
 }
