@@ -168,10 +168,6 @@ func gitIn(ctx context.Context, dir string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-func (r bundleRecord) git(ctx context.Context, args ...string) (string, error) {
-	return gitIn(ctx, r.Dir, args...)
-}
-
 // headOf is the commit and the branch ("" when detached) checked out at dir.
 func headOf(ctx context.Context, dir string) (commit, branch string, err error) {
 	if commit, err = gitIn(ctx, dir, "rev-parse", "HEAD"); err != nil {
@@ -194,7 +190,7 @@ func submodulesOf(ctx context.Context, root, under string) ([]submoduleState, er
 			continue
 		}
 		s := submoduleState{Path: filepath.Join(under, name)}
-		if _, err := os.Lstat(filepath.Join(root, s.Path, ".git")); err != nil {
+		if _, err := os.Lstat(filepath.Join(root, s.Path, ".git")); err != nil { //nolint:gosec // G703: a path of the operator's own checkout.
 			continue // never checked out
 		}
 		if s.Commit, s.Branch, err = headOf(ctx, filepath.Join(root, s.Path)); err != nil {
@@ -917,7 +913,8 @@ func restoreBundle(ctx context.Context, r bundleRecord, raw []byte, file, instal
 	if _, err := k.Restore(ctx, raw); err != nil {
 		return errf(5, "the client bundle did NOT go back: %v", err)
 	}
-	_ = os.Remove(file) // done with; a record that stays is one the next run goes on with
+	// Done with; a record that stays is one the next run goes on with.
+	_ = os.Remove(file) //nolint:gosec // G703: the record file update.sh names.
 	return 0
 }
 

@@ -581,23 +581,30 @@ func Rollback(ctx context.Context, o InstallOptions) error {
 		o.logf("undid %s %s: the database is at version %d", plural.Word(len(undone), "migration", "migrations"), joinVersions(undone), downTo)
 		o.reached("migrated down")
 	}
-	switch {
-	case o.Bundle == nil:
-	case bundleThen == nil:
-		o.logf("no record of the client bundle %s ran with (%s): the bundle is left as it is", liveName, bundleRecordName)
-	default:
-		if _, ok := o.restoreBundle(rbCtx, bundleThen); ok && len(bundleNow) > 0 {
-			bundleNow = o.Bundle.Settled(bundleNow, bundleThen)
-		}
-		o.reached("bundle back")
-		o.keepBundle(rbCtx, bundleNow)
-	}
+	o.swapBundle(rbCtx, bundleThen, bundleNow)
 	dropRollbackJournal(o.InstallDir)
 	o.reached("done")
 	if o.NoRestart {
 		return nil
 	}
 	return restartAndProbe(rbCtx, o)
+}
+
+// swapBundle is the bundle's part of a manual rollback: then goes back in
+// place, and now becomes the record of the new fleet.prev.
+func (o *InstallOptions) swapBundle(ctx context.Context, then, now []byte) {
+	if o.Bundle == nil {
+		return
+	}
+	if then == nil {
+		o.logf("no record of the client bundle %s ran with (%s): the bundle is left as it is", liveName, bundleRecordName)
+		return
+	}
+	if _, ok := o.restoreBundle(ctx, then); ok && len(now) > 0 {
+		now = o.Bundle.Settled(now, then)
+	}
+	o.reached("bundle back")
+	o.keepBundle(ctx, now)
 }
 
 // migrateDownAllowed refuses, before anything changed, a manual rollback

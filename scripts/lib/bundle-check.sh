@@ -91,7 +91,7 @@ fleet_bundle_stage() {
   # tar's 1 is a file that changed or went while it was read (a log, an editor).
   rc="$(set +o pipefail; { tar -C "$src" --exclude=.git -cf - . && echo 0 >&3 || echo $? >&3; } 3>"$dst.tar" | tar -C "$dst" -xf - || echo 9; cat "$dst.tar")"
   rm -f "$dst.tar"
-  [[ "$rc" == 0 ]] || return 1
+  [[ "$rc" == 0 || "$rc" == 1 ]] || return 1
   if [[ -f "$gitdir/index" ]]; then cp "$gitdir/index" "$dst.index" || return 1; fi
   local g=(--git-dir="$gitdir" --work-tree="$dst" -c core.hooksPath=/dev/null -c core.fsmonitor=false -c submodule.recurse=false)
   (

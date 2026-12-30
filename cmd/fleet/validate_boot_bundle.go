@@ -223,7 +223,7 @@ func bootBundleProblems(dir string, probeRuntime func(context.Context, string) e
 	if loadErr != nil {
 		certain := envKnown
 		if !certain {
-			loadErr, certain = certainFault(dir, loadErr)
+			certain, loadErr = certainFault(dir, loadErr)
 		}
 		problem(loadErr, certain)
 		return v, nil // nothing further can be asked of a bundle that does not load
@@ -258,10 +258,10 @@ var manifestVar = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)`)
 // environment holds, and why: its manifest uses no variable, or has a key this
 // release does not know. The loader asks for the variables first, so the unset
 // ones get a value for a second look; nothing else runs in this process.
-func certainFault(dir string, loadErr error) (error, bool) {
+func certainFault(dir string, loadErr error) (certain bool, why error) {
 	manifest, err := os.ReadFile(filepath.Join(dir, "manifest.yaml")) //nolint:gosec // G304: the bundle the operator names.
 	if err != nil {
-		return loadErr, true
+		return true, loadErr
 	}
 	vars := manifestVar.FindAllStringSubmatch(string(manifest), -1)
 	for _, m := range vars {
@@ -272,9 +272,9 @@ func certainFault(dir string, loadErr error) (error, bool) {
 	var unknown *yaml.UnknownFieldError
 	_, second, err := loadBundleAside(dir)
 	if err == nil && errors.As(second, &unknown) {
-		return second, true
+		return true, second
 	}
-	return loadErr, len(vars) == 0
+	return len(vars) == 0, loadErr
 }
 
 // loadBundleAside is clientconfig.Load with its writes sent to a temp

@@ -380,7 +380,7 @@ func TestBundleRestoreKeepsEditsInASubmodule(t *testing.T) {
 		"an edit": {func(b *bundleBox, _ func(...string) string) {
 			b.write(filepath.Join(b.dir, "mcp", "server.py"), "mine\n")
 		}, "its submodule mcp has local edits (M server.py)"},
-		"an edit in a nested one": {func(b *bundleBox, inMCP func(...string) string) {
+		"a commit in a nested one": {func(_ *bundleBox, inMCP func(...string) string) {
 			inMCP("-C", "lib", "checkout", "-q", "--orphan", "away")
 			inMCP("-C", "lib", "commit", "-qm", "mine")
 		}, "its submodule mcp/lib is no longer where the update left it"},
@@ -403,7 +403,7 @@ func TestBundleRestoreKeepsEditsInASubmodule(t *testing.T) {
 			if head := b.git("rev-parse", "HEAD"); head != b.new || inMCP("rev-parse", "HEAD") != at {
 				t.Fatalf("something moved: the checkout is at %s", head)
 			}
-			if raw, _ := os.ReadFile(filepath.Join(b.dir, "mcp", "server.py")); name != "an edit in a nested one" && string(raw) != "mine\n" {
+			if raw, _ := os.ReadFile(filepath.Join(b.dir, "mcp", "server.py")); name != "a commit in a nested one" && string(raw) != "mine\n" {
 				t.Fatalf("the submodule's file now holds %q", raw)
 			}
 		})
