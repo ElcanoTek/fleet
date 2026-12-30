@@ -107,6 +107,8 @@ func TestWhatIsNoPlainLetterIsIncomplete(t *testing.T) {
 		"a negative margin":              `<p style="margin-top:-20px">a</p>`,
 		"far away":                       `<p style="margin-left:61px">a</p>`,
 		"far away in em":                 `<h1 style="padding:2em">a</h1>`,
+		"a cell far away":                `<table cellpadding="9000"><tr><td>a</td><td>b</td></tr></table>`,
+		"an attribute out of place":      `<p scope="row" role="presentation">a</p>`,
 		"position":                       `<p style="position:relative;top:9px">a</p>`,
 		"float":                          `<div style="float:right">a</div>`,
 		"height":                         `<div style="height:20px">a</div>`,
