@@ -104,15 +104,18 @@ export function QueuedInputs({
       {items.map((it) => {
         const rowSending = sending[it.id];
         const status = queuedInputStatus(it, assistantName, rowSending);
+        // On a phone a held message's status takes a line of its own: it says
+        // until when it waits, and beside it there is no room for the message.
+        const ownLine = budgetHolds(it) && !rowSending;
         return (
           <div
             key={it.id}
             data-testid="queued-input"
             data-status={rowSending ? (rowSending === "after_write" ? "finishing" : "sending") : queuedInputKind(it)}
-            className="flex items-center gap-2 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 py-1.5 text-xs text-[var(--color-text-muted)]"
+            className={`flex items-center gap-2 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 py-1.5 text-xs text-[var(--color-text-muted)]${ownLine ? " max-sm:flex-wrap" : ""}`}
           >
-            <StatusChip tone="neutral" className="max-w-[55%] shrink-0">
-              <span className="truncate" role="status" aria-live="polite" title={status}>
+            <StatusChip tone="neutral" className={ownLine ? "shrink-0 max-sm:max-w-full max-sm:basis-full sm:max-w-[55%]" : "max-w-[55%] shrink-0"}>
+              <span className={ownLine ? "max-sm:whitespace-normal sm:truncate" : "truncate"} role="status" aria-live="polite" title={status}>
                 {status}
               </span>
             </StatusChip>

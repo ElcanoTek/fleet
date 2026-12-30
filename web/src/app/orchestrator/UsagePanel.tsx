@@ -449,11 +449,11 @@ function BudgetsSection() {
               <TableHead>{tr("Scope")}</TableHead>
               <TableHead pinned>{tr("Principal")}</TableHead>
               <TableHead>{tr("Window")}</TableHead>
+              <TableHead>{tr("Status")}</TableHead>
+              <TableHead>{tr("Hard limit stops")}</TableHead>
               <TableHead>{tr("Spend")}</TableHead>
               <TableHead>{tr("Soft / hard (credits)")}</TableHead>
               <TableHead>{tr("Soft / hard (tokens)")}</TableHead>
-              <TableHead>{tr("Hard limit stops")}</TableHead>
-              <TableHead>{tr("Status")}</TableHead>
               <TableHead>{tr("Actions")}</TableHead>
             </TableRow>
           </TableHeader>
@@ -465,14 +465,9 @@ function BudgetsSection() {
                   {budgetPrincipalName(b)}
                 </TableCell>
                 <TableCell>{budgetWindowLabel(b.window)}</TableCell>
-                <TableCell>
-                  {formatCredits(b.spend_usd)} · {tr("{0} tok", [compact.format(b.spend_tokens)])}
-                </TableCell>
-                <TableCell>{budgetBound(b.soft_usd, b.hard_usd, b.effective_hard_usd, (v) => formatCreditAmount(v))}</TableCell>
-                <TableCell>
-                  {budgetBound(b.soft_tokens, b.hard_tokens, b.effective_hard_tokens, (v) =>
-                    compact.format(v),
-                  )}
+                <TableCell data-testid="budget-status">
+                  {budgetStateLabel(budgetState(b))}
+                  {b.exhausted ? <BudgetHeldWork budget={b} /> : null}
                 </TableCell>
                 <TableCell data-testid="budget-stops">
                   {b.hard_usd === undefined && b.hard_tokens === undefined ? (
@@ -501,9 +496,14 @@ function BudgetsSection() {
                     </>
                   )}
                 </TableCell>
-                <TableCell data-testid="budget-status">
-                  {budgetStateLabel(budgetState(b))}
-                  {b.exhausted ? <BudgetHeldWork budget={b} /> : null}
+                <TableCell>
+                  {formatCredits(b.spend_usd)} · {tr("{0} tok", [compact.format(b.spend_tokens)])}
+                </TableCell>
+                <TableCell>{budgetBound(b.soft_usd, b.hard_usd, b.effective_hard_usd, (v) => formatCreditAmount(v))}</TableCell>
+                <TableCell>
+                  {budgetBound(b.soft_tokens, b.hard_tokens, b.effective_hard_tokens, (v) =>
+                    compact.format(v),
+                  )}
                 </TableCell>
                 <TableCell>
                   <Button

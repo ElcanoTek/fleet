@@ -575,7 +575,11 @@ describe("UsagePanel (#601)", () => {
     };
     budgets.mockResolvedValue({ budgets: [narrow, wide] });
     render(<UsagePanel />);
-    await screen.findByTestId("budgets-table");
+    const table = await screen.findByTestId("budgets-table");
+    // What is stopped comes before the amounts: the table is wider than the
+    // page, and its end is out of sight until it is scrolled.
+    const heads = [...table.querySelectorAll("th")].map((th) => th.textContent);
+    expect(heads.slice(2, 6)).toEqual(["Window", "Status", "Hard limit stops", "Spend"]);
     const [first, second] = screen.getAllByTestId("budget-stops");
     expect(first.textContent).toContain("New tasks only");
     expect(second.textContent).toBe("Everything");
