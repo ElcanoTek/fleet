@@ -588,8 +588,8 @@ func TestSlackMessage_SaysWhenItIsShortened(t *testing.T) {
 	t.Parallel()
 	s := serverFixture(t)
 	const says = "Not all of it is shown here. Open Fleet to read all of it."
-	many := ""
-	for i := range 60 {
+	many := "" // Slack takes 50 blocks of five such fields
+	for i := range 400 {
 		many += fmt.Sprintf(`,"extra_%d":"x"`, i)
 	}
 	for name, tc := range map[string]struct {
