@@ -468,6 +468,9 @@ func TestBudget_ANewMessageGoesBehindHeldOnes(t *testing.T) {
 	if rows := queuedRows(t, s, budgetAlice, longer); len(rows) != 1 || rows[0].BudgetHeldUntil == 0 {
 		t.Errorf("the other chat = %+v, want it still held for its own turn", rows)
 	}
+	waitFor(t, "the last turn to end", func() bool {
+		return !s.hasRunningTurn(budgetAlice) && len(queuedRows(t, s, budgetAlice, conv)) == 0
+	})
 	eng.release <- struct{}{}
 	if w := postChatJSON(t, s, budgetAlice, map[string]any{"message": "direct", "conversation_id": conv}); w.Code != http.StatusOK {
 		t.Errorf("a message with nothing held before it = %d, want it to start its turn", w.Code)
@@ -499,8 +502,8 @@ func TestBudget_NothingOvertakesAReleasedMessageBeingStarted(t *testing.T) {
 		t.Fatalf("new message = %d %s, want it queued", w.Code, w.Body.String())
 	}
 	s.KickQueuedChatScheduleTurns(context.Background())
-	if n := eng.turns.Load() - ran; n != 0 || len(queuedRows(t, s, budgetAlice, other)) != 1 {
-		t.Errorf("%d turns started before the message being started", n)
+	if n, rows := eng.turns.Load()-ran, queuedRows(t, s, budgetAlice, other); n != 0 || len(rows) != 1 || rows[0].BudgetHeldUntil == 0 {
+		t.Errorf("%d turns started before the message being started; the other chat = %+v", n, rows)
 	}
 	close(check.resume)
 	for range 3 {
@@ -563,8 +566,8 @@ func TestBudget_AChatThatCannotStartIsPassed(t *testing.T) {
 			}
 			block(t, s, eng, shared.ID)
 			s.KickQueuedChatScheduleTurns(context.Background())
-			if len(queuedRows(t, s, mpOwner, second)) != 0 || !s.hasRunningTurn(mpOwner) {
-				t.Errorf("the second chat did not start: %+v", queuedRows(t, s, mpOwner, second))
+			if rows := queuedRows(t, s, mpOwner, second); !s.hasRunningTurn(mpOwner) || len(rows) != 1 || rows[0].State != store.InputStateRunning {
+				t.Errorf("the second chat did not start: %+v", rows)
 			}
 			if row := queuedRows(t, s, mpOwner, shared.ID)[0]; name == "someone else's turn runs there" && row.BudgetHeldUntil == 0 {
 				t.Error("the busy chat was released too; its message would run beside the second chat's")
