@@ -22,6 +22,20 @@ import { Separator } from "@/components/ui/separator";
 import { formatBytes } from "../lib";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 
+// MAX_CLEANUP_DAYS is the server's maxStorageCleanupDays
+// (internal/httpapi/admin_storage.go): 100 years. A larger cutoff overflowed
+// the server's duration and deleted recent conversations, so the server now
+// refuses it; the form never sends one.
+const MAX_CLEANUP_DAYS = 36500;
+
+// cleanupDays turns what was typed into the cutoff the server accepts: a
+// whole number of days from 1 to MAX_CLEANUP_DAYS.
+function cleanupDays(raw: string): number {
+  const n = Math.trunc(Number(raw));
+  if (!Number.isFinite(n) || n < 1) return 1;
+  return Math.min(n, MAX_CLEANUP_DAYS);
+}
+
 type StorageTree = { path: string; bytes: number; files: number };
 
 type StorageWorkspaceRow = {
@@ -279,8 +293,10 @@ export function StoragePanel({ allowCleanup = true }: { allowCleanup?: boolean }
                     id="cleanupDays"
                     type="number"
                     min={1}
+                    max={MAX_CLEANUP_DAYS}
+                    step={1}
                     value={days}
-                    onChange={(e) => setDays(Math.max(1, Number(e.target.value) || 1))}
+                    onChange={(e) => setDays(cleanupDays(e.target.value))}
                     className="h-8 w-16 px-2 py-1 text-[0.8rem]"
                   />
                   {tr("days")}

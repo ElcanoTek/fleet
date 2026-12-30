@@ -189,6 +189,39 @@ describe("AdminServerPage", () => {
     );
   });
 
+  it("keeps the cutoff a whole number of days within the server's maximum", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const body = url.includes("/storage/cleanup") && init?.method === "POST"
+        ? { deleted_conversations: 0, removed_workspaces: 0, removed_upload_files: 0, removed_temp_files: 0, bytes_freed: 0 }
+        : url.includes("/api/admin/storage")
+          ? STORAGE
+          : STATS;
+      return Promise.resolve(jsonResponse(body));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<AdminServerPage />);
+    const run = await screen.findByTestId("storage-cleanup-run");
+    const input = screen.getByLabelText(/Cutoff/);
+    expect(input).toHaveAttribute("max", "36500");
+
+    // A six-digit cutoff once overflowed the server's duration and deleted
+    // every unprotected conversation; the form caps it at 100 years.
+    fireEvent.change(input, { target: { value: "110000" } });
+    expect(input).toHaveValue(36500);
+    fireEvent.change(input, { target: { value: "2.7" } });
+    expect(input).toHaveValue(2);
+    fireEvent.change(input, { target: { value: "110000" } });
+
+    fireEvent.click(run);
+    fireEvent.click(run);
+    const posts = () =>
+      fetchMock.mock.calls.filter(([u, i]) => String(u).includes("/storage/cleanup") && i?.method === "POST");
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    const sent = JSON.parse(String(posts()[0][1]?.body)) as { older_than_days: number };
+    expect(sent.older_than_days).toBe(36500);
+  });
+
   it("keeps the last good host sample on screen when a poll fails", async () => {
     let fail = false;
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
