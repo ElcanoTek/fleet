@@ -306,6 +306,7 @@ export function BrowserNotificationsRow() {
               <li>
                 {tr("Some approved actions finish, or a chat is waiting for you after an approval card is approved, declined, or times out.")}
               </li>
+              <li>{tr("One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.")}</li>
               <li>{tr("You create a task after going over your spending alert limit.")}</li>
             </ul>
             <p className="mb-0 mt-[0.35rem]">

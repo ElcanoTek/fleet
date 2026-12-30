@@ -7873,5 +7873,6 @@
   "{0} patrols need attention": "{0} patrouilles hebben aandacht nodig",
   "Get told when one of your patrols or timers fails, needs attention or is paused: with a browser notification if you turned those on, and by email if this server sends email. The Patrols page shows it either way.": "Krijg bericht wanneer een van je patrouilles of timers mislukt, aandacht nodig heeft of wordt gepauzeerd: met een browsermelding als je die hebt ingeschakeld, en per e-mail als deze server e-mail verstuurt. De pagina Patrouilles toont het hoe dan ook.",
   "Patrol alerts": "Patrouillemeldingen",
-  "Couldn't save your patrol alert preference.": "Kan je voorkeur voor patrouillemeldingen niet opslaan."
+  "Couldn't save your patrol alert preference.": "Kan je voorkeur voor patrouillemeldingen niet opslaan.",
+  "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "Een van je patrouilles of timers mislukt, heeft aandacht nodig of wordt gepauzeerd. Deze melding geeft ook de reden."
 }

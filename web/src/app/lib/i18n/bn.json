@@ -7873,5 +7873,6 @@
   "{0} patrols need attention": "{0}টি প্যাট্রোলে মনোযোগ প্রয়োজন",
   "Get told when one of your patrols or timers fails, needs attention or is paused: with a browser notification if you turned those on, and by email if this server sends email. The Patrols page shows it either way.": "আপনার কোনো প্যাট্রোল বা টাইমার ব্যর্থ হলে, মনোযোগ প্রয়োজন হলে বা বিরতি দেওয়া হলে জানতে পারবেন: ব্রাউজার নোটিফিকেশনে, যদি আপনি তা চালু করে থাকেন, এবং ইমেইলে, যদি এই সার্ভার ইমেইল পাঠায়। প্যাট্রোলসমূহ পৃষ্ঠা যেভাবেই হোক এটি দেখায়।",
   "Patrol alerts": "প্যাট্রোল সতর্কতা",
-  "Couldn't save your patrol alert preference.": "আপনার প্যাট্রোল সতর্কতার পছন্দ সংরক্ষণ করা যায়নি।"
+  "Couldn't save your patrol alert preference.": "আপনার প্যাট্রোল সতর্কতার পছন্দ সংরক্ষণ করা যায়নি।",
+  "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "আপনার কোনো প্যাট্রোল বা টাইমার ব্যর্থ হয়, মনোযোগ প্রয়োজন হয় বা বিরতি দেওয়া হয়। এই সতর্কতায় কারণও জানানো হয়।"
 }

@@ -72,6 +72,7 @@ import {
   hydrateResolvedApproval,
   awaitsDecision,
   isAssistantReply,
+  isStaleScheduleList,
   parseApprovalCardData,
   parseApprovalCardSha256,
   parseApprovalNarrowable,
@@ -6945,6 +6946,11 @@ export function ChatExperience({
     streamingConvsRef,
     isStreaming,
     onPatrolUpdated: (convId, schedules, autoApprove, nextApprovalMode) => {
+      if (isStaleScheduleList(schedules, schedulesByConvRef.current.get(convId) ?? [])) {
+        // A replayed turn: the server has the current list and mode.
+        refreshSchedules(convId);
+        return;
+      }
       setSchedulesByConv((prev) => {
         const next = new Map(prev);
         next.set(convId, schedules);

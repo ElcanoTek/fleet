@@ -7873,5 +7873,6 @@
   "{0} patrols need attention": "Patrole wymagające uwagi: {0}",
   "Get told when one of your patrols or timers fails, needs attention or is paused: with a browser notification if you turned those on, and by email if this server sends email. The Patrols page shows it either way.": "Otrzymuj informację, gdy jeden z Twoich patroli lub minutników zakończy się niepowodzeniem, będzie wymagać uwagi albo zostanie wstrzymany: w powiadomieniu przeglądarki, jeśli je włączono, oraz e-mailem, jeśli ten serwer wysyła e-maile. Strona Patrole pokazuje to w każdym przypadku.",
   "Patrol alerts": "Alerty patroli",
-  "Couldn't save your patrol alert preference.": "Nie udało się zapisać Twoich preferencji alertów patroli."
+  "Couldn't save your patrol alert preference.": "Nie udało się zapisać Twoich preferencji alertów patroli.",
+  "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "Jeden z Twoich patroli lub minutników kończy się niepowodzeniem, wymaga uwagi albo zostaje wstrzymany. Ten alert podaje też przyczynę."
 }

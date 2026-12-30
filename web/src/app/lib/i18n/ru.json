@@ -7873,5 +7873,6 @@
   "{0} patrols need attention": "Патрули, требующие внимания: {0}",
   "Get told when one of your patrols or timers fails, needs attention or is paused: with a browser notification if you turned those on, and by email if this server sends email. The Patrols page shows it either way.": "Получайте уведомления, когда один из ваших патрулей или таймеров завершается ошибкой, требует внимания или приостанавливается: в браузере, если вы включили такие уведомления, и по электронной почте, если этот сервер отправляет письма. Страница «Патрули» показывает это в любом случае.",
   "Patrol alerts": "Оповещения о патрулях",
-  "Couldn't save your patrol alert preference.": "Не удалось сохранить ваши настройки оповещений о патрулях."
+  "Couldn't save your patrol alert preference.": "Не удалось сохранить ваши настройки оповещений о патрулях.",
+  "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "Один из ваших патрулей или таймеров завершается ошибкой, требует внимания или приостанавливается. Это оповещение также называет причину."
 }

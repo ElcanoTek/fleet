@@ -1696,6 +1696,27 @@ export type ChatSchedule = {
   prompt_sha256?: string;
 } & PatrolHealth;
 
+/** When this copy of a schedule was last changed, as far as it says. */
+function scheduleStamp(s: ChatSchedule): number {
+  return Math.max(s.updated_at ?? 0, s.last_run_at ?? 0, s.last_result_at ?? 0);
+}
+
+/**
+ * isStaleScheduleList: `incoming` holds an older copy of a schedule than
+ * `shown` does, or one of the same second that says something else, so it
+ * cannot replace it. Opening a chat replays its last turn, whose
+ * patrol.updated has the list from when the run was delivered: active still,
+ * though the run's end may have paused it since.
+ */
+export function isStaleScheduleList(incoming: ChatSchedule[], shown: ChatSchedule[]): boolean {
+  return incoming.some((s) => {
+    const have = shown.find((x) => x.id === s.id);
+    if (!have) return false;
+    const [a, b] = [scheduleStamp(s), scheduleStamp(have)];
+    return a < b || (a === b && a > 0 && (s.status !== have.status || (s.last_result ?? "") !== (have.last_result ?? "")));
+  });
+}
+
 export function historyToMessages(entries: HistoryEntry[]): Message[] {
   const messages: Message[] = [];
   let current: Message | null = null;

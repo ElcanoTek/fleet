@@ -740,8 +740,8 @@ checked then, not the moment spending crosses the limit). You also get one when
 [Cards that ask for a decision](#6-cards-that-ask-for-a-decision) describes the
 others. The browser asks for permission the first time. An alert shows only a
 short title (the start of the task's prompt and how it went, the action
-waiting on you, or the budget and its window), never the conversation or a
-result. The switch is per browser and per account, so turn it on in each
+waiting on you, or the budget and its window), and for a patrol the reason in
+one of Fleet's own sentences, never the conversation or a result. The switch is per browser and per account, so turn it on in each
 browser you want alerts in. A **Viewer** account cannot turn them on: the
 switch is greyed out and the line under it says so (if they were on before the
 account became a Viewer, it can still turn them off). They work in Chrome,

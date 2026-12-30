@@ -7873,5 +7873,6 @@
   "{0} patrols need attention": "패트롤 {0}개에 주의가 필요합니다",
   "Get told when one of your patrols or timers fails, needs attention or is paused: with a browser notification if you turned those on, and by email if this server sends email. The Patrols page shows it either way.": "내 패트롤이나 타이머가 실패하거나, 주의가 필요하거나, 일시 중지되면 알려 드립니다. 브라우저 알림을 켠 경우 브라우저 알림으로, 이 서버가 이메일을 보내는 경우 이메일로 알립니다. 어느 경우든 패트롤 페이지에 표시됩니다.",
   "Patrol alerts": "패트롤 알림",
-  "Couldn't save your patrol alert preference.": "패트롤 알림 환경설정을 저장할 수 없습니다."
+  "Couldn't save your patrol alert preference.": "패트롤 알림 환경설정을 저장할 수 없습니다.",
+  "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "내 패트롤이나 타이머가 실패하거나, 주의가 필요하거나, 일시 중지됩니다. 이 알림에는 이유도 표시됩니다."
 }

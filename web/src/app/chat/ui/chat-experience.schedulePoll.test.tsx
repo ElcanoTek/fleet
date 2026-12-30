@@ -321,6 +321,37 @@ describe("the open chat follows patrol changes made elsewhere", () => {
     expect(barText()).toContain("Paused");
   });
 
+  // Opening a chat replays its last turn, whose patrol.updated carries the
+  // list from when the run was delivered. fleet can have paused the patrol
+  // since (docs/PATROL-ALERTS.md); Resume must not turn into Pause.
+  it.each([
+    ["an older", 1000],
+    ["a same-second", 2000],
+  ])("%s list in a replayed turn does not undo a pause", async (_name, stamp) => {
+    const stream = controlledStream();
+    const paused: ChatSchedule = { ...patrol("0 * * * *", "paused"), updated_at: 2000, last_result: "failed", pause_reason: "failures", pause_cause: "model_error" };
+    const backend = mockBackend([paused], stream);
+    await openChat();
+    await waitFor(() => expect(barText()).toContain("Paused"));
+    const composer = await screen.findByRole("textbox", { name: /message/i });
+    fireEvent.change(composer, { target: { value: "Hello." } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await screen.findByTestId("assistant-working-status");
+    await stream.push({
+      event: "patrol.updated",
+      data: { schedules: [{ ...patrol("0 * * * *"), updated_at: stamp }], auto_approve: false, approval_mode: "manual" },
+    });
+    expect(screen.getByRole("button", { name: "Resume" })).toBeInTheDocument();
+    // It asks the server instead, and a newer list is still taken as it is.
+    expect(backend.calls(SCHEDULES)).toBe(1);
+    await stream.push({
+      event: "patrol.updated",
+      data: { schedules: [{ ...patrol("0 * * * *"), updated_at: 3000 }], auto_approve: false, approval_mode: "manual" },
+    });
+    expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
+    expect(backend.calls(SCHEDULES)).toBe(1);
+  });
+
   it("drops the bar when the re-read after a slot finds the chat gone", async () => {
     // The bar re-reads once its next slot has passed (20 s after it), also
     // in a tab that is not being looked at, where the poll rests.
