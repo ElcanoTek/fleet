@@ -96,7 +96,7 @@ func (s *Server) messengerCard(ch messenger.Channel, a *store.Approval, in messe
 		return messenger.Text(in.lang, key, append([]string{"app", app, "channel", ch.Label()}, more...)...)
 	}
 	waiting := in.outcome == ""
-	base := messenger.Message{ID: in.id, Language: in.lang, Title: say("title_hidden"), Notice: say("notice"), Outcome: in.outcome}
+	base := messenger.Message{ID: in.id, Title: say("title_hidden"), Notice: say("notice"), Outcome: in.outcome}
 	finish := func(m messenger.Message, canApprove bool, notes ...string) messengerView {
 		v := messengerView{canApprove: waiting && canApprove, canReject: waiting, showsContent: len(m.Fields) > 0}
 		m.Notes = append(m.Notes, notes...)

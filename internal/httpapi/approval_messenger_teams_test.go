@@ -290,7 +290,7 @@ func TestTeamsClick_ApprovesOnceAndOnlyForItsPerson(t *testing.T) {
 	if card.path != "/service/v3/conversations/a:"+teamsOwnerID+"/activities" {
 		t.Fatalf("sent to %s", card.path)
 	}
-	wantAll(t, card.body, "alice@client.example", "bob@client.example", "Q4 numbers", "Hello Alice,", "the numbers are ready.", "desk@x")
+	wantAll(t, card.body, "alice@client.example", "bob@client.example", "Q4 numbers", "Hello Alice,", "the numbers are ready.", "desk@x", `"lang":"en"`)
 	if verbs, _ := card.buttons(); fmt.Sprint(verbs) != "[approve reject open]" {
 		t.Fatalf("buttons %v", verbs)
 	}
