@@ -68,17 +68,20 @@ func (s *Store) CreateTurn(ctx context.Context, turnID, convID string, startedAt
 // update to the same terminal value is a no-op. Never moves a terminal turn back
 // to "running".
 func (s *Store) FinishTurn(ctx context.Context, turnID string, status TurnStatus, finishedAt int64, lossy bool) error {
-	_, err := s.db.ExecContext(ctx,
-		`UPDATE turns
-		    SET status = $1,
-		        finished_at = $2,
-		        lossy = $3
-		  WHERE turn_id = $4
-		    AND status = 'running'`,
+	_, err := s.db.ExecContext(ctx, finishTurnSQL,
 		string(status), finishedAt, lossy, turnID,
 	)
 	return err
 }
+
+// finishTurnSQL is FinishTurn's statement. A patrol run's turn ends with the
+// same one, inside the transaction that records the run (FinishPatrolTurn).
+const finishTurnSQL = `UPDATE turns
+		    SET status = $1,
+		        finished_at = $2,
+		        lossy = $3
+		  WHERE turn_id = $4
+		    AND status = 'running'`
 
 // InsertTurnEvents appends a batch of events to turn_events.
 // Deduplicates on (turn_id, event_id) via ON CONFLICT so a crashed

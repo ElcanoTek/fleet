@@ -4,6 +4,7 @@ import {
   fetchPatrolList,
   freshPatrols,
   isOwnPatrol,
+  markPatrolsSeen,
   patrolsByConversation,
   patrolsChanged,
   refreshPatrols,
@@ -215,5 +216,68 @@ describe("the patrols a sidebar row is marked from", () => {
     expect(isOwnPatrol(patrol({}))).toBe(true);
     expect(isOwnPatrol(patrol({ mine: true }))).toBe(true);
     expect(isOwnPatrol(patrol({ mine: false, owner_email: "jeanne@example.com" }))).toBe(false);
+  });
+});
+
+describe("what went wrong with a patrol, until it is looked at", () => {
+  function Unseen() {
+    return <p data-testid="unseen">{usePatrols(true).filter((p) => p.alert_unseen).map((p) => p.id).join(",")}</p>;
+  }
+
+  it("comes off at once and on the server", async () => {
+    const fetchMock = stubPatrols([[patrol({ alert_unseen: true }), patrol({ id: "p2", alert_unseen: true })]]);
+    render(<Unseen />);
+    await waitFor(() => expect(screen.getByTestId("unseen")).toHaveTextContent("p1,p2"));
+    act(() => markPatrolsSeen(["p1"]));
+    expect(screen.getByTestId("unseen")).toHaveTextContent(/^p2$/);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/patrols/seen",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ ids: ["p1"] }) }),
+    );
+    fetchMock.mockClear();
+    markPatrolsSeen([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("the list is read again soon while a run has no result yet", async () => {
+    vi.useFakeTimers();
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const running = patrol({ last_run_at: now - 5, next_run_at: now + 86_400, run_pending: true });
+      const fetchMock = stubPatrols([[running], [{ ...running, run_pending: false, last_result: "failed", last_result_at: now + 30, alert_unseen: true }]]);
+      render(<Unseen />);
+      await act(() => vi.advanceTimersByTimeAsync(61_000));
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId("unseen")).toHaveTextContent("p1");
+      await act(() => vi.advanceTimersByTimeAsync(600_000));
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops reading once a stopped run is over, and rests in a hidden tab", async () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const running = patrol({ last_run_at: now - 5, next_run_at: now + 86_400, run_pending: true });
+      // A stopped run leaves no newer result behind.
+      const fetchMock = stubPatrols([[running], [running], [{ ...running, run_pending: false }]]);
+      render(<Unseen />);
+      await act(() => vi.advanceTimersByTimeAsync(600_000));
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      visibility.mockReturnValue("visible");
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      await act(() => vi.advanceTimersByTimeAsync(600_000));
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    } finally {
+      visibility.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

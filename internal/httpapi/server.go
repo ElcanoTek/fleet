@@ -310,6 +310,8 @@ type Server struct {
 	// unconfigured (no VAPID keys), in which case the /push/* endpoints return
 	// 501 and the approval-staged push trigger is a no-op.
 	push *webpush.Service
+	// mailer emails one person; nil or not set up = no email (patrol_alerts.go).
+	mailer personMailer
 
 	// approvalAlertCooldown deduplicates burst direct-MCP approval alerts
 	// (docs/APPROVAL-ALERTS.md). Zero-value safe for struct-literal tests.
@@ -723,6 +725,13 @@ func WithRemoteMCP(svc *remotemcp.Service) Option {
 // mock mode), edits persist without a live routing-table swap.
 func WithLLMProvidersChanged(fn func(context.Context) error) Option {
 	return func(s *Server) { s.llmProvidersChanged = fn }
+}
+
+// WithPersonMailer injects the notifier that can email one person, for patrol
+// alerts (docs/PATROL-ALERTS.md). Without it, or while no SMTP server is set
+// up, those alerts are not emailed.
+func WithPersonMailer(m personMailer) Option {
+	return func(s *Server) { s.mailer = m }
 }
 
 // WithPush injects the browser Web Push sender (#292). Omit it (or pass nil)

@@ -218,6 +218,7 @@ type ChatSchedule struct {
 	FullHistory bool  `json:"full_history,omitempty"`
 	CreatedAt   int64 `json:"created_at"`
 	UpdatedAt   int64 `json:"updated_at"`
+	PatrolHealth
 }
 
 // ChatScheduleInput is the creation payload for CreateChatSchedule.
@@ -254,19 +255,21 @@ type ChatSchedulePatch struct {
 const chatScheduleSelectCols = `
 	id, conversation_id, user_email, title, prompt, cron_expr, timezone,
 	duration_seconds, status, next_run_at, last_run_at, run_count, max_runs,
-	created_at, updated_at, full_history
-`
+	created_at, updated_at, full_history, ` + patrolHealthCols
 
 func scanChatSchedule(row interface{ Scan(dest ...any) error }) (ChatSchedule, error) {
 	var (
-		s         ChatSchedule
-		lastRunAt sql.NullInt64
+		s            ChatSchedule
+		lastRunAt    sql.NullInt64
+		lastResultAt sql.NullInt64
 	)
 	err := row.Scan(
 		&s.ID, &s.ConversationID, &s.UserEmail, &s.Title, &s.Prompt,
 		&s.CronExpr, &s.Timezone, &s.DurationSeconds, &s.Status,
 		&s.NextRunAt, &lastRunAt, &s.RunCount, &s.MaxRuns,
 		&s.CreatedAt, &s.UpdatedAt, &s.FullHistory,
+		&s.LastResult, &s.LastCause, &s.LastDetail, &lastResultAt,
+		&s.FailedRuns, &s.PauseReason, &s.PauseCause, &s.AlertUnseen,
 	)
 	if err != nil {
 		return ChatSchedule{}, err
@@ -275,6 +278,7 @@ func scanChatSchedule(row interface{ Scan(dest ...any) error }) (ChatSchedule, e
 		v := lastRunAt.Int64
 		s.LastRunAt = &v
 	}
+	s.LastResultAt = lastResultAt.Int64
 	if s.CronExpr != "" {
 		s.Kind = ChatScheduleKindPatrol
 	} else {
@@ -583,7 +587,8 @@ func (s *Store) CreateChatSchedule(ctx context.Context, in ChatScheduleInput) (*
 				    SET title = $1, prompt = $2, cron_expr = $3, timezone = $4,
 				        duration_seconds = 0, status = 'active', next_run_at = $5,
 				        max_runs = $6, updated_at = $7, def_version = def_version + 1,
-				        full_history = COALESCE($9, full_history)
+				        full_history = COALESCE($9, full_history),
+				        `+clearPatrolStreakSQL+`
 				  WHERE id = $8
 				  RETURNING `+chatScheduleSelectCols,
 				title, prompt, cronSpec, normTZ, nextRunAt, maxRuns, nowUnix, existingID, in.FullHistory,
@@ -702,6 +707,12 @@ type UserPatrol struct {
 	// (Multiplayer) or its read-only team view.
 	Multiplayer bool `json:"multiplayer,omitempty"`
 	TeamVisible bool `json:"team_visible,omitempty"`
+	// RunPending: a run is waiting in the chat's queue or running, so its
+	// result is still to come.
+	RunPending bool `json:"run_pending,omitempty"`
+	// PatrolHealth is how the patrol is doing. A teammate's patrol comes
+	// without the connectors' names and without the owner's unseen mark.
+	PatrolHealth
 	// Prompt is what each run is asked to do. Only GetUserPatrol sets it,
 	// and only for the patrol's own creator.
 	Prompt            string `json:"prompt,omitempty"`
@@ -716,17 +727,25 @@ const userPatrolCols = `cs.id, cs.conversation_id, cs.title, c.title, cs.cron_ex
 	cs.status, cs.next_run_at, cs.last_run_at, cs.run_count,
 	CASE WHEN COALESCE(c.approval_mode, '') IN ('auto', 'autonomous') THEN c.approval_mode
 	     WHEN c.auto_approve THEN 'auto' ELSE 'manual' END,
-	cs.user_email, c.user_email, c.multiplayer, c.team_visible`
+	cs.user_email, c.user_email, c.multiplayer, c.team_visible,
+	cs.last_result, cs.last_cause, cs.last_detail, cs.last_result_at,
+	cs.failure_streak, cs.pause_reason, cs.pause_cause, cs.alert_unseen,
+	EXISTS (SELECT 1 FROM chat_input_queue q
+	         WHERE q.conversation_id = cs.conversation_id AND q.state IN ('queued', 'running')
+	           AND starts_with(q.client_input_id, '` + ChatPatrolInputKeyPrefix + `' || cs.id || ':'))`
 
 func scanUserPatrol(row rowScanner, caller string) (UserPatrol, error) {
 	var (
-		p       UserPatrol
-		lastRun sql.NullInt64
-		creator string
+		p            UserPatrol
+		lastRun      sql.NullInt64
+		lastResultAt sql.NullInt64
+		creator      string
 	)
 	if err := row.Scan(&p.ID, &p.ConversationID, &p.Title, &p.ConversationTitle, &p.CronExpr,
 		&p.Timezone, &p.Status, &p.NextRunAt, &lastRun, &p.RunCount, &p.ApprovalMode,
-		&creator, &p.ConversationOwner, &p.Multiplayer, &p.TeamVisible); err != nil {
+		&creator, &p.ConversationOwner, &p.Multiplayer, &p.TeamVisible,
+		&p.LastResult, &p.LastCause, &p.LastDetail, &lastResultAt,
+		&p.FailedRuns, &p.PauseReason, &p.PauseCause, &p.AlertUnseen, &p.RunPending); err != nil {
 		return UserPatrol{}, err
 	}
 	if lastRun.Valid {
@@ -734,8 +753,11 @@ func scanUserPatrol(row rowScanner, caller string) (UserPatrol, error) {
 	}
 	p.Mine = pgtext.SameEmail(creator, caller)
 	p.OwnsChat = pgtext.SameEmail(p.ConversationOwner, caller)
+	p.LastResultAt = lastResultAt.Int64
 	if !p.Mine {
 		p.OwnerEmail = creator
+		p.LastDetail = ""
+		p.AlertUnseen = false
 	}
 	return p, nil
 }
@@ -897,6 +919,14 @@ type PatrolRun struct {
 	Outcome   string `json:"outcome"`
 	Reason    string `json:"reason,omitempty"`
 	RunNumber int    `json:"run_number,omitempty"`
+	// Result is how a queued run's turn ended (models.PatrolResult), "" for
+	// a run from before results were recorded or one not yet started, still
+	// waiting for a slot or for another try included. Cause
+	// is one of models.PatrolCause*; Detail names the connectors a problem
+	// is about.
+	Result string `json:"result,omitempty"`
+	Cause  string `json:"cause,omitempty"`
+	Detail string `json:"detail,omitempty"`
 }
 
 // MaxPatrolRuns bounds one read of a patrol's run history.
@@ -913,11 +943,13 @@ func (s *Store) ListPatrolRuns(ctx context.Context, scheduleID string, limit int
 		limit = MaxPatrolRuns
 	}
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT floor(EXTRACT(EPOCH FROM fired_at))::bigint, COALESCE(due_at, 0), trigger_kind, outcome,
-		        reason, COALESCE(run_number, 0)
-		   FROM `+chatScheduleRunsTable+`
-		  WHERE schedule_id = $1
-		  ORDER BY id DESC
+		`SELECT floor(EXTRACT(EPOCH FROM r.fired_at))::bigint, COALESCE(r.due_at, 0), r.trigger_kind, r.outcome,
+		        r.reason, COALESCE(r.run_number, 0),
+		        COALESCE(NULLIF(res.result, 'waiting'), ''), COALESCE(res.cause, ''), COALESCE(res.detail, '')
+		   FROM `+chatScheduleRunsTable+` r
+		   LEFT JOIN `+patrolResultsTable+` res ON r.outcome = 'queued' AND res.input_id = r.input_id
+		  WHERE r.schedule_id = $1
+		  ORDER BY r.id DESC
 		  LIMIT $2`,
 		scheduleID, limit,
 	)
@@ -929,7 +961,7 @@ func (s *Store) ListPatrolRuns(ctx context.Context, scheduleID string, limit int
 	out := []PatrolRun{}
 	for rows.Next() {
 		var r PatrolRun
-		if err := rows.Scan(&r.At, &r.DueAt, &r.Trigger, &r.Outcome, &r.Reason, &r.RunNumber); err != nil {
+		if err := rows.Scan(&r.At, &r.DueAt, &r.Trigger, &r.Outcome, &r.Reason, &r.RunNumber, &r.Result, &r.Cause, &r.Detail); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -989,7 +1021,9 @@ func (s *Store) UpdateChatSchedule(ctx context.Context, userEmail, convID, sched
 // the same way, and revoke a fire in flight on a pause or cancel.
 func updateLockedChatScheduleTx(ctx context.Context, tx *sql.Tx, cur ChatSchedule, patch ChatSchedulePatch, now time.Time) (ChatSchedule, error) {
 	nowUnix := now.Unix()
+	before := cur
 	wasActive := cur.Status == ChatScheduleStatusActive
+	clearStreak := ""
 	if err := applyChatSchedulePatch(&cur, patch, now); err != nil {
 		return ChatSchedule{}, err
 	}
@@ -1001,6 +1035,13 @@ func updateLockedChatScheduleTx(ctx context.Context, tx *sql.Tx, cur ChatSchedul
 		} else if archived {
 			return ChatSchedule{}, ErrScheduleInArchivedChat
 		}
+		// Resume starts afresh: the failures before it neither count towards
+		// the next pause nor keep the next failure quiet.
+		clearStreak = ", " + clearPatrolStreakSQL
+	} else if cur.Prompt != before.Prompt || cur.CronExpr != before.CronExpr || cur.Timezone != before.Timezone ||
+		cur.DurationSeconds != before.DurationSeconds || cur.FullHistory != before.FullHistory {
+		// Another task or schedule: the failures were the old one's.
+		clearStreak = ", " + clearPatrolCountSQL
 	}
 
 	updated, err := scanChatSchedule(tx.QueryRowContext(ctx,
@@ -1009,7 +1050,7 @@ func updateLockedChatScheduleTx(ctx context.Context, tx *sql.Tx, cur ChatSchedul
 		        duration_seconds = $5, status = $6, next_run_at = $7,
 		        max_runs = $8, updated_at = $9,
 		        def_version = def_version + CASE WHEN $11 THEN 1 ELSE 0 END,
-		        full_history = $12
+		        full_history = $12`+clearStreak+`
 		  WHERE id = $10
 		  RETURNING `+chatScheduleSelectCols,
 		cur.Title, cur.Prompt, cur.CronExpr, cur.Timezone,

@@ -51,7 +51,7 @@ const conv = (over: Partial<ConversationSummary>): ConversationSummary => ({
   ...over,
 });
 
-function stubApi(fail: string[] = []) {
+function stubApi(fail: string[] = [], patrols: object[] = []) {
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
   vi.stubGlobal(
     "fetch",
@@ -70,7 +70,7 @@ function stubApi(fail: string[] = []) {
       if (url === "/api/conversations/order") return json({ orders: {} });
       if (url === "/api/server-config") return json({});
       if (url === "/api/sidebar") return json({ layout: null, workspace_default: null });
-      if (url === "/api/patrols") return json({ patrols: [] });
+      if (url === "/api/patrols") return json({ patrols });
       return json({}, 404);
     }),
   );
@@ -111,6 +111,19 @@ describe("AppSidebar — the sidebar on a page that is not Chat", () => {
     expect(within(screen.getByTestId("chats-section")).getByText("Their plan")).toBeInTheDocument();
     // Patrols and Background tasks lead; this page is marked as where we are.
     expect(screen.getByTestId("nav-to-patrols")).toHaveAttribute("href", "/patrols");
+  });
+
+  // docs/PATROL-ALERTS.md: counted until looked at, and only the person's own.
+  it("counts the person's patrols that went wrong on the Patrols row", async () => {
+    const patrol = (id: string, over: object) => ({ id, conversation_id: "own-1", title: id, conversation_title: "", status: "active", mine: true, ...over });
+    stubApi([], [patrol("a", { alert_unseen: true }), patrol("b", {}), patrol("c", { alert_unseen: true, mine: false })]);
+    renderSidebar();
+    const count = await screen.findByTestId("patrols-alert-count");
+    expect(count).toHaveTextContent("1 patrol needs attention");
+    cleanup();
+    renderSidebar({ activeView: "patrols" });
+    await waitFor(() => expect(row("own-1")).toBeTruthy());
+    expect(screen.queryByTestId("patrols-alert-count")).toBeNull();
   });
 
   it("keeps the deployment's own name and logo, exactly as Chat draws them", async () => {

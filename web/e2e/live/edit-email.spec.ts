@@ -27,6 +27,9 @@ async function stage(page: Page, scenario = "edit-email") {
   const conversation = page.getByRole("region", { name: "Conversation" });
   await expect(conversation).toContainText("FAKELLM_EMAIL_STAGED", { timeout: 90_000 });
   await expect(conversation).toContainText("Send this email?");
+  // The finished reply gains its action row, which moves the card: a press in
+  // that moment lands beside the button.
+  await expect(conversation.getByRole("button", { name: "Regenerate" })).toBeVisible();
   return conversation;
 }
 

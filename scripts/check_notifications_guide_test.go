@@ -153,6 +153,12 @@ var pushDescribedAs = map[string][]string{
 	// (noteApprovalSettled runs on a decline and a time-out too), so the
 	// description must not tie it to approvals alone.
 	"⏸ Waiting for you": {"a chat is waiting for you", "approved, declined, or times out"},
+	// docs/PATROL-ALERTS.md
+	"✗ Patrol failed":                         {"your patrols or timers fails"},
+	"⚠ Patrol needs attention":                {"your patrols or timers", "needs attention"},
+	"⏸ Patrol paused after repeated failures": {"your patrols or timers", "is paused"},
+	"✗ Timer failed":                          {"your patrols or timers fails"},
+	"⚠ Timer needs attention":                 {"your patrols or timers", "needs attention"},
 }
 
 // backtickedSpan is one `code span` in a Markdown table cell.

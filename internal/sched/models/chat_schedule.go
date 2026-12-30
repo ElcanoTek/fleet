@@ -102,6 +102,71 @@ const (
 	ChatScheduleBusyQueueFull = "queue_full"
 )
 
+// PatrolResult is how a queued run's turn ended (sched.chat_schedule_run_results).
+// It is separate from the fire's outcome, which says only whether the run was
+// delivered: a run that fails was "queued" all the same.
+type PatrolResult string
+
+const (
+	// PatrolRunning: the turn is running.
+	PatrolRunning PatrolResult = "running"
+	// PatrolWaiting: the turn could not start and its input is back in the
+	// queue. The run history shows it as one that has not started yet.
+	PatrolWaiting PatrolResult = "waiting"
+	// PatrolSucceeded: the turn finished. A turn that ends with an approval
+	// card waiting has finished too.
+	PatrolSucceeded PatrolResult = "succeeded"
+	// PatrolProblem: the turn finished, but a connector switched on for the
+	// chat was left out because it needs signing in again.
+	PatrolProblem PatrolResult = "problem"
+	// PatrolFailed: the turn ended in an error, reached its time or cost
+	// limit, or could not start.
+	PatrolFailed PatrolResult = "failed"
+	// PatrolStopped: a person stopped the turn.
+	PatrolStopped PatrolResult = "stopped"
+	// PatrolInterrupted: the server stopped or restarted under the turn.
+	PatrolInterrupted PatrolResult = "interrupted"
+)
+
+// Why a run failed or finished with a problem. The set is closed: every
+// surface shows a sentence of its own for each, in the reader's language, and
+// the provider's own text is never kept here.
+const (
+	PatrolCauseConnectorSignIn   = "connector_sign_in"
+	PatrolCauseModelUnavailable  = "model_unavailable"
+	PatrolCauseCredits           = "credits_exhausted"
+	PatrolCauseContextTooLarge   = "context_too_large"
+	PatrolCauseModelError        = "model_error"
+	PatrolCauseModelNotAvailable = "model_not_available"
+	PatrolCauseTimeLimit         = "time_limit"
+	PatrolCauseCostLimit         = "cost_limit"
+	PatrolCauseBlocked           = "blocked"
+	PatrolCauseCouldNotStart     = "could_not_start"
+	PatrolCauseInternal          = "internal"
+)
+
+// PatrolCauses lists every cause, for the tests that hold each surface's
+// sentences to the set.
+var PatrolCauses = []string{
+	PatrolCauseConnectorSignIn, PatrolCauseModelUnavailable, PatrolCauseCredits,
+	PatrolCauseContextTooLarge, PatrolCauseModelError, PatrolCauseModelNotAvailable,
+	PatrolCauseTimeLimit, PatrolCauseCostLimit, PatrolCauseBlocked,
+	PatrolCauseCouldNotStart, PatrolCauseInternal,
+}
+
+// PatrolAlertKind is what a run told the schedule's person.
+type PatrolAlertKind string
+
+const (
+	PatrolAlertProblem PatrolAlertKind = "problem"
+	PatrolAlertFailure PatrolAlertKind = "failure"
+	PatrolAlertPaused  PatrolAlertKind = "paused"
+)
+
+// PatrolPauseFailures is chat_schedules.pause_reason for a patrol fleet
+// paused after repeated failures; a person's own pause leaves it empty.
+const PatrolPauseFailures = "failures"
+
 // ChatScheduleFire is one claimed fire of a chat schedule: the definition as
 // it stood at the claim, the run number it would be, and the lease token that
 // guards the settle.

@@ -9,6 +9,7 @@
 
 import { useState } from "react";
 import { ApprovalAlertsRow } from "./ApprovalAlertsRow";
+import { PatrolAlertsRow } from "./PatrolAlertsRow";
 import { BrowserNotificationsRow } from "./BrowserNotificationsRow";
 import { SetRow, SetSwitch, Segmented } from "./ui/atoms";
 import { SetSection } from "./ui/panels";
@@ -76,6 +77,7 @@ export default function GeneralSettingsPage() {
         <SendOnEnterRow />
         <BrowserNotificationsRow />
         <ApprovalAlertsRow />
+        <PatrolAlertsRow />
       </Card>
     </SetSection>
   );

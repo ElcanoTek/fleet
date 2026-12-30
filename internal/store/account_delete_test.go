@@ -1019,7 +1019,11 @@ var accountWriterExempt = map[string]string{
 var accountTablesWithForeignKey = map[string]bool{"shared_conversation_pins": true, "project_user_state": true, "memory_dismissals": true}
 
 // accountTableConstants are the Go constants an INSERT names its table by.
-var accountTableConstants = map[string]string{"chatSchedulesTable": "chat_schedules"}
+var accountTableConstants = map[string]string{
+	"chatSchedulesTable": "chat_schedules",
+	// Holds no address: its rows go with their schedule (foreign key).
+	"patrolResultsTable": "chat_schedule_run_results",
+}
 
 // TestAccountKeyedWritersTakeTheAccountLock: every function in cmd/ or
 // internal/ that inserts into a table DeleteUser clears by the account's

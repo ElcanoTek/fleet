@@ -870,3 +870,40 @@ describe("editBody", () => {
     ).toEqual({ title: "Renamed" });
   });
 });
+
+describe("a patrol that is not doing well (docs/PATROL-ALERTS.md)", () => {
+  const sc = (over: Partial<ChatSchedule>): ChatSchedule => ({
+    id: "s1",
+    conversation_id: "c1",
+    title: "Deal sweep",
+    prompt: "check",
+    kind: "patrol",
+    cron: "0 * * * *",
+    status: "active",
+    next_run_at: 0,
+    run_count: 3,
+    ...over,
+  });
+  const show = (schedule: ChatSchedule, onTogglePause = vi.fn()) => {
+    render(<PatrolBanner schedules={[schedule]} onRunNow={vi.fn()} onTogglePause={onTogglePause} onHide={vi.fn()} />);
+    return onTogglePause;
+  };
+
+  it("says why fleet paused it, beside Resume", async () => {
+    const onTogglePause = show(
+      sc({ status: "paused", last_result: "failed", pause_reason: "failures", pause_cause: "model_not_available" }),
+    );
+    expect(screen.getByTestId("patrol-bar-health")).toHaveTextContent(
+      "Paused because its runs kept failing. The chat's model is no longer available.",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Resume" }));
+    expect(onTogglePause).toHaveBeenCalledWith("s1", "paused");
+  });
+
+  it("says nothing for one a person paused or one that is fine", () => {
+    show(sc({ status: "paused", last_result: "succeeded" }));
+    show(sc({ id: "s2", last_result: "succeeded" }));
+    show(sc({ id: "s3" }));
+    expect(screen.queryByTestId("patrol-bar-health")).toBeNull();
+  });
+});

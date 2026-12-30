@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -161,5 +162,30 @@ func TestApprovalCardScenarioStagesARiskyBashCall(t *testing.T) {
 		`{"model":"m","stream":true,"messages":[{"role":"user","content":"[[scenario:approval-card]]"}]}`)))
 	if !strings.Contains(w.Body.String(), `"name":"bash"`) || !strings.Contains(w.Body.String(), "git push") {
 		t.Fatalf("turn 0 must call bash with the push, got %s", w.Body.String())
+	}
+}
+
+// provider-switch refuses until it is switched up, in one chat whose history
+// keeps the marker (patrol-alerts.spec.ts).
+func TestProviderSwitchScenario(t *testing.T) {
+	s := fakellm.New()
+	registerLiveScenarios(s)
+	h := withProviderSwitch(s)
+	ask := func() (int, string) {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/chat/completions",
+			strings.NewReader(`{"model":"openai/gpt-5.6-sol","stream":true,"messages":[{"role":"user","content":"[[scenario:provider-switch]]"},{"role":"user","content":"again [[scenario:provider-switch]]"}]}`)))
+		return w.Code, w.Body.String()
+	}
+	for _, up := range []bool{false, true, false} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/_fake/provider-switch?up="+strconv.FormatBool(up), nil))
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("switch = %d", w.Code)
+		}
+		code, body := ask()
+		if (code == http.StatusOK) != up || strings.Contains(body, "FAKELLM_PROVIDER_BACK") != up {
+			t.Fatalf("up=%v answered %d: %s", up, code, body)
+		}
 	}
 }

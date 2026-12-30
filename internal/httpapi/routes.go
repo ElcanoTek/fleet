@@ -84,6 +84,8 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("/patrol-draft", auth(member(mutate(s.rateLimitMiddleware(http.HandlerFunc(s.handlePatrolDraft))))))
 	// The Patrols hub's index: the caller's live patrols across their chats.
 	mux.Handle("/patrols", auth(member(http.HandlerFunc(s.handlePatrols))))
+	// Having looked is not a change to anything, so a Viewer may say so too.
+	mux.Handle("/patrols/seen", auth(member(http.HandlerFunc(s.handlePatrolsSeen))))
 	mux.Handle("/patrols/", auth(member(http.HandlerFunc(s.handlePatrolByID))))
 	// Trust-labeled MCP directory (#538): bundled connectors vs curated
 	// third-party hosted servers, for the settings catalog UI.
@@ -95,6 +97,9 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("/sidebar", auth(member(mutate(http.HandlerFunc(s.handleSidebar)))))
 	// Per-user approval alert mute preferences (migration 0220).
 	mux.Handle("/approval-alert-prefs", auth(member(mutate(http.HandlerFunc(s.handleApprovalAlertPrefs)))))
+	// The same for patrol alerts (docs/PATROL-ALERTS.md). A Viewer is sent
+	// those about the patrols they set up before, so they may turn them off.
+	mux.Handle("/patrol-alert-prefs", auth(member(http.HandlerFunc(s.handlePatrolAlertPrefs))))
 	// Per-user remote (hosted) MCP servers + OAuth (#443). The /oauth/mcp/callback
 	// completion is POSTed here by the browser-facing web-tier callback route.
 	mux.Handle("/remote-mcp-servers", auth(member(mutate(http.HandlerFunc(s.remoteMCPServers)))))

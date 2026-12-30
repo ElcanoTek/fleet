@@ -61,6 +61,42 @@ func (o *RemoteMCPOverlay) announceReauth(sink EventSink, userEmail string) {
 	}
 }
 
+// reportSignInNeeded tells report every connector this turn goes without
+// because its sign-in has expired: the ones already left out now, and any whose
+// call finds out later (on top of the card announceReauth shows for that).
+func (o *RemoteMCPOverlay) reportSignInNeeded(report func(names ...string)) {
+	if o == nil || report == nil {
+		return
+	}
+	for _, name := range o.Skipped {
+		if o.SkipReason(name) != SkipReasonNeedsReauth {
+			continue
+		}
+		if seat, ok := o.SkippedSeats[name]; ok && seat.Server != "" {
+			name = seat.Server
+		}
+		report(name)
+	}
+	announce := o.OnReauthRequired
+	o.OnReauthRequired = func(server string) {
+		if announce != nil {
+			announce(server)
+		}
+		if ref, ok := o.Conns[server]; ok {
+			server = ref.displayName()
+		}
+		report(server)
+	}
+}
+
+// displayName is what a person is told the connection is.
+func (r RemoteMCPConnRef) displayName() string {
+	if ms365mcp.ActiveServes(r.URL) {
+		return "Microsoft 365"
+	}
+	return r.Name
+}
+
 // connectorReauthPayload builds the card for the user whose turn it is. Only
 // the connection's owner can sign it in again, so only they get a destination:
 // Settings → Connections at that connection, where the existing authenticated
@@ -69,15 +105,12 @@ func (o *RemoteMCPOverlay) announceReauth(sink EventSink, userEmail string) {
 func connectorReauthPayload(ref RemoteMCPConnRef, userEmail string) map[string]any {
 	payload := map[string]any{
 		"id":            uuid.NewString(),
-		"connector":     ref.Name,
+		"connector":     ref.displayName(),
 		"can_reconnect": false,
 		"shared":        ref.Shared,
 		// For the turn buffer, which shows the event to this user alone and
 		// takes the field out.
 		"user_email": userEmail,
-	}
-	if ms365mcp.ActiveServes(ref.URL) {
-		payload["connector"] = "Microsoft 365"
 	}
 	if !ref.Shared && ref.ID != "" {
 		payload["can_reconnect"] = true

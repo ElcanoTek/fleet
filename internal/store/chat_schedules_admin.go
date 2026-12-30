@@ -335,6 +335,11 @@ func (s *Store) AdminSetChatSchedulePrompt(ctx context.Context, in AdminChatSche
 		return before, after, err
 	}
 	if prompt != before.Prompt {
+		// Another task: the failures were the old one's.
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE `+chatSchedulesTable+` SET `+clearPatrolCountSQL+` WHERE id = $1`, id); err != nil {
+			return before, after, err
+		}
 		// An administrator-edited patrol prompt is outside input (ADR-0129):
 		// mark the conversation so unattended fires never receive uncleared
 		// private memories in a shared chat.

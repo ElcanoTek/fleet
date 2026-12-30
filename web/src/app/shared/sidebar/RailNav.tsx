@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 import type { ReactNode } from "react";
 import { NavToOrchestrator } from "@/app/shared/ui/CrossViewNav";
 import { Link } from "@/app/lib/Link";
@@ -16,7 +16,7 @@ import {
 import { HomeIcon, ItemIcon } from "./glyphs";
 import { RowStatus } from "./RowStatus";
 import { useSidebar } from "./store";
-import { patrolsByConversation, useFallbackTargets, usePatrols, useSidebarTargets } from "./targets";
+import { isOwnPatrol, patrolsByConversation, useFallbackTargets, usePatrols, useSidebarTargets } from "./targets";
 import { useIsAdmin } from "@/app/settings/useIsAdmin";
 import { ROW_CLEAR_FOR_ACTIONS, STATUS_YIELDS_TO_ACTIONS } from "@/app/chat/ui/sidebar/classes";
 import { TopItemMenu } from "./TopItemMenu";
@@ -58,6 +58,10 @@ export function prepareShortcut(item: SidebarItem) {
   if (item.kind === "chat" && item.ref) writeDashboardView(item.ref, item.view === "dashboard");
 }
 
+function patrolAlertsText(n: number): string {
+  return tCount(n, "1 patrol needs attention", "{0} patrols need attention");
+}
+
 export function RailNav({
   activeView,
   collapsed,
@@ -77,7 +81,13 @@ export function RailNav({
   const isAdmin = useIsAdmin() === "admin";
   const targets = pageTargets ?? fallbackTargets;
   const hasChatShortcuts = items.some((i) => i.kind === "chat");
-  const patrols = patrolsByConversation(usePatrols(hasChatShortcuts));
+  const hasPatrolsItem = items.some((i) => i.kind === "builtin" && i.id === "patrols");
+  const patrolList = usePatrols(hasChatShortcuts || hasPatrolsItem);
+  const patrols = patrolsByConversation(patrolList);
+  // The caller's own patrols that went wrong since they last looked
+  // (docs/PATROL-ALERTS.md). Being on the page is looking.
+  const patrolAlerts =
+    activeView === "patrols" ? 0 : patrolList.filter((p) => isOwnPatrol(p) && p.alert_unseen).length;
   // A patrol's next check is quoted to the minute or the hour.
   const now = useNowSeconds(60_000);
 
@@ -140,11 +150,38 @@ export function RailNav({
           data-testid="nav-to-patrols"
           className={navItemClass(active, collapsed)}
           aria-current={active ? "page" : undefined}
-          data-tip={collapsed ? tr("{0} — chats that check in on a schedule", [title]) : undefined}
+          data-tip={
+            collapsed
+              ? patrolAlerts
+                ? `${title} · ${patrolAlertsText(patrolAlerts)}`
+                : tr("{0} — chats that check in on a schedule", [title])
+              : undefined
+          }
           onClick={onNavigate}
         >
-          {icon(item, active)}
+          <span className="relative flex shrink-0">
+            {icon(item, active)}
+            {patrolAlerts && collapsed ? (
+              <span
+                aria-hidden="true"
+                className="absolute -right-0.5 -top-0.5 hidden size-2 rounded-full bg-[var(--color-danger-text)] sm:block"
+              />
+            ) : null}
+          </span>
           <RailLabel title={title} collapsed={collapsed} />
+          {patrolAlerts ? (
+            <span
+              data-testid="patrols-alert-count"
+              title={patrolAlertsText(patrolAlerts)}
+              className={[
+                "ml-auto inline-flex h-[1.15rem] min-w-[1.15rem] shrink-0 items-center justify-center rounded-full border border-[var(--color-status-error-border)] bg-[var(--color-status-error-bg)] px-1 text-[0.72rem] font-semibold tabular-nums text-[var(--color-status-error-fg)]",
+                collapsed ? "sm:hidden" : "",
+              ].join(" ")}
+            >
+              <span aria-hidden="true">{patrolAlerts}</span>
+              <span className="sr-only">{patrolAlertsText(patrolAlerts)}</span>
+            </span>
+          ) : null}
         </Link>
       );
     }

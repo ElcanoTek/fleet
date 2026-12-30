@@ -420,6 +420,25 @@ func (n *Notifier) ReplyToEmailEvent(ctx context.Context, to, subject, body, inR
 	})
 }
 
+// SendToPerson sends one plain-text email to one person, never the
+// deployment-wide EmailTo list, with ReplyToEmailEvent's SMTP settings, timeout
+// and retry. It needs what ReplyEnabled reports and is a no-op without it. The
+// subject may carry a name a person chose, so it is sanitized and encoded.
+func (n *Notifier) SendToPerson(ctx context.Context, to, subject, body string) error {
+	if n == nil {
+		return nil
+	}
+	st := n.snapshot()
+	to = strings.TrimSpace(to)
+	if !st.cfg.replyEnabled() || to == "" {
+		return nil
+	}
+	msg := renderPersonEmail(st.cfg.SMTPFrom, to, subject, body)
+	return retry(ctx, st.cfg, func(ctx context.Context) error {
+		return sendRaw(ctx, st.cfg, []string{to}, msg)
+	})
+}
+
 // sendRaw delivers pre-rendered message bytes to the envelope recipients over
 // SMTP with STARTTLS when the server advertises it (see deliver). The SMTP
 // password is read from the host config and handed to smtp.PlainAuth; it is

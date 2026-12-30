@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"mime"
 	"strings"
 
 	"github.com/ElcanoTek/fleet/internal/logging"
@@ -67,12 +68,29 @@ func renderReplyEmail(from, to, subject, body, inReplyTo string) []byte {
 		b.WriteString("In-Reply-To: " + sanitizeHeader(trimmed) + "\r\n")
 		b.WriteString("References: " + sanitizeHeader(trimmed) + "\r\n")
 	}
+	writePlainTextPart(&b, body)
+	return []byte(b.String())
+}
+
+// renderPersonEmail builds the bytes of a plain-text email to one person that
+// answers nothing (SendToPerson).
+func renderPersonEmail(from, to, subject, body string) []byte {
+	var b strings.Builder
+	b.WriteString("From: " + sanitizeHeader(from) + "\r\n")
+	b.WriteString("To: " + sanitizeHeader(to) + "\r\n")
+	b.WriteString("Subject: " + mime.QEncoding.Encode("utf-8", sanitizeHeader(subject)) + "\r\n")
+	writePlainTextPart(&b, body)
+	return []byte(b.String())
+}
+
+// writePlainTextPart ends the headers of a text/plain message and writes its
+// body.
+func writePlainTextPart(b *strings.Builder, body string) {
 	b.WriteString("MIME-Version: 1.0\r\n")
 	b.WriteString("Content-Type: text/plain; charset=\"utf-8\"\r\n")
 	b.WriteString("\r\n")
 	b.WriteString(body)
 	b.WriteString("\r\n")
-	return []byte(b.String())
 }
 
 // replySubject prefixes "Re: " unless the subject already carries one (any case).

@@ -41,13 +41,13 @@ function loadWorker(language = "en", saved?: string, denyStorage = false, langua
   // bare globals.
   // The script's own notificationPrefixes comes back too, so a test can
   // compare it with the prefixes it pins.
-  const prefixes = new Function("self", "clients", "location", "registration", `${SOURCE}\nreturn notificationPrefixes;`)(
+  const { prefixes, bodies } = new Function("self", "clients", "location", "registration", `${SOURCE}\nreturn { prefixes: notificationPrefixes, bodies: notificationBodies };`)(
     scope,
     scope.clients,
     scope.location,
     scope.registration,
-  ) as Record<string, Record<string, string>>;
-  return { listeners, showNotification, prefixes };
+  ) as Record<"prefixes" | "bodies", Record<string, Record<string, string>>>;
+  return { listeners, showNotification, prefixes, bodies };
 }
 
 // push delivers one push event and returns what the worker showed. The
@@ -103,6 +103,30 @@ describe("sw.js push", () => {
     expect(trTitle).toBe("✓ Tamamlandı: report");
   });
 
+  // A patrol alert's body is one of fleet's own sentences
+  // (docs/PATROL-ALERTS.md). The server, the app's catalogs and this file
+  // each hold them, so they are compared: a sentence changed in one place
+  // would reach the phone in English.
+  it("says why a patrol failed in the reader's language, in the app's own words", async () => {
+    const go = readFileSync(resolve(__dirname, "../../../internal/httpapi/patrol_alerts.go"), "utf8");
+    const causes = [...go.matchAll(/models\.PatrolCause\w+:\s+"([^"]+)",/g)].map((m) => m[1]).sort();
+    expect(causes).toHaveLength(11);
+    const { bodies, prefixes } = loadWorker();
+    expect(Object.keys(bodies).sort()).toEqual(Object.keys(prefixes).sort());
+    for (const [language, known] of Object.entries(bodies)) {
+      const catalog = JSON.parse(readFileSync(resolve(__dirname, `lib/i18n/${language}.json`), "utf8")) as Record<string, string>;
+      expect(Object.keys(known).sort(), language).toEqual(causes);
+      for (const cause of causes) expect(known[cause], `${language}: ${cause}`).toBe(catalog[cause]);
+    }
+    const [title, options] = await push(
+      { json: () => ({ title: "✗ Patrol failed: Deal sweep", body: "The run could not start." }) },
+      loadWorker("es"),
+    );
+    expect([title, options.body]).toEqual(["✗ Patrulla fallida: Deal sweep", "La ejecución no pudo iniciarse."]);
+    const [, plain] = await push({ json: () => ({ title: "x", body: "constructor" }) }, loadWorker("es"));
+    expect(plain.body).toBe("constructor");
+  });
+
   // The Portuguese prefixes are Brazilian Portuguese, as pt.json is (#2463).
   // "⏸ A aguardar a sua resposta" and "✗ Tarefa falhada" outlived that move
   // (FU-86), and tools/check-localizations.cjs reads catalogs, not this
@@ -118,6 +142,11 @@ describe("sw.js push", () => {
     ["⚠ Approval needed: ", "⚠ É necessária aprovação: "],
     ["✗ Not applied: ", "✗ Não aplicado: "],
     ["✓ Done: ", "✓ Concluído: "],
+    ["✗ Patrol failed: ", "✗ Falha na patrulha: "],
+    ["⚠ Patrol needs attention: ", "⚠ A patrulha precisa de atenção: "],
+    ["⏸ Patrol paused after repeated failures: ", "⏸ Patrulha pausada após falhas repetidas: "],
+    ["✗ Timer failed: ", "✗ Falha no temporizador: "],
+    ["⚠ Timer needs attention: ", "⚠ O temporizador precisa de atenção: "],
     ["⏸ Waiting for you: the chat did not continue on its own", "⏸ Aguardando sua resposta: a conversa não continuou automaticamente"],
   ];
 

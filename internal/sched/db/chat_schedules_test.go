@@ -307,6 +307,38 @@ func TestCleanupOldChatScheduleRuns(t *testing.T) {
 	}
 }
 
+// A run's result is pruned with its run row, and not before it.
+func TestCleanupOldChatScheduleRunsTakesTheirResults(t *testing.T) {
+	t.Parallel()
+	db := setupTestDB(t)
+	ctx := context.Background()
+	insertChatSchedule(t, db, "p", "*/10 * * * *", 0, "active", time.Now().Unix(), 0, 0)
+	for i, age := range []int{400, 200, 1} { // days
+		id := fmt.Sprintf("in-%d", age)
+		if _, err := db.conn.Exec(`INSERT INTO chat_schedule_runs (schedule_id, run_number, trigger_kind, outcome, input_id, fired_at)
+			VALUES ('p', $1, 'schedule', 'queued', $2, now() - make_interval(days => $3))`, i+1, id, age); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now().AddDate(0, 0, -age).Unix()
+		if _, err := db.conn.Exec(`INSERT INTO chat_schedule_run_results (input_id, schedule_id, trigger_kind, result, started_at, finished_at)
+			VALUES ($1, 'p', 'schedule', 'succeeded', $2, $2)`, id, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// One whose end was never written goes the same way.
+	if _, err := db.conn.Exec(`UPDATE chat_schedule_run_results SET result = 'running', finished_at = NULL WHERE input_id = 'in-400'`); err != nil {
+		t.Fatal(err)
+	}
+	// The 200-day-old row is past the limit too, but among the two kept.
+	if n, err := db.CleanupOldChatScheduleRuns(ctx, 90, 2); err != nil || n != 1 {
+		t.Fatalf("pruned %d, %v; want 1", n, err)
+	}
+	var left string
+	if err := db.conn.QueryRow(`SELECT string_agg(input_id, ',' ORDER BY input_id) FROM chat_schedule_run_results`).Scan(&left); err != nil || left != "in-1,in-200" {
+		t.Fatalf("results left = %q, %v; want those of the kept runs", left, err)
+	}
+}
+
 // A deferred fire (the chat server was draining) is kept, with a short
 // retry, and the recovery pass retries it as the same fire — even a manual
 // one on a paused schedule; and the next-wake time includes that retry.

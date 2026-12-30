@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
+	"github.com/ElcanoTek/fleet/internal/sched/models"
 	"github.com/ElcanoTek/fleet/internal/store"
 	"github.com/ElcanoTek/fleet/internal/testdb/fleetdb"
 )
@@ -79,5 +81,43 @@ func TestBootRecoveryOrdersApprovalOutcomeAfterOriginatingTurn(t *testing.T) {
 	}
 	if callIndex < 0 || pendingIndex <= callIndex || outcomeIndex <= pendingIndex {
 		t.Fatalf("recovery order: call=%d pending=%d outcome=%d", callIndex, pendingIndex, outcomeIndex)
+	}
+}
+
+// A patrol run the last process left running does not say so for ever: boot
+// closes it as cut off by a restart, which is not a failure
+// (docs/PATROL-ALERTS.md).
+func TestBootRecoveryClosesRunningPatrolRuns(t *testing.T) {
+	t.Parallel()
+
+	db := fleetdb.New(t)
+	st := db.Chat(t)
+	ctx := context.Background()
+	const user = "recovery-test@example.com"
+	if _, err := st.CreateUser(ctx, user, "seed-password-1"); err != nil {
+		t.Fatal(err)
+	}
+	conv, err := st.CreateConversation(ctx, user, "patrolled", "", "m", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc, err := st.CreateChatSchedule(ctx, store.ChatScheduleInput{ConversationID: conv.ID, UserEmail: user, Title: "Morning report", Prompt: "check", CronExpr: "0 9 * * *"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := store.ChatScheduleInputKey(models.ChatScheduleFire{ScheduleID: sc.ID, RunNumber: 1, Trigger: models.ChatScheduleTriggerSchedule, FireID: "f"})
+	if err := st.StartPatrolRun(ctx, store.PatrolRunRef{InputID: "in", InputKey: key}, "turn", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	recoverStrandedTurns(st, 30)
+	conn, err := sql.Open("pgx", db.SchedDSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	var result string
+	var failed int
+	if err := conn.QueryRowContext(ctx, `SELECT r.result, s.failure_streak FROM chat_schedule_run_results r JOIN chat_schedules s ON s.id = r.schedule_id`).Scan(&result, &failed); err != nil || result != "interrupted" || failed != 0 {
+		t.Fatalf("after boot: result %q, %d failures, %v", result, failed, err)
 	}
 }

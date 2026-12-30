@@ -52,6 +52,9 @@ type turnBuffer struct {
 	// patrolFullHistory is set, for a patrol run, from its schedule before the
 	// turn starts (agent.TurnInput.PatrolFullHistory).
 	patrolFullHistory bool
+	// patrol is set for a patrol run's turn, before the turn starts: what its
+	// end is recorded with (patrol_results.go).
+	patrol *patrolTurn
 
 	// logCtx carries the turn's correlation (conv_id, turn_id, and — once
 	// attachPersister has run — the starting request's attributes) for the
@@ -573,15 +576,21 @@ func (b *turnBuffer) markNeedsBackfill() {
 // emitted one. It reads the frame itself, sealed or not: a turn does
 // post-turn work before sealing.
 func (b *turnBuffer) terminalOutcome() string {
+	name, _ := b.terminalFrame()
+	return name
+}
+
+// terminalFrame is terminalOutcome with the frame's payload.
+func (b *turnBuffer) terminalFrame() (string, []byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for i := len(b.events) - 1; i >= 0; i-- {
 		switch name := b.events[i].Name; name {
 		case "turn.completed", "turn.cancelled", "turn.error", "turn.model_required":
-			return name
+			return name, b.events[i].Data
 		}
 	}
-	return ""
+	return "", nil
 }
 
 func (b *turnBuffer) Sealed() bool {
@@ -616,6 +625,7 @@ func (b *turnBuffer) Finish() {
 		close(persistCh)
 		b.persistWG.Wait()
 	}
+	lossy := false
 	if b.persister != nil {
 		// If any event went unconfirmed on the live path (persistCh saturation or a
 		// failed batch insert), re-send the FULL in-memory snapshot now, BEFORE
@@ -625,7 +635,6 @@ func (b *turnBuffer) Finish() {
 		// write outside it. lossy stays false on the happy path (no backfill) and when
 		// the backfill fully succeeds; it is set only when the persisted ledger is
 		// genuinely still incomplete after the heal attempt.
-		lossy := false
 		b.mu.Lock()
 		needsBackfill := b.needsBackfill
 		var snapshot []bufferedEvent
@@ -639,7 +648,15 @@ func (b *turnBuffer) Finish() {
 				lossy = true
 			}
 		}
-
+	}
+	if b.patrol != nil {
+		// A patrol run's turn ends in one transaction with the run's result.
+		// It has that to write even when the turn's own row could not be
+		// created.
+		b.patrol.finish(logCtx, status, b.finishedAt.Unix(), lossy)
+		return
+	}
+	if b.persister != nil {
 		ctx, cancel := context.WithTimeout(logCtx, 5*time.Second)
 		if err := b.persister.FinishTurn(ctx, b.turnID, status, b.finishedAt.Unix(), lossy); err != nil {
 			logging.From(ctx).Error("persist FinishTurn failed", "err", err)

@@ -154,9 +154,25 @@ func (s *Store) TransferConversation(ctx context.Context, ownerEmail, convID, to
 			status = $3,
 			lease_owner = NULL, lease_expires_at = NULL, fire_id = NULL,
 			fire_trigger = NULL, fire_run_number = NULL, fire_failures = 0,
+			last_result = CASE WHEN last_result = 'problem' THEN '' ELSE last_result END,
+			last_cause = CASE WHEN last_result = 'problem' THEN '' ELSE last_cause END,
+			last_detail = '',
+			`+clearPatrolStreakSQL+`,
 			updated_at = $4
 		WHERE conversation_id = $5 AND user_email IN ($6, $1) AND status IN ($2, $3)`,
 		to, ChatScheduleStatusActive, ChatScheduleStatusPaused, now, convID, from,
+	); err != nil {
+		return nil, err
+	}
+	// How the runs ended for the previous owner is not news to the new one: the
+	// streak, its alert and a problem with the previous owner's connectors went
+	// with the update above, and the connectors' names go from the history.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE `+patrolResultsTable+` SET detail = ''
+		 WHERE detail <> '' AND schedule_id IN
+		       (SELECT id FROM `+chatSchedulesTable+`
+		         WHERE conversation_id = $1 AND user_email = $2 AND status IN ($3, $4))`,
+		convID, to, ChatScheduleStatusActive, ChatScheduleStatusPaused,
 	); err != nil {
 		return nil, err
 	}

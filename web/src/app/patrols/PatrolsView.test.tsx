@@ -941,3 +941,106 @@ describe("the next run's date on hover, in each interface language", () => {
     });
   }
 });
+
+describe("how a patrol is doing (docs/PATROL-ALERTS.md)", () => {
+  const dotTone = (id: string) => within(card(id)).getByTestId("patrol-dot").getAttribute("data-tone");
+  const health = (id: string) => within(card(id)).queryByTestId("patrol-health");
+  const shown = async () => {
+    render(<Page />);
+    await waitFor(() => expect(screen.getAllByTestId("patrol-card").length).toBeGreaterThan(0));
+  };
+
+  it("is green only after a run that went well, and neutral before the first result", async () => {
+    list = [MINE, patrol({ id: "pt-ok", last_result: "succeeded" }), PAUSED];
+    await shown();
+    expect(dotTone("pt-1")).toBe("none");
+    expect(dotTone("pt-ok")).toBe("ok");
+    expect(dotTone("pt-2")).toBe("paused");
+    for (const id of ["pt-1", "pt-ok", "pt-2"]) expect(health(id)).toBeNull();
+  });
+
+  it("is red with the reason after a failed run, and red when fleet paused it", async () => {
+    list = [
+      patrol({ last_result: "failed", last_cause: "model_unavailable" }),
+      patrol({ id: "pt-2", status: "paused", last_result: "failed", last_cause: "time_limit", pause_reason: "failures", pause_cause: "time_limit" }),
+    ];
+    await shown();
+    expect(dotTone("pt-1")).toBe("bad");
+    expect(health("pt-1")).toHaveTextContent("The last run failed. The AI model did not answer.");
+    expect(dotTone("pt-2")).toBe("bad");
+    expect(health("pt-2")).toHaveTextContent("Paused because its runs kept failing. The run reached its time limit.");
+  });
+
+  it("a person's own pause stays a ring though the last run failed", async () => {
+    list = [patrol({ status: "paused", last_result: "failed", last_cause: "internal" })];
+    await shown();
+    expect(dotTone("pt-1")).toBe("paused");
+  });
+
+  it("is amber when a connector needs signing in, with the way there for its person only", async () => {
+    const problem = { last_result: "problem", last_cause: "connector_sign_in" };
+    list = [patrol({ ...problem, last_detail: "Google Ads" }), { ...THEIRS, ...problem }];
+    await shown();
+    expect(dotTone("pt-1")).toBe("warn");
+    expect(health("pt-1")).toHaveTextContent("The last run finished with a problem. Needs signing in again: Google Ads");
+    expect(within(health("pt-1")!).getByRole("link", { name: "Sign in again" })).toHaveAttribute("href", "/settings/connections");
+    expect(health("pt-3")).toHaveTextContent("A connector needs signing in again.");
+    expect(within(health("pt-3")!).queryByRole("link")).toBeNull();
+  });
+
+  it("the run history says how each run ended, and a run without a result says only that it ran", async () => {
+    const run = (n: number, over: object) => ({ at: NOW - n * 3600, trigger: "schedule", outcome: "queued", run_number: 50 - n, ...over });
+    detail["pt-1"] = {
+      patrol: MINE,
+      runs: [
+        run(1, { result: "failed", cause: "credits_exhausted" }),
+        run(2, { result: "stopped" }),
+        run(3, { result: "interrupted" }),
+        run(4, { result: "succeeded" }),
+        run(5, {}),
+      ],
+    };
+    await shown();
+    expand("pt-1");
+    const runs = await within(card("pt-1")).findByTestId("patrol-runs");
+    const rows = [...runs.querySelectorAll("li")];
+    expect(rows.map((r) => r.lastElementChild!.textContent)).toEqual([
+      "Ran on schedule · Run #49 · Failed: The AI provider account is out of credits.",
+      "Ran on schedule · Run #48 · Stopped by a person",
+      "Ran on schedule · Run #47 · Cut off by a restart",
+      "Ran on schedule · Run #46",
+      "Ran on schedule · Run #45",
+    ]);
+    const green = rows.map((r) => r.firstElementChild!.className.includes("--color-state-ok"));
+    expect(green).toEqual([false, false, false, true, false]);
+  });
+
+  // Neither moves the run count, the last run's time, the status or the next run.
+  it.each([
+    ["failed", { run_pending: true, last_result: "failed", last_result_at: NOW }, { result: "failed", cause: "credits_exhausted" }, "Failed: The AI provider account is out of credits."],
+    ["was stopped", { run_pending: false }, { result: "stopped" }, "Stopped by a person"],
+  ] as const)("an open run history follows a run that %s", async (_, ended, result, text) => {
+    const run = { at: NOW - 60, trigger: "schedule", outcome: "queued", run_number: 44 };
+    list = [patrol({ run_pending: true })];
+    detail["pt-1"] = { patrol: MINE, runs: [{ ...run, result: "running" }] };
+    render(<Page />);
+    await waitFor(() => expect(screen.getAllByTestId("patrol-card")).toHaveLength(1));
+    expand("pt-1");
+    expect(await within(card("pt-1")).findByTestId("patrol-runs")).toHaveTextContent("Still running");
+
+    list = [patrol(ended)];
+    detail["pt-1"] = { patrol: MINE, runs: [{ ...run, ...result }] };
+    await act(async () => {
+      await refreshPatrols();
+    });
+    await waitFor(() => expect(within(card("pt-1")).getByTestId("patrol-runs")).toHaveTextContent(text));
+    expect(within(card("pt-1")).getByTestId("patrol-runs")).not.toHaveTextContent("Still running");
+  });
+
+  it("tells the server that what went wrong was seen, for the person's own patrols only", async () => {
+    list = [patrol({ last_result: "failed", alert_unseen: true }), patrol({ id: "pt-2" }), THEIRS];
+    await shown();
+    await waitFor(() => expect(calls.filter((c) => c.url === "/api/patrols/seen")).toHaveLength(1));
+    expect(calls.find((c) => c.url === "/api/patrols/seen")).toMatchObject({ method: "POST", body: { ids: ["pt-1"] } });
+  });
+});

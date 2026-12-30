@@ -146,6 +146,43 @@ func TestReplyToEmailEvent_DeliversOnlyToTheSender(t *testing.T) {
 	}
 }
 
+// TestSendToPerson: one plain email to one person, never the deployment-wide
+// list, not marked as a reply, under a subject whose name can neither start a
+// header of its own nor break it with letters outside ASCII.
+func TestSendToPerson(t *testing.T) {
+	srv := newFakeSMTP(t)
+	host, port := srv.hostPort()
+	n := New(Config{
+		SMTPHost: host, SMTPPort: port, SMTPFrom: "fleet@example.com",
+		EmailTo: []string{"ops@example.com"}, On: []string{"success"}, Retries: -1,
+	})
+	ctx := context.Background()
+	if err := n.SendToPerson(ctx, " me@example.com ", "Patrol failed: Sweep\r\nBcc: x@example.com", "The run could not start."); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.SendToPerson(ctx, "me@example.com", "Patrol failed: Звіт", "b"); err != nil {
+		t.Fatal(err)
+	}
+	msgs := srv.messages()
+	if len(msgs) != 2 {
+		t.Fatalf("delivered %d messages, want 2", len(msgs))
+	}
+	for _, m := range msgs {
+		if len(m.rcpt) != 1 || m.rcpt[0] != "me@example.com" {
+			t.Fatalf("envelope rcpt = %q", m.rcpt)
+		}
+	}
+	if m := msgs[0].data; !strings.Contains(m, "Subject: Patrol failed: Sweep  Bcc: x@example.com\r\n") || !strings.Contains(m, "The run could not start.") {
+		t.Errorf("message:\n%s", m)
+	}
+	if m := msgs[1].data; !strings.Contains(m, "Subject: =?utf-8?q?") {
+		t.Errorf("subject not encoded:\n%s", m)
+	}
+	if err := New(Config{}).SendToPerson(ctx, "me@example.com", "s", "b"); err != nil {
+		t.Errorf("with no mail server: %v", err)
+	}
+}
+
 // TestNotify_EmailDeliversToTheRecipientList: the task-event email goes over
 // SMTP to exactly the deployment-wide EmailTo list, as one multipart message
 // carrying both the plain-text and the HTML part, under a subject whose CR/LF
