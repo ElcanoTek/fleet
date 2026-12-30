@@ -483,7 +483,7 @@ type Approval struct {
 	// docs/APPROVAL-NARROWING.md). Empty = the card approves its call whole.
 	NarrowableArg string
 	// EmailEditableJSON is what the person may edit on this email card, frozen
-	// at staging by SetApprovalEmailEditable (migration 0231,
+	// at staging by SetApprovalEmailEditable (migration 0229,
 	// docs/APPROVAL-EMAIL-EDIT.md). "" = nothing.
 	EmailEditableJSON string
 	// PrivateChoice is the Private box of an outbound email card as the
@@ -493,7 +493,7 @@ type Approval struct {
 	// (the CLI, an older client): the call runs with its own argument.
 	PrivateChoice *bool
 	// EmailEditJSON records an outbound email card the person edited before
-	// sending it (migration 0231, docs/APPROVAL-EMAIL-EDIT.md): an
+	// sending it (migration 0229, docs/APPROVAL-EMAIL-EDIT.md): an
 	// ApprovalEmailEdit written by ClaimApprovalEmailEdited in the claim
 	// itself. ArgsJSON stays the staged call; execution lays the edited
 	// arguments over it. Empty for every email approved as staged.
@@ -839,7 +839,7 @@ func (s *Store) SetApprovalNarrowableArg(ctx context.Context, userEmail, approva
 }
 
 // SetApprovalEmailEditable freezes, at staging, what a person may edit on a
-// still-pending email approval the user owns (migration 0231). It reports
+// still-pending email approval the user owns (migration 0229). It reports
 // whether a row was updated.
 func (s *Store) SetApprovalEmailEditable(ctx context.Context, userEmail, approvalID, editableJSON string) (bool, error) {
 	return s.setPendingApprovalColumn(ctx, "email_editable_json", userEmail, approvalID, editableJSON)

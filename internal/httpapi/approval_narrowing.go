@@ -476,7 +476,7 @@ func narrowingNote(n *approvalNarrowing) string {
 // would not fit agentcore.ApprovalTrailerRoom, so the tool text and the lines
 // together stay within the configured output limit.
 func approvalTrailer(narrowed *approvalNarrowing, others ...string) string {
-	parts := make([]string, 0, 1+len(others))
+	var parts []string
 	if narrowed != nil {
 		parts = append(parts, narrowingNote(narrowed))
 	}

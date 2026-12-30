@@ -1,4 +1,4 @@
--- 0231_approval_email_edit: the email as the person edited it on its card.
+-- 0229_approval_email_edit: the email as the person edited it on its card.
 --
 -- chat.approvals.email_edit_json: what the approver changed on an outbound
 -- email card before sending it (docs/APPROVAL-EMAIL-EDIT.md): canonical JSON
