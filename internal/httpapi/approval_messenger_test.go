@@ -1021,13 +1021,13 @@ func TestSlackMessage_EditedInFleet(t *testing.T) {
 		never  []string
 	}{
 		"sent": {"", false,
-			[]string{"Approved in fleet. It ran.", "This is the approved version.", "carol@client.example", "Q4 figures", "the figures are ready", "desk@x"},
+			[]string{"Approved in Fleet. It ran.", "This is the approved version.", "carol@client.example", "Q4 figures", "the figures are ready", "desk@x"},
 			[]string{"alice@", "bob@", "Q4 numbers", "the numbers are ready", "as it was asked"}},
 		"refused by the sender": {`{"error":"sender not verified","status_code":403}`, false,
-			[]string{"Approved in fleet, but it failed.", "This is the approved version.", "carol@client.example"},
+			[]string{"Approved in Fleet, but it failed.", "This is the approved version.", "carol@client.example"},
 			[]string{"alice@", "It ran", "sender not verified"}},
 		"record unreadable": {"", true,
-			[]string{"Approved in fleet. It ran.", "Open fleet to read the approved version."},
+			[]string{"Approved in Fleet. It ran.", "Open Fleet to read the approved version."},
 			[]string{"alice@", "carol@", "Q4", "This is the approved version", "as it was asked"}},
 	} {
 		t.Run(name, func(t *testing.T) {
