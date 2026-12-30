@@ -28,10 +28,11 @@ on a copy of the request in somebody else's product.
 3. **Approve only what is shown whole.** The kinds of card that may be approved
    there are named one by one, and the message must hold every argument. An HTML
    email counts as shown only when it is a plain letter, written in a small
-   closed grammar without backgrounds, layout or anything that places a box.
-   Modelling what a design would look like was tried first and always missed a
-   case. Files are named, not shown. fleet keeps a fingerprint of what it showed, puts it in the buttons, and checks it
-   at the press.
+   closed grammar without backgrounds, layout or anything that places a box, and
+   when the empty space from word to word and to the edge of the page stays
+   within fixed sums. Modelling what a design would look like was tried first and
+   always missed a case. Files are named, not shown. fleet keeps a fingerprint of
+   what it showed, puts it in the buttons, and checks it at the press.
 4. **A locked-down chat sends no content**, and is decided in fleet. One that is
    locked down later loses the content and the buttons it sent.
 5. **The database is the queue.** Staging writes a row and returns. One worker

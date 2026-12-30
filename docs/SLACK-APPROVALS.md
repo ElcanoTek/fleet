@@ -134,14 +134,34 @@ while the card still has it.
   work out how a design would look. It accepts a short list of tags, attributes
   and style values (`internal/mailtext/grammar.go`), and one thing outside it
   takes Approve away. So an email with a colour behind the text, a picture, a
-  layout in columns, a style sheet, a `class`, struck-out words, raised or
-  lowered letters, a comment or a tag left open is approved in fleet. Most
-  designed newsletters are of that kind.
-- **How a letter reads in Slack.** A link has its address beside it when the two
-  differ. The cells of a table row are separated by `|`, and an empty one is `—`.
-  Any kind of space is one space. A note says that formatting is not shown.
-- **An email that does not say whether it is HTML** and contains tags comes
-  without Approve, and so does one of a type fleet does not know.
+  button, a style sheet, a `class`, struck-out words, raised or lowered letters,
+  pale letters such as `#999`, a comment or a tag left open is approved in fleet.
+  Most designed newsletters are of that kind, and so is a table with a shaded
+  head.
+- **Empty space can mislead too**, so it is added up over everything between two
+  words, and between a word and the edge of the page (`internal/mailtext/mailtext.go`).
+  Approve goes away when there is
+  - more than 160 px on the two sides of a word together, more than 200 px or
+    three breaks, lines or empty blocks between two words, or more than three
+    hard spaces;
+  - less than 8 px of padding (more for large letters) between two cells of a
+    row, a cell in such a row with more than one line in it, or a table or a word
+    that is wider than an 800 px page;
+  - less than 18 px or more than 60 px for the markers of a list, or no room for
+    its longest number;
+  - a word smaller than 0.8 or larger than 1.25 times its paragraph.
+- **How a letter reads in Slack.** A link has its address beside it. Only one
+  that shows its own address, with a space or a line end on both sides, stands
+  alone. The cells of a table row are separated by `|`, and an empty one is `—`.
+  A hard space is a space; any other special space takes Approve away. A note
+  says that formatting is not shown.
+- **An email that does not say whether it is HTML** and contains tags or comments
+  comes without Approve, and so does one of a type fleet does not know.
+- **How this is tested.** `web/e2e/live/mail-text.spec.ts` makes thousands of
+  letters at random from more than the grammar allows, lays out the ones fleet
+  accepts in Chromium, 360 and 800 px wide, and compares the whole text and
+  measures room, sizes and overlaps. Other mail programs are not measured; where
+  they are known to differ (no doctype), both ways have to pass.
 - **Attachments** are listed by the name the recipient sees and, when it is
   another, the file, with its size while the card waits:
   `Invoice.pdf (hr/salaries.xlsx, 12.4 KB)`. **What is in a file is neither shown

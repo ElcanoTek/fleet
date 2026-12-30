@@ -15,7 +15,8 @@ import (
 
 // The grammar of a plain letter. Before adding to it: could this, in any mail
 // program, show a reader something the text does not say, or keep from them
-// something it does? If that depends on what else is in the mail, leave it out.
+// something it does? If that depends on what else is in the mail, leave it out,
+// or bound the sum (mailtext.go does that for room).
 
 // inside says what each element may hold, as the names of its children with a
 // space after each (#text for text that is more than white space). What an
@@ -23,7 +24,7 @@ import (
 var inside = func() map[string]*regexp.Regexp {
 	const (
 		inline = `#text|span|b|strong|i|em|u|a|code|br`
-		flow   = inline + `|div|p|hr|h1|h2|h3|h4|h5|h6|ul|ol|blockquote|pre|table`
+		flow   = inline + `|div|p|hr|h1|h2|h3|h4|h5|h6|ul|ol|blockquote|table`
 	)
 	out := map[string]*regexp.Regexp{}
 	add := func(content string, names ...string) {
@@ -34,50 +35,88 @@ var inside = func() map[string]*regexp.Regexp {
 	}
 	add(`html |(?:head )?body |(?:(?:`+flow+`) )*`, "#root")
 	add(`(?:head )?body `, "html")
-	add(`(?:meta )*`, "head")
+	add(`(?:meta )*(?:title )?(?:meta )*`, "head")
 	add(`(?:(?:`+flow+`) )*`, "body", "div", "blockquote", "li", "td", "th")
-	add(`(?:(?:`+inline+`) )*`, "p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "span", "b", "strong", "i", "em", "u", "a", "code")
+	add(`(?:(?:`+inline+`) )*`, "p", "h1", "h2", "h3", "h4", "h5", "h6", "span", "b", "strong", "i", "em", "u", "a", "code")
 	add(`(?:li )*`, "ul", "ol")
 	add(`(?:thead )?(?:(?:tbody )*|(?:tr )*)(?:tfoot )?`, "table")
 	add(`(?:tr )*`, "thead", "tbody", "tfoot")
 	add(`(?:(?:td|th) )*`, "tr")
-	add(``, "br", "hr", "meta")
+	add(``, "br", "hr", "meta", "title")
 	return out
 }()
 
-// blocks are the elements that take room of their own, so that space around
-// one cannot reach the words before or after it.
-var blocks = strings.Fields("body div p hr h1 h2 h3 h4 h5 h6 ul ol li blockquote pre table thead tbody tfoot tr th td")
+// roomy are the elements that may set room around themselves: blocks, so that
+// it cannot reach the words before or after them in a line.
+var roomy = strings.Fields("body div p hr h1 h2 h3 h4 h5 h6 ul ol li blockquote table th td")
+
+func isCell(tag string) bool { return tag == "td" || tag == "th" }
 
 func isTablePart(tag string) bool {
-	return slices.Contains([]string{"table", "thead", "tbody", "tfoot", "tr", "th", "td"}, tag)
+	return isCell(tag) || slices.Contains([]string{"table", "thead", "tbody", "tfoot", "tr"}, tag)
 }
 
+func isInline(tag string) bool {
+	return slices.Contains([]string{"#text", "span", "b", "strong", "i", "em", "u", "a", "code", "br"}, tag)
+}
+
+const maxDepth = 16
+
+// The four sides, in the order CSS names them.
 const (
-	maxDepth = 32
-	// Letters outside these sizes can be missed. h6 and code are a little
-	// smaller than the 11px a style may ask for.
-	minTextPx = 10
-	maxTextPx = 80
+	top = iota
+	right
+	bottom
+	left
 )
 
 type node struct {
-	tag      string
-	text     string // of #text
-	kids     []*node
+	tag    string
+	text   string // of #text
+	kids   []*node
+	parent *node
+	table  *node // the table a table part belongs to
+
 	px       float64 // font size
+	small    float64 // the same if code is drawn smaller, as browsers do on their own
+	line     float64 // line-height
 	href     string
 	numbered bool // a list with numbers
-	inCell   bool
+	unseen   bool // an hr without a line
+
+	margin, border, padding [4]float64
+
+	maxWidth float64
+	spacing  float64 // between cells
+	cellRoom float64 // cellpadding
+	lined    bool    // a table that has lines from its border attribute
+
+	// Set while writing: the room on both sides and on the left, from the edge
+	// of the page to the words, and the width that is left for them.
+	side, before, width float64
+}
+
+func newNode(tag string, in *node) *node {
+	n := &node{tag: tag, parent: in, table: in.table, px: in.px, small: in.small, line: in.line, maxWidth: math.Inf(1)}
+	switch tag {
+	case "table":
+		n.table, n.spacing, n.cellRoom = n, 2, 1
+	case "td", "th":
+		if n.table != nil {
+			n.padding = [4]float64{n.table.cellRoom, n.table.cellRoom, n.table.cellRoom, n.table.cellRoom}
+		}
+	}
+	return n
 }
 
 // parse reads body into its elements. ok is false when anything in it is
 // outside the grammar. It works on the tags as written, not on what a browser
-// makes of wrong ones: every element has to be closed, in order.
-func parse(body string) (root *node, ok bool) {
-	root, ok = &node{tag: "#root", px: 16}, true
+// makes of wrong ones: every element has to be closed, in order. old asks for
+// what browsers do without a doctype, where a table starts again at 16px.
+func parse(body string, old bool) (root *node, standard, ok bool) {
+	root, ok = &node{tag: "#root", px: 16, small: 16, line: normalLine, maxWidth: math.Inf(1)}, true
 	open := []*node{root}
-	standard, first := false, true
+	first := true
 	z := html.NewTokenizer(strings.NewReader(body))
 	for {
 		kind := z.Next()
@@ -93,11 +132,16 @@ func parse(body string) (root *node, ok bool) {
 			if skipped(in.tag) {
 				continue
 			}
-			in.kids = append(in.kids, &node{tag: "#text", text: t.Data, px: in.px})
+			n := newNode("#text", in)
+			n.text = t.Data
+			in.kids = append(in.kids, n)
 			first = first && blank(t.Data)
 		case html.StartTagToken, html.SelfClosingTagToken:
-			n := &node{tag: t.Data, px: in.px, inCell: in.inCell || in.tag == "td" || in.tag == "th"}
-			ok = n.read(t.Attr, standard) && isTag(raw) && len(attribute.FindAllString(raw, -1)) == len(t.Attr) && ok
+			n := newNode(t.Data, in)
+			if old && n.tag == "table" {
+				n.px, n.small = 16, 16
+			}
+			ok = n.read(t.Attr) && isTag(raw) && len(attribute.FindAllString(raw, -1)) == len(t.Attr) && ok
 			in.kids = append(in.kids, n)
 			first = false
 			if n.tag == "a" && slices.ContainsFunc(open, func(o *node) bool { return o.tag == "a" }) || len(open) > maxDepth {
@@ -109,7 +153,7 @@ func parse(body string) (root *node, ok bool) {
 			}
 		case html.EndTagToken:
 			if len(open) > 1 && in.tag == t.Data {
-				ok = in.holds() && ok
+				ok = in.holds() && strings.EqualFold(raw, "</"+in.tag+">") && ok
 				open = open[:len(open)-1]
 			} else {
 				ok = false
@@ -121,8 +165,13 @@ func parse(body string) (root *node, ok bool) {
 			ok = false
 		}
 	}
-	return root, ok && len(open) == 1 && root.holds()
+	if !slices.ContainsFunc(root.kids, func(n *node) bool { return n.tag == "html" || n.tag == "body" }) {
+		root.margin = around(8) // the page's own
+	}
+	return root, standard, ok && len(open) == 1 && root.holds()
 }
+
+func around(v float64) [4]float64 { return [4]float64{v, v, v, v} }
 
 // skipped are the elements whose text is not words.
 func skipped(tag string) bool {
@@ -150,8 +199,9 @@ var (
 	isLang     = match(`[A-Za-z0-9-]{1,35}`)
 	isRel      = match(`(?:noopener|noreferrer|nofollow|external)(?: (?:noopener|noreferrer|nofollow|external))*`)
 	isScope    = match(`row|col|rowgroup|colgroup`)
-	isSpacing  = match(`[0-9]|[1-5][0-9]|60`)
+	isSpacing  = match(`1?[0-9]|20`)
 	isViewport = match(`width=device-width(?:, ?initial-scale=1(?:\.0)?)?`)
+	isUTF8     = match(`(?i)text/html; ?charset=utf-8`)
 	// No space, no backslash and no letter a browser would rewrite.
 	isAddress = match(`(?:https?://|mailto:|tel:)[!-\[\]-~]+`)
 )
@@ -166,7 +216,7 @@ var (
 const attributeForm = `\s+[a-zA-Z-]+=(?:"[^"]*"|'[^']*'|[\w.:/#%-]+)`
 
 // read takes in n's attributes; false when one is not in the grammar.
-func (n *node) read(attrs []html.Attribute, standard bool) bool {
+func (n *node) read(attrs []html.Attribute) bool {
 	ok := true
 	got := map[string]string{}
 	for _, a := range attrs {
@@ -174,16 +224,14 @@ func (n *node) read(attrs []html.Attribute, standard bool) bool {
 	}
 	if n.tag == "meta" {
 		return len(got) == 1 && strings.EqualFold(got["charset"], "utf-8") ||
-			len(got) == 2 && got["name"] == "viewport" && isViewport(got["content"])
+			len(got) == 2 && got["name"] == "viewport" && isViewport(got["content"]) ||
+			len(got) == 2 && strings.EqualFold(got["http-equiv"], "content-type") && isUTF8(got["content"])
 	}
 	for key, v := range got {
 		ok = ok && (key == "style" || n.takes(key, v))
 	}
 	n.href = strings.TrimSpace(got["href"])
 	n.numbered = n.tag == "ol"
-	if n.tag == "table" && !standard {
-		n.px = min(n.px, 16) // without a doctype a table starts again at 16
-	}
 	return n.style(got["style"]) && ok
 }
 
@@ -200,10 +248,23 @@ func (n *node) takes(key, v string) bool {
 	case "rel":
 		return n.tag == "a" && isRel(v)
 	case "scope":
-		return (n.tag == "th" || n.tag == "td") && isScope(v)
+		return isCell(n.tag) && isScope(v)
+	case "align":
+		return isCell(n.tag) && isAlign(v)
+	case "valign":
+		return isCell(n.tag) && (v == "top" || v == "middle")
 	case "role":
 		return isTablePart(n.tag) && v == "presentation"
-	case "border", "cellpadding", "cellspacing":
+	case "width":
+		return n.tag == "table" && v == "100%"
+	case "border":
+		n.lined = v == "1"
+		return n.tag == "table" && (v == "0" || v == "1")
+	case "cellpadding":
+		n.cellRoom, _ = strconv.ParseFloat(v, 64)
+		return n.tag == "table" && isSpacing(v)
+	case "cellspacing":
+		n.spacing, _ = strconv.ParseFloat(v, 64)
 		return n.tag == "table" && isSpacing(v)
 	}
 	return false
@@ -215,60 +276,88 @@ const (
 	number = `(?:\d{1,3}(?:\.\d{1,4})?)`
 	size   = `(?:0|` + number + `(?:px|pt|em))`
 	family = `(?:[a-z0-9-]+(?: [a-z0-9-]+)*|"[a-z0-9 -]+"|'[a-z0-9 -]+')`
+
+	normalLine = 1.2
+	// monospace is how much smaller browsers draw code whose font nobody set.
+	monospace = 13.0 / 16
+	maxRoomPx = 60
+	// Letters outside these sizes can be missed.
+	minTextPx, maxTextPx = 10, 40
 )
 
 var (
 	isWeight     = match(`normal|bold|[1-9]00`)
-	isLineHeight = match(`normal|[12](?:\.\d{1,4})?|3(?:\.0{1,4})?`)
+	isLineHeight = match(`[12](?:\.\d{1,4})?|3(?:\.0{1,4})?`)
 	isAlign      = match(`left|start|center|right`)
-	isRoom       = match(size + `(?: ` + size + `){0,3}`)
-	isMargin     = match(`(?:auto|` + size + `)(?: (?:auto|` + size + `)){0,3}`)
-	isSide       = match(`(?:margin|padding)(?:-(?:top|right|bottom|left))?`)
 	isFamily     = match(family + `(?: ?, ?` + family + `)*`)
 	isMaxWidth   = match(`(?:[3-9]\d\d|[12]\d{3})px`)
-	borderParts  = regexp.MustCompile(`^(?:0|none|(?:\d|10)px (?:solid|dashed|dotted|double) (.+))$`)
+	isSize       = match(size)
+	sides        = regexp.MustCompile(`^(margin|padding|border)(?:-(top|right|bottom|left))?$`)
+	borderParts  = regexp.MustCompile(`^(?:0|none|([0-3])px (?:solid|dashed|dotted)(?: (.+))?)$`)
 )
+
+// ownRoom is what browsers give an element that asks for nothing. Two margins
+// that meet become one there and are counted twice here.
+func (n *node) ownRoom() {
+	em := map[string]float64{"p": 1, "h1": .67, "h2": .83, "h3": 1, "h4": 1.33, "h5": 1.67, "h6": 2.33, "ul": 1, "ol": 1, "blockquote": 1, "hr": .5}[n.tag]
+	n.margin[top], n.margin[bottom] = em*n.px, em*n.px
+	switch n.tag {
+	case "body":
+		n.margin = around(8)
+	case "blockquote":
+		n.margin[left], n.margin[right] = 40, 40
+	case "ul", "ol":
+		n.padding[left] = 40
+	case "hr":
+		n.border[top] = 1
+	}
+}
 
 // style reads an inline style; false when a declaration is not in the grammar.
 // What a mail program could read differently from this simple split (escapes,
 // comments, functions, !important) is in no allowed value.
 func (n *node) style(css string) bool {
-	parent := n.px
-	n.px *= map[string]float64{"h1": 2, "h2": 1.5, "h3": 1.17, "h5": 0.83, "h6": 0.67, "pre": monospace, "code": monospace}[n.tag]
-	if n.px == 0 {
-		n.px = parent
+	parent, small := n.px, n.small
+	if em := map[string]float64{"h1": 2, "h2": 1.5, "h3": 1.17, "h5": 0.83, "h6": 0.67}[n.tag]; em > 0 {
+		n.px, n.small = n.px*em, n.small*em
 	}
-	got, ok := map[string]string{}, true
-	for _, decl := range strings.Split(css, ";") {
-		if blank(decl) {
+	if n.tag == "code" {
+		n.small *= monospace
+	}
+	type decl struct{ prop, val string }
+	var decls []decl
+	seen, ok := map[string]bool{}, true
+	for _, d := range strings.Split(css, ";") {
+		if blank(d) {
 			continue
 		}
-		prop, val, found := strings.Cut(decl, ":")
+		prop, val, found := strings.Cut(d, ":")
 		prop = strings.ToLower(strings.Trim(prop, " \t\n"))
-		if _, twice := got[prop]; twice || !found {
-			ok = false
-		}
+		ok = ok && found && !seen[prop]
+		seen[prop] = true
 		// Only ASCII space separates anything in CSS.
-		got[prop] = strings.ToLower(strings.Join(strings.FieldsFunc(val, func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' }), " "))
-	}
-	if v, sized := got["font-size"]; sized {
+		val = strings.ToLower(strings.Join(strings.FieldsFunc(val, func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' }), " "))
+		if prop != "font-size" {
+			decls = append(decls, decl{prop, val})
+			continue
+		}
 		// First: em in the other values counts in it.
-		px, isSize := pixels(v, parent)
-		if strings.HasSuffix(v, "em") && (n.tag == "pre" || n.tag == "code") {
-			px *= monospace
-		}
-		if ok = ok && isSize && px >= 11 && px <= 40; isSize {
-			n.px = px
+		px, isSize := pixels(val, parent)
+		if ok = ok && isSize && px >= 11 && px <= maxTextPx; isSize {
+			n.px, n.small = px, px
+			if strings.HasSuffix(val, "em") {
+				if n.small, _ = pixels(val, small); n.tag == "code" {
+					n.small *= monospace
+				}
+			}
 		}
 	}
-	for prop, v := range got {
-		ok = ok && (prop == "font-size" || n.allows(prop, v))
+	n.ownRoom()
+	for _, d := range decls { // in order: a later one adds to a shorthand
+		ok = n.allows(d.prop, d.val) && ok
 	}
 	return ok
 }
-
-// monospace is how much smaller browsers draw pre and code.
-const monospace = 13.0 / 16
 
 func (n *node) allows(prop, v string) bool {
 	switch prop {
@@ -279,6 +368,7 @@ func (n *node) allows(prop, v string) bool {
 	case "font-style":
 		return v == "normal" || v == "italic"
 	case "line-height":
+		n.line, _ = strconv.ParseFloat(v, 64)
 		return isLineHeight(v)
 	case "text-align":
 		return isAlign(v)
@@ -287,55 +377,87 @@ func (n *node) allows(prop, v string) bool {
 	case "color":
 		// Nothing in the grammar has a background, so the text is on white.
 		c, known := parseColour(v)
-		return known && 1.05/(luminance(c)+0.05) >= minContrast
+		return known && onWhite(c) >= minContrast
 	}
-	if !slices.Contains(blocks, n.tag) {
-		return false // around words in a line, room can cover their neighbours
+	if at := sides.FindStringSubmatch(prop); at != nil {
+		if at[1] == "border" {
+			return n.edge(at[2], v)
+		}
+		return n.room(at[1], at[2], v)
 	}
 	switch {
-	case isSide(prop):
-		return n.room(prop, v)
-	case prop == "max-width":
-		// In a cell, a word that is longer would reach over the next one.
-		return isMaxWidth(v) && !n.inCell && !isTablePart(n.tag)
+	case prop == "max-width" && !isTablePart(n.tag) && slices.Contains(roomy, n.tag):
+		n.maxWidth, _ = pixels(v, 0)
+		return isMaxWidth(v)
+	case prop == "width" && n.tag == "table":
+		return v == "100%"
+	case prop == "vertical-align" && isCell(n.tag):
+		return v == "top" || v == "middle"
 	case prop == "list-style-type" && (n.tag == "ul" || n.tag == "ol"):
 		n.numbered = v == "decimal"
 		return v == "decimal" || v == "disc"
-	case prop == "border-collapse" && isTablePart(n.tag):
-		return v == "collapse" || v == "separate"
-	case prop == "border" && isTablePart(n.tag):
-		m := borderParts.FindStringSubmatch(v)
-		if m == nil {
-			return false
+	case prop == "border-collapse" && n.tag == "table":
+		if v == "collapse" {
+			n.spacing = 0
 		}
-		_, known := parseColour(m[1])
-		return known || m[1] == ""
+		return v == "collapse" || v == "separate"
 	}
 	return false
 }
 
-const maxRoomPx = 60
+// at is the sides a property without or with a name sets.
+func at(name string) []int {
+	if i := slices.Index([]string{"top", "right", "bottom", "left"}, name); i >= 0 {
+		return []int{i}
+	}
+	return []int{top, right, bottom, left}
+}
 
-func (n *node) room(prop, v string) bool {
-	if strings.HasPrefix(prop, "margin") {
-		if !isMargin(v) {
-			return false
-		}
-	} else if !isRoom(v) {
+func (n *node) edge(side, v string) bool {
+	m := borderParts.FindStringSubmatch(v)
+	if m == nil || !slices.Contains(roomy, n.tag) && n.tag != "tr" || n.tag == "body" || n.tag == "ul" || n.tag == "ol" || n.tag == "li" {
 		return false
 	}
-	for _, part := range strings.Fields(v) {
-		if px, _ := pixels(part, n.px); px > maxRoomPx { // auto is 0
+	px, _ := strconv.ParseFloat("0"+m[1], 64)
+	c, known := parseColour(m[2])
+	for _, i := range at(side) {
+		n.border[i] = px
+	}
+	n.unseen = n.tag == "hr" && n.border[top]+n.border[bottom] == 0
+	return known && (n.tag != "hr" || px == 0 || onWhite(c) > 1.1) || m[2] == ""
+}
+
+func (n *node) room(kind, side, v string) bool {
+	if !slices.Contains(roomy, n.tag) || kind == "margin" && isCell(n.tag) {
+		return false
+	}
+	parts := strings.Fields(v)
+	if len(parts) == 0 || len(parts) > 4 || side != "" && len(parts) != 1 {
+		return false
+	}
+	box := &n.margin
+	if kind == "padding" {
+		box = &n.padding
+	}
+	for i, s := range at(side) {
+		part := parts[0]
+		switch { // 1 value: all sides; 2: top and bottom, sides; 3: top, sides, bottom
+		case i < len(parts):
+			part = parts[i]
+		case i == left && len(parts) > 1:
+			part = parts[1]
+		}
+		px, ok := pixels(part, n.px)
+		if !ok && (part != "auto" || kind != "margin") || px > maxRoomPx {
 			return false
 		}
+		box[s] = px
 	}
 	return true
 }
 
-var isSize = match(size)
-
 func pixels(v string, em float64) (px float64, ok bool) {
-	if !isSize(v) {
+	if !isSize(v) && !isMaxWidth(v) {
 		return 0, false
 	}
 	num := strings.TrimRight(v, "pxtem")
@@ -357,7 +479,7 @@ var fonts = strings.Split("arial,helvetica,helvetica neue,verdana,tahoma,trebuch
 	"-apple-system,blinkmacsystemfont,system-ui,sans-serif,serif,monospace", ",")
 
 func knownFonts(v string) bool {
-	if !isFamily(v) {
+	if !isFamily(v) || v == "monospace" { // alone, it also makes the letters smaller
 		return false
 	}
 	for _, name := range strings.Split(v, ",") {
@@ -407,6 +529,9 @@ func parseColour(v string) (c [3]uint64, ok bool) {
 	}
 	return c, true
 }
+
+// onWhite is the contrast of c with white.
+func onWhite(c [3]uint64) float64 { return 1.05 / (luminance(c) + 0.05) }
 
 func luminance(c [3]uint64) float64 {
 	lin := func(n uint64) float64 {

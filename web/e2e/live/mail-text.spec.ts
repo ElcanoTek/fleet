@@ -3,19 +3,21 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "./fixtures";
 
-// LIVE: the text of an HTML email in Slack says what the email says
-// (internal/mailtext, docs/SLACK-APPROVALS.md). The Go side makes a few hundred
-// letters from everything its grammar accepts and writes each with its text;
-// here Chromium lays the same letters out. Every word must be there, in the
-// same order, with the same kind of gap between each two, and none may be
-// covered or placed out of order.
+// LIVE: an HTML email that can be approved in Slack does not mislead
+// (internal/mailtext, docs/SLACK-APPROVALS.md). The Go side makes thousands of
+// letters from more than its grammar allows and writes the ones it accepts,
+// each with the text Slack shows. Here Chromium lays them out on a narrow and a
+// wide page. Nothing below knows the grammar: it measures what is drawn.
+//
+// MAILTEXT_SEEDS=20 looks at twenty times as many: run it when the grammar
+// changes.
 
 type Letter = { html: string; text: string };
 
 const REPO = path.join(__dirname, "../../..");
 
-test("a letter's text has the words, the order and the gaps Chromium shows", async ({ page }, info) => {
-  test.setTimeout(240_000);
+test("the HTML emails that Slack may approve show what their text says", async ({ page }, info) => {
+  test.setTimeout(20 * 60_000);
   const file = info.outputPath("letters.json");
   execFileSync("go", ["test", "./internal/mailtext", "-run", "^TestCorpus$", "-count=1"], {
     cwd: REPO,
@@ -27,87 +29,232 @@ test("a letter's text has the words, the order and the gaps Chromium shows", asy
 
   await page.setViewportSize({ width: 900, height: 900 });
   await page.goto("about:blank");
-  const problems = await page.evaluate((all) => {
-    const frame = document.createElement("iframe");
-    frame.style.cssText = "width:800px;height:800px;border:0";
-    document.body.append(frame);
+  const problems: string[] = [];
+  for (let from = 0; from < letters.length; from += 500) {
+    problems.push(...(await page.evaluate(look, letters.slice(from, from + 500))));
+  }
+  // The shortest letter for each kind of fault.
+  const kinds = new Map<string, string[]>();
+  for (const p of problems.sort((a, b) => a.length - b.length)) {
+    const kind = p.split(":")[0];
+    kinds.set(kind, [...(kinds.get(kind) ?? []), p]);
+  }
+  const counts = [...kinds].map(([kind, list]) => `${kind} ${list.length}`).join(", ");
+  expect([...kinds.values()].map((list) => list[0]).join("\n\n"), `${problems.length} of ${letters.length} letters: ${counts}`).toBe("");
+});
 
-    // Words of a made letter are w1z, w2z, …; in a fixed one, runs of letters
-    // and digits.
-    const WORD = /w\d+z|[\p{L}\p{N}]+/gu;
-    const gap = (between: string) => {
-      const cells = between.split(/[\t|]/).length - 1;
-      if (cells > 0) return `cell ${cells}`;
-      if (between.includes("\n")) return "line";
-      return /\s/.test(between) ? "space" : `none:${between}`;
+/** Runs in the page: a line for each letter that shows something else than its text. */
+function look(all: Letter[]): string[] {
+  const frame = document.createElement("iframe");
+  frame.setAttribute("scrolling", "no");
+  frame.style.cssText = "height:900px;border:0";
+  document.body.replaceChildren(frame);
+
+  type Piece = { word: string; r: DOMRect; node: Node; at: number; block: Element; cell: Element | null; px: number };
+  const NARROW = 360;
+  const WIDE = 800;
+  const spaces = /[\s\u00a0]/;
+
+  const measure = (doc: Document, width: number): string | null => {
+    const view = doc.defaultView!;
+    const css = (el: Element) => view.getComputedStyle(el);
+    const num = (v: string) => Number.parseFloat(v) || 0;
+    const inline = (el: Element) => css(el).display === "inline";
+    const content = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      const s = css(el);
+      return {
+        left: r.left + num(s.borderLeftWidth) + num(s.paddingLeft),
+        right: r.right - num(s.borderRightWidth) - num(s.paddingRight),
+      };
     };
-    const read = (text: string) => {
-      const out: string[] = [];
-      let end = -1;
-      for (const m of text.matchAll(WORD)) {
-        if (end >= 0) out.push(gap(text.slice(end, m.index)));
-        out.push(m[0]);
-        end = m.index + m[0].length;
+    // A cell with others beside it.
+    const cellOf = (el: Element) => {
+      for (let c = el.closest("td,th"); c; c = c.parentElement!.closest("td,th")) {
+        if (c.parentElement!.children.length > 1) return c;
       }
+      return null;
+    };
+
+    const pieces: Piece[] = [];
+    const walk = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+      const node = walk.currentNode as Text;
+      let block = node.parentElement!;
+      const px = num(css(block).fontSize);
+      while (inline(block)) block = block.parentElement!;
+      const cell = cellOf(block);
+      for (const m of node.data.matchAll(/[^\s\u00a0]+/g)) {
+        const range = doc.createRange();
+        range.setStart(node, m.index);
+        range.setEnd(node, m.index + m[0].length);
+        const boxes = [...range.getClientRects()].filter((r) => r.width > 0);
+        if (boxes.length === 0) return `not drawn: ${m[0]}`;
+        boxes.forEach((r) => pieces.push({ word: m[0], r, node, at: m.index, block, cell, px }));
+      }
+    }
+
+    // ── Each word: large and dark enough, on the page, not far from its edges.
+    let run: Piece | null = null; // where what cannot be broken began
+    pieces.forEach((p, i) => {
+      const prev = pieces[i - 1];
+      let joined = prev?.block === p.block;
+      if (joined && !(prev.node === p.node && prev.at === p.at)) {
+        const between = doc.createRange();
+        between.setStart(prev.node, prev.at + prev.word.length);
+        between.setEnd(p.node, p.at);
+        joined = !/[ \n\t]/.test(between.toString()) && !between.cloneContents().querySelector("br");
+      }
+      if (!joined || !run) run = p;
+      (p as Piece & { run: Piece }).run = run;
+    });
+    let low = 0;
+    let above: Piece | null = null;
+    for (const p of pieces) {
+      const { r, word, px } = p;
+      const s = css(p.node.parentElement!);
+      if (px < 9.9 || px > 40.1) return `size: ${word} is ${px}px`;
+      const ratio = px / num(css(p.block).fontSize);
+      if (ratio < 0.79 || ratio > 1.26) return `size in a line: ${word} is ${ratio.toFixed(2)} of its paragraph`;
+      const [red, green, blue] = s.color.match(/\d+/g)!.map((v) => (Number(v) / 255 <= 0.04045 ? Number(v) / 255 / 12.92 : ((Number(v) / 255 + 0.055) / 1.055) ** 2.4));
+      if (1.05 / (0.2126 * red + 0.7152 * green + 0.0722 * blue + 0.05) < 4.4) return `pale: ${word} is ${s.color}`;
+
+      const box = content(p.block);
+      const stuck = (p as Piece & { run: Piece }).run.r.left <= box.left + 1; // it began a line and is wider than the page
+      if (r.left < -0.5) return `left of the page: ${word} at ${r.left}`;
+      if (r.right > width + 0.5 && (width === WIDE || !(p.cell || stuck))) return `right of the page: ${word} ends at ${r.right} of ${width}`;
+      if (width === NARROW && !p.cell && (box.left > 230 || (!p.block.closest("table") && width - (box.right - box.left) > 235))) {
+        return `far from the edge: ${word}, between ${box.left} and ${box.right} of ${width}`;
+      }
+
+      // ── The way from the word before.
+      if (r.top - low > 290) return `far down: ${word} is ${r.top - low} below`;
+      if (above) {
+        const line = above.r.bottom > r.top + 1 && above.r.top < r.bottom - 1;
+        const row = above.cell && p.cell && above.cell.parentElement === p.cell.parentElement;
+        if (!row && r.bottom <= above.r.top + 1) return `order: ${word} is above ${above.word}`;
+        if (line && !row && above.block === p.block && r.left - above.r.right > 3.1 * Math.max(px, above.px)) {
+          return `far apart: ${above.word} and ${word}, ${r.left - above.r.right}`;
+        }
+      }
+      above = p;
+      low = Math.max(low, r.bottom);
+    }
+
+    // ── Cells: something between the words of two that stand beside each other.
+    for (const row of doc.querySelectorAll("tr")) {
+      const at = [...row.children].map((c) => pieces.filter((p) => c.contains(p.node)).map((p) => p.r));
+      for (let i = 1; i < at.length; i++) {
+        if (at[i - 1].length === 0 || at[i].length === 0) continue;
+        const room = Math.min(...at[i].map((r) => r.left)) - Math.max(...at[i - 1].map((r) => r.right));
+        if (room < 7.5) return `cells: ${room}px between ${row.innerText}`;
+      }
+    }
+
+    // ── Markers of lists: Chromium does not say where they are, so this is the
+    // room each has and the box it takes, right before the first line.
+    const pen = document.createElement("canvas").getContext("2d")!;
+    const markers: { word: string; r: DOMRect }[] = [];
+    for (const li of doc.querySelectorAll("li")) {
+      const s = css(li);
+      const list = li.parentElement!;
+      const outside = content(list.parentElement!).left;
+      const r = li.getBoundingClientRect();
+      if (r.left - outside < 17.5) return `list: ${r.left - outside}px for the marker`;
+      const text = s.listStyleType === "decimal" ? `${[...list.children].indexOf(li) + 1}. ` : "• ";
+      pen.font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+      const wide = pen.measureText(text).width;
+      const first = pieces.find((p) => li.contains(p.node))?.r ?? new DOMRect(0, r.top, 0, num(s.fontSize));
+      markers.push({ word: `marker ${text}`, r: new DOMRect(r.left - wide, first.top, wide - 2, first.height) });
+      if (r.left - wide < -3) return `list: ${text} at ${r.left - wide}`;
+    }
+    for (const hr of doc.querySelectorAll("hr")) {
+      const r = hr.getBoundingClientRect();
+      if (r.width < 100 || r.height < 0.5) return `line: ${r.width} by ${r.height}`;
+    }
+
+    // ── Nothing on top of something else.
+    const drawn = [...pieces, ...markers];
+    for (let a = 0; a < drawn.length; a++) {
+      for (let b = a + 1; b < drawn.length; b++) {
+        const [r, o] = [drawn[a].r, drawn[b].r];
+        const wide = Math.min(r.right, o.right) - Math.max(r.left, o.left);
+        // A box is taller than its letters: at line-height 1 two overlap a little.
+        const high = Math.min(r.bottom, o.bottom) - Math.max(r.top, o.top);
+        if (wide > 1 && high > Math.min(r.height, o.height) / 2) return `covered: ${drawn[b].word} and ${drawn[a].word}`;
+      }
+    }
+    return null;
+  };
+
+  // The whole text as the page has it: what is drawn in tags that hold no text
+  // is written out, and the address of each link follows it.
+  const read = (doc: Document): string => {
+    const texts = (el: Element) => {
+      const walk = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const out: Text[] = [];
+      while (walk.nextNode()) if (/[^\s\u00a0]/.test((walk.currentNode as Text).data)) out.push(walk.currentNode as Text);
       return out;
     };
-    // What the text adds: addresses, the markers of lists in lists, a line
-    // (---) and empty cells.
-    const own = (text: string) =>
-      text.replace(/ ?\((?:https|mailto):[^)\s]*\)/g, "").replace(/^(?: *(?:-|\d+\.) ?)+/gm, "").replace(/—/g, "");
-
-    const found: string[] = [];
-    all.forEach(({ html, text }, i) => {
-      const doc = frame.contentDocument!;
-      doc.open();
-      doc.write(html);
-      doc.close();
-      const shown = read(doc.body.innerText);
-      const said = read(own(text));
-      const at = shown.findIndex((s, j) => s !== said[j]);
-      if (at >= 0 || shown.length !== said.length) {
-        const j = Math.max(2, at < 0 ? Math.min(shown.length, said.length) : at);
-        found.push(`#${i}: shown ${JSON.stringify(shown.slice(j - 2, j + 3))}, said ${JSON.stringify(said.slice(j - 2, j + 3))}\n${html.slice(0, 1500)}\n---\n${text.slice(0, 600)}`);
-        return;
-      }
-
-      const boxes: { word: string; r: DOMRect }[] = [];
-      const walk = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
-      while (walk.nextNode()) {
-        const node = walk.currentNode as Text;
-        for (const m of node.data.matchAll(WORD)) {
-          const range = doc.createRange();
-          range.setStart(node, m.index);
-          range.setEnd(node, m.index + m[0].length);
-          boxes.push({ word: m[0], r: range.getBoundingClientRect() });
-        }
-      }
-      for (let a = 0; a < boxes.length; a++) {
-        const { word, r } = boxes[a];
-        if (r.width < 3 || r.height < 8 || r.left < 0 || r.top + doc.defaultView!.scrollY < 0) {
-          found.push(`#${i}: ${word} cannot be seen (${r.left} ${r.top} ${r.width} ${r.height})\n${html.slice(0, 1500)}`);
-          return;
-        }
-        const next = boxes[a + 1]?.r;
-        // The next word never stands higher, except in the next cell of a row
-        // whose cells wrap to different heights.
-        if (next && next.bottom <= r.top + 1 && !shown[2 * a + 1].startsWith("cell")) {
-          found.push(`#${i}: ${boxes[a + 1].word} is above ${word}\n${html.slice(0, 1500)}`);
-          return;
-        }
-        for (let b = a + 1; b < boxes.length; b++) {
-          const o = boxes[b].r;
-          const wide = Math.min(r.right, o.right) - Math.max(r.left, o.left);
-          // A box is taller than its letters: at line-height 1 two overlap a little.
-          const high = Math.min(r.bottom, o.bottom) - Math.max(r.top, o.top);
-          if (wide > 1 && high > Math.min(r.height, o.height) / 2) {
-            found.push(`#${i}: ${boxes[b].word} covers ${word}\n${html.slice(0, 1500)}`);
-            return;
-          }
-        }
-      }
+    const decimal = [...doc.querySelectorAll("li")].map((li) => doc.defaultView!.getComputedStyle(li).listStyleType === "decimal");
+    const links = [...doc.querySelectorAll("a")];
+    links.forEach((a, i) => {
+      const inside = texts(a);
+      const last = inside.at(-1)!;
+      last.data = last.data.replace(/([^\s\u00a0])([\s\u00a0]*)$/, `$1\ue001${i}\ue002$2`);
+      inside[0].data = inside[0].data.replace(/^([\s\u00a0]*)/, "$1\ue000");
     });
-    return found;
-  }, letters);
-  expect(problems.slice(0, 3).join("\n\n"), `${problems.length} of ${letters.length} letters`).toBe("");
-});
+    doc.querySelectorAll("li").forEach((li, i) => {
+      const marker = decimal[i] ? `${[...li.parentElement!.children].indexOf(li) + 1}. ` : "• ";
+      const first = texts(li)[0];
+      if (first) first.data = first.data.replace(/^([\s\u00a0]*)/, `$1${marker}`);
+      else li.append(marker);
+    });
+    for (const row of doc.querySelectorAll("tr")) {
+      if (row.children.length > 1) for (const c of row.children) if (texts(c).length === 0) c.textContent = "—";
+    }
+    for (const hr of [...doc.querySelectorAll("hr")]) {
+      const line = doc.createElement("div");
+      line.textContent = "---";
+      hr.replaceWith(line);
+    }
+    let rest = doc.body.innerText.replace(/\t/g, " | ");
+    let out = "";
+    for (let m = /\ue000([^\ue001]*)\ue001(\d+)\ue002/.exec(rest); m; m = /\ue000([^\ue001]*)\ue001(\d+)\ue002/.exec(rest)) {
+      out += rest.slice(0, m.index);
+      rest = rest.slice(m.index + m[0].length);
+      const href = links[Number(m[2])].getAttribute("href")!;
+      const free = (c: string | undefined) => !c || spaces.test(c);
+      const itself = m[1] === href || `mailto:${m[1]}` === href;
+      out += m[1] + (itself && free(out.at(-1)) && free(rest.replace(/^\ue000/, "")[0]) ? "" : ` (${href})`);
+    }
+    return out + rest;
+  };
+  // Empty lines and the indent of a list in a list are not compared here.
+  const lines = (text: string) =>
+    text
+      .replace(/[^\S\n]+/g, " ")
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .join("\n");
+
+  const found: string[] = [];
+  for (const { html, text } of all) {
+    const problem = (() => {
+      for (const width of [NARROW, WIDE]) {
+        frame.style.width = `${width}px`;
+        const doc = frame.contentDocument!;
+        doc.open();
+        doc.write(html);
+        doc.close();
+        const wrong = measure(doc, width);
+        if (wrong) return `${wrong} (page of ${width})`;
+      }
+      const shown = lines(read(frame.contentDocument!));
+      return shown === lines(text) ? null : `text: the email reads\n${shown.slice(0, 600)}`;
+    })();
+    if (problem) found.push(`${problem}\n--- HTML\n${html.slice(0, 1500)}\n--- text\n${text.slice(0, 600)}`);
+  }
+  return found;
+}

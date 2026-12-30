@@ -338,18 +338,19 @@ func (c *messengerContent) email(convID string, args map[string]any, say func(st
 	}
 	kind = strings.TrimSuffix(kind, ";charset=utf-8")
 	switch {
-	case strings.HasPrefix(kind, "text/html") || kind == "html" || (kind == "" && sniffContentType(body) == "text/html"):
+	case strings.HasPrefix(kind, "text/html") || kind == "html" || (kind == "" && (mailtext.HasMarkup(body) || sniffContentType(body) == "text/html")):
 		c.htmlBody = true
 		text, whole := mailtext.FromHTML(body)
-		if !whole || text == "" || (kind != "" && kind != "text/html" && kind != "html") {
+		// With markup and no kind it is not known how it will be sent.
+		if !whole || text == "" || (kind != "text/html" && kind != "html") {
 			c.complete = false
 		}
 		body = text
 	case kind == "text/plain" || kind == "plain":
-	case kind == "" && !mailtext.HasMarkup(body):
+	case kind == "":
 	default:
-		// Not said, or a kind fleet does not know: the recipient may read
-		// something else than this.
+		// A kind fleet does not know: the recipient may read something else than
+		// this.
 		c.complete = false
 	}
 	c.arg("content", say("body"), body)
