@@ -564,6 +564,10 @@ type chatStore interface {
 	FinishPatrolTurn(ctx context.Context, ref store.PatrolRunRef, turnID string, status store.TurnStatus, finishedAt int64, lossy bool, end store.PatrolTurnEnd) (*store.PatrolAlert, error)
 	MarkPatrolAlertsSeen(ctx context.Context, userEmail string, scheduleIDs []string) (int, error)
 	PatrolAlertsMuted(ctx context.Context, userEmail string) (bool, error)
+	// The sidebar's "Ready" marks (docs/READY-REPLIES.md); times are unix ms.
+	MarkReplyReady(ctx context.Context, userEmail, convID string, finishedAtMs int64) error
+	ClearReplyReady(ctx context.Context, userEmail, convID string, throughMs int64) error
+	ListReadyReplies(ctx context.Context, userEmail string) (map[string]int64, error)
 	SetPatrolAlertsMuted(ctx context.Context, userEmail string, muted bool) error
 	ChatOrders(ctx context.Context, userEmail string) (map[string][]string, error)
 	SetChatOrder(ctx context.Context, userEmail, scope string, ids []string) ([]string, error)

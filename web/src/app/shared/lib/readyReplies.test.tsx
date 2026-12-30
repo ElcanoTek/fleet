@@ -1,0 +1,160 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  READY_REPLIES_POLL_MS,
+  _resetReadyRepliesForTests,
+  markReplySeen,
+  readyReplies,
+  refreshReadyReplies,
+  useReadyReplies,
+  useSeeOpenReply,
+} from "./readyReplies";
+
+let server: Record<string, number>;
+let seen: unknown[];
+let status: number;
+let seenStatus: number;
+let reads: number;
+// Set to hold the next read's answer back, as it was when it left.
+let hold: Promise<void> | null;
+let visibility: DocumentVisibilityState;
+
+beforeEach(() => {
+  server = {};
+  seen = [];
+  status = 200;
+  seenStatus = 200;
+  reads = 0;
+  hold = null;
+  visibility = "visible";
+  vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/ready-replies/seen") {
+        seen.push(JSON.parse(String(init?.body)));
+        return new Response("{}", { status: seenStatus });
+      }
+      reads++;
+      const body = JSON.stringify({ ready: server });
+      const wait = hold;
+      hold = null;
+      await wait;
+      return new Response(body, { status });
+    }),
+  );
+});
+
+afterEach(() => {
+  cleanup();
+  _resetReadyRepliesForTests();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const marks = () => Object.fromEntries(readyReplies());
+
+function Row({ id }: { id: string }) {
+  return <p>{useReadyReplies().has(id) ? "ready" : "plain"}</p>;
+}
+function Open({ id }: { id: string | null }) {
+  useSeeOpenReply(id);
+  return null;
+}
+
+describe("readyReplies", () => {
+  it("polls while something shows it, and stops with the last", async () => {
+    vi.useFakeTimers();
+    const view = render(<><Row id="a" /><Row id="b" /></>);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(reads).toBe(1);
+    server = { a: 100 };
+    await act(() => vi.advanceTimersByTimeAsync(READY_REPLIES_POLL_MS));
+    expect(reads).toBe(2);
+    expect(screen.getAllByText("ready")).toHaveLength(1);
+    view.unmount();
+    await vi.advanceTimersByTimeAsync(READY_REPLIES_POLL_MS * 3);
+    expect(reads).toBe(2);
+  });
+
+  it("a refresh during a read reads again after it", async () => {
+    let release = () => {};
+    hold = new Promise((r) => (release = r));
+    const first = refreshReadyReplies();
+    server = { a: 100 }; // the reply ended after that read left
+    void refreshReadyReplies();
+    release();
+    await first;
+    expect(marks()).toEqual({ a: 100 });
+    expect(reads).toBe(2);
+  });
+
+  it("seeing a chat clears it here and on the server, up to that reply", async () => {
+    server = { a: 100, b: 200 };
+    await refreshReadyReplies();
+    markReplySeen("a");
+    markReplySeen("never-marked");
+    expect(marks()).toEqual({ b: 200 });
+    expect(seen).toEqual([{ conversation_id: "a", through: 100 }]);
+    // An answer from before the server took it changes nothing.
+    await refreshReadyReplies();
+    expect(marks()).toEqual({ b: 200 });
+    // The next reply does.
+    server = { a: 300, b: 200 };
+    await refreshReadyReplies();
+    expect(marks()).toEqual({ a: 300, b: 200 });
+  });
+
+  it("a seen the server did not take brings the mark back", async () => {
+    server = { a: 100 };
+    await refreshReadyReplies();
+    seenStatus = 500;
+    markReplySeen("a");
+    await waitFor(async () => {
+      await refreshReadyReplies();
+      expect(marks()).toEqual({ a: 100 });
+    });
+  });
+
+  it("a failed read keeps the marks; an older server turns them off for good", async () => {
+    server = { a: 100 };
+    await refreshReadyReplies();
+    status = 500;
+    await refreshReadyReplies();
+    expect(marks()).toEqual({ a: 100 });
+    status = 404;
+    await refreshReadyReplies();
+    expect(marks()).toEqual({});
+    const before = reads;
+    await refreshReadyReplies();
+    expect(reads).toBe(before);
+  });
+});
+
+describe("useSeeOpenReply", () => {
+  it("clears the open chat, and only that one", async () => {
+    server = { a: 100, b: 200 };
+    render(<Open id="a" />);
+    await waitFor(() => expect(marks()).toEqual({ b: 200 }));
+  });
+
+  it("leaves it while something covers the chat", async () => {
+    server = { a: 100 };
+    const view = render(<Open id={null} />);
+    await waitFor(() => expect(marks()).toEqual({ a: 100 }));
+    view.rerender(<Open id="a" />);
+    expect(marks()).toEqual({});
+  });
+
+  it("leaves it while the tab is hidden, and clears it on return", async () => {
+    visibility = "hidden";
+    server = { a: 100 };
+    render(<Open id="a" />);
+    await act(() => refreshReadyReplies());
+    expect(marks()).toEqual({ a: 100 });
+    visibility = "visible";
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(marks()).toEqual({});
+  });
+});

@@ -272,6 +272,8 @@ func (s *fakeChatStore) GetUser(_ context.Context, email string) (*store.User, e
 
 // Connector prefs (unified connector UX): the fake has no prefs, meaning
 // operator defaults everywhere — the turn path reads this on every run.
+func (s *fakeChatStore) MarkReplyReady(context.Context, string, string, int64) error { return nil }
+
 func (s *fakeChatStore) ListConnectorPrefs(_ context.Context, _ string) (map[string]store.ConnectorPref, error) {
 	return nil, nil
 }

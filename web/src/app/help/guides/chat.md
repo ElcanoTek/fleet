@@ -639,7 +639,11 @@ Clear the field and the rail returns exactly as you left it.
 
 A row is its title, with at most one status at its right edge, shown only
 when it matters and explained when you hover. The first of these that applies
-is the one shown: a pulsing dot while a reply is being written (in Chat only: the sidebar on other pages does not show it); the days left
+is the one shown: a pulsing dot while a reply is being written (in Chat only: the sidebar on other pages does not show it); an amber dot when
+a card waits for your approval; a check and **Ready**, with the title in bold,
+when a reply finished and you have not looked at it yet (opening the chat
+clears it, on your other devices too; patrol runs and replies that failed or
+that you stopped never set it); the days left
 on a temporary chat that is about to be deleted; a pulse line on a **patrol**
 chat, with the time until its next check (or **Paused**); a green dot on a
 **Multiplayer** chat; a team glyph on a chat
@@ -649,7 +653,8 @@ is kept, not deleted for inactivity. A temporary chat shows nothing until it
 is close to being deleted, and labels are not drawn on rows: a chat's labels
 are in its tooltip and under **Labels** in its menu, and **Filter by label**
 in the Chats menu shows only the chats that carry them. Click a project's
-name to open its home (and expand it); the chevron only folds it. Hovering a
+name to open its home (and expand it); the chevron only folds it. A folded
+project shows the amber dot or **Ready** for the chats inside it. Hovering a
 project shows its menu: **Open project**, **New chat**, **Reorder chats**
 (when it holds two or more of your chats), **Move to the top** and **Set as
 start page**, and, for the owner, **Pin**, **Rename**, **Share…**, **Project

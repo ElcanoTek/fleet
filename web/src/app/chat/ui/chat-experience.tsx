@@ -145,6 +145,7 @@ import {
   formatScheduleCadence,
   liveSchedules,
 } from "./PatrolBanner";
+import { refreshReadyReplies, useSeeOpenReply } from "@/app/shared/lib/readyReplies";
 import { formatCountdown } from "@/app/shared/lib/timeLeft";
 import { PatrolsDialog, type CreatePatrolInput } from "./PatrolsDialog";
 import { readPatrolBarHidden, writePatrolBarHidden } from "./patrolBarPrefs";
@@ -3273,6 +3274,7 @@ export function ChatExperience({
   }, [teamListReads, loadSharedList, loadTeamChatCounts]);
 
   const refreshConversations = async () => {
+    void refreshReadyReplies();
     conversationsRefreshSeqRef.current += 1;
     const refreshSeq = conversationsRefreshSeqRef.current;
     const seqAtStart = new Map(autoApproveSeqRef.current);
@@ -6052,6 +6054,8 @@ export function ChatExperience({
   const activeSharedProjectId = activeConversation?.project_id ?? "";
   const shareDialogOpen = shareDialog !== null;
   const projectHomeOpen = projectHome !== null;
+  // The chat on screen is looked at, so it is never "Ready" (docs/READY-REPLIES.md).
+  useSeeOpenReply(projectHomeOpen || teamChatView ? null : activeConversationId);
   const outputShares = useOutputShareStates({
     conversationId: activeConversationId,
     enabled: activeTeamShared,

@@ -206,6 +206,7 @@
     "conversation is busy",
     "conversation is in lockdown mode but the server has no sandbox image configured",
     "conversation not found",
+    "conversation_id and through are required",
     "conversation_ids is mutually exclusive with all_matching",
     "conversation_ids must be 1–100 items",
     "could not load approval",

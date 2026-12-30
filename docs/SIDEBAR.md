@@ -180,7 +180,10 @@ the redesign needed.
   one status at its right edge, the first of these that applies: a reply
   being written (on Chat only: Chat holds the live streams, and the sidebar
   on other pages has no per-chat signal short of polling every chat, so
-  there the mark is not shown); the days left for a temporary chat inside the warning window
+  there the mark is not shown); a card waiting for the person's approval
+  ([NEEDS-APPROVAL-FILTER.md](NEEDS-APPROVAL-FILTER.md)); **Ready**, a reply
+  that finished and that they have not looked at yet, with the title in bold
+  ([READY-REPLIES.md](READY-REPLIES.md)); the days left for a temporary chat inside the warning window
   ([CHAT-RETENTION.md](CHAT-RETENTION.md)); a patrol's next check ("19h") or
   **Paused**; **Live** (Multiplayer); shared with the team; shared by link;
   sealed. A teammate's chat also carries its owner's initial. The status is
