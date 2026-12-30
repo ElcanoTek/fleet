@@ -83,6 +83,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/slackapp"
 	"github.com/ElcanoTek/fleet/internal/store"
 	"github.com/ElcanoTek/fleet/internal/taskrun"
+	"github.com/ElcanoTek/fleet/internal/teamsapp"
 	"github.com/ElcanoTek/fleet/internal/tools"
 	"github.com/ElcanoTek/fleet/internal/version"
 	"github.com/ElcanoTek/fleet/internal/webpush"
@@ -709,6 +710,9 @@ func run() error {
 
 	if slack := connectSlack(ownedCtx); slack != nil {
 		chatOpts = append(chatOpts, httpapi.WithApprovalMessenger(slack))
+	}
+	if teams := connectTeams(ownedCtx); teams != nil {
+		chatOpts = append(chatOpts, httpapi.WithApprovalMessenger(teams))
 	}
 
 	// Task notifier (email/webhook/Web Push) — built here, before the runner
@@ -1378,6 +1382,21 @@ func connectSlack(ctx context.Context) *slackapp.App {
 		return nil
 	}
 	logging.From(ctx).Info("approvals in Slack: enabled")
+	return app
+}
+
+// connectTeams is connectSlack for the operator's Teams bot
+// (docs/TEAMS-APPROVALS.md).
+func connectTeams(ctx context.Context) *teamsapp.App {
+	app, err := teamsapp.New(teamsapp.Load())
+	switch {
+	case errors.Is(err, teamsapp.ErrNotConfigured):
+		return nil
+	case err != nil:
+		logging.From(ctx).Error("approvals in Microsoft Teams are off", "err", err)
+		return nil
+	}
+	logging.From(ctx).Info("approvals in Microsoft Teams: enabled")
 	return app
 }
 

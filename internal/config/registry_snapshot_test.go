@@ -364,9 +364,15 @@ var preRegistryAllowedEnvVars = map[string]bool{
 	"FLEET_VAPID_CONTACT":     true,
 	// Approvals in Slack (docs/SLACK-APPROVALS.md): off unless the token and
 	// the signing secret are both set.
-	"FLEET_SLACK_BOT_TOKEN":          true,
-	"FLEET_SLACK_SIGNING_SECRET":     true,
-	"FLEET_SLACK_API_URL":            true,
+	"FLEET_SLACK_BOT_TOKEN":      true,
+	"FLEET_SLACK_SIGNING_SECRET": true,
+	"FLEET_SLACK_API_URL":        true,
+	// Approvals in Microsoft Teams (docs/TEAMS-APPROVALS.md): off unless the
+	// app id, the tenant id and the client secret are all set.
+	"FLEET_TEAMS_APP_ID":             true,
+	"FLEET_TEAMS_TENANT_ID":          true,
+	"FLEET_TEAMS_CLIENT_SECRET":      true,
+	"FLEET_TEAMS_API_URL":            true,
 	"FLEET_PUSH_ON_TASK_COMPLETE":    true,
 	"FLEET_PUSH_ON_APPROVAL_REQUEST": true,
 

@@ -1,6 +1,7 @@
-// Settings → General → Approve from Slack (docs/SLACK-APPROVALS.md): link the
-// person's own account in a connected chat app, mute its messages, unlink. One
-// row per app the server names; none while the operator has connected none.
+// Settings → General → Approve from Slack or Microsoft Teams
+// (docs/SLACK-APPROVALS.md, docs/TEAMS-APPROVALS.md): link the person's own
+// account in a connected chat app, mute its messages, unlink. One row per app
+// the server names; none while the operator has connected none.
 
 import { useCallback, useEffect, useState } from "react";
 import { getLanguage, t as tr } from "@/app/lib/i18n";
@@ -157,7 +158,11 @@ function MessengerRow({ m, onChange }: { m: Messenger; onChange: (next: Messenge
           {!m.available ? <span>{tr("{0} cannot be reached right now.", [m.label])}</span> : null}
           {code ? (
             <div className="grid justify-items-start gap-1.5 rounded-md border border-[var(--color-border-subtle)] px-2.5 py-2">
-              <span>{tr("In {0}, type this command in any conversation and send it. Only you see it:", [m.label])}</span>
+              <span>
+                {m.name === "slack"
+                  ? tr("In {0}, type this command in any conversation and send it. Only you see it:", [m.label])
+                  : tr("In {0}, open your chat with the app and send it this message:", [m.label])}
+              </span>
               <span className="flex max-w-full flex-wrap items-center gap-1.5">
                 <code
                   dir="ltr"

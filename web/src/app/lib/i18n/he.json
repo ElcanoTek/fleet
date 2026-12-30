@@ -2443,6 +2443,7 @@
   "In the sidebar": "בסרגל הצד",
   "In {0}": "בתוך {0}",
   "In {0}, set {1} to {2} (no client secret is needed). Then in {3}, enable these permissions and click {4}:": "ב-{0}, הגדר את {1} ל-{2} (אין צורך ב-client secret). לאחר מכן ב-{3}, הפעל את ההרשאות האלה ולחץ על {4}:",
+  "In {0}, open your chat with the app and send it this message:": "ב-{0}, יש לפתוח את הצ'אט שלך עם האפליקציה ולשלוח לה את ההודעה הזאת:",
   "In {0}, type this command in any conversation and send it. Only you see it:": "ב-{0}, יש להקליד את הפקודה הזאת בכל שיחה ולשלוח. רק לך רואים אותה:",
   "In-Chat Patrol & Timer": "סיור וטיימר בתוך השיחה",
   "Inbox": "תיבת דואר נכנס",

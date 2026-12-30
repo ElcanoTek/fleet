@@ -2443,6 +2443,7 @@
   "In the sidebar": "সাইডবারে",
   "In {0}": "{0}-এ",
   "In {0}, set {1} to {2} (no client secret is needed). Then in {3}, enable these permissions and click {4}:": "{0}-এ, {1}-কে {2}-এ সেট করুন (কোনো ক্লায়েন্ট সিক্রেট প্রয়োজন নেই)। তারপর {3}-এ এই অনুমতিগুলো সক্রিয় করুন এবং {4}-এ ক্লিক করুন:",
+  "In {0}, open your chat with the app and send it this message:": "{0}-এ অ্যাপের সঙ্গে আপনার চ্যাট খুলে এই বার্তাটি পাঠান:",
   "In {0}, type this command in any conversation and send it. Only you see it:": "{0}-এর যেকোনো কথোপকথনে এই কমান্ডটি লিখে পাঠান। এটি শুধু আপনিই দেখতে পাবেন:",
   "In-Chat Patrol & Timer": "ইন-চ্যাট প্যাট্রোল ও টাইমার",
   "Inbox": "ইনবক্স",

@@ -2443,6 +2443,7 @@
   "In the sidebar": "在侧边栏中",
   "In {0}": "在 {0} 中",
   "In {0}, set {1} to {2} (no client secret is needed). Then in {3}, enable these permissions and click {4}:": "在 {0} 中，将 {1} 设为 {2}（无需客户端密钥）。然后在 {3} 中启用以下权限并点击 {4}：",
+  "In {0}, open your chat with the app and send it this message:": "在 {0} 中打开您与该应用的聊天，并发送此消息：",
   "In {0}, type this command in any conversation and send it. Only you see it:": "在 {0} 的任意会话中输入并发送此命令，只有您能看到：",
   "In-Chat Patrol & Timer": "对话内巡检与计时器",
   "Inbox": "收件箱",

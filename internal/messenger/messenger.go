@@ -10,10 +10,10 @@
 // turns it into a Click or a link attempt. A Channel therefore never sees an
 // approval, an account or the store, and nothing here names an app.
 //
-// internal/slackapp is the first Channel. The shape leaves room for one whose
-// requests carry a signed bearer token instead of an HMAC, whose messages are
-// addressed by more than an id (Recipient.Address), and whose linking code
-// arrives as an ordinary message to the bot.
+// The Channels are internal/slackapp and internal/teamsapp. They differ in how
+// a request is signed (an HMAC, a bearer token), in how a person is addressed
+// (an id, an id and Recipient.Address) and in how a linking code arrives (a
+// slash command, a message to the bot).
 package messenger
 
 import (
@@ -132,6 +132,8 @@ type Click struct {
 type Message struct {
 	// ID comes back, as it is, in a Click on any of the buttons.
 	ID string
+	// Language is the one fleet's own words in it are written in ("de").
+	Language string
 	// Title is one line; Notice is the same thing for a notification, without
 	// any of the request's content.
 	Title  string

@@ -94,8 +94,8 @@ func registerLiveScenarios(s *fakellm.Server) {
 	s.Scenario("edit-email-html", emailScenario(`"content":"<table style=\"width:100%\"><tr><td style=\"color:#223\">The report is attached.</td></tr></table>","content_type":"text/html"`))
 	// email-card: an email staged on the suite's recording connector
 	// (web/e2e/live/support/outside.mjs), so a spec can approve it, here or in
-	// the stand-in Slack, and count what was sent. The subject and body carry
-	// the characters Slack reads as markup.
+	// a stand-in chat app, and count what was sent. The subject and body carry
+	// characters Slack and Teams read as markup.
 	s.Scenario("email-card", fakellm.Scenario{Steps: []fakellm.Step{
 		fakellm.ToolStep(fakellm.ToolCall{ID: "call_email", Name: "mcp_outbox_send_email", Arguments: emailCardArgs}),
 		fakellm.TextStep("FAKELLM_EMAIL_STAGED: the email is waiting for your approval."),

@@ -1,9 +1,12 @@
 import { t as tr } from "@/app/lib/i18n";
 import type { Approval } from "./history";
 
-// The chat apps a card can be answered in (docs/SLACK-APPROVALS.md), by the
-// name the server stores.
-const APP_LABELS: Readonly<Record<string, string>> = { slack: "Slack" };
+// The chat apps a card can be answered in, by the name the server stores
+// (docs/SLACK-APPROVALS.md, docs/TEAMS-APPROVALS.md).
+const APP_LABELS: Readonly<Record<string, string>> = {
+  slack: "Slack",
+  teams: "Microsoft Teams",
+};
 
 /** Says that a settled card was answered in a chat app, not on this page. */
 export function DecidedViaNote({ approval }: { approval: Approval }) {

@@ -2443,6 +2443,7 @@
   "In the sidebar": "사이드바에",
   "In {0}": "{0}에서",
   "In {0}, set {1} to {2} (no client secret is needed). Then in {3}, enable these permissions and click {4}:": "{0}에서 {1} 항목을 {2} 값으로 설정하세요(클라이언트 시크릿은 필요하지 않습니다). 그런 다음 {3}에서 아래 권한을 활성화하고 {4} 버튼을 클릭하세요:",
+  "In {0}, open your chat with the app and send it this message:": "{0}에서 앱과의 채팅을 열고 이 메시지를 보내세요:",
   "In {0}, type this command in any conversation and send it. Only you see it:": "{0}의 아무 대화에서나 이 명령을 입력해 보내세요. 본인에게만 보입니다:",
   "In-Chat Patrol & Timer": "채팅 내 패트롤 및 타이머",
   "Inbox": "받은편지함",

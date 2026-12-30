@@ -60,6 +60,16 @@ describe("ApprovalMessengersRow", () => {
     expect(screen.getByTestId("approval-messenger-slack")).toHaveTextContent("Linked as avery in Acme.");
   });
 
+  it("tells where to send the message in Teams", async () => {
+    backend({ ...unlinked, name: "teams", label: "Microsoft Teams" });
+    render(<ApprovalMessengersRow />);
+    fireEvent.click(await screen.findByTestId("messenger-link-teams"));
+    await screen.findByTestId("messenger-link-command");
+    const row = screen.getByTestId("approval-messenger-teams");
+    expect(row).toHaveTextContent("In Microsoft Teams, open your chat with the app and send it this message:");
+    expect(row).not.toHaveTextContent("Only you see it");
+  });
+
   it("takes an expired command away", async () => {
     backend(unlinked);
     render(<ApprovalMessengersRow />);

@@ -1670,6 +1670,13 @@ sends you a direct message when a card waits for you, with **Approve**,
 
 If you do not see the row, Slack is not connected in your deployment.
 
+**Approving from Microsoft Teams** works the same way, if your administrator has
+connected it. In **Settings → General**, press **Link Microsoft Teams**. Then
+open your chat with the Fleet app in Teams and send it the message shown (`link`
+and a code). The messages arrive in that chat. To end the link, press **Unlink**
+or send the app `unlink`. If you link both Slack and Teams, both get a message:
+the first answer counts, and the other message loses its buttons.
+
 A deployment can also **group** chosen actions (booking the same plan in
 several external systems, for example): when the assistant asks for two or
 more of them in one reply, they arrive as one card titled **N actions to

@@ -316,6 +316,7 @@ func (m *approvalMessenger) sync(ctx context.Context, msg store.ApprovalMessage)
 		m.save(ctx, msg)
 		return
 	}
+	view.msg.Language = msg.Language
 	// What the message will show, once the app has it. Until then the record
 	// keeps to what the person has in front of them.
 	drawn := msg
