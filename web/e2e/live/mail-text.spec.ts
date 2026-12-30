@@ -160,13 +160,13 @@ function look(all: Letter[]): string[] {
       for (let i = 1; i < at.length; i++) {
         if (at[i - 1].length === 0 || at[i].length === 0) continue;
         const room = Math.min(...at[i].map((r) => r.left)) - Math.max(...at[i - 1].map((r) => r.right));
-        if (room < 7.5) return `cells: ${room}px between ${row.innerText}`;
         // Two columns of several lines have to look like columns.
         const wraps = [at[i - 1], at[i]].some((list) => list.some((r) => r.top > list[0].bottom - 2));
         const [a, b] = [css(row.children[i - 1]), css(row.children[i])];
         const line = (width: string, colour: string) => num(width) > 0 && colour !== "rgb(255, 255, 255)";
         const lined = line(a.borderRightWidth, a.borderRightColor) || line(b.borderLeftWidth, b.borderLeftColor);
         const need = Math.max(num(a.fontSize), num(b.fontSize)) * (lined ? 0.95 : 1.45);
+        if (room < Math.max(7.5, lined ? 0 : need / 2)) return `cells: ${room}px between ${row.innerText}`;
         if (wraps && room < need) return `columns: ${room}px between ${row.innerText}`;
       }
     }

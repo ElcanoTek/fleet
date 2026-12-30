@@ -91,7 +91,7 @@ type node struct {
 	spacing  float64 // between cells
 	cellRoom float64 // cellpadding
 	ruled    bool    // a table with lines around its cells from its border attribute
-	lined    bool    // a table with a line beside some cell
+	lined    float64 // of a table: the widest line beside some cell
 
 	// Set while writing: the room on both sides and on the left, from the edge
 	// of the page to the words, and the width that is left for them.

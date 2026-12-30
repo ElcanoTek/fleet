@@ -40,14 +40,16 @@ const (
 	maxHard = 3
 	// A list keeps this much room for its markers.
 	minListRoom, maxListRoom = 18, 60
-	// Between the words of two cells: this, and half a letter's height.
-	minCellGap = 8
+	// Between the words of two cells: this, and with a line between them half a
+	// letter's height, without one more than any space inside a number.
+	minCellGap, minLinedGap, minOpenGap = 8, .5, .75
 	// Cells whose words may take a second line stand beside each other as
 	// columns, and a reader has to see that: a line between them and this many
 	// times a letter's height, or more without one.
 	phoneWidth, linedGap, openGap = 360, 1, 1.5
-	// Between a word and a line that stands beside it.
-	minCellEdge, minBlockEdge = 4, 8
+	// Between a word and a line that stands beside it. One of more than a pixel
+	// could be a letter or a figure if it stood nearer.
+	minEdge, minThickEdge = 4, 8
 	// The size of a word against that of its paragraph.
 	minRatio, maxRatio = 0.8, 1.25
 )
@@ -178,9 +180,11 @@ func (w *writer) place(n *node, l, r float64) {
 	n.width = min(n.width-l-r, n.maxWidth)
 	w.fail(n.side > maxSide)
 	for _, i := range []int{left, right} {
-		w.fail(!isTablePart(n.tag) && n.border[i] > 0 && n.padding[i] < minBlockEdge)
+		w.fail(!isTablePart(n.tag) && n.border[i] > 0 && n.padding[i] < thickEdge(n.px))
 	}
 }
+
+func thickEdge(px float64) float64 { return max(minThickEdge, px/2) }
 
 func (w *writer) nodes(list []*node) {
 	for _, n := range list {
@@ -395,7 +399,10 @@ func (w *writer) tables(n *node) {
 	w.place(n, 0, 0)
 	w.newline(2)
 	w.down += n.margin[top] + n.border[top] + n.padding[top]
-	columns, lined := &columns{}, n.ruled || n.border[left]+n.border[right] > 0
+	columns, lined := &columns{}, max(n.border[left], n.border[right])
+	if n.ruled {
+		lined = max(lined, 1)
+	}
 	var rows func(list []*node, do func(*node))
 	rows = func(list []*node, do func(*node)) {
 		for _, k := range list {
@@ -409,7 +416,7 @@ func (w *writer) tables(n *node) {
 	}
 	rows(n.kids, func(r *node) {
 		for _, c := range append([]*node{r}, r.kids...) {
-			lined = lined || c.border[left]+c.border[right] > 0
+			lined = max(lined, c.border[left], c.border[right])
 		}
 	})
 	n.lined = lined
@@ -465,15 +472,16 @@ func (w *writer) row(n *node, of *columns) {
 		if c.table == nil {
 			c.table = n.table
 		}
-		w.fail(n.table.lined && min(c.padding[left], c.padding[right]) < minCellEdge)
+		edge := min(c.padding[left], c.padding[right])
+		w.fail(n.table.lined > 0 && edge < minEdge || n.table.lined > 1 && edge < thickEdge(c.px))
 		above = max(above, c.border[top]+c.padding[top]+n.border[top])
 		below = max(below, c.border[bottom]+c.padding[bottom]+n.border[bottom])
 		across += c.border[left] + c.padding[left] + c.padding[right] + c.border[right] + n.table.spacing
 		if i > 0 {
 			beside := cells[i-1]
 			gap, px := beside.padding[right]+c.padding[left], max(beside.px, c.px)
-			w.fail(gap < max(minCellGap, px/2))
 			line := beside.border[right] > 0 && !beside.faint || c.border[left] > 0 && !c.faint || n.table.ruled
+			w.fail(gap < max(minCellGap, px*minLinedGap) || !line && gap < px*minOpenGap)
 			of.close = of.close || gap < px*linedGap || !line && gap < px*openGap
 		}
 	}

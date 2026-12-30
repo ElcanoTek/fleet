@@ -144,8 +144,9 @@ while the card still has it.
   - more than 160 px on the two sides of a word together, more than 200 px or
     three breaks, lines or empty blocks between two words, or more than three
     hard spaces;
-  - less than 8 px of padding (more for large letters) between two cells of a
-    row, a cell in such a row with a line break or a block in it, or a table or a
+  - less than 8 px of padding between two cells of a row (12 px without a line
+    between them, and more for large letters), too little between a word and a
+    line that stands beside it, a cell in such a row with a line break or a block in it, or a table or a
     word that is wider than an 800 px page;
   - less room than one letter's height with a line between the cells, or one and a
     half without, in a table that is too wide for one line on a phone: there the
