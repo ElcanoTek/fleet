@@ -145,8 +145,11 @@ while the card still has it.
     three breaks, lines or empty blocks between two words, or more than three
     hard spaces;
   - less than 8 px of padding (more for large letters) between two cells of a
-    row, a cell in such a row with more than one line in it, or a table or a word
-    that is wider than an 800 px page;
+    row, a cell in such a row with a line break or a block in it, or a table or a
+    word that is wider than an 800 px page;
+  - less room than one letter's height with a line between the cells, or one and a
+    half without, in a table that is too wide for one line on a phone: there the
+    cells stand beside each other as columns;
   - less than 18 px or more than 60 px for the markers of a list, or no room for
     its longest number;
   - a word smaller than 0.8 or larger than 1.25 times its paragraph.

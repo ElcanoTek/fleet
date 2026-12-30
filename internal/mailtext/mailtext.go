@@ -42,6 +42,10 @@ const (
 	minListRoom, maxListRoom = 18, 60
 	// Between the words of two cells: this, and half a letter's height.
 	minCellGap = 8
+	// Cells whose words may take a second line stand beside each other as
+	// columns, and a reader has to see that: a line between them and this many
+	// times a letter's height, or more without one.
+	phoneWidth, linedGap, openGap = 360, 1, 1.5
 	// Between a word and a line that stands beside it.
 	minCellEdge, minBlockEdge = 4, 8
 	// The size of a word against that of its paragraph.
@@ -115,6 +119,7 @@ type writer struct {
 
 	run    float64 // the width of what cannot be broken, up to here
 	widest float64 // the widest so far, with the room beside it
+	all    float64 // the width of everything, on one line
 }
 
 type list struct {
@@ -244,6 +249,7 @@ func (w *writer) text(n *node) {
 	w.place(n, 0, 0)
 	wide := func(px float64) {
 		w.run += px
+		w.all += px
 		w.widest = max(w.widest, w.run+n.side)
 		w.fail(w.run > n.width)
 	}
@@ -269,6 +275,7 @@ func (w *writer) text(n *node) {
 				wide(n.px * .6)
 			} else {
 				w.run = 0
+				w.all += n.px * .3
 			}
 		default:
 			// Other spaces, and what is a gap to some programs and nothing to
@@ -388,7 +395,7 @@ func (w *writer) tables(n *node) {
 	w.place(n, 0, 0)
 	w.newline(2)
 	w.down += n.margin[top] + n.border[top] + n.padding[top]
-	columns, lined := []float64{}, n.lined || n.border[left]+n.border[right] > 0
+	columns, lined := &columns{}, n.ruled || n.border[left]+n.border[right] > 0
 	var rows func(list []*node, do func(*node))
 	rows = func(list []*node, do func(*node)) {
 		for _, k := range list {
@@ -409,13 +416,15 @@ func (w *writer) tables(n *node) {
 	if !*w.whole { // the text of a table that is wrong has all the words in it
 		w.nodes(n.kids)
 	} else {
-		rows(n.kids, func(r *node) { w.row(r, &columns) })
+		rows(n.kids, func(r *node) { w.row(r, columns) })
 	}
 	total := n.spacing
-	for _, c := range columns {
+	asOne := n.side + n.spacing
+	for i, c := range columns.word {
 		total += c + n.spacing
+		asOne += columns.whole[i] + n.spacing
 	}
-	w.fail(total > n.width)
+	w.fail(total > n.width || columns.close && asOne > phoneWidth)
 	w.widest = max(before, w.widest, total+n.side)
 	w.down += n.spacing + n.margin[bottom] + n.border[bottom] + n.padding[bottom]
 	if w.words == words {
@@ -424,12 +433,20 @@ func (w *writer) tables(n *node) {
 	w.newline(2)
 }
 
+// columns are the widths of a table's columns so far: of the longest word, and
+// of all words on one line. close is whether two cells stand too near each other
+// to take more than a line.
+type columns struct {
+	word, whole []float64
+	close       bool
+}
+
 // row writes the cells of a row on one line. In a row of several, each may hold
 // one line only: more would stand side by side in the mail, which lines of text
-// cannot do. columns are the widths of the table's columns so far.
-func (w *writer) row(n *node, columns *[]float64) {
-	if columns == nil {
-		columns = new([]float64)
+// cannot do.
+func (w *writer) row(n *node, of *columns) {
+	if of == nil {
+		of = &columns{}
 	}
 	var cells []*node
 	for _, c := range n.kids {
@@ -454,7 +471,10 @@ func (w *writer) row(n *node, columns *[]float64) {
 		across += c.border[left] + c.padding[left] + c.padding[right] + c.border[right] + n.table.spacing
 		if i > 0 {
 			beside := cells[i-1]
-			w.fail(beside.padding[right]+c.padding[left] < max(minCellGap, max(beside.px, c.px)/2))
+			gap, px := beside.padding[right]+c.padding[left], max(beside.px, c.px)
+			w.fail(gap < max(minCellGap, px/2))
+			line := beside.border[right] > 0 && !beside.faint || c.border[left] > 0 && !c.faint || n.table.ruled
+			of.close = of.close || gap < px*linedGap || !line && gap < px*openGap
 		}
 	}
 	w.fail(across > maxSide)
@@ -485,14 +505,18 @@ func (w *writer) row(n *node, columns *[]float64) {
 			some = some || in.words > 0
 			w.fail(strings.Contains(texts[i], "\n") || strings.ContainsFunc(texts[i], rightToLeft))
 		}
-		for len(*columns) <= i {
-			*columns = append(*columns, 0)
+		if len(of.word) <= i {
+			of.word, of.whole = append(of.word, 0), append(of.whole, 0)
 		}
 		wide := max(in.widest, n.side) - n.side
 		if len(cells) > 1 {
-			wide += c.border[left] + c.padding[left] + c.padding[right] + c.border[right]
+			room := c.border[left] + c.padding[left] + c.padding[right] + c.border[right]
+			of.whole[i] = max(of.whole[i], in.all+room)
+			wide += room
+		} else {
+			of.whole[i] = phoneWidth // blocks: they take all they get
 		}
-		(*columns)[i] = max((*columns)[i], wide)
+		of.word[i] = max(of.word[i], wide)
 	}
 	w.widest = outside
 	if some {

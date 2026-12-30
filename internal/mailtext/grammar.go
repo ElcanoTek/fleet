@@ -83,13 +83,15 @@ type node struct {
 	href     string
 	numbered bool // a list with numbers
 	unseen   bool // an hr without a line
+	faint    bool // a border nobody sees on white
 
 	margin, border, padding [4]float64
 
 	maxWidth float64
 	spacing  float64 // between cells
 	cellRoom float64 // cellpadding
-	lined    bool    // a table that has lines from its border attribute
+	ruled    bool    // a table with lines around its cells from its border attribute
+	lined    bool    // a table with a line beside some cell
 
 	// Set while writing: the room on both sides and on the left, from the edge
 	// of the page to the words, and the width that is left for them.
@@ -258,7 +260,7 @@ func (n *node) takes(key, v string) bool {
 	case "width":
 		return n.tag == "table" && v == "100%"
 	case "border":
-		n.lined = v == "1"
+		n.ruled = v == "1"
 		return n.tag == "table" && (v == "0" || v == "1")
 	case "cellpadding":
 		n.cellRoom, _ = strconv.ParseFloat(v, 64)
@@ -424,7 +426,8 @@ func (n *node) edge(side, v string) bool {
 		n.border[i] = px
 	}
 	n.unseen = n.tag == "hr" && n.border[top]+n.border[bottom] == 0
-	return known && (n.tag != "hr" || px == 0 || onWhite(c) > 1.1) || m[2] == ""
+	n.faint = n.faint || known && onWhite(c) < 1.1
+	return known && (n.tag != "hr" || !n.faint) || m[2] == ""
 }
 
 func (n *node) room(kind, side, v string) bool {
