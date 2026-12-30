@@ -119,7 +119,7 @@ func FromHTML(body string) (text string, complete bool) {
 		case html.EndTagToken:
 			skip = false
 			name := z.Token().Data
-			w.need(strings.EqualFold(raw, "</"+name+">"))
+			w.need(len(raw) == len("</"+name+">")) // nothing else in it
 			w.end(name)
 		case html.CommentToken, html.DoctypeToken:
 			w.whole = false
@@ -274,7 +274,7 @@ func (w *writer) endLink() {
 	_, err := url.Parse(l.href)
 	w.need(err == nil && address.MatchString(l.href))
 	shown, before := w.b.String()[l.start:], w.b.String()[:l.start]
-	if shown == l.href || strings.EqualFold(l.href, "mailto:"+shown) {
+	if shown == l.href || l.href == "mailto:"+shown {
 		if before == "" || strings.HasSuffix(before, " ") || strings.HasSuffix(before, "\n") {
 			w.b.WriteString(linkEnd) // it shows its own address
 			w.run = 0
