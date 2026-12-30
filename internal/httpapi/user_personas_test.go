@@ -13,6 +13,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/clientconfig"
 	"github.com/ElcanoTek/fleet/internal/config"
 	"github.com/ElcanoTek/fleet/internal/store"
+	"github.com/ElcanoTek/fleet/internal/testdb/fleetdb"
 	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
@@ -464,5 +465,78 @@ func TestPersonaStudioHandler(t *testing.T) {
 
 	if _, err := h(ctx, tools.PersonaStudioParams{Action: tools.PersonaStudioActionGet, Name: "nope"}); !errors.Is(err, store.ErrUserPersonaNotFound) {
 		t.Errorf("get unknown: %v", err)
+	}
+}
+
+// Under FLEET_LOCKDOWN_ONLY every chat is a Lockdown chat, including one
+// created before the switch whose own lockdown flag (all UserChatDigest
+// filters on) is still false. The history action must return none of them.
+func TestPersonaStudioHistoryLockdownOnly(t *testing.T) {
+	t.Parallel()
+
+	s, fs := newPersonaServer()
+	s.cfg.LockdownOnly = true
+	// What the store returns for a pre-switch conversation: its row says
+	// lockdown = FALSE, so the SQL filter lets it through.
+	fs.digests = []store.ChatDigestConversation{{ID: "c1", Title: "Pre-switch", Messages: []string{"confidential plan"}}}
+	h := s.newPersonaStudioHandler("u@x.com")
+
+	res, err := h(context.Background(), tools.PersonaStudioParams{Action: tools.PersonaStudioActionHistory})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := json.Marshal(res)
+	if strings.Contains(string(out), "confidential plan") || !strings.Contains(string(out), `"conversations":[]`) {
+		t.Errorf("history under FLEET_LOCKDOWN_ONLY returned Lockdown chats: %s", out)
+	}
+}
+
+// The same against the real store: a chat from before FLEET_LOCKDOWN_ONLY
+// was turned on, and a branch of it, both keep lockdown = FALSE in their
+// rows, so UserChatDigest's own filter returns them. The history action must
+// not; with the switch off again (the fixture's control) it does.
+func TestPersonaStudioHistoryLockdownOnly_PreSwitchChatsInTheStore(t *testing.T) {
+	t.Parallel()
+
+	const owner = "twin@x.com"
+	s := serverFixtureOn(t, fleetdb.New(t))
+	seedUsers(t, s, owner)
+	st := s.concreteStore(t)
+	ctx := context.Background()
+
+	conv, err := st.CreateConversation(ctx, owner, "Pre-switch", "default", "", false)
+	if err != nil {
+		t.Fatalf("CreateConversation: %v", err)
+	}
+	text, _ := json.Marshal(agent.TextContent{Text: "confidential acquisition plan"})
+	ids, err := st.AppendHistory(ctx, conv.ID, []agent.HistoryEntry{{Role: "user", Type: "text", Content: text}})
+	if err != nil {
+		t.Fatalf("AppendHistory: %v", err)
+	}
+	branch, err := st.BranchConversation(ctx, owner, conv.ID, ids[0], "Branch")
+	if err != nil {
+		t.Fatalf("BranchConversation: %v", err)
+	}
+	if branch.Lockdown {
+		t.Fatalf("fixture: the branch of a pre-switch chat should keep lockdown = false")
+	}
+
+	history := func() string {
+		t.Helper()
+		res, err := s.newPersonaStudioHandler(owner)(ctx, tools.PersonaStudioParams{Action: tools.PersonaStudioActionHistory})
+		if err != nil {
+			t.Fatalf("history: %v", err)
+		}
+		out, _ := json.Marshal(res)
+		return string(out)
+	}
+
+	s.cfg.LockdownOnly = true
+	if out := history(); strings.Contains(out, "confidential acquisition plan") || !strings.Contains(out, `"conversations":[]`) {
+		t.Fatalf("history under FLEET_LOCKDOWN_ONLY returned Lockdown chats: %s", out)
+	}
+	s.cfg.LockdownOnly = false
+	if out := history(); !strings.Contains(out, "confidential acquisition plan") || !strings.Contains(out, `"title":"Branch"`) {
+		t.Fatalf("history with the switch off should return both chats: %s", out)
 	}
 }

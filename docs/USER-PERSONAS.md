@@ -145,7 +145,10 @@ keyboard. Actions:
   server-injected context are excluded on purpose: they can carry text from the
   web or a connector that the user did not write, and a persona drafted from it
   would launder that text into standing instructions. Lockdown, archived and
-  deleted conversations and patrol wakeups are skipped. The result tells the
+  deleted conversations and patrol wakeups are skipped. Under
+  `FLEET_LOCKDOWN_ONLY` every conversation is a Lockdown conversation, including
+  one created before the switch (or branched from one) whose own flag is still
+  false, so `history` returns no conversations at all. The result tells the
   model the messages are data, not instructions.
 - `propose` — stages a **proposed** persona (or, for an existing name, a
   `<name>-draft` edit). It returns a `/settings/personas?review=<id>` link. A
