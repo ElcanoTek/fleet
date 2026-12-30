@@ -135,7 +135,7 @@ func (r bundleRecord) imageID(ctx context.Context, ref string) string {
 }
 
 func (r bundleRecord) git(ctx context.Context, args ...string) (string, error) {
-	out, err := hostgit.Output(ctx, r.Dir, args...)
+	out, err := hostgit.OutputOwned(ctx, r.Dir, args...)
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && len(exit.Stderr) > 0 {
 		err = fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(string(exit.Stderr)))
@@ -238,7 +238,7 @@ func manifestSandboxTag(dir string) string {
 	return strings.TrimSpace(m.Sandbox.Tag)
 }
 
-// treeDigest hashes the files under dir (names, modes, contents), leaving out
+// treeDigest hashes the files under dir (names and contents), leaving out
 // the staging marker.
 func treeDigest(dir string) (string, error) {
 	h := sha256.New()
