@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/textproto"
 
+	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/notify"
 	"github.com/ElcanoTek/fleet/internal/sched/budget"
 	schedmodels "github.com/ElcanoTek/fleet/internal/sched/models"
@@ -44,9 +44,9 @@ func budgetLimitMailer(schedStorage *storage.Storage, n *notify.Notifier, appNam
 		switch {
 		case errors.As(err, &refused):
 			// A refusal often repeats the address; its code says enough.
-			slog.ErrorContext(ctx, "budget: limit-reached email refused", "budget_id", x.Budget.ID, "code", refused.Code)
+			logging.From(ctx).Error("budget: limit-reached email refused", "budget_id", x.Budget.ID, "code", refused.Code)
 		case err != nil:
-			slog.ErrorContext(ctx, "budget: limit-reached email failed", "budget_id", x.Budget.ID, "err", err)
+			logging.From(ctx).Error("budget: limit-reached email failed", "budget_id", x.Budget.ID, "err", err)
 		}
 	}
 }

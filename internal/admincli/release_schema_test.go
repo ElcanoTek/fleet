@@ -173,10 +173,12 @@ func TestReleaseSchemaOnADatabase(t *testing.T) {
 	if err != nil || len(vs) == 0 || vs[len(vs)-1] < migrations.FirstNew {
 		t.Fatalf("Applied = %v, %v", vs, err)
 	}
-	top := vs[len(vs)-1]
-	undone, err := s.DownTo(ctx, top-1)
+	// The version before the newest one, which need not be one number lower: a
+	// branch may ship its migration before the number below it is taken.
+	top, before := vs[len(vs)-1], vs[len(vs)-2]
+	undone, err := s.DownTo(ctx, before)
 	if err != nil || !reflect.DeepEqual(undone, []int{top}) {
-		t.Fatalf("DownTo(%d) = %v, %v", top-1, undone, err)
+		t.Fatalf("DownTo(%d) = %v, %v", before, undone, err)
 	}
 	after, err := s.Applied(ctx)
 	if err != nil || !reflect.DeepEqual(after, vs[:len(vs)-1]) {

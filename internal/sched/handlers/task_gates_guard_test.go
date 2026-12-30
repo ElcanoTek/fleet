@@ -96,6 +96,7 @@ var storageReads = map[string]string{
 	"MeteredKeyIDs":         "reads which key_ids created a task (the budgets table's deleted-key evidence)",
 	"PendingQueueStats":     "reads queue depth",
 	"MigrationStatus":       "reads the schema version",
+	"WebhookReplayed":       "reads whether a webhook delivery already started its run",
 	"TaskWithFileCreatedBy": "reads whether a task the caller created names an upload (checkCallerFiles)",
 	"TempUploadKeeper":      "reads which staged upload files a live or recently finished task still names",
 }
