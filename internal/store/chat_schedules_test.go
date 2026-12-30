@@ -1404,7 +1404,6 @@ func TestDeliverChatScheduleFire_Budget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	enqueue(t, s, convID, "waiting", "an earlier run", InputModePatrol)
 	sd := openSchedOn(t, dsn)
 	at := time.Unix(sc.NextRunAt+1, 0).UTC()
 	fires, err := sd.ClaimDueChatSchedules(ctx, at, time.Minute, 25, nil)
@@ -1413,14 +1412,16 @@ func TestDeliverChatScheduleFire_Budget(t *testing.T) {
 	}
 	f := fires[0]
 	f.BudgetOpensAt = at.Add(time.Hour).Unix()
+	f.Trigger = models.ChatScheduleTriggerManual
 	d, err := s.DeliverChatScheduleFire(ctx, f, 20)
+	if err != nil || d.Outcome != models.ChatScheduleRejected || d.Reason != models.ChatScheduleBusyBudget || d.OpensAt != f.BudgetOpensAt {
+		t.Errorf("Run now = %+v, %v; want rejected for the budget", d, err)
+	}
+	f.Trigger = models.ChatScheduleTriggerSchedule
+	enqueue(t, s, convID, "waiting", "an earlier run", InputModePatrol)
+	d, err = s.DeliverChatScheduleFire(ctx, f, 20)
 	if err != nil || d.Outcome != models.ChatScheduleBusy || d.Reason != models.ChatScheduleBusyBudget || d.OpensAt != f.BudgetOpensAt {
 		t.Errorf("slot = %+v, %v; want busy for the budget", d, err)
-	}
-	f.Trigger = models.ChatScheduleTriggerManual
-	d, err = s.DeliverChatScheduleFire(ctx, f, 20)
-	if err != nil || d.Outcome != models.ChatScheduleRejected || d.Reason != models.ChatScheduleBusyBudget {
-		t.Errorf("Run now = %+v, %v; want rejected for the budget", d, err)
 	}
 	if rows, err := s.ListQueuedInputs(ctx, "u@example.com", convID); err != nil || len(rows) != 1 {
 		t.Errorf("%d rows queued (%v), want only the one that was", len(rows), err)

@@ -177,9 +177,11 @@ for (const language of ["es", "pt"] as const) {
     const cells = rows.map((row) => [...row.querySelectorAll("td")].map((td) => td.textContent ?? ""));
     expect(cells.map((c) => c[0])).toEqual([t("user"), t("key"), t("project")]);
     expect(cells.map((c) => c[2])).toEqual([t("day"), t("week"), t("month")]);
-    expect(cells.map((c) => c[6])).toEqual([t("ok\u0004budget"), t("alerted"), t("exhausted")]);
+    // The exhausted row goes on to say until when (docs/BUDGETS.md).
+    const status = rows.map((row) => row.querySelector('[data-testid="budget-status"]')?.firstChild?.textContent ?? "");
+    expect(status).toEqual([t("ok\u0004budget"), t("alerted"), t("exhausted")]);
     for (const english of ["user", "key", "project", "day", "week", "month", "ok", "alerted", "exhausted"]) {
-      for (const c of cells) expect([c[0], c[2], c[6]]).not.toContain(english);
+      for (const c of cells) expect([c[0], c[2], ...status]).not.toContain(english);
     }
 
     expect((await screen.findByTestId("usage-note")).textContent).toBe(t(USAGE_NOTE));

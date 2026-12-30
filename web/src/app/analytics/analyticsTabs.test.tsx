@@ -352,6 +352,7 @@ describe("Analytics tabs keep their choices while the page is open", () => {
       hard_usd: 10,
       soft_tokens: 1000,
       hard_tokens: 2000,
+      stops: "everything",
     });
     await waitFor(() => expect(select("Budget principal").value).toBe(""));
     await openAdoption();
