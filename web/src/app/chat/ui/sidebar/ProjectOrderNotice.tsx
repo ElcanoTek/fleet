@@ -33,8 +33,8 @@ export function ProjectOrderNotice({
       data-testid="project-order-notice"
       className="mx-1 mb-1 rounded-md bg-[var(--color-overlay-soft)] px-1.5 py-1 text-[0.75rem] leading-snug text-[var(--color-text-secondary)]"
     >
-      {tr("The projects you used last now come first.")}{" "}
-      <span className="whitespace-nowrap">
+      <span className="block">{tr("The projects you used last now come first.")}</span>
+      <span className="-ms-1 whitespace-nowrap">
         <button type="button" className={BUTTON} onClick={onUndo}>
           {tr("Undo")}
         </button>
