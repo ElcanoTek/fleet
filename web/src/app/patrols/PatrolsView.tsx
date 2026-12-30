@@ -91,6 +91,7 @@ function runText(run: PatrolRun): string {
     if (run.reason === "approval_pending") return tr("Skipped: an approval was waiting");
     if (run.reason === "patrol_in_flight") return tr("Skipped: the previous run was still going");
     if (run.reason === "queue_full") return tr("Skipped: the chat's queue was full");
+    if (run.reason === "budget") return tr("Skipped: the budget had reached its limit");
     return tr("Skipped: the chat was busy");
   }
   return tr("Stopped: the chat was no longer available");

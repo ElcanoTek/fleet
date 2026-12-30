@@ -98,6 +98,7 @@
     "Task not found",
     "Task published no artifacts",
     "Tasks are private to their creator",
+    "The budget this trigger runs on has reached its limit; send the event again later",
     "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.",
     "This Fleet's accounts are managed in Auth. Add people in Auth: granting them Fleet there creates their account here.",
     "This Fleet's accounts are managed in Auth. Change roles and teams there; Auth sends them here.",
@@ -689,7 +690,8 @@
     "you are not in a team yet — create one in Settings → Team (or ask an admin to add you to an existing team), then share this project",
     "you are not in a team yet, so there is nobody to share this chat with",
     "you are not in a team, so there are no team chats to use this memory in",
-    "you chose to decline emails like this one in this chat, so the edited email cannot be sent"
+    "you chose to decline emails like this one in this chat, so the edited email cannot be sent",
+    "your budget could not be checked, so nothing was sent; try again in a moment"
   ],
   "formatted": [
     {
@@ -3593,6 +3595,12 @@
       ]
     },
     {
+      "message": "stops must be one of new_tasks|everything (got {0})",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
       "message": "stored notification secrets cannot be decrypted (was FLEET_MCP_OAUTH_ENCRYPTION_KEY rotated?): smtp password: {0}",
       "fields": [
         "%w"
@@ -3732,6 +3740,13 @@
     },
     {
       "message": "the attachment directory {0} could not be read ({1}), so no upload or private workspace file was removed there; the server's maintenance pass removes them from the directory it uses",
+      "fields": [
+        "%s",
+        "%s"
+      ]
+    },
+    {
+      "message": "the budget of {0} has reached its limit; runs go on after {1}, or when the limit is raised",
       "fields": [
         "%s",
         "%s"

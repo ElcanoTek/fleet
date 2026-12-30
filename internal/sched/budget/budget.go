@@ -469,8 +469,8 @@ func StoppedMessage(x *ExceededError) string {
 // SkipReason is what a held scheduled task records as its last skip reason.
 // One whole format, like Error: the browser shows it translated.
 func (e *ExceededError) SkipReason() string {
-	return fmt.Sprintf("the %s budget of %s %s has reached its limit; runs go on at %s, or when the limit is raised",
-		e.Budget.Window, e.Budget.Scope, e.Budget.PrincipalID, e.WindowEnd.UTC().Format(time.RFC3339))
+	return fmt.Sprintf("the budget of %s has reached its limit; runs go on after %s, or when the limit is raised",
+		e.Budget.PrincipalID, e.WindowEnd.UTC().Format("2006-01-02 15:04 UTC"))
 }
 
 // deliver runs one alert's sending off the caller's path (in it, for

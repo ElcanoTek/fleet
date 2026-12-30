@@ -79,7 +79,10 @@ func (s *Server) refuseForBudget(w http.ResponseWriter, r *http.Request, user st
 	case err != nil:
 		logging.From(r.Context()).Error("chat: budget check failed", "err", safe.LogSafe(err.Error()))
 		w.Header().Set("Retry-After", "10")
-		http.Error(w, "your budget could not be checked, so nothing was sent; try again in a moment", http.StatusServiceUnavailable)
+		writeJSONStatus(w, r, http.StatusServiceUnavailable, map[string]any{
+			"code":  "budget_unavailable",
+			"error": "your budget could not be checked, so nothing was sent; try again in a moment",
+		})
 		return true
 	case exceeded != nil:
 		writeBudgetReached(w, r, exceeded.Budget.PrincipalID, exceeded.Budget.Window, exceeded.WindowEnd, budgetRefusedMessage)
@@ -166,7 +169,8 @@ func (s *Server) releaseBudgetHolds(ctx context.Context) {
 			continue
 		}
 		seen[h.UserEmail] = true
-		if s.hasRunningTurn(h.UserEmail) {
+		// A hold can last weeks: an account disabled meanwhile starts nothing.
+		if s.hasRunningTurn(h.UserEmail) || !s.approvalAlertRecipientCanSignIn(ctx, h.UserEmail) {
 			continue
 		}
 		exceeded, err := s.checkBudgetUnattended(ctx, h.UserEmail)

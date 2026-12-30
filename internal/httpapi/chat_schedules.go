@@ -35,7 +35,7 @@ func (s *Server) DeliverChatScheduleFire(ctx context.Context, fire models.ChatSc
 	exceeded, err := check(ctx, fire.UserEmail)
 	if err != nil {
 		// Unreadable: the fire stays in flight and is tried again shortly.
-		return models.ChatScheduleDelivery{}, fmt.Errorf("check the budget: %w", err)
+		return models.ChatScheduleDelivery{}, err
 	}
 	if exceeded != nil {
 		fire.BudgetOpensAt = exceeded.WindowEnd.Unix()

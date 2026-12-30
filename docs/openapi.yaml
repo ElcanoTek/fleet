@@ -854,6 +854,7 @@ components:
         hard_usd: { type: number, description: "Dollar spend at which new task creation is refused (402)." }
         soft_tokens: { type: integer, description: "Token (prompt+completion) spend that fires the alert." }
         hard_tokens: { type: integer, description: "Token spend at which new task creation is refused (402)." }
+        stops: { type: string, enum: [new_tasks, everything], description: "What reaching a hard bound stops. Omitted: everything for a new budget, unchanged for an existing one." }
       required: [scope, principal_id, window]
     Budget:
       type: object
@@ -871,11 +872,13 @@ components:
         hard_usd: { type: number }
         soft_tokens: { type: integer }
         hard_tokens: { type: integer }
+        stops: { type: string, enum: [new_tasks, everything], description: "What reaching a hard bound stops: new_tasks, only the creation of new tasks; everything, also chat messages, patrols and timers, and runs that start by themselves (docs/BUDGETS.md)." }
         soft_alert_window_start: { type: string, format: date-time, description: "UTC start of the window the one soft alert fired for (dedup marker)." }
         soft_alert_at: { type: string, format: date-time }
+        stop_alert_window_start: { type: string, format: date-time, description: "UTC start of the window the one limit-reached message was sent for (dedup marker)." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
-      required: [id, scope, principal_id, window, created_at, updated_at]
+      required: [id, scope, principal_id, window, stops, created_at, updated_at]
     BudgetStatus:
       type: object
       description: >-
@@ -894,8 +897,10 @@ components:
         hard_usd: { type: number }
         soft_tokens: { type: integer }
         hard_tokens: { type: integer }
+        stops: { type: string, enum: [new_tasks, everything], description: "What reaching a hard bound stops: new_tasks, only the creation of new tasks; everything, also chat messages, patrols and timers, and runs that start by themselves (docs/BUDGETS.md)." }
         soft_alert_window_start: { type: string, format: date-time }
         soft_alert_at: { type: string, format: date-time }
+        stop_alert_window_start: { type: string, format: date-time, description: "UTC start of the window the one limit-reached message was sent for (dedup marker)." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         window_start: { type: string, format: date-time }
@@ -905,10 +910,19 @@ components:
         effective_hard_usd: { type: number }
         effective_hard_tokens: { type: integer }
         soft_alerted: { type: boolean }
+        exhausted: { type: boolean, description: "A hard bound is reached: what stops names does not start until window_end, or until the bound is raised." }
+        holding:
+          type: object
+          description: "What an exhausted budget with stops=everything keeps from starting now. Omitted for any other budget."
+          properties:
+            queued_messages: { type: integer, description: "Chat messages waiting in a queue." }
+            patrols: { type: integer, description: "Active patrols and timers whose slots are skipped." }
+            scheduled_tasks: { type: integer, description: "Scheduled tasks whose runs are skipped or wait." }
+          required: [queued_messages, patrols, scheduled_tasks]
         principal_label: { type: string, description: "Names principal_id when the id alone does not: a key budget's key name (a revoked key keeps its name) or, when the key store has no such key_id or no account has a user budget's email, \"(deleted key)\" / \"(deleted account)\" if the key store recorded its deletion or, for a key, a task or task iteration names it as its creating key (with principal_deleted set), and \"(no such key)\" / \"(no account)\" otherwise (with principal_missing set: no deletion of it is known, and it may never have existed). A user budget's email is compared as saved, as the budget gate matches it, so one saved under a live account's email in another form binds to no account and is marked missing. Omitted for a budget saved under a live account's email (the email is the principal) and when the lookup could not run." }
         principal_deleted: { type: boolean, description: "True when the budget's key or account existed and was deleted. Omitted otherwise." }
         principal_missing: { type: boolean, description: "True when the key store has no such key_id, or no account has the user budget's email as saved, and no deletion of it is known: no recorded deletion and, for a key, no task or task iteration created with it. This includes a user budget saved under a live account's email in another form (see principal_label). Never set with principal_deleted. Omitted otherwise." }
-      required: [id, scope, principal_id, window, created_at, updated_at, window_start, window_end, spend_usd, spend_tokens, soft_alerted]
+      required: [id, scope, principal_id, window, stops, created_at, updated_at, window_start, window_end, spend_usd, spend_tokens, soft_alerted, exhausted]
 
   responses:
     Error:
@@ -1022,7 +1036,7 @@ paths:
           $ref: "#/components/responses/Error"
     post:
       summary: "Create or replace a per-principal rolling budget (#601 part 2)."
-      description: "Upserts on (scope, principal_id, window) — one budget per principal per window kind — and resets the once-per-window soft-alert marker so an edited budget re-arms its alert. Enforcement applies at every task-create path (POST /tasks, POST /tasks/batch, chat schedule_task): at a soft bound one notify alert fires per window crossing; at a hard bound new task creation is refused with 402 until the window rolls over. Budgets only narrow the live global FLEET_MAX_COST_USD / FLEET_MAX_TOTAL_TOKENS ceilings, never exceed them. Admin-only (in-handler admin gate, #458)."
+      description: "Upserts on (scope, principal_id, window) — one budget per principal per window kind — and resets the once-per-window soft-alert marker so an edited budget re-arms its alert. At a soft bound one notify alert fires per window crossing. At a hard bound every task-create path (POST /tasks, POST /tasks/batch, chat schedule_task) is refused with 402 until the window rolls over, and, with stops set to everything, no other work of the principal starts either: chat messages, patrols and timers, runs of recurring and scheduled tasks, runs that webhook or email triggers and other runs start. Work already running is not cut off. stops omitted means everything for a new budget and no change for an existing one. Budgets only narrow the live global FLEET_MAX_COST_USD / FLEET_MAX_TOTAL_TOKENS ceilings, never exceed them. Admin-only (in-handler admin gate, #458)."
       security:
         - adminApiKey: []
         - elcanoAuthCookie: []
@@ -3644,6 +3658,12 @@ paths:
           $ref: "#/components/responses/Error"
         "401":
           $ref: "#/components/responses/Error"
+        "402":
+          description: The budget the run would be on stops everything and is at its limit; Retry-After names the window rollover. No run, and the delivery is not recorded, so sending it again later starts one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "403":
           $ref: "#/components/responses/Error"
         "413":
@@ -3693,6 +3713,12 @@ paths:
           $ref: "#/components/responses/Error"
         "401":
           $ref: "#/components/responses/Error"
+        "402":
+          description: The budget the run would be on stops everything and is at its limit; Retry-After names the window rollover. No run, and the delivery is not recorded, so sending it again later starts one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "403":
           $ref: "#/components/responses/Error"
   /upload:

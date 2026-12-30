@@ -62,6 +62,7 @@ func TestBackendErrorCatalogKnowsRefusalsFromOutsideTheHandlers(t *testing.T) {
 		{Scope: "team", Window: "month", PrincipalID: "a@example.com"},
 		{Scope: "user", Window: "year", PrincipalID: "a@example.com"},
 		{Scope: "user", Window: "month", PrincipalID: "a@example.com"},
+		{Scope: "user", Window: "month", PrincipalID: "a@example.com", HardUSD: ptr(1.0), Stops: "chats"},
 		{Scope: "user", Window: "month", PrincipalID: "a@example.com", SoftUSD: ptr(5.0), HardUSD: ptr(1.0)},
 	} {
 		if err := create.Validate(); err == nil {
@@ -77,6 +78,9 @@ func TestBackendErrorCatalogKnowsRefusalsFromOutsideTheHandlers(t *testing.T) {
 			Budget:   models.Budget{Scope: "user", PrincipalID: "a@example.com", Window: "month"},
 			SpendUSD: 12.5, LimitUSD: ptr(10.0), WindowEnd: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 		}).Error(),
+		(&budget.ExceededError{
+			Budget: models.Budget{Scope: "user", PrincipalID: "a@example.com", Window: "month"}, WindowEnd: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
+		}).SkipReason(),
 	)
 
 	// The chat composer's check of the chosen model, which a refused turn

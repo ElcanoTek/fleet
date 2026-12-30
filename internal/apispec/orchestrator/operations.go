@@ -1331,11 +1331,15 @@ var Operations = map[string]apispec.Operation{
 		Summary: "Create or replace a per-principal rolling budget (#601 part 2).",
 		Description: "Upserts on (scope, principal_id, window) — one budget per principal " +
 			"per window kind — and resets the once-per-window soft-alert marker so " +
-			"an edited budget re-arms its alert. Enforcement applies at every " +
-			"task-create path (POST /tasks, POST /tasks/batch, chat schedule_task):" +
-			" at a soft bound one notify alert fires per window crossing; at a hard" +
-			" bound new task creation is refused with 402 until the window rolls " +
-			"over. Budgets only narrow the live global FLEET_MAX_COST_USD / " +
+			"an edited budget re-arms its alert. At a soft bound one notify alert " +
+			"fires per window crossing. At a hard bound every task-create path " +
+			"(POST /tasks, POST /tasks/batch, chat schedule_task) is refused with " +
+			"402 until the window rolls over, and, with stops set to everything, " +
+			"no other work of the principal starts either: chat messages, patrols " +
+			"and timers, runs of recurring and scheduled tasks, runs that webhook " +
+			"or email triggers and other runs start. Work already running is not " +
+			"cut off. stops omitted means everything for a new budget and no " +
+			"change for an existing one. Budgets only narrow the live global FLEET_MAX_COST_USD / " +
 			"FLEET_MAX_TOTAL_TOKENS ceilings, never exceed them. Admin-only " +
 			"(in-handler admin gate, #458).",
 		Security:    adminKeyOrSession,
@@ -1723,6 +1727,7 @@ var Operations = map[string]apispec.Operation{
 			))),
 			apispec.RefResponse("400", "Error"),
 			apispec.RefResponse("401", "Error"),
+			apispec.OK("402", "The budget the run would be on stops everything and is at its limit; Retry-After names the window rollover. No run, and the delivery is not recorded, so sending it again later starts one.", apispec.JSON(apispec.Ref("ErrorResponse"))),
 			apispec.RefResponse("403", "Error"),
 		},
 	},
@@ -1759,6 +1764,7 @@ var Operations = map[string]apispec.Operation{
 			))),
 			apispec.RefResponse("400", "Error"),
 			apispec.RefResponse("401", "Error"),
+			apispec.OK("402", "The budget the run would be on stops everything and is at its limit; Retry-After names the window rollover. No run, and the delivery is not recorded, so sending it again later starts one.", apispec.JSON(apispec.Ref("ErrorResponse"))),
 			apispec.RefResponse("403", "Error"),
 			apispec.RefResponse("413", "Error"),
 		},

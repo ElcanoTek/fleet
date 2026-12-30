@@ -9,16 +9,25 @@ import { t as tr } from "@/app/lib/i18n";
 // running turn's next step, any other row runs after the current answer, and
 // Send now stops the turn and sends that row now ("Sending now…"), or first
 // lets a change the turn is making finish ("Finishing a change, then sending").
+// A row its sender's budget holds says until when.
 
 import { useState } from "react";
 import { Icon } from "./Icon";
+import { budgetOpensAt } from "@/app/shared/lib/budgetRefusal";
 import type { QueuedInput, SendNowInterrupt } from "./useTurnStream";
 import { StatusChip } from "@/app/shared/ui/StatusChip";
+
+// Whether the sender's budget keeps the row from running (docs/BUDGETS.md).
+// It goes on by itself once the budget opens.
+export function budgetHolds(it: QueuedInput): boolean {
+  return it.state === "queued" && (it.budget_held_until ?? 0) > 0;
+}
 
 // The row's kind as a stable key (the row's data-status). A "resume" row is
 // the turn fleet starts on its own after an approval card is settled, waiting
 // behind the running turn; Remove drops it like any queued input.
 function queuedInputKind(it: QueuedInput): string {
+  if (budgetHolds(it)) return "budget";
   if (it.state === "injected") return "steering";
   if (it.mode === "steer") return "steer";
   if (it.mode === "resume") return "auto-continue";
@@ -38,6 +47,9 @@ export function queuedInputStatus(
   if (sending) return tr("Sending now…");
   if (it.state === "injected") {
     return assistant ? tr("{0} is reading this now", [assistant]) : tr("Being read now");
+  }
+  if (budgetHolds(it)) {
+    return tr("Budget limit reached: waits until {0}", [budgetOpensAt(it.budget_held_until ?? 0)]);
   }
   if (it.mode === "resume") return tr("auto-continue");
   if (it.mode === "patrol") return tr("patrol");
@@ -108,7 +120,9 @@ export function QueuedInputs({
               {it.mode === "resume"
                 ? // fleet's own input (docs/RESUME-AFTER-APPROVAL.md): say what
                   // it is rather than show its machine-oriented text.
-                  tr("Continue after the approval, once the current turn ends")
+                  budgetHolds(it)
+                  ? tr("Continue after the approval, once the budget opens")
+                  : tr("Continue after the approval, once the current turn ends")
                 : it.message_preview}
             </span>
             {it.state === "queued" && !rowSending ? (

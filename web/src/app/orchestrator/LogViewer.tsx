@@ -1,5 +1,6 @@
 import { formatCredits } from "@/app/shared/lib/credits";
 import { formatFixed, tCount } from "@/app/lib/i18n";
+import { localizeError } from "@/app/lib/i18n/errors";
 import { rich } from "@/app/lib/i18n/rich";
 import { getLanguage } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
@@ -1405,10 +1406,22 @@ function SLADetail({ task }: { task: Task }) {
 // TaskRunIfBanner renders the optional pre-run shell gate (#269) as a read-only
 // code block + a collapsible skip badge. Shown at the top of the log modal so
 // an operator sees the gate that gates this task and its recent skip history at
-// a glance. Renders nothing when the task has no run_if.
+// a glance. Without a run_if it says why the last run did not start, when one
+// was skipped (a budget at its limit, docs/BUDGETS.md), and is otherwise
+// nothing.
 function TaskRunIfBanner({ task }: { task: Task }) {
   const [expanded, setExpanded] = useState(false);
-  if (!task.run_if) return null;
+  if (!task.run_if) {
+    if (!task.last_skip_reason) return null;
+    return (
+      <div className="task-run-if-banner" data-testid="task-skip-banner">
+        <div>
+          {rich("Last skip: {0}", task.last_skip_at ? new Date(task.last_skip_at).toLocaleString(getLanguage()) : "—")}
+        </div>
+        <div>{rich("Reason: {0}", localizeError(task.last_skip_reason))}</div>
+      </div>
+    );
+  }
   const exitCode = task.run_if.exit_code_is ?? 0;
   const timeout = task.run_if.timeout_seconds ?? 30;
   const onError = task.run_if.on_error ?? "run";
@@ -1446,7 +1459,7 @@ function TaskRunIfBanner({ task }: { task: Task }) {
               : "—")}
       </div>
           <div>
-        {rich("Reason: {0}", task.last_skip_reason ?? "—")}
+        {rich("Reason: {0}", task.last_skip_reason ? localizeError(task.last_skip_reason) : "—")}
       </div>
         </div>
       ) : null}
