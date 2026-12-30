@@ -28,6 +28,14 @@ previous binary — which refuses a version it does not ship — can start
 ([below](#going-down-fleet-migrate-down), [RELEASE-ARTIFACTS.md](RELEASE-ARTIFACTS.md#roll-back),
 [ADR-0123](adr/0123-a-release-rollback-undoes-the-new-releases-migrations.md)).
 
+**Nightly rollouts include database migrations.** Production support rolls out
+new Fleet releases automatically every night (`fleetdev.elcanotek.com` canary
+first, then idle-gated production boxes) even when a release ships database
+migrations. Because rollouts do not hold for manual migration sign-off, every
+migration must follow the [safe-DDL patterns](#zero-downtime--safe-ddl-patterns)
+below and ship a clean, reversible `.down.sql` so automatic rollback stays
+reliable.
+
 ## Layout and numbering
 
 | Files | Versions | Runs with `search_path` |
