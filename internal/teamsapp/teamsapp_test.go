@@ -859,6 +859,8 @@ func TestMessageIsAcknowledgedFirst(t *testing.T) {
 	a, hub := ms.app(t), &recordingHub{hold: make(chan struct{})}
 	srv := httptest.NewServer(a.Routes(hub)[0].Handler)
 	defer srv.Close()
+	release := sync.OnceFunc(func() { close(hub.hold) })
+	defer release()
 	r := ms.request()
 	raw, _ := json.Marshal(r.activity)
 	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL, strings.NewReader(string(raw)))
@@ -869,7 +871,7 @@ func TestMessageIsAcknowledgedFirst(t *testing.T) {
 		t.Fatalf("no answer while linking still ran: %v", err)
 	}
 	_ = resp.Body.Close()
-	close(hub.hold)
+	release()
 	if resp.StatusCode != 200 {
 		t.Fatal(resp.Status)
 	}

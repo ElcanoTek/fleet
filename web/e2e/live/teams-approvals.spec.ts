@@ -33,6 +33,9 @@ async function link(page: Page) {
 // Has the model stage an email in a new chat.
 async function askForEmail(page: Page) {
   await page.goto("/");
+  // Chat opens on the last conversation; the scenario needs one of its own.
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await expect(page.getByRole("heading", { name: /what can i help with/i })).toBeVisible();
   const composer = page.getByPlaceholder(/message .* ai/i);
   await composer.fill("mail the numbers [[scenario:email-card]]");
   await composer.press("Enter");

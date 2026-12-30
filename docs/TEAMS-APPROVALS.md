@@ -186,7 +186,9 @@ decided afterwards.
 ## Tested against a stand-in only
 
 No real tenant was available. The tests talk to a stand-in written from
-Microsoft's documentation (read December 2026). Check these with the first real
+Microsoft's documentation (read December 2026). Sample cards were also drawn with
+Microsoft's public JavaScript renderer (`adaptivecards` 3.0.5), which showed
+their text as typed; the Teams apps draw cards with their own. Check these with the first real
 one:
 
 - linking: that a message to the bot is answered within a few seconds;
