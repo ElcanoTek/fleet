@@ -515,7 +515,10 @@ func Rollback(ctx context.Context, o InstallOptions) error {
 	var bundleNow []byte
 	if o.Bundle != nil && bundleThen != nil {
 		// Before the service stops: it is what a second rollback returns to.
-		if bundleNow, err = o.Bundle.Capture(rbCtx, bundleThen); err != nil {
+		noteCtx, noted := bundleStep(rbCtx, bundleNoteLimit)
+		bundleNow, err = o.Bundle.Capture(noteCtx, bundleThen)
+		noted()
+		if err != nil {
 			o.logf("warning: could not record the client bundle this release ran with, so rolling forward again will leave the bundle alone: %v", err)
 		}
 	}

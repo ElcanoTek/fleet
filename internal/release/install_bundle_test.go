@@ -24,6 +24,7 @@ type bundleWorld struct {
 	loads      map[string]string
 	started    []string // bin@bundle, per start
 	restoreErr error
+	hangs      bool // from the first start on, a step on the bundle waits for its context
 	kept       []string
 }
 
@@ -36,6 +37,9 @@ func newBundleWorld(t *testing.T) (*bundleWorld, string) {
 }
 
 func (w *bundleWorld) Start(ctx context.Context, svc string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	err := w.schemaWorld.Start(ctx, svc)
 	w.started = append(w.started, w.live()+"@"+w.at)
 	return err
@@ -70,7 +74,11 @@ func (w *bundleWorld) Left(_ context.Context, record, start []byte) []byte {
 	return []byte(from + ">" + w.at)
 }
 
-func (w *bundleWorld) Restore(_ context.Context, record []byte) (bool, error) {
+func (w *bundleWorld) Restore(ctx context.Context, record []byte) (bool, error) {
+	if w.hangs && len(w.started) > 0 {
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
 	if w.restoreErr != nil {
 		return false, w.restoreErr
 	}
@@ -85,7 +93,10 @@ func (w *bundleWorld) Restore(_ context.Context, record []byte) (bool, error) {
 	return true, nil
 }
 
-func (w *bundleWorld) Keep(_ context.Context, record []byte) {
+func (w *bundleWorld) Keep(ctx context.Context, record []byte) {
+	if w.hangs && len(w.started) > 0 {
+		<-ctx.Done()
+	}
 	w.kept = append(w.kept, string(record))
 }
 
@@ -144,6 +155,22 @@ func TestInstallRollbackGoesOnWithoutTheBundle(t *testing.T) {
 	}
 	if got := w.prevBundle(); got != "b1>b2" {
 		t.Fatalf("fleet.prev.bundle = %q, want b1 with the bundle left at b2", got)
+	}
+}
+
+// A git or podman that hangs does not use up the time the previous binary
+// needs to start.
+func TestInstallRollbackStartsAfterABundleStepThatHangs(t *testing.T) {
+	w, bin := newBundleWorld(t)
+	w.hangs = true
+	w.loads["OLD"] = "b1 b2"
+	o := w.options(bin)
+	o.RollbackTimeout = 2 * time.Second
+	if _, err := Install(context.Background(), o); !errors.Is(err, ErrRolledBack) {
+		t.Fatalf("err = %v, want ErrRolledBack", err)
+	}
+	if got := w.started[len(w.started)-1]; got != "OLD@b2" {
+		t.Fatalf("last start = %s, want OLD@b2", got)
 	}
 }
 

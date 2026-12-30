@@ -41,9 +41,24 @@ type Bundle interface {
 // that replaces fleet.prev rewrites or removes it.
 const bundleRecordName = "fleet.prev.bundle"
 
-// bundleBudget is what a rollback may spend on the bundle on top of its own
-// budget: git, an image tag and one bounded pip run.
-const bundleBudget = 5 * time.Minute
+// What a rollback may spend on the bundle: putting it back (git, an image tag
+// and one bounded pip run), and each note of where it is (git, podman).
+// bundleBudget is added to the rollback's own budget for it.
+const (
+	bundleRestoreLimit = 5 * time.Minute
+	bundleNoteLimit    = 2 * time.Minute
+	bundleBudget       = bundleRestoreLimit + 2*bundleNoteLimit
+)
+
+// bundleStep bounds one step on the bundle, and never gives it more than half
+// of what is left: a git or podman that hangs must not use up the time the
+// previous binary needs to start.
+func bundleStep(ctx context.Context, limit time.Duration) (context.Context, context.CancelFunc) {
+	if deadline, ok := ctx.Deadline(); ok {
+		limit = min(limit, time.Until(deadline)/2)
+	}
+	return context.WithTimeout(ctx, limit)
+}
 
 // ErrBundleRolledBack wraps a failed reinstall of the live binary whose client
 // bundle was new: the bundle went back to what it was and the service answered
@@ -86,6 +101,8 @@ func (o *InstallOptions) restoreBundle(ctx context.Context, record []byte) (chan
 	if o.Bundle == nil || len(record) == 0 {
 		return false
 	}
+	ctx, cancel := bundleStep(ctx, bundleRestoreLimit)
+	defer cancel()
 	changed, err := o.Bundle.Restore(ctx, record)
 	if err != nil {
 		o.logf("warning: the client bundle did NOT go back with the binary: %v", err)
@@ -97,6 +114,8 @@ func (o *InstallOptions) restoreBundle(ctx context.Context, record []byte) (chan
 // what its record goes back to stay, but this update may have moved the bundle
 // on, so the record learns where it is now.
 func (o *InstallOptions) keepBundleRecord(ctx context.Context) {
+	ctx, cancel := bundleStep(ctx, bundleNoteLimit)
+	defer cancel()
 	record := readBundleRecord(o.InstallDir)
 	if o.Bundle != nil && len(record) > 0 && len(o.BundleBefore) > 0 {
 		record = o.Bundle.Left(ctx, record, o.BundleBefore)
@@ -106,6 +125,8 @@ func (o *InstallOptions) keepBundleRecord(ctx context.Context) {
 
 // settleBundle ends an install: record describes fleet.prev from now on.
 func (o *InstallOptions) settleBundle(ctx context.Context, record []byte) {
+	ctx, cancel := bundleStep(ctx, bundleNoteLimit)
+	defer cancel()
 	if o.Bundle != nil && len(record) > 0 {
 		record = o.Bundle.Left(ctx, record, nil)
 	}

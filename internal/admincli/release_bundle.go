@@ -78,7 +78,7 @@ const (
 	mcpRequirementStamp = "mcp-requirements.sha256"
 	sandboxReclaimList  = "sandbox-image.reclaim"
 	pipTimeout          = 3 * time.Minute
-	podmanTimeout       = 2 * time.Minute
+	podmanTimeout       = 90 * time.Second
 )
 
 // sandboxStamps describe the image in the service user's store; update.sh
@@ -123,7 +123,9 @@ func (r bundleRecord) podman(ctx context.Context, args ...string) (string, error
 		_ = exec.CommandContext(ctx, "install", "-d", "-o", user, "-g", user, "-m", "0700", "/run/"+user).Run() //nolint:gosec // G204: the unit's own User=.
 	}
 	store, _ := sandbox.ServiceStorePodmanExec(user, home, asRoot)
-	out, err := store.CommandContext(ctx, "", args...).Output()
+	cmd := store.CommandContext(ctx, "", args...)
+	boundPipes(cmd)
+	out, err := cmd.Output()
 	return strings.TrimSpace(string(out)), err
 }
 
@@ -438,6 +440,8 @@ func (k bundleKeeper) extract(ctx context.Context, dir string) error {
 // restoreSandbox points the sandbox tag at the recorded image again, with the
 // stamps that describe it, and queues what the update had put in its place.
 func (k bundleKeeper) restoreSandbox(ctx context.Context, r bundleRecord) bool {
+	ctx, cancel := context.WithTimeout(ctx, podmanTimeout)
+	defer cancel()
 	if r.SandboxID == "" {
 		if now, _ := r.readState("sandbox-image.ref"); now != r.State["sandbox-image.ref"] {
 			k.logf("warning: the sandbox image the service ran before was not on record, so it was not put back — check it with: sudo fleet doctor")
@@ -528,6 +532,8 @@ func (k bundleKeeper) Keep(ctx context.Context, record []byte) {
 	if _, err := exec.LookPath("podman"); err != nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, podmanTimeout)
+	defer cancel()
 	out, err := r.podman(ctx, "images", "--filter", "reference="+heldSandboxRepo, "--format", "{{.Repository}}:{{.Tag}}")
 	if err != nil {
 		return
@@ -548,8 +554,13 @@ func appendLines(path string, lines []string) error {
 	return errors.Join(err, f.Close())
 }
 
+// boundPipes makes cmd end with its context: runuser and bash are killed, but a
+// child of theirs may hold the output open.
+func boundPipes(cmd *exec.Cmd) { cmd.WaitDelay = 5 * time.Second }
+
 // quiet runs cmd and puts the end of its output in the error.
 func quiet(cmd *exec.Cmd) error {
+	boundPipes(cmd)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
