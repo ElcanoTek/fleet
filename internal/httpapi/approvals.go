@@ -2921,11 +2921,6 @@ func (s *Server) executeClaimedApproval(execCtx context.Context, user, convID, a
 	}
 	var governed string
 	resultText, isErr, governed = governApprovalResultWithTrailer(execCtx, approval, resultText, isErr, approvalTrailer(narrowed, approvalResultNotes(execCtx, approval, resultText, toolErr, stopped)...))
-	// A tool in critical_tool_result_cards: the outcome card its own result
-	// carries, stored on the still-executing row just before the outcome, so
-	// the settled card and its reply carry both. Only for a call that ran and
-	// passed governance; anything else keeps today's card.
-	var resultCard json.RawMessage
 	// A sender that answered, to say the email did not go out, is a failure too
 	// (approval_email_outcome.go). Read from the whole answer: the stored one
 	// may be cut. The row and the model's history say so as well, but for a
@@ -2935,6 +2930,11 @@ func (s *Server) executeClaimedApproval(execCtx context.Context, user, convID, a
 	refused := toolErr == nil && emailSendRefused(approval.ToolName, text)
 	recordedErr := isErr || (refused && !emailRefusalOpen(text))
 	isErr = isErr || refused
+	// A tool in critical_tool_result_cards: the outcome card its own result
+	// carries, stored on the still-executing row just before the outcome, so
+	// the settled card and its reply carry both. Only for a call that ran and
+	// passed governance; anything else keeps today's card.
+	var resultCard json.RawMessage
 	if toolErr == nil && !isErr {
 		resultCard = s.recordApprovalResultCard(execCtx, user, approval, governed)
 	}
