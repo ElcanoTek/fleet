@@ -63,6 +63,9 @@ async function push(data: { json: () => unknown } | undefined, worker = loadWork
   return worker.showNotification.mock.calls[0] as unknown as [string, Record<string, unknown>];
 }
 
+// The body of the "Waiting for you: <chat>" push (internal/webpush).
+const CHAT_STOPPED = "The chat did not continue on its own.";
+
 describe("sw.js push", () => {
   it("restores the saved language after worker restart and keeps user text literal", async () => {
     const [title] = await push({ json: () => ({ title: "✓ Task complete: Save <b>{0}</b> (1m30s)" }) }, loadWorker("en", "es"));
@@ -115,7 +118,7 @@ describe("sw.js push", () => {
     expect(Object.keys(bodies).sort()).toEqual(Object.keys(prefixes).sort());
     for (const [language, known] of Object.entries(bodies)) {
       const catalog = JSON.parse(readFileSync(resolve(__dirname, `lib/i18n/${language}.json`), "utf8")) as Record<string, string>;
-      expect(Object.keys(known).sort(), language).toEqual(causes);
+      expect(Object.keys(known).sort(), language).toEqual([...causes, CHAT_STOPPED].sort());
       for (const cause of causes) expect(known[cause], `${language}: ${cause}`).toBe(catalog[cause]);
     }
     const [title, options] = await push(
@@ -125,6 +128,37 @@ describe("sw.js push", () => {
     expect([title, options.body]).toEqual(["✗ Patrulla fallida: Deal sweep", "La ejecución no pudo iniciarse."]);
     const [, plain] = await push({ json: () => ({ title: "x", body: "constructor" }) }, loadWorker("es"));
     expect(plain.body).toBe("constructor");
+  });
+
+  it("names the chat after a translated prefix, and translates only fleet's own body", async () => {
+    const [title, options] = await push(
+      { json: () => ({ title: "⏸ Waiting for you: TWC Pilot: Weekly Email", body: CHAT_STOPPED }) },
+      loadWorker("es"),
+    );
+    expect([title, options.body]).toEqual([
+      "⏸ Esperando tu respuesta: TWC Pilot: Weekly Email",
+      "El chat no continuó automáticamente.",
+    ]);
+    const [approval, action] = await push(
+      { json: () => ({ title: "⚠ Approval needed: Dell pacing", body: "Update deal · PubMatic" }) },
+      loadWorker("ja"),
+    );
+    expect([approval, action.body]).toEqual(["⚠ 承認が必要です：Dell pacing", "Update deal · PubMatic"]);
+  });
+
+  // "Waiting for you: " begins the older whole-sentence title, still sent for
+  // a chat with no name to show: the shorter prefix must not take it first.
+  it("translates the unnamed Waiting for you title whole, in every language", async () => {
+    const whole = "⏸ Waiting for you: the chat did not continue on its own";
+    const { prefixes, bodies } = loadWorker();
+    const go = readFileSync(resolve(__dirname, "../../../internal/webpush/webpush.go"), "utf8");
+    for (const sent of [whole, "⏸ Waiting for you: ", CHAT_STOPPED]) expect(go).toContain(`"${sent}"`);
+    for (const language of Object.keys(prefixes)) {
+      const [title] = await push({ json: () => ({ title: whole }) }, loadWorker(language, undefined, true));
+      expect(title, language).toBe(prefixes[language][whole]);
+      expect(prefixes[language]["⏸ Waiting for you: "], language).toBeTruthy();
+      expect(bodies[language][CHAT_STOPPED], language).toBeTruthy();
+    }
   });
 
   // The Portuguese prefixes are Brazilian Portuguese, as pt.json is (#2463).
@@ -149,6 +183,7 @@ describe("sw.js push", () => {
     ["⏸ Patrol paused after repeated failures: ", "⏸ Patrulha pausada após falhas repetidas: "],
     ["✗ Timer failed: ", "✗ Falha no temporizador: "],
     ["⚠ Timer needs attention: ", "⚠ O temporizador precisa de atenção: "],
+    ["⏸ Waiting for you: ", "⏸ Aguardando sua resposta: "],
     ["⏸ Waiting for you: the chat did not continue on its own", "⏸ Aguardando sua resposta: a conversa não continuou automaticamente"],
   ];
 
@@ -157,7 +192,7 @@ describe("sw.js push", () => {
   });
 
   it.each(PT_PREFIXES)("shows %j in Brazilian Portuguese", async (english, portuguese) => {
-    // A prefix is followed by the task's name; the last is a whole title.
+    // A prefix is followed by a name; the last is a whole title.
     const name = english.endsWith(": ") ? "report" : "";
     const [title] = await push({ json: () => ({ title: english + name }) }, loadWorker("pt-BR", undefined, true));
     expect(title).toBe(portuguese + name);

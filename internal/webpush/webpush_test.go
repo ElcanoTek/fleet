@@ -190,7 +190,7 @@ func TestNilServiceIsNoOp(t *testing.T) {
 	if err := svc.SendEvent(context.Background(), notify.Event{Status: notify.StatusSuccess, Audience: "u@x.com"}); err != nil {
 		t.Errorf("nil SendEvent: %v", err)
 	}
-	if err := svc.NotifyApprovalRequired(context.Background(), "u@x.com", "conv-1", "send_email"); err != nil {
+	if err := svc.NotifyApprovalRequired(context.Background(), "u@x.com", "conv-1", "Dell pacing", "Send email"); err != nil {
 		t.Errorf("nil NotifyApprovalRequired: %v", err)
 	}
 }
@@ -363,7 +363,7 @@ func TestSendEvent_Gating(t *testing.T) {
 	}
 }
 
-// TestNotifyApprovalRequired: high urgency, tool-name-only title, and the
+// TestNotifyApprovalRequired: high urgency and the
 // FLEET_PUSH_ON_APPROVAL_REQUEST gate.
 func TestNotifyApprovalRequired(t *testing.T) {
 	st := &fakeStore{subs: []store.PushSubscription{testSubscription(t, "https://fcm.googleapis.com/fcm/send/ep")}}
@@ -373,7 +373,7 @@ func TestNotifyApprovalRequired(t *testing.T) {
 	if !svc.ApprovalPushEnabled() {
 		t.Fatal("ApprovalPushEnabled must be true for an enabled service")
 	}
-	if err := svc.NotifyApprovalRequired(context.Background(), "u@x.com", "conv-1", "mcp_sendgrid_send_email"); err != nil {
+	if err := svc.NotifyApprovalRequired(context.Background(), "u@x.com", "conv-1", "Dell pacing", "Send email · SendGrid"); err != nil {
 		t.Fatalf("NotifyApprovalRequired: %v", err)
 	}
 	if len(relay.requests) != 1 {
@@ -387,7 +387,7 @@ func TestNotifyApprovalRequired(t *testing.T) {
 	if svc.ApprovalPushEnabled() {
 		t.Error("ApprovalPushEnabled must honor the flag")
 	}
-	if err := svc.NotifyApprovalRequired(context.Background(), "u@x.com", "conv-1", "x"); err != nil {
+	if err := svc.NotifyApprovalRequired(context.Background(), "u@x.com", "conv-1", "", "x"); err != nil {
 		t.Fatalf("NotifyApprovalRequired flag off: %v", err)
 	}
 	if len(relay.requests) != 1 {
@@ -417,10 +417,10 @@ func TestNotifyApprovalFinishedAndResumeSkipped(t *testing.T) {
 	relay := &fakeRelay{}
 	svc := newTestService(t, st, relay)
 
-	if err := svc.NotifyApprovalFinished(context.Background(), "u@x.com", "conv-1", "Create 12 deals on PubMatic", false, false); err != nil {
+	if err := svc.NotifyApprovalFinished(context.Background(), "u@x.com", "conv-1", "Dell pacing", "Create 12 deals on PubMatic", false, false); err != nil {
 		t.Fatalf("NotifyApprovalFinished: %v", err)
 	}
-	if err := svc.NotifyResumeSkipped(context.Background(), "u@x.com", "conv-1"); err != nil {
+	if err := svc.NotifyResumeSkipped(context.Background(), "u@x.com", "conv-1", "Dell pacing"); err != nil {
 		t.Fatalf("NotifyResumeSkipped: %v", err)
 	}
 	if len(relay.requests) != 2 {
@@ -434,29 +434,86 @@ func TestNotifyApprovalFinishedAndResumeSkipped(t *testing.T) {
 	}
 
 	svc.cfg.OnApprovalRequest = false
-	_ = svc.NotifyApprovalFinished(context.Background(), "u@x.com", "conv-1", "x", true, false)
-	_ = svc.NotifyResumeSkipped(context.Background(), "u@x.com", "conv-1")
+	_ = svc.NotifyApprovalFinished(context.Background(), "u@x.com", "conv-1", "", "x", true, false)
+	_ = svc.NotifyResumeSkipped(context.Background(), "u@x.com", "conv-1", "Dell pacing")
 	if len(relay.requests) != 2 {
 		t.Error("FLEET_PUSH_ON_APPROVAL_REQUEST=false must suppress both")
 	}
 	var nilSvc *Service
-	if err := nilSvc.NotifyApprovalFinished(context.Background(), "u@x.com", "c", "x", false, false); err != nil {
+	if err := nilSvc.NotifyApprovalFinished(context.Background(), "u@x.com", "c", "", "x", false, false); err != nil {
 		t.Errorf("nil NotifyApprovalFinished: %v", err)
 	}
 }
 
-func TestApprovalFinishedTitle(t *testing.T) {
-	if got := approvalFinishedTitle("Create 12 deals", false, false); got != "✓ Done: Create 12 deals" {
-		t.Errorf("success title = %q", got)
+// A chat push says which chat in its title and what is waiting or finished
+// there in its body, read back here the way the browser reads it. With no name
+// to show, the action follows the prefix and there is no body.
+func TestChatPushesNameTheChat(t *testing.T) {
+	const chat, action = "Dell pacing", "Create 12 deals on PubMatic"
+	ctx := context.Background()
+	approval := func(chat string) func(*Service) error {
+		return func(s *Service) error { return s.NotifyApprovalRequired(ctx, "u@x.com", "c1", chat, action) }
 	}
-	if got := approvalFinishedTitle("mcp_x_execute_plan", true, false); got != "✗ Not applied: mcp_x_execute_plan" {
-		t.Errorf("failure title = %q", got)
+	finished := func(chat string, failed, unknown bool) func(*Service) error {
+		return func(s *Service) error {
+			return s.NotifyApprovalFinished(ctx, "u@x.com", "c1", chat, action, failed, unknown)
+		}
 	}
-	// A call that may have taken effect is neither done nor not applied,
-	// whatever its error bit says.
-	if got := approvalFinishedTitle("Create 12 deals", true, true); got != "⚠ May have been applied, please check: Create 12 deals" {
-		t.Errorf("unknown title = %q", got)
+	skipped := func(chat string) func(*Service) error {
+		return func(s *Service) error { return s.NotifyResumeSkipped(ctx, "u@x.com", "c1", chat) }
 	}
+	for name, tc := range map[string]struct {
+		send        func(*Service) error
+		title, body string
+	}{
+		"approval":             {approval(chat), "⚠ Approval needed: Dell pacing", action},
+		"approval, no name":    {approval(""), "⚠ Approval needed: " + action, ""},
+		"done":                 {finished(chat, false, false), "✓ Done: Dell pacing", action},
+		"done, no name":        {finished("", false, false), "✓ Done: " + action, ""},
+		"not applied":          {finished(chat, true, false), "✗ Not applied: Dell pacing", action},
+		"not applied, no name": {finished("", true, false), "✗ Not applied: " + action, ""},
+		// A call that may have taken effect is neither done nor not applied,
+		// whatever its error bit says.
+		"unknown":          {finished(chat, true, true), "⚠ May have been applied, please check: Dell pacing", action},
+		"skipped":          {skipped(chat), "⏸ Waiting for you: Dell pacing", "The chat did not continue on its own."},
+		"skipped, no name": {skipped(""), "⏸ Waiting for you: the chat did not continue on its own", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sub, key, auth := readableSubscription(t)
+			relay := &fakeRelay{}
+			if err := tc.send(newTestService(t, &fakeStore{subs: []store.PushSubscription{sub}}, relay)); err != nil {
+				t.Fatal(err)
+			}
+			if len(relay.bodies) != 1 {
+				t.Fatalf("got %d sends, want 1", len(relay.bodies))
+			}
+			plain, _, _ := bytes.Cut(decryptAsBrowser(t, relay.bodies[0], key, auth), []byte{paddingDelimiter})
+			var got pushPayload
+			if err := json.Unmarshal(plain, &got); err != nil {
+				t.Fatalf("payload %q: %v", plain, err)
+			}
+			if got.Title != tc.title || got.Body != tc.body || !strings.HasSuffix(got.URL, "/chat?c=c1") {
+				t.Errorf("payload = %+v, want title %q, body %q and the chat's link", got, tc.title, tc.body)
+			}
+		})
+	}
+}
+
+// readableSubscription is testSubscription with the browser's half kept, so
+// the test can read what was sent to it.
+func readableSubscription(t *testing.T) (store.PushSubscription, *ecdh.PrivateKey, []byte) {
+	t.Helper()
+	key, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := testSubscription(t, "https://fcm.googleapis.com/fcm/send/ep")
+	sub.KeysP256dh = base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes())
+	auth, err := base64.RawURLEncoding.DecodeString(sub.KeysAuth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sub, key, auth
 }
 
 // A chat notification opens its conversation (?c=, which the chat page

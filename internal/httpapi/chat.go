@@ -1938,6 +1938,8 @@ func (s *Server) newTurnStager(ctx context.Context, conv *store.Conversation, us
 		},
 		autoApproveInTest: s.cfg.AutoApproveInTest,
 		push:              s.push,
+		chatPushTitle:     s.chatPushTitle,
+		connectorName:     s.connectorDisplayName,
 		fireAlert: func(approval *store.Approval) {
 			s.fireApprovalAlerts(approval, ownerEmail, conv.Title)
 			s.announceApproval(approval)

@@ -59,7 +59,9 @@ async function notificationLanguage() {
 }
 
 // These are the fixed prefixes emitted by internal/webpush. The suffix can
-// contain a task name or tool identifier and is always retained verbatim.
+// contain a task's, a chat's or an action's name and is always retained
+// verbatim. The first match wins, so a prefix that begins another ("Waiting
+// for you: ") comes after it.
 const notificationPrefixes = {
   es: {
     "✓ Task complete: ": "✓ Tarea completada: ",
@@ -74,6 +76,7 @@ const notificationPrefixes = {
     "⚠ May have been applied, please check: ": "⚠ Puede que se haya aplicado, compruébalo: ",
     "✓ Done: ": "✓ Hecho: ",
     "⏸ Waiting for you: the chat did not continue on its own": "⏸ Esperando tu respuesta: el chat no continuó automáticamente",
+    "⏸ Waiting for you: ": "⏸ Esperando tu respuesta: ",
     "✗ Patrol failed: ": "✗ Patrulla fallida: ",
     "⚠ Patrol needs attention: ": "⚠ La patrulla necesita atención: ",
     "⏸ Patrol paused after repeated failures: ": "⏸ Patrulla en pausa tras varios fallos: ",
@@ -93,6 +96,7 @@ const notificationPrefixes = {
     "⚠ May have been applied, please check: ": "⚠ Pode ter sido aplicado, verifique: ",
     "✓ Done: ": "✓ Concluído: ",
     "⏸ Waiting for you: the chat did not continue on its own": "⏸ Aguardando sua resposta: a conversa não continuou automaticamente",
+    "⏸ Waiting for you: ": "⏸ Aguardando sua resposta: ",
     "✗ Patrol failed: ": "✗ Falha na patrulha: ",
     "⚠ Patrol needs attention: ": "⚠ A patrulha precisa de atenção: ",
     "⏸ Patrol paused after repeated failures: ": "⏸ Patrulha pausada após falhas repetidas: ",
@@ -112,6 +116,7 @@ const notificationPrefixes = {
     "⚠ May have been applied, please check: ": "⚠ Möglicherweise angewendet, bitte prüfen: ",
     "✓ Done: ": "✓ Erledigt: ",
     "⏸ Waiting for you: the chat did not continue on its own": "⏸ Warten auf Sie: Der Chat wurde nicht automatisch fortgesetzt",
+    "⏸ Waiting for you: ": "⏸ Warten auf Sie: ",
     "✗ Patrol failed: ": "✗ Patrouille fehlgeschlagen: ",
     "⚠ Patrol needs attention: ": "⚠ Patrouille braucht Aufmerksamkeit: ",
     "⏸ Patrol paused after repeated failures: ": "⏸ Patrouille nach wiederholten Fehlern pausiert: ",
@@ -131,6 +136,7 @@ const notificationPrefixes = {
     "⚠ May have been applied, please check: ": "⚠ Peut-être appliqué, à vérifier : ",
     "✓ Done: ": "✓ Terminé : ",
     "⏸ Waiting for you: the chat did not continue on its own": "⏸ En attente de votre réponse : le chat ne s’est pas poursuivi automatiquement",
+    "⏸ Waiting for you: ": "⏸ En attente de votre réponse : ",
     "✗ Patrol failed: ": "✗ Échec de la patrouille : ",
     "⚠ Patrol needs attention: ": "⚠ La patrouille demande votre attention : ",
     "⏸ Patrol paused after repeated failures: ": "⏸ Patrouille en pause après des échecs répétés : ",
@@ -150,6 +156,7 @@ const notificationPrefixes = {
     "⚠ May have been applied, please check: ": "⚠ Potrebbe essere stato applicato, verifica: ",
     "✓ Done: ": "✓ Fatto: ",
     "⏸ Waiting for you: the chat did not continue on its own": "⏸ In attesa della tua risposta: la chat non è proseguita automaticamente",
+    "⏸ Waiting for you: ": "⏸ In attesa della tua risposta: ",
     "✗ Patrol failed: ": "✗ Pattuglia fallita: ",
     "⚠ Patrol needs attention: ": "⚠ La pattuglia richiede attenzione: ",
     "⏸ Patrol paused after repeated failures: ": "⏸ Pattuglia in pausa dopo ripetuti errori: ",
@@ -169,6 +176,7 @@ const notificationPrefixes = {
     "⚠ May have been applied, please check: ": "⚠ शायद लागू हो गया है, कृपया जाँचें: ",
     "✓ Done: ": "✓ पूर्ण: ",
     "⏸ Waiting for you: the chat did not continue on its own": "⏸ आपकी प्रतीक्षा में: चैट स्वतः आगे नहीं बढ़ी",
+    "⏸ Waiting for you: ": "⏸ आपकी प्रतीक्षा में: ",
     "✗ Patrol failed: ": "✗ पैट्रोल विफल: ",
     "⚠ Patrol needs attention: ": "⚠ पैट्रोल पर ध्यान देने की ज़रूरत है: ",
     "⏸ Patrol paused after repeated failures: ": "⏸ बार-बार विफल होने के बाद पैट्रोल रोका गया: ",
@@ -188,6 +196,7 @@ const notificationPrefixes = {
     "⚠ May have been applied, please check: ": "⚠ হয়তো প্রয়োগ হয়েছে, অনুগ্রহ করে যাচাই করুন: ",
     "✓ Done: ": "✓ সম্পন্ন: ",
     "⏸ Waiting for you: the chat did not continue on its own": "⏸ আপনার অপেক্ষায়: চ্যাট নিজে থেকে এগিয়ে যায়নি",
+    "⏸ Waiting for you: ": "⏸ আপনার অপেক্ষায়: ",
     "✗ Patrol failed: ": "✗ প্যাট্রোল ব্যর্থ হয়েছে: ",
     "⚠ Patrol needs attention: ": "⚠ প্যাট্রোলে মনোযোগ প্রয়োজন: ",
     "⏸ Patrol paused after repeated failures: ": "⏸ বারবার ব্যর্থ হওয়ায় প্যাট্রোল বিরতি দেওয়া হয়েছে: ",
@@ -207,6 +216,7 @@ const notificationPrefixes = {
     "⚠ May have been applied, please check: ": "⚠ Можливо, застосовано, перевірте: ",
     "✓ Done: ": "✓ Готово: ",
     "⏸ Waiting for you: the chat did not continue on its own": "⏸ Очікування на вас: чат не продовжився автоматично",
+    "⏸ Waiting for you: ": "⏸ Очікування на вас: ",
     "✗ Patrol failed: ": "✗ Помилка патруля: ",
     "⚠ Patrol needs attention: ": "⚠ Патруль потребує уваги: ",
     "⏸ Patrol paused after repeated failures: ": "⏸ Патруль призупинено після повторних помилок: ",
@@ -226,6 +236,7 @@ const notificationPrefixes = {
     "⚠ May have been applied, please check: ": "⚠ 可能已应用，请检查：",
     "✓ Done: ": "✓ 完成：",
     "⏸ Waiting for you: the chat did not continue on its own": "⏸ 等待您操作：对话未能自动继续",
+    "⏸ Waiting for you: ": "⏸ 等待您操作：",
     "✗ Patrol failed: ": "✗ 巡检失败：",
     "⚠ Patrol needs attention: ": "⚠ 巡检需要关注：",
     "⏸ Patrol paused after repeated failures: ": "⏸ 巡检因多次失败已暂停：",
@@ -245,6 +256,7 @@ const notificationPrefixes = {
     "⚠ May have been applied, please check: ": "⚠ 適用された可能性があります。ご確認ください：",
     "✓ Done: ": "✓ 完了：",
     "⏸ Waiting for you: the chat did not continue on its own": "⏸ 応答待ち：チャットが自動で続行されませんでした",
+    "⏸ Waiting for you: ": "⏸ 応答待ち：",
     "✗ Patrol failed: ": "✗ パトロール失敗: ",
     "⚠ Patrol needs attention: ": "⚠ パトロールに対応が必要です: ",
     "⏸ Patrol paused after repeated failures: ": "⏸ 失敗が続いたためパトロールを一時停止: ",
@@ -264,6 +276,7 @@ const notificationPrefixes = {
     "⚠ May have been applied, please check: ": "⚠ 적용되었을 수 있으니 확인하세요: ",
     "✓ Done: ": "✓ 완료: ",
     "⏸ Waiting for you: the chat did not continue on its own": "⏸ 응답 대기 중: 채팅이 자동으로 계속되지 않았습니다",
+    "⏸ Waiting for you: ": "⏸ 응답 대기 중: ",
     "✗ Patrol failed: ": "✗ 패트롤 실패: ",
     "⚠ Patrol needs attention: ": "⚠ 패트롤에 주의 필요: ",
     "⏸ Patrol paused after repeated failures: ": "⏸ 반복된 실패로 패트롤 일시 중지됨: ",
@@ -283,6 +296,7 @@ const notificationPrefixes = {
     "⚠ May have been applied, please check: ": "⚠ Возможно, применено, проверьте: ",
     "✓ Done: ": "✓ Готово: ",
     "⏸ Waiting for you: the chat did not continue on its own": "⏸ Ожидание ответа: чат не продолжился автоматически",
+    "⏸ Waiting for you: ": "⏸ Ожидание ответа: ",
     "✗ Patrol failed: ": "✗ Ошибка патруля: ",
     "⚠ Patrol needs attention: ": "⚠ Патруль требует внимания: ",
     "⏸ Patrol paused after repeated failures: ": "⏸ Патруль приостановлен после повторных ошибок: ",
@@ -302,6 +316,7 @@ const notificationPrefixes = {
     "⚠ May have been applied, please check: ": "⚠ ربما تم تطبيقه، يُرجى التحقق: ",
     "✓ Done: ": "✓ تم: ",
     "⏸ Waiting for you: the chat did not continue on its own": "⏸ بانتظارك: لم تستمر المحادثة تلقائياً",
+    "⏸ Waiting for you: ": "⏸ بانتظارك: ",
     "✗ Patrol failed: ": "✗ فشلت الدورية: ",
     "⚠ Patrol needs attention: ": "⚠ الدورية تحتاج إلى انتباه: ",
     "⏸ Patrol paused after repeated failures: ": "⏸ أُوقفت الدورية مؤقتًا بعد إخفاقات متكررة: ",
@@ -321,6 +336,7 @@ const notificationPrefixes = {
     "⚠ May have been applied, please check: ": "⚠ ייתכן שהוחל, כדאי לבדוק: ",
     "✓ Done: ": "✓ בוצע: ",
     "⏸ Waiting for you: the chat did not continue on its own": "⏸ ממתין לך: הצ׳אט לא המשיך אוטומטית",
+    "⏸ Waiting for you: ": "⏸ ממתין לך: ",
     "✗ Patrol failed: ": "✗ הסיור נכשל: ",
     "⚠ Patrol needs attention: ": "⚠ הסיור דורש תשומת לב: ",
     "⏸ Patrol paused after repeated failures: ": "⏸ הסיור הושהה אחרי כשלים חוזרים: ",
@@ -340,6 +356,7 @@ const notificationPrefixes = {
     "⚠ May have been applied, please check: ": "⚠ Być może zastosowano, sprawdź: ",
     "✓ Done: ": "✓ Gotowe: ",
     "⏸ Waiting for you: the chat did not continue on its own": "⏸ Oczekiwanie na Ciebie: czat nie był kontynuowany automatycznie",
+    "⏸ Waiting for you: ": "⏸ Oczekiwanie na Ciebie: ",
     "✗ Patrol failed: ": "✗ Patrol nie powiódł się: ",
     "⚠ Patrol needs attention: ": "⚠ Patrol wymaga uwagi: ",
     "⏸ Patrol paused after repeated failures: ": "⏸ Patrol wstrzymany po powtarzających się błędach: ",
@@ -359,6 +376,7 @@ const notificationPrefixes = {
     "⚠ May have been applied, please check: ": "⚠ Mogelijk toegepast, controleer dit: ",
     "✓ Done: ": "✓ Klaar: ",
     "⏸ Waiting for you: the chat did not continue on its own": "⏸ Wachten op jou: de chat ging niet automatisch verder",
+    "⏸ Waiting for you: ": "⏸ Wachten op jou: ",
     "✗ Patrol failed: ": "✗ Patrouille mislukt: ",
     "⚠ Patrol needs attention: ": "⚠ Patrouille heeft aandacht nodig: ",
     "⏸ Patrol paused after repeated failures: ": "⏸ Patrouille gepauzeerd na herhaalde fouten: ",
@@ -378,6 +396,7 @@ const notificationPrefixes = {
     "⚠ May have been applied, please check: ": "⚠ Uygulanmış olabilir, lütfen kontrol edin: ",
     "✓ Done: ": "✓ Tamamlandı: ",
     "⏸ Waiting for you: the chat did not continue on its own": "⏸ Sizi bekliyor: sohbet otomatik olarak devam etmedi",
+    "⏸ Waiting for you: ": "⏸ Sizi bekliyor: ",
     "✗ Patrol failed: ": "✗ Devriye başarısız: ",
     "⚠ Patrol needs attention: ": "⚠ Devriye ilgilenilmesini bekliyor: ",
     "⏸ Patrol paused after repeated failures: ": "⏸ Devriye art arda başarısızlıktan sonra duraklatıldı: ",
@@ -386,10 +405,13 @@ const notificationPrefixes = {
   },
 };
 
-// Why a patrol's run went wrong: the whole body of its notification
-// (internal/httpapi/patrol_alerts.go), in the words the app uses for it.
+// Bodies that are one of fleet's own sentences, matched whole: why a patrol's
+// run went wrong (internal/httpapi/patrol_alerts.go), in the words the app uses
+// for it, and that a chat did not carry on (internal/webpush). Any other body
+// (the action a chat waits on) is shown as sent.
 const notificationBodies = {
   es: {
+    "The chat did not continue on its own.": "El chat no continuó automáticamente.",
     "A connector needs signing in again.": "Un conector necesita que se vuelva a iniciar sesión.",
     "The AI model did not answer.": "El modelo de IA no respondió.",
     "The AI provider account is out of credits.": "La cuenta del proveedor de IA se ha quedado sin créditos.",
@@ -403,6 +425,7 @@ const notificationBodies = {
     "Something went wrong during the run.": "Algo salió mal durante la ejecución.",
   },
   pt: {
+    "The chat did not continue on its own.": "A conversa não continuou automaticamente.",
     "A connector needs signing in again.": "Um conector precisa de um novo login.",
     "The AI model did not answer.": "O modelo de IA não respondeu.",
     "The AI provider account is out of credits.": "A conta do provedor de IA está sem créditos.",
@@ -416,6 +439,7 @@ const notificationBodies = {
     "Something went wrong during the run.": "Algo deu errado durante a execução.",
   },
   de: {
+    "The chat did not continue on its own.": "Der Chat wurde nicht automatisch fortgesetzt.",
     "A connector needs signing in again.": "Bei einem Konnektor ist eine erneute Anmeldung nötig.",
     "The AI model did not answer.": "Das KI-Modell hat nicht geantwortet.",
     "The AI provider account is out of credits.": "Das Guthaben beim KI-Anbieter ist aufgebraucht.",
@@ -429,6 +453,7 @@ const notificationBodies = {
     "Something went wrong during the run.": "Während des Laufs ist etwas schiefgegangen.",
   },
   fr: {
+    "The chat did not continue on its own.": "Le chat ne s’est pas poursuivi automatiquement.",
     "A connector needs signing in again.": "Un connecteur nécessite une nouvelle connexion.",
     "The AI model did not answer.": "Le modèle d’IA n’a pas répondu.",
     "The AI provider account is out of credits.": "Le compte du fournisseur d’IA n’a plus de crédits.",
@@ -442,6 +467,7 @@ const notificationBodies = {
     "Something went wrong during the run.": "Un problème est survenu pendant l’exécution.",
   },
   it: {
+    "The chat did not continue on its own.": "La chat non è proseguita automaticamente.",
     "A connector needs signing in again.": "Un connettore richiede un nuovo accesso.",
     "The AI model did not answer.": "Il modello di IA non ha risposto.",
     "The AI provider account is out of credits.": "L'account del provider di IA ha esaurito i crediti.",
@@ -455,6 +481,7 @@ const notificationBodies = {
     "Something went wrong during the run.": "Qualcosa è andato storto durante l'esecuzione.",
   },
   hi: {
+    "The chat did not continue on its own.": "चैट स्वतः आगे नहीं बढ़ी।",
     "A connector needs signing in again.": "एक कनेक्टर में फिर से साइन इन करना ज़रूरी है।",
     "The AI model did not answer.": "AI मॉडल ने जवाब नहीं दिया।",
     "The AI provider account is out of credits.": "AI प्रदाता खाते के क्रेडिट समाप्त हो गए हैं।",
@@ -468,6 +495,7 @@ const notificationBodies = {
     "Something went wrong during the run.": "रन के दौरान कुछ गड़बड़ हो गई।",
   },
   bn: {
+    "The chat did not continue on its own.": "চ্যাট নিজে থেকে এগিয়ে যায়নি।",
     "A connector needs signing in again.": "একটি কানেক্টরে আবার সাইন ইন করা প্রয়োজন।",
     "The AI model did not answer.": "AI মডেল উত্তর দেয়নি।",
     "The AI provider account is out of credits.": "AI প্রদানকারীর অ্যাকাউন্টে আর ক্রেডিট নেই।",
@@ -481,6 +509,7 @@ const notificationBodies = {
     "Something went wrong during the run.": "রান চলাকালীন কিছু একটা ভুল হয়েছে।",
   },
   uk: {
+    "The chat did not continue on its own.": "Чат не продовжився автоматично.",
     "A connector needs signing in again.": "До одного з конекторів потрібно ввійти знову.",
     "The AI model did not answer.": "ШІ-модель не відповіла.",
     "The AI provider account is out of credits.": "На рахунку постачальника ШІ закінчилися кредити.",
@@ -494,6 +523,7 @@ const notificationBodies = {
     "Something went wrong during the run.": "Під час запуску щось пішло не так.",
   },
   zh: {
+    "The chat did not continue on its own.": "对话未能自动继续。",
     "A connector needs signing in again.": "有一个连接器需要重新登录。",
     "The AI model did not answer.": "AI 模型没有响应。",
     "The AI provider account is out of credits.": "AI 提供商账户的额度已用完。",
@@ -507,6 +537,7 @@ const notificationBodies = {
     "Something went wrong during the run.": "运行过程中出现了问题。",
   },
   ja: {
+    "The chat did not continue on its own.": "チャットが自動で続行されませんでした。",
     "A connector needs signing in again.": "再度サインインが必要なコネクタがあります。",
     "The AI model did not answer.": "AI モデルが応答しませんでした。",
     "The AI provider account is out of credits.": "AI プロバイダーのアカウントのクレジットがなくなりました。",
@@ -520,6 +551,7 @@ const notificationBodies = {
     "Something went wrong during the run.": "実行中に問題が発生しました。",
   },
   ko: {
+    "The chat did not continue on its own.": "채팅이 자동으로 계속되지 않았습니다.",
     "A connector needs signing in again.": "다시 로그인해야 하는 커넥터가 있습니다.",
     "The AI model did not answer.": "AI 모델이 응답하지 않았습니다.",
     "The AI provider account is out of credits.": "AI 제공업체 계정의 크레딧이 모두 소진되었습니다.",
@@ -533,6 +565,7 @@ const notificationBodies = {
     "Something went wrong during the run.": "실행 중에 문제가 발생했습니다.",
   },
   ru: {
+    "The chat did not continue on its own.": "Чат не продолжился автоматически.",
     "A connector needs signing in again.": "В один из коннекторов нужно войти заново.",
     "The AI model did not answer.": "ИИ-модель не ответила.",
     "The AI provider account is out of credits.": "На счёте провайдера ИИ закончились кредиты.",
@@ -546,6 +579,7 @@ const notificationBodies = {
     "Something went wrong during the run.": "Во время запуска что-то пошло не так.",
   },
   ar: {
+    "The chat did not continue on its own.": "لم تستمر المحادثة تلقائياً.",
     "A connector needs signing in again.": "يحتاج أحد الموصلات إلى تسجيل الدخول من جديد.",
     "The AI model did not answer.": "لم يستجب نموذج الذكاء الاصطناعي.",
     "The AI provider account is out of credits.": "نفد رصيد حساب مزوّد الذكاء الاصطناعي.",
@@ -559,6 +593,7 @@ const notificationBodies = {
     "Something went wrong during the run.": "حدث خطأ ما أثناء التشغيل.",
   },
   he: {
+    "The chat did not continue on its own.": "הצ׳אט לא המשיך אוטומטית.",
     "A connector needs signing in again.": "יש מחבר שצריך להתחבר אליו מחדש.",
     "The AI model did not answer.": "מודל ה-AI לא הגיב.",
     "The AI provider account is out of credits.": "נגמרו הקרדיטים בחשבון של ספק ה-AI.",
@@ -572,6 +607,7 @@ const notificationBodies = {
     "Something went wrong during the run.": "משהו השתבש במהלך ההרצה.",
   },
   pl: {
+    "The chat did not continue on its own.": "Czat nie był kontynuowany automatycznie.",
     "A connector needs signing in again.": "Do jednego z konektorów trzeba zalogować się ponownie.",
     "The AI model did not answer.": "Model AI nie odpowiedział.",
     "The AI provider account is out of credits.": "Na koncie dostawcy AI skończyły się środki.",
@@ -585,6 +621,7 @@ const notificationBodies = {
     "Something went wrong during the run.": "Podczas uruchomienia coś poszło nie tak.",
   },
   nl: {
+    "The chat did not continue on its own.": "De chat ging niet automatisch verder.",
     "A connector needs signing in again.": "Bij een connector moet opnieuw worden ingelogd.",
     "The AI model did not answer.": "Het AI-model gaf geen antwoord.",
     "The AI provider account is out of credits.": "Het tegoed van het account bij de AI-provider is op.",
@@ -598,6 +635,7 @@ const notificationBodies = {
     "Something went wrong during the run.": "Er ging iets mis tijdens de uitvoering.",
   },
   tr: {
+    "The chat did not continue on its own.": "Sohbet otomatik olarak devam etmedi.",
     "A connector needs signing in again.": "Bir bağlayıcıda yeniden oturum açılması gerekiyor.",
     "The AI model did not answer.": "Yapay zekâ modeli yanıt vermedi.",
     "The AI provider account is out of credits.": "Yapay zekâ sağlayıcısı hesabının kredisi bitti.",

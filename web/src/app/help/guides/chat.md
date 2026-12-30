@@ -747,10 +747,13 @@ and once when
 something you are not watching. You also get one when
 [a patrol goes wrong](#when-a-patrol-goes-wrong), and
 [Cards that ask for a decision](#6-cards-that-ask-for-a-decision) describes the
-others. The browser asks for permission the first time. An alert shows only a
-short title (the start of the task's prompt and how it went, the action
-waiting on you, or the budget and its window), and for a patrol the reason in
-one of Fleet's own sentences, never the conversation or a result. The switch is per browser and per account, so turn it on in each
+others. The browser asks for permission the first time. An alert about a chat
+names the chat, then the action waiting on you or finished there, so you know
+which one to open; a sealed (Lockdown) chat's name is left out. Other alerts
+show only a short title (the start of the task's prompt and how it went, or the
+budget and its window), and for a patrol the reason in one of Fleet's own
+sentences. No alert shows the conversation or a result. An email draft the
+assistant only shows you sends none. The switch is per browser and per account, so turn it on in each
 browser you want alerts in. A **Viewer** account cannot turn them on: the
 switch is greyed out and the line under it says so (if they were on before the
 account became a Viewer, it can still turn them off). They work in Chrome,
@@ -1601,7 +1604,7 @@ after a reload, and it switches to the outcome by itself when the action ends,
 without **Check result**. If you have turned on browser notifications
 (**Settings → General → Browser notifications**), you also get one when
 such an action finishes (**✓ Done**, **✗ Not applied**, or **⚠ May have been applied, please check**,
-named by the card's title), and one when the assistant could not carry on by itself after a card
+with the chat's name and the action), and one when the assistant could not carry on by itself after a card
 was approved, declined or timed out; clicking it opens the conversation, in
 your Chat tab if you have one open (it reloads, so an unsent message there is
 lost) or in a new one. Safari on
