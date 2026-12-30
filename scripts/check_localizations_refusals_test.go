@@ -81,6 +81,7 @@ func TestBackendErrorCatalogKnowsRefusalsFromOutsideTheHandlers(t *testing.T) {
 		(&budget.ExceededError{
 			Budget: models.Budget{Scope: "user", PrincipalID: "a@example.com", Window: "month"}, WindowEnd: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 		}).SkipReason(),
+		(&budget.ExceededError{Budget: models.Budget{Scope: "user", PrincipalID: "a@example.com", Window: "month"}}).EndReason(),
 	)
 
 	// The chat composer's check of the chosen model, which a refused turn

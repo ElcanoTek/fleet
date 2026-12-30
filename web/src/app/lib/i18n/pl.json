@@ -7043,6 +7043,7 @@
   "the subject is empty: write one": "temat jest pusty: wpisz go",
   "the subject is longer than {0} characters: shorten it": "temat jest dłuższy niż {0} znaków: skróć go",
   "the summary could not be saved; try again": "nie udało się zapisać podsumowania; spróbuj ponownie",
+  "the task ended: its last run was skipped because the budget of {0} had reached its limit": "zadanie zostało zakończone: jego ostatnie uruchomienie pominięto, ponieważ budżet {0} osiągnął limit",
   "the top {0} are {1} of all tokens": "pierwsze {0} stanowi {1} wszystkich tokenów",
   "the top {0} are {1} of the total cost": "pierwsze {0} stanowi {1} całkowitego kosztu",
   "the turn ended before its input was saved": "tura zakończyła się przed zapisaniem danych wejściowych",

@@ -99,8 +99,12 @@ func TestBudgetGate_LastOccurrenceEndsWithTheReason(t *testing.T) {
 	if got.Status != models.TaskStatusCancelled || got.CompletedAt == nil {
 		t.Fatalf("task = %s, completed %v; want it ended", got.Status, got.CompletedAt)
 	}
-	if got.SkipCount != 1 || got.LastSkipAt == nil || got.LastSkipReason == nil || !strings.Contains(*got.LastSkipReason, "alice@example.com") {
-		t.Errorf("%d skips at %v, reason %v; want the budget's", got.SkipCount, got.LastSkipAt, got.LastSkipReason)
+	if got.SkipCount != 1 || got.LastSkipAt == nil || got.LastSkipReason == nil {
+		t.Fatalf("%d skips at %v, reason %v; want one with its reason", got.SkipCount, got.LastSkipAt, got.LastSkipReason)
+	}
+	// Not the reason of a task that has runs to come.
+	if want := "the task ended: its last run was skipped because the budget of alice@example.com had reached its limit"; *got.LastSkipReason != want {
+		t.Errorf("reason = %q, want %q", *got.LastSkipReason, want)
 	}
 }
 

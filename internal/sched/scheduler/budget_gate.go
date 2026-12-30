@@ -81,7 +81,7 @@ func (g *tickGate) admit(task *models.Task) bool {
 	}
 	reason := exceeded.SkipReason()
 	if task.Recurrence != "" {
-		s.skipOccurrence(task, reason, "budget")
+		s.skipOccurrence(task, reason, exceeded.EndReason(), "budget")
 		return false
 	}
 	if task.LastSkipReason != nil && *task.LastSkipReason == reason {

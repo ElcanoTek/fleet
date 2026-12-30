@@ -633,7 +633,7 @@ var verbatimSources = []verbatimSource{
 	{path: "internal/sched/models/budgets.go", funcs: []string{"BudgetCreate.Validate"}, min: 9},
 	// Why a scheduled task's last run was skipped (last_skip_reason), when its
 	// budget held it: the Operations Center shows it with localizeError.
-	{path: "internal/sched/budget/budget.go", funcs: []string{"ExceededError.SkipReason"}, calls: map[string]int{"fmt.Sprintf": 0}, min: 1},
+	{path: "internal/sched/budget/budget.go", funcs: []string{"ExceededError.SkipReason", "ExceededError.EndReason"}, calls: map[string]int{"fmt.Sprintf": 0}, min: 2},
 	// The Operations Center task form: prompt, tags, run-if gate and SLA.
 	{path: "internal/sched/models/prompt_length.go", funcs: []string{"ValidateTaskPromptLength"}, min: 2},
 	// A prompt's EXECUTION REQUIREMENTS line: why a recurring task's schedule

@@ -7043,6 +7043,7 @@
   "the subject is empty: write one": "der Betreff ist leer: Geben Sie einen ein",
   "the subject is longer than {0} characters: shorten it": "der Betreff ist länger als {0} Zeichen: Kürzen Sie ihn",
   "the summary could not be saved; try again": "die Zusammenfassung konnte nicht gespeichert werden; versuchen Sie es erneut",
+  "the task ended: its last run was skipped because the budget of {0} had reached its limit": "die Aufgabe ist beendet: ihr letzter Lauf wurde übersprungen, weil das Budget von {0} sein Limit erreicht hatte",
   "the top {0} are {1} of all tokens": "die Top {0} machen {1} aller Tokens aus",
   "the top {0} are {1} of the total cost": "die Top {0} machen {1} der Gesamtkosten aus",
   "the turn ended before its input was saved": "der Durchgang wurde beendet, bevor seine Eingabe gespeichert wurde",

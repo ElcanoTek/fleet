@@ -7043,6 +7043,7 @@
   "the subject is empty: write one": "विषय खाली है: एक विषय लिखें",
   "the subject is longer than {0} characters: shorten it": "विषय {0} वर्णों से लंबा है: इसे छोटा करें",
   "the summary could not be saved; try again": "सारांश सहेजा नहीं जा सका; फिर से प्रयास करें",
+  "the task ended: its last run was skipped because the budget of {0} had reached its limit": "टास्क समाप्त हो गया: उसका अंतिम रन छोड़ दिया गया, क्योंकि {0} का बजट अपनी सीमा तक पहुँच गया था",
   "the top {0} are {1} of all tokens": "शीर्ष {0} सभी टोकनों का {1} हैं",
   "the top {0} are {1} of the total cost": "शीर्ष {0} कुल लागत का {1} हैं",
   "the turn ended before its input was saved": "टर्न का इनपुट सहेजे जाने से पहले ही टर्न समाप्त हो गया",

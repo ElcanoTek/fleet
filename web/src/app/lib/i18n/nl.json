@@ -7043,6 +7043,7 @@
   "the subject is empty: write one": "het onderwerp is leeg: schrijf er een",
   "the subject is longer than {0} characters: shorten it": "het onderwerp is langer dan {0} tekens: kort het in",
   "the summary could not be saved; try again": "de samenvatting kon niet worden opgeslagen; probeer het opnieuw",
+  "the task ended: its last run was skipped because the budget of {0} had reached its limit": "de taak is beëindigd: de laatste uitvoering is overgeslagen omdat het budget van {0} de limiet had bereikt",
   "the top {0} are {1} of all tokens": "de top {0} vormt {1} van alle tokens",
   "the top {0} are {1} of the total cost": "de top {0} vormt {1} van de totale kosten",
   "the turn ended before its input was saved": "de beurt is beëindigd voordat de invoer werd opgeslagen",

@@ -472,11 +472,19 @@ func StoppedMessage(x *ExceededError) string {
 		x.Budget.Window, x.Budget.Scope, x.Budget.PrincipalID, strings.ToUpper(what[:1])+what[1:], x.WindowEnd.UTC().Format("2006-01-02 15:04 UTC"))
 }
 
-// SkipReason is what a held scheduled task records as its last skip reason.
+// SkipReason is what a held scheduled task records as its last skip reason
+// while it has a run to come.
 // One whole format, like Error: the browser shows it translated.
 func (e *ExceededError) SkipReason() string {
 	return fmt.Sprintf("the budget of %s has reached its limit; runs go on after %s, or when the limit is raised",
 		e.Budget.PrincipalID, e.WindowEnd.UTC().Format("2006-01-02 15:04 UTC"))
+}
+
+// EndReason is what a recurring task records instead when the skipped run was
+// its last one: nothing goes on, whenever the budget opens.
+func (e *ExceededError) EndReason() string {
+	return fmt.Sprintf("the task ended: its last run was skipped because the budget of %s had reached its limit",
+		e.Budget.PrincipalID)
 }
 
 // deliver runs one alert's sending off the caller's path (in it, for

@@ -7043,6 +7043,7 @@
   "the subject is empty: write one": "konu boş: bir konu yazın",
   "the subject is longer than {0} characters: shorten it": "konu {0} karakterden uzun: kısaltın",
   "the summary could not be saved; try again": "özet kaydedilemedi; yeniden deneyin",
+  "the task ended: its last run was skipped because the budget of {0} had reached its limit": "görev sona erdi: {0} bütçesi sınırına ulaştığı için son çalıştırması atlandı",
   "the top {0} are {1} of all tokens": "en üstteki {0}, tüm belirteçlerin {1} kadarını oluşturuyor",
   "the top {0} are {1} of the total cost": "en üstteki {0}, toplam maliyetin {1} kadarını oluşturuyor",
   "the turn ended before its input was saved": "tur, girdisi kaydedilmeden sona erdi",

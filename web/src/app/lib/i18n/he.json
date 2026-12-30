@@ -7043,6 +7043,7 @@
   "the subject is empty: write one": "הנושא ריק: כתבו נושא",
   "the subject is longer than {0} characters: shorten it": "הנושא ארוך מ-{0} תווים: קצרו אותו",
   "the summary could not be saved; try again": "לא ניתן היה לשמור את הסיכום; נסה שוב",
+  "the task ended: its last run was skipped because the budget of {0} had reached its limit": "המשימה הסתיימה: ההרצה האחרונה שלה דולגה כי התקציב של {0} הגיע לתקרה",
   "the top {0} are {1} of all tokens": "{0} המובילים מהווים {1} מכלל הטוקנים",
   "the top {0} are {1} of the total cost": "{0} המובילים מהווים {1} מהעלות הכוללת",
   "the turn ended before its input was saved": "התור הסתיים לפני שהקלט שלו נשמר",

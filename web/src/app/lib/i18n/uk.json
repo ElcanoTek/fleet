@@ -7043,6 +7043,7 @@
   "the subject is empty: write one": "тема порожня: напишіть її",
   "the subject is longer than {0} characters: shorten it": "тема довша за {0} символів: скоротіть її",
   "the summary could not be saved; try again": "не вдалося зберегти підсумок; спробуйте ще раз",
+  "the task ended: its last run was skipped because the budget of {0} had reached its limit": "завдання завершено: його останній запуск пропущено, бо бюджет {0} досяг ліміту",
   "the top {0} are {1} of all tokens": "перші {0} становлять {1} усіх токенів",
   "the top {0} are {1} of the total cost": "перші {0} становлять {1} загальної вартості",
   "the turn ended before its input was saved": "хід завершився до збереження його вхідних даних",

@@ -7043,6 +7043,7 @@
   "the subject is empty: write one": "件名が空です。入力してください",
   "the subject is longer than {0} characters: shorten it": "件名が {0} 文字を超えています。短くしてください",
   "the summary could not be saved; try again": "要約を保存できませんでした。もう一度お試しください",
+  "the task ended: its last run was skipped because the budget of {0} had reached its limit": "タスクは終了しました。{0} の予算が上限に達していたため、最後の実行はスキップされました",
   "the top {0} are {1} of all tokens": "上位 {0} 件が全トークンの {1} を占めています",
   "the top {0} are {1} of the total cost": "上位 {0} 件が合計コストの {1} を占めています",
   "the turn ended before its input was saved": "入力が保存される前にターンが終了しました",

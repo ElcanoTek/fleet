@@ -7043,6 +7043,7 @@
   "the subject is empty: write one": "主题为空：请填写主题",
   "the subject is longer than {0} characters: shorten it": "主题超过 {0} 个字符：请缩短",
   "the summary could not be saved; try again": "无法保存摘要，请重试",
+  "the task ended: its last run was skipped because the budget of {0} had reached its limit": "任务已结束：由于 {0} 的预算已达上限，其最后一次运行被跳过",
   "the top {0} are {1} of all tokens": "前 {0} 项占全部 Token 的 {1}",
   "the top {0} are {1} of the total cost": "前 {0} 项占总费用的 {1}",
   "the turn ended before its input was saved": "输入尚未保存，轮次即已结束",

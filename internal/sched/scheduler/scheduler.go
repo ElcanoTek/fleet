@@ -1004,12 +1004,13 @@ func (s *Scheduler) handleSkip(task *models.Task, reason string) {
 	if strings.HasPrefix(reason, "check_error:") {
 		class = "check_error"
 	}
-	s.skipOccurrence(task, reason, class)
+	s.skipOccurrence(task, reason, reason, class)
 }
 
-// skipOccurrence is handleSkip for any reason a due run is skipped; class is
-// the metric's label.
-func (s *Scheduler) skipOccurrence(task *models.Task, reason, class string) {
+// skipOccurrence is handleSkip for any reason a due run is skipped. The task
+// records reason, or endReason when the skipped run was the last one before the
+// recurrence's end date, which ends the task. class is the metric's label.
+func (s *Scheduler) skipOccurrence(task *models.Task, reason, endReason, class string) {
 	var nextRun time.Time
 	if task.Recurrence != "" {
 		computed, err := s.storage.ComputeNextRun(task)
@@ -1024,7 +1025,7 @@ func (s *Scheduler) skipOccurrence(task *models.Task, reason, class string) {
 			// reschedule that landed while the gate ran (it may have changed the
 			// recurrence or its end date) invalidates this cancel too.
 			sctx, scancel := s.settleCtx()
-			n, cerr := s.storage.SettleGatedTaskCtx(sctx, task.ID, task.ScheduledFor, reason, models.TaskStatusCancelled)
+			n, cerr := s.storage.SettleGatedTaskCtx(sctx, task.ID, task.ScheduledFor, endReason, models.TaskStatusCancelled)
 			scancel()
 			switch {
 			case cerr != nil:

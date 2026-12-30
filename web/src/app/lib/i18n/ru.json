@@ -7043,6 +7043,7 @@
   "the subject is empty: write one": "тема пуста: напишите её",
   "the subject is longer than {0} characters: shorten it": "тема длиннее {0} символов: сократите её",
   "the summary could not be saved; try again": "не удалось сохранить сводку; повторите попытку",
+  "the task ended: its last run was skipped because the budget of {0} had reached its limit": "задача завершена: её последний запуск пропущен, так как бюджет {0} достиг лимита",
   "the top {0} are {1} of all tokens": "топ-{0} составляют {1} от всех токенов",
   "the top {0} are {1} of the total cost": "топ-{0} составляют {1} от общей стоимости",
   "the turn ended before its input was saved": "ход завершился до сохранения входных данных",

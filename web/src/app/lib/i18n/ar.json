@@ -7043,6 +7043,7 @@
   "the subject is empty: write one": "الموضوع فارغ: اكتب موضوعًا",
   "the subject is longer than {0} characters: shorten it": "الموضوع أطول من {0} حرفًا: اختصره",
   "the summary could not be saved; try again": "تعذّر حفظ الملخص؛ حاول مرة أخرى",
+  "the task ended: its last run was skipped because the budget of {0} had reached its limit": "انتهت المهمة: تم تخطي آخر عملية تشغيل لها لأن ميزانية {0} كانت قد بلغت حدّها",
   "the top {0} are {1} of all tokens": "يمثّل أعلى {0} نسبة {1} من جميع الرموز",
   "the top {0} are {1} of the total cost": "يمثّل أعلى {0} نسبة {1} من التكلفة الإجمالية",
   "the turn ended before its input was saved": "انتهى الدور قبل حفظ إدخاله",
