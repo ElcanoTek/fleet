@@ -226,11 +226,14 @@ const teamListRequest = (): RequestInit => ({
     : {}),
 });
 // What the rail's patrol marks depend on in a chat's schedule list: which
-// patrols there are, their state and their cadence, not the countdown that
+// patrols there are, their state, cadence and health, not the countdown that
 // moves on with every run.
 function scheduleListKey(list: ChatSchedule[]): string {
   return JSON.stringify(
-    list.map((s) => [s.id, s.status, s.title, s.cron_expr ?? s.cron ?? "", s.timezone ?? "", s.duration_seconds ?? 0]),
+    list.map((s) => [
+      s.id, s.status, s.title, s.cron_expr ?? s.cron ?? "", s.timezone ?? "", s.duration_seconds ?? 0,
+      s.last_result ?? "", s.last_cause ?? "", s.pause_reason ?? "",
+    ]),
   );
 }
 // How long to wait before each retry of a failed re-read of a chat this tab
@@ -304,7 +307,7 @@ import {
 import { readChatSession, writeChatSession } from "./chatSessionStore";
 import { takeChatHandoff, type ChatHandoff } from "@/app/shared/sidebar/chatHandoff";
 import { rememberSidebarLibrary } from "@/app/shared/sidebar/useSidebarLibrary";
-import { patrolsChanged } from "@/app/shared/sidebar/targets";
+import { markPatrolsSeen, patrolsChanged } from "@/app/shared/sidebar/targets";
 import { boardManifest } from "./dashboard/board";
 import { DashboardTranscriptContext } from "./dashboard/context";
 import { DashboardBoard, DashboardHud } from "./dashboard/DashboardView";
@@ -7193,6 +7196,25 @@ export function ChatExperience({
     clearPatrolHideHint();
     if (id && !isPendingKey(id)) setPatrolBarHidden(id, false);
   }, [activeConversationId, clearPatrolHideHint, setPatrolBarHidden]);
+  // A patrol fleet paused brings a hidden bar back once, since that is where
+  // Resume is; the person can hide it again. A bar on screen shows what went
+  // wrong, so it is no longer news in the sidebar (docs/PATROL-ALERTS.md).
+  const unseenPatrols = useMemo(
+    () => livePatrols.filter((s) => s.alert_unseen).map((s) => s.id).join(","),
+    [livePatrols],
+  );
+  const pausedUnseen = livePatrols.some((s) => s.alert_unseen && s.pause_reason);
+  useEffect(() => {
+    const id = activeConversationId;
+    if (!id || !unseenPatrols) return;
+    if (patrolBarHidden) {
+      // Saves the choice as well as showing the bar, so it cannot be derived.
+      // oxlint-disable-next-line react/set-state-in-effect
+      if (pausedUnseen) setPatrolBarHidden(id, false);
+      return;
+    }
+    if (document.visibilityState === "visible") markPatrolsSeen(unseenPatrols.split(","));
+  }, [activeConversationId, unseenPatrols, pausedUnseen, patrolBarHidden, setPatrolBarHidden]);
   // "Review": bring the first waiting approval card into view. The
   // transcript is virtualised, so the card's message may not be mounted:
   // ChatTranscript scrolls its row in first, then centres the card.
@@ -7761,6 +7783,18 @@ export function ChatExperience({
       });
   };
   useVisibleInterval(pollSchedules, SCHEDULE_POLL_MS);
+  // A run's result is written as its turn ends, just after the stream closes:
+  // read it then rather than at the next tick.
+  const hadStreamRef = useRef(isStreaming);
+  useEffect(() => {
+    const ended = hadStreamRef.current && !isStreaming;
+    hadStreamRef.current = isStreaming;
+    if (!ended || !activeConversationId || livePatrols.length === 0) return;
+    const id = window.setTimeout(() => refreshSchedules(activeConversationId), 1_500);
+    return () => window.clearTimeout(id);
+    // Only the end of a turn matters, not a list or chat that changed since.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isStreaming]);
   const nextPatrolSlotAt = useMemo(() => {
     let next = 0;
     for (const s of activeSchedules) {

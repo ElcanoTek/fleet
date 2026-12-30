@@ -229,15 +229,23 @@ names the time zone it runs in, for example **Daily 10:00 · Europe/Prague**. On
 which goes straight to the patrol's chat without opening the row, on your own
 patrols and on a teammate's alike.
 
+The dot at the left says how the patrol is doing: green after a run that went
+well, red when the last run failed, amber when it finished with a problem, grey
+before there is a result, and a ring when you paused it. Red and amber come
+with the reason under the name (see
+[When a patrol goes wrong](#when-a-patrol-goes-wrong)).
+
 Click a row to open it:
 
 - **Approval mode** changes how much the patrol may do without asking. It is
   the chat's setting, so it applies to every patrol in that chat, and choosing
   **Autonomous** asks you to confirm first.
 - **Recent runs** lists the patrol's latest runs: when each fired, whether it
-  ran on schedule or because you pressed **Run now**, and when a run was
-  skipped, why. It records what happened, not what the assistant found; open
-  the chat for that.
+  ran on schedule or because you pressed **Run now**, how it ended (failed and
+  why, finished with a problem, stopped by a person, cut off by a restart, or
+  still running), and when a run was skipped, why. Runs from before Fleet
+  recorded how they ended show a grey dot. It records what happened, not what
+  the assistant found; open the chat for that.
 - **Each run** shows what the patrol is asked to do every time it wakes;
   **Show full task** expands a long one.
 - **Edit schedule & task** changes the schedule, the task and the label, and
@@ -359,6 +367,38 @@ Three things affect when a patrol or timer runs:
   the runs it missed while paused are not made up. A timer starts its whole
   delay again when you resume it: a 2-hour timer paused with 30 minutes left
   runs 2 hours after you resume it.
+
+#### When a patrol goes wrong
+
+A run **fails** when it ends in an error, reaches its time or cost limit, or
+cannot start. It finishes **with a problem** when it had to go without a
+connector you need to sign in to again. Skipping a run, pressing **Stop**, a
+waiting approval card and a server restart are not failures.
+
+You are told once, on the first bad run after a good one, not on every run:
+
+- **On the Patrols page and in the Patrol bar**, always: a red or amber dot and
+  the reason, with **Sign in again** when a connector needs
+  it. **Patrols** in the sidebar shows how many need attention until you look
+  at them.
+- **As a browser notification**, if you turned those on.
+- **By email**, if your deployment sends email. These are in English.
+
+The notification and the email say which patrol and the reason in one short
+sentence, never what the run wrote. **Settings → General → Patrol alerts**
+turns both off; it is there when your deployment can send either.
+
+After **3 failed runs in a row** Fleet pauses a recurring patrol and tells you
+once more. The Patrol bar then says why, beside **Resume** (a hidden bar comes
+back for this). When the runs fail for a reason that usually passes, such as
+the AI model not answering, Fleet waits until they have failed for 6 hours, so
+a short outage does not pause a patrol that runs every few minutes. A failed
+**Run now** tells you but does not count towards the pause. Fix the cause,
+press **Resume**, and the count starts again. A timer runs once, so it can tell
+you that it failed, but there is nothing to pause.
+
+A run that finishes counts as a good one even when the assistant's answer says
+it could not find something, so read what it writes now and then.
 
 Click the clock (or open **More options** → **Patrol & schedule**, at any
 width) to open **Patrols & timers**, which lists every patrol and timer
@@ -695,7 +735,8 @@ you are using, even while the tab is in the background. By default you get one
 when a task you created finishes, when an action in one of your chats needs your
 approval, and, if your account has a usage budget, when you try to create a
 task while your spending is past its soft limit (**⚠ Budget alert**: it is
-checked then, not the moment spending crosses the limit);
+checked then, not the moment spending crosses the limit). You also get one when
+[a patrol goes wrong](#when-a-patrol-goes-wrong), and
 [Cards that ask for a decision](#6-cards-that-ask-for-a-decision) describes the
 others. The browser asks for permission the first time. An alert shows only a
 short title (the start of the task's prompt and how it went, the action

@@ -1,3 +1,4 @@
+import type { PatrolHealth } from "@/app/shared/lib/patrolHealth";
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import type { SidebarItem } from "./layout";
@@ -99,7 +100,7 @@ export type PatrolBrief = {
   team_visible?: boolean;
   /** What each run is asked to do: GET /api/patrols/{id} only, for its creator. */
   prompt?: string;
-};
+} & PatrolHealth;
 
 /** Whether the caller set this patrol up (and so may run, pause, edit and remove it). */
 export function isOwnPatrol(p: PatrolBrief): boolean {
@@ -128,16 +129,29 @@ const PATROL_DUE_SLACK_MS = 30_000;
 const PATROL_DUE_MAX_DELAY_MS = 6 * 60 * 60 * 1000;
 let dueTimer: ReturnType<typeof setTimeout> | null = null;
 
+// A run started lately whose end has not been read: the list is read again
+// after this long, so a failed one is marked without a page change.
+const PATROL_RESULT_WAIT_MS = 60_000;
+const PATROL_RESULT_WAIT_MAX_S = 60 * 60;
+
+function awaitsResult(p: PatrolBrief): boolean {
+  const started = p.last_run_at ?? 0;
+  return isOwnPatrol(p) && started > (p.last_result_at ?? 0) && Date.now() / 1000 - started < PATROL_RESULT_WAIT_MAX_S;
+}
+
 function scheduleDueRefresh(list: readonly PatrolBrief[]) {
   if (dueTimer !== null) clearTimeout(dueTimer);
   dueTimer = null;
   const due = list
     .filter((p) => p.status === "active" && typeof p.next_run_at === "number")
     .map((p) => p.next_run_at as number);
-  if (due.length === 0) return;
+  const waiting = list.some(awaitsResult);
+  if (due.length === 0 && !waiting) return;
   const delay = Math.min(
-    PATROL_DUE_MAX_DELAY_MS,
-    Math.max(PATROL_DUE_SLACK_MS, Math.min(...due) * 1000 - Date.now() + PATROL_DUE_SLACK_MS),
+    waiting ? PATROL_RESULT_WAIT_MS : PATROL_DUE_MAX_DELAY_MS,
+    due.length === 0
+      ? PATROL_RESULT_WAIT_MS
+      : Math.max(PATROL_DUE_SLACK_MS, Math.min(...due) * 1000 - Date.now() + PATROL_DUE_SLACK_MS),
   );
   dueTimer = setTimeout(() => {
     dueTimer = null;
@@ -203,6 +217,28 @@ export function forgetPatrol(id: string): void {
   patrolRead = null;
   patrolList = patrolList.filter((p) => p.id !== id);
   for (const l of patrolListeners) l();
+}
+
+/**
+ * markPatrolsSeen: the caller is looking at these patrols of theirs, so what
+ * went wrong with them is no longer news. The marks come off at once here and
+ * on the server for their other tabs; if that write fails, the next read of
+ * the list brings the marks back.
+ */
+export function markPatrolsSeen(ids: readonly string[]): void {
+  if (ids.length === 0) return;
+  const seen = new Set(ids);
+  if (patrolList.some((p) => p.alert_unseen && seen.has(p.id))) {
+    patrolList = patrolList.map((p) => (seen.has(p.id) ? { ...p, alert_unseen: false } : p));
+    for (const l of patrolListeners) l();
+  }
+  void fetch("/api/patrols/seen", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids }),
+  }).catch(() => {
+    /* The marks come back with the next read. */
+  });
 }
 
 /**

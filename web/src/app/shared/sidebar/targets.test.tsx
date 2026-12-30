@@ -4,6 +4,7 @@ import {
   fetchPatrolList,
   freshPatrols,
   isOwnPatrol,
+  markPatrolsSeen,
   patrolsByConversation,
   patrolsChanged,
   refreshPatrols,
@@ -215,5 +216,43 @@ describe("the patrols a sidebar row is marked from", () => {
     expect(isOwnPatrol(patrol({}))).toBe(true);
     expect(isOwnPatrol(patrol({ mine: true }))).toBe(true);
     expect(isOwnPatrol(patrol({ mine: false, owner_email: "jeanne@example.com" }))).toBe(false);
+  });
+});
+
+describe("what went wrong with a patrol, until it is looked at", () => {
+  function Unseen() {
+    return <p data-testid="unseen">{usePatrols(true).filter((p) => p.alert_unseen).map((p) => p.id).join(",")}</p>;
+  }
+
+  it("comes off at once and on the server", async () => {
+    const fetchMock = stubPatrols([[patrol({ alert_unseen: true }), patrol({ id: "p2", alert_unseen: true })]]);
+    render(<Unseen />);
+    await waitFor(() => expect(screen.getByTestId("unseen")).toHaveTextContent("p1,p2"));
+    act(() => markPatrolsSeen(["p1"]));
+    expect(screen.getByTestId("unseen")).toHaveTextContent(/^p2$/);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/patrols/seen",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ ids: ["p1"] }) }),
+    );
+    fetchMock.mockClear();
+    markPatrolsSeen([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("the list is read again soon while a run has no result yet", async () => {
+    vi.useFakeTimers();
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const running = patrol({ last_run_at: now - 5, next_run_at: now + 86_400 });
+      const fetchMock = stubPatrols([[running], [{ ...running, last_result: "failed", last_result_at: now + 30, alert_unseen: true }]]);
+      render(<Unseen />);
+      await act(() => vi.advanceTimersByTimeAsync(61_000));
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId("unseen")).toHaveTextContent("p1");
+      await act(() => vi.advanceTimersByTimeAsync(600_000));
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

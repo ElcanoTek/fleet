@@ -541,6 +541,13 @@ type chatStore interface {
 	ListSharedPatrols(ctx context.Context, userEmail string, limit int) ([]store.UserPatrol, error)
 	GetUserPatrol(ctx context.Context, userEmail, scheduleID string) (*store.UserPatrol, error)
 	ListPatrolRuns(ctx context.Context, scheduleID string, limit int) ([]store.PatrolRun, error)
+	// How a patrol run's turn ended, and its person's alerts
+	// (docs/PATROL-ALERTS.md).
+	StartPatrolRun(ctx context.Context, ref store.PatrolRunRef, turnID string, now time.Time) error
+	FinishPatrolTurn(ctx context.Context, ref store.PatrolRunRef, turnID string, status store.TurnStatus, finishedAt int64, lossy bool, end store.PatrolTurnEnd) (*store.PatrolAlert, error)
+	MarkPatrolAlertsSeen(ctx context.Context, userEmail string, scheduleIDs []string) (int, error)
+	PatrolAlertsMuted(ctx context.Context, userEmail string) (bool, error)
+	SetPatrolAlertsMuted(ctx context.Context, userEmail string, muted bool) error
 	ChatOrders(ctx context.Context, userEmail string) (map[string][]string, error)
 	SetChatOrder(ctx context.Context, userEmail, scope string, ids []string) ([]string, error)
 	// Saved left-rail layouts (migration 0202): the user's own and the

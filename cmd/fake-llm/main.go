@@ -37,10 +37,36 @@ func main() {
 	}
 	slog.Info("fake-llm: listening (chat-completions + models)", "addr", ln.Addr())
 
-	httpSrv := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 30 * time.Second}
+	httpSrv := &http.Server{Handler: withProviderSwitch(srv), ReadHeaderTimeout: 30 * time.Second}
 	if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
 		logging.Fatal("fake-llm: serve failed", "err", err)
 	}
+}
+
+// providerSwitch is a scenario whose provider refuses every request (like
+// provider-error) until PUT /_fake/provider-switch?up=true, and again after
+// up=false. A marker stays in a chat's history, so this is how a spec has the
+// same chat fail first and then work.
+const providerSwitch = "provider-switch"
+
+func setProviderSwitch(s *fakellm.Server, up bool) {
+	step := fakellm.TextStep("FAKELLM_PROVIDER_BACK: the check went well.")
+	if !up {
+		step = fakellm.Step{Kind: fakellm.StepStatus, Status: http.StatusBadRequest,
+			StatusBody: `{"error":{"code":400,"message":"FAKELLM_PROVIDER_REJECTED: scripted bad request"}}`}
+	}
+	s.Scenario(providerSwitch, fakellm.Scenario{Steps: []fakellm.Step{step}})
+}
+
+func withProviderSwitch(s *fakellm.Server) http.Handler {
+	setProviderSwitch(s, false)
+	mux := http.NewServeMux()
+	mux.Handle("/", s.Handler())
+	mux.HandleFunc("PUT /_fake/"+providerSwitch, func(w http.ResponseWriter, r *http.Request) {
+		setProviderSwitch(s, r.URL.Query().Get("up") == "true")
+		w.WriteHeader(http.StatusNoContent)
+	})
+	return mux
 }
 
 // registerLiveScenarios wires the scenarios the live specs select by marker.

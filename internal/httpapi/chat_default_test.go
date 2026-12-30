@@ -583,6 +583,16 @@ func (s *fakeChatStore) InsertTurnEvents(_ context.Context, events []store.TurnE
 	return nil
 }
 
+func (*fakeChatStore) StartPatrolRun(context.Context, store.PatrolRunRef, string, time.Time) error {
+	return nil
+}
+
+// FinishPatrolTurn ends the turn as FinishTurn does; what a run's result does
+// to its patrol is tested against the real store (patrol_results_test.go).
+func (f *fakeChatStore) FinishPatrolTurn(ctx context.Context, _ store.PatrolRunRef, turnID string, status store.TurnStatus, finishedAt int64, lossy bool, _ store.PatrolTurnEnd) (*store.PatrolAlert, error) {
+	return nil, f.FinishTurn(ctx, turnID, status, finishedAt, lossy)
+}
+
 func (s *fakeChatStore) FinishTurn(context.Context, string, store.TurnStatus, int64, bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

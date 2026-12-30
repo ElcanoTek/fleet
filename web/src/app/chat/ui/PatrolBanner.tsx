@@ -7,6 +7,8 @@ import {
   resolveApprovalMode,
 } from "./history";
 import { formatCountdown } from "@/app/shared/lib/timeLeft";
+import { patrolDotClass, patrolTone } from "@/app/shared/lib/patrolHealth";
+import { PatrolHealthLine } from "@/app/shared/ui/PatrolHealthLine";
 import { StatusChip } from "@/app/shared/ui/StatusChip";
 import { ZoneName } from "@/app/shared/ui/ZoneName";
 import { cadenceZone } from "@/app/shared/lib/cadenceZone";
@@ -381,6 +383,8 @@ export function PatrolBanner({
       {visible.map((sc, idx) => {
         const isPaused = sc.status === "paused";
         const attention = sc.id === attentionId;
+        const tone = patrolTone(sc);
+        const troubled = tone === "bad" || tone === "warn";
         const busy = busyIds.has(sc.id) || Boolean(isStreaming);
         // A paused schedule can still run once now (the server allows it).
         const runDisabled = busy;
@@ -401,9 +405,11 @@ export function PatrolBanner({
                   aria-hidden="true"
                   data-testid="patrol-status-dot"
                   className={`inline-block size-2 shrink-0 rounded-full ${
-                    isPaused
+                    isPaused && !sc.pause_reason
                       ? "border-2 border-[var(--color-text-muted)] bg-transparent"
-                      : attention
+                      : tone === "bad"
+                        ? patrolDotClass(tone)
+                      : attention || tone === "warn"
                         ? "bg-[var(--color-warning)] shadow-[0_0_0_3px_var(--color-warning-tint)]"
                         : "animate-pulse bg-[var(--color-status-success-fg,#10b981)]"
                   }`}
@@ -481,6 +487,19 @@ export function PatrolBanner({
                 </div>
               </div>
             </div>
+            {troubled ? (
+              // Resume is in the row above when fleet paused it.
+              <div
+                data-testid="patrol-bar-health"
+                className={`mx-2 mb-2 rounded-[var(--radius-md)] border px-3 py-1.5 ${
+                  tone === "bad"
+                    ? "border-[var(--color-status-error-border)] bg-[var(--color-status-error-bg)]"
+                    : "border-[var(--color-warning-border)] bg-[var(--color-warning-tint)]"
+                }`}
+              >
+                <PatrolHealthLine patrol={sc} own />
+              </div>
+            ) : null}
             {attention ? (
               <div
                 data-testid="patrol-bar-attention"

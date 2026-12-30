@@ -298,6 +298,10 @@ SQL
   # sslmode=disable here would fail against a server that requires TLS.
   DB_DSN="$(printf '%s' "$base" | sed -E "s#^(postgres(ql)?://[^/]*)(/.*)?\$#\\1/$E2E_DB_NAME#")${kept:+?$kept}"
   log "postgres: DSN = $(redact_dsn "$DB_DSN")"
+  # For a spec that checks what is in the database, or moves a schedule's due
+  # time instead of waiting for it (e2e/live/liveDb.ts). It may hold a
+  # password: readable by this user only, and never logged.
+  ( umask 077 && printf '%s' "$DB_DSN" >"$RUN_DIR/db.dsn" )
   # The whole point of the run's DSN is that it names the run's database, not
   # the admin one: prove it before fleet migrates and seeds through it.
   local got err
@@ -548,6 +552,7 @@ start_fleet() {
   FLEET_TITLE_MODEL="$default_model" \
   FLEET_TASK_MODEL="$default_model" \
   FLEET_TIMEZONE="UTC" \
+  FLEET_SCHED_TICK_SECONDS=2 \
   FLEET_SHUTDOWN_GRACE_SECONDS=0 \
     exec "$BIN_DIR/fleet" ) >"$LOG_DIR/fleet.log" 2>&1 &
   PIDS+=("$!")

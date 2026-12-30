@@ -177,6 +177,7 @@ none, in the most recently used fleet tab; see the click note below).
 | Chat approval card staged (#292) | `FLEET_PUSH_ON_APPROVAL_REQUEST` | `⚠ Approval needed: <tool name>` (high urgency) |
 | An approved call of a tool in `agent_policy.critical_tool_progress` finished ([APPROVAL-PROGRESS.md](APPROVAL-PROGRESS.md)) | `FLEET_PUSH_ON_APPROVAL_REQUEST` | `✓ Done: <card title or tool name>` / `✗ Not applied: …` (normal urgency) |
 | The automatic continue after approvals was skipped over its hourly cap or a full queue ([RESUME-AFTER-APPROVAL.md](RESUME-AFTER-APPROVAL.md)) | `FLEET_PUSH_ON_APPROVAL_REQUEST` | `⏸ Waiting for you: the chat did not continue on its own` (high urgency) |
+| A patrol's or timer's run failed, or finished without a connector that needs signing in ([PATROL-ALERTS.md](PATROL-ALERTS.md)) | none: the person's **Patrol alerts** switch | `✗ Patrol failed: <name>` / `⚠ Patrol needs attention: <name>` / `⏸ Patrol paused after repeated failures: <name>` (`✗ Timer failed: …`, `⚠ Timer needs attention: …`), with the reason as the body: one of fleet's own sentences, never what a provider answered |
 
 Notes on honest scope:
 

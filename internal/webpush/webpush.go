@@ -51,6 +51,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/config/envreg"
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/notify"
+	"github.com/ElcanoTek/fleet/internal/sched/models"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
 
@@ -740,6 +741,35 @@ func (s *Service) NotifyResumeSkipped(ctx context.Context, userEmail, conversati
 		return nil
 	}
 	return s.sendToUser(ctx, userEmail, "⏸ Waiting for you: the chat did not continue on its own", "", s.ConversationLink(conversationID), UrgencyHigh)
+}
+
+// NotifyPatrolAlert tells a patrol's or timer's person that its runs are going
+// wrong (docs/PATROL-ALERTS.md). label is its title; reason is one of fleet's
+// own short sentences, never text from a provider or a connector. High
+// urgency: nobody is watching a scheduled run. The person's own mute is the
+// caller's to apply.
+func (s *Service) NotifyPatrolAlert(ctx context.Context, userEmail, conversationID string, kind models.PatrolAlertKind, timer bool, label, reason string) error {
+	if !s.Enabled() {
+		return nil
+	}
+	return s.sendToUser(ctx, userEmail, PatrolAlertTitle(kind, timer, label), reason, s.ConversationLink(conversationID), UrgencyHigh)
+}
+
+// PatrolAlertTitle is that alert's title. The service worker translates the
+// part before the label (web/public/sw.js).
+func PatrolAlertTitle(kind models.PatrolAlertKind, timer bool, label string) string {
+	switch {
+	case kind == models.PatrolAlertPaused:
+		return "⏸ Patrol paused after repeated failures: " + label
+	case kind == models.PatrolAlertProblem && timer:
+		return "⚠ Timer needs attention: " + label
+	case kind == models.PatrolAlertProblem:
+		return "⚠ Patrol needs attention: " + label
+	case timer:
+		return "✗ Timer failed: " + label
+	default:
+		return "✗ Patrol failed: " + label
+	}
 }
 
 // approvalFinishedTitle renders the finished-call title. Pure, so the exact

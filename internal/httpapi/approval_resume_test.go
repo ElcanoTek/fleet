@@ -197,6 +197,7 @@ func newResumeHarnessOn(t *testing.T, db fleetdb.DB, policy agentcore.AgentPolic
 
 	fake := fakellm.New()
 	fake.SetDefault(fakellm.Scenario{Steps: []fakellm.Step{fakellm.TextStep(resumeReply)}})
+	fake.Scenario("broken", fakellm.Scenario{Steps: []fakellm.Step{{Kind: fakellm.StepStatus, Status: http.StatusBadRequest}}})
 	fake.Scenario("slow", fakellm.Scenario{Steps: []fakellm.Step{{Kind: fakellm.StepText, Text: resumeSlowReply, Delay: 1500 * time.Millisecond}}})
 	rec := &llmRecorder{next: fake.Handler()}
 	broker := &budgetBroker{text: "deal D1 updated: floor 2.50"}

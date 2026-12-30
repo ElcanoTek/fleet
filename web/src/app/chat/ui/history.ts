@@ -1,3 +1,4 @@
+import type { PatrolHealth } from "@/app/shared/lib/patrolHealth";
 import { localizeError } from "@/app/lib/i18n/errors";
 import { formatFixed, formatNumber } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
@@ -1693,7 +1694,7 @@ export type ChatSchedule = {
    */
   title_sha256?: string;
   prompt_sha256?: string;
-};
+} & PatrolHealth;
 
 export function historyToMessages(entries: HistoryEntry[]): Message[] {
   const messages: Message[] = [];

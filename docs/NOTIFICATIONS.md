@@ -101,6 +101,16 @@ switch on `status` should handle the new `blocked` value.
 > ([EVENT-TRIGGERS.md](EVENT-TRIGGERS.md)) — the inbound side is separate and
 > deliberately not runtime-editable.
 
+## Email to one person
+
+Two things use the SMTP host and from address without the recipient list, so
+they work with `FLEET_NOTIFY_EMAIL_TO` empty: the reply to an email that
+started a task (#511), and the alert that a person's own patrol or timer went
+wrong ([PATROL-ALERTS.md](PATROL-ALERTS.md)). The *Notify on* filter does not
+apply to either. A deployment that has SMTP configured therefore starts sending
+patrol alerts by email with the release that brings them; each person can turn
+theirs off under **Settings → General → Patrol alerts**.
+
 ## Honest scope / deferred
 
 - The admin panel covers email + webhook. Web Push (VAPID keys) stays

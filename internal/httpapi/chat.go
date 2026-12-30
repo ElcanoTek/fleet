@@ -765,6 +765,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, user string, 
 			return
 		}
 		logging.From(reqCtx).Error("queued turn launch failed", "user", safe.LogSafe(user), "conv_id", safe.LogSafe(conv.ID), "err", err)
+		s.patrolLaunchFailed(reqCtx, queued, req.inputKind)
 		s.terminalizeQueueRow(conv.ID, queued.rowID, queued.claimTurnID, store.InputStateQueued)
 		// No turn launched, so no completion tail will re-drain: without an
 		// explicit re-kick a 202-acknowledged row stalls until the next
@@ -919,6 +920,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, user string, 
 	// recoverable ledger in turn_events. Non-fatal — if the DB is
 	// flaky, live streaming still works; crash recovery just won't.
 	s.attachTurnPersister(turnCtx, buf, user, conv.ID)
+	s.startPatrolTurn(turnCtx, buf, queued, req.inputKind, turnID)
 
 	// Attachment metadata (if any) is re-validated server-side, then split
 	// by kind. Images flow into the model as multimodal vision input via
@@ -1539,7 +1541,11 @@ func (s *Server) runTurnAsync(
 		SenderEmail:       senderEmail,
 		AdminEmail:        adminEmailForTurn(turnCtx, inputKind),
 		MCPUser:           mcpUser,
+		// A connector the turn went without because its sign-in has expired:
+		// a patrol run says so in its result.
+		OnConnectorNeedsSignIn: buf.patrol.needsSignIn,
 	}, buf)
+	buf.patrol.engineReturned(turnCtx.Err(), err)
 	s.cancelAutoSubmitsIfTurnStopped(turnCtx, conv.ID)
 	// The turn's spend is recorded exactly once, whichever way it ended: a
 	// completed or cancelled turn always, and a turn that ended in an error

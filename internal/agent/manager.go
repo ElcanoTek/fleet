@@ -199,6 +199,13 @@ type TurnInput struct {
 	// auto-submitted card or a resume must not stop to ask nobody.
 	Attended bool
 
+	// OnConnectorNeedsSignIn, when set, is told the name of each connector
+	// switched on for the conversation that this turn went without because its
+	// sign-in has expired: left out before the turn started, or refused at a
+	// call. A patrol run is not "fine" when that happened, however well its
+	// reply reads.
+	OnConnectorNeedsSignIn func(names ...string)
+
 	// PatrolFullHistory is the waking patrol's full_history setting: it is sent
 	// the whole history however long it slept.
 	PatrolFullHistory bool
@@ -2273,6 +2280,7 @@ func (m *Manager) RunTurn(ctx context.Context, in TurnInput, sink EventSink) (*T
 	if overlay != nil {
 		defer overlay.Close()
 		overlay.announceReauth(sink, in.UserEmail)
+		overlay.reportSignInNeeded(in.OnConnectorNeedsSignIn)
 	}
 	// Rebind the stager once the hosted overlay is up (#988): a remote tool
 	// must resolve against the composite the loop dispatches on, and its

@@ -16,6 +16,7 @@ import { responseErrorText } from "@/app/lib/responseError";
 import { openPatrolWizard, usePatrolWizardOpen } from "@/app/launchpad/patrolWizard";
 import { cadenceZone } from "@/app/shared/lib/cadenceZone";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
+import { patrolDotClass, patrolTone, runResult } from "@/app/shared/lib/patrolHealth";
 import { formatCompactCronCadence } from "@/app/shared/lib/patrolSchedule";
 import { formatCountdown } from "@/app/shared/lib/timeLeft";
 import {
@@ -29,8 +30,9 @@ import {
 } from "@/app/shared/lib/patrolApi";
 import { OwnerAvatar } from "@/app/shared/sidebar/RowStatus";
 import { teamChatHref } from "@/app/shared/sidebar/chatHandoff";
-import { forgetPatrol, freshPatrols, isOwnPatrol, refreshPatrols, usePatrols, type PatrolBrief } from "@/app/shared/sidebar/targets";
+import { forgetPatrol, freshPatrols, isOwnPatrol, markPatrolsSeen, refreshPatrols, usePatrols, type PatrolBrief } from "@/app/shared/sidebar/targets";
 import { Icon } from "@/app/shared/ui/Icon";
+import { PatrolHealthLine } from "@/app/shared/ui/PatrolHealthLine";
 import { Segmented } from "@/app/shared/ui/Segmented";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -56,6 +58,11 @@ type PatrolRun = {
   outcome: "queued" | "busy" | "gone" | string;
   reason?: string;
   run_number?: number;
+  /** How a queued run ended (docs/PATROL-ALERTS.md). Absent for a run from
+   *  before results were recorded, and for one that has not started. */
+  result?: string;
+  cause?: string;
+  detail?: string;
 };
 
 type Detail = { patrol: PatrolBrief; runs: PatrolRun[] };
@@ -76,7 +83,7 @@ async function fetchPatrolDetail(id: string): Promise<Detail | null> {
 function runText(run: PatrolRun): string {
   if (run.outcome === "queued") {
     const what = run.trigger === "manual" ? tr("Ran when asked (Run now)") : tr("Ran on schedule");
-    return run.run_number ? `${what} · ${tr("Run #{0}", [run.run_number])}` : what;
+    return [what, run.run_number ? tr("Run #{0}", [run.run_number]) : "", runResult(run).text].filter(Boolean).join(" · ");
   }
   if (run.outcome === "busy") {
     // No run is skipped for a waiting approval card any more; a row recorded
@@ -298,6 +305,7 @@ function PatrolCard({
   // patrol (formatCountdown), so the two never disagree. The exact time is
   // the tooltip's.
   const nextAt = patrol.next_run_at ?? 0;
+  const tone = patrolTone(patrol);
   const next = paused ? tr("paused") : formatCountdown(nextAt, now);
 
   return (
@@ -330,9 +338,13 @@ function PatrolCard({
           />
           <span
             aria-hidden="true"
+            data-testid="patrol-dot"
+            data-tone={paused && !patrol.pause_reason ? "paused" : tone}
             className={[
               "inline-block size-2 shrink-0 rounded-full",
-              paused ? "border-2 border-[var(--color-text-muted)]" : "bg-[var(--color-state-ok)]",
+              // A person's own pause is a ring, however the last run went;
+              // fleet's pause is red like the failures that led to it.
+              paused && !patrol.pause_reason ? "border-2 border-[var(--color-text-muted)]" : patrolDotClass(tone),
             ].join(" ")}
           />
           <span className="grid min-w-0 flex-1 gap-[3px]">
@@ -430,6 +442,8 @@ function PatrolCard({
         </div>
       </div>
 
+      <PatrolHealthLine patrol={patrol} own={own} className="px-4 pb-3 sm:pl-[3.4rem]" />
+
       {expanded && !editing ? (
         <div className="grid gap-4 border-t border-[var(--color-divider)] px-4 pb-4 pt-3.5 sm:pl-[3.4rem]">
           <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -506,7 +520,7 @@ function PatrolCard({
                         aria-hidden="true"
                         className={[
                           "inline-block size-1.5 shrink-0 translate-y-[-1px] rounded-full",
-                          run.outcome === "queued" ? "bg-[var(--color-state-ok)]" : "bg-[var(--color-warning)]",
+                          run.outcome === "queued" ? patrolDotClass(runResult(run).tone) : "bg-[var(--color-warning)]",
                         ].join(" ")}
                       />
                       <span
@@ -898,6 +912,11 @@ export function PatrolsView({
       live = false;
     };
   }, []);
+  // Listed here with its reason, what went wrong is no longer news.
+  useEffect(() => {
+    if (state !== "ready" || document.visibilityState !== "visible") return;
+    markPatrolsSeen(patrols.filter((p) => isOwnPatrol(p) && p.alert_unseen).map((p) => p.id));
+  }, [state, patrols]);
   // The countdowns tick, and a patrol changed elsewhere (its chat, another
   // tab) shows when the page is looked at again.
   useEffect(() => {

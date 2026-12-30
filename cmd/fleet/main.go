@@ -710,6 +710,7 @@ func run() error {
 	// pool, because the budget gate below reuses the SAME delivery pipeline for
 	// its soft-limit alerts (#601 part 2). See buildTaskNotifier.
 	taskNotifier := buildTaskNotifier(pushSvc)
+	chatOpts = append(chatOpts, httpapi.WithPersonMailer(taskNotifier))
 
 	// Per-principal rolling budgets (#601 part 2): ONE enforcer shared by every
 	// task-create path — POST /tasks + /tasks/batch (via h.SetBudgetGate below)
@@ -2492,6 +2493,14 @@ func recoverStrandedTurns(chatStore *store.Store, inputQueueRetentionDays int) {
 		logging.From(recCtx).Error("input-queue recovery: failed", "err", qerr)
 	} else if requeued+completed+cancelled > 0 {
 		logging.From(recCtx).Info("input-queue recovery: inputs resolved (completed and cancelled ones had post-injection side effects; not re-run)", "requeued", requeued, "completed", completed, "cancelled", cancelled)
+	}
+	// Patrol runs the restart cut off (docs/PATROL-ALERTS.md): not running any
+	// more, and not failed. One whose input went back to the queue above gets
+	// its result when it runs.
+	if n, err := chatStore.InterruptRunningPatrolRuns(recCtx); err != nil {
+		logging.From(recCtx).Error("patrol-run recovery: failed", "err", err)
+	} else if n > 0 {
+		logging.From(recCtx).Info("patrol-run recovery: runs cut off by the restart", "count", n)
 	}
 	// Resume after approval (docs/RESUME-AFTER-APPROVAL.md): a resume that was
 	// due but had not started when the last process stopped is DROPPED, with a

@@ -512,5 +512,16 @@ func (db *Database) CleanupOldChatScheduleRuns(ctx context.Context, retentionDay
 		return 0, err
 	}
 	n, err := res.RowsAffected()
+	if err != nil {
+		return int(n), err
+	}
+	// A run's result goes with its row: every result older than the cutoff
+	// whose row is gone (or never came).
+	_, err = db.conn.ExecContext(ctx, `
+		DELETE FROM chat_schedule_run_results res
+		 WHERE res.finished_at < $1
+		   AND NOT EXISTS (SELECT 1 FROM chat_schedule_runs r
+		                    WHERE r.schedule_id = res.schedule_id AND r.input_id = res.input_id)`,
+		cutoff.Unix())
 	return int(n), err
 }

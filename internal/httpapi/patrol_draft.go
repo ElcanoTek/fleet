@@ -278,5 +278,11 @@ func (s *Server) handlePatrolByID(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, r, err)
 		return
 	}
+	if !p.Mine {
+		// The names of its person's connectors are theirs to see.
+		for i := range runs {
+			runs[i].Detail = ""
+		}
+	}
 	writeJSON(w, r, map[string]any{"patrol": p, "runs": runs})
 }
