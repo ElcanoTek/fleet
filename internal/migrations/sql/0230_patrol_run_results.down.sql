@@ -1,4 +1,4 @@
--- Undoes 0229: the results, the streaks and the mute go; every schedule and
+-- Undoes 0230: the results, the streaks and the mute go; every schedule and
 -- its run history stay (a patrol fleet paused stays paused). Safe to run
 -- again.
 ALTER TABLE chat.user_approval_alert_prefs DROP COLUMN IF EXISTS patrol_alerts_muted;

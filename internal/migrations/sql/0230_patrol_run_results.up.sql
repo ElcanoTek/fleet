@@ -1,4 +1,4 @@
--- 0229_patrol_run_results: what became of a patrol run, not only that it was
+-- 0230_patrol_run_results: what became of a patrol run, not only that it was
 -- delivered (docs/PATROL-ALERTS.md).
 --
 -- sched.chat_schedule_runs records a fire when its turn is queued.
