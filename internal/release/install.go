@@ -124,6 +124,8 @@ type InstallOptions struct {
 	Restarter    Restarter
 	Prober       Prober
 	Log          io.Writer
+	// atStep, when a test sets it, is told each step of a rollback.
+	atStep func(step string)
 }
 
 // InstallResult says what happened.
@@ -143,6 +145,9 @@ type InstallResult struct {
 	// when Unchanged). Until then a failed install leaves the running service
 	// alone, and only the bundle has to go back.
 	swapped bool
+	// BundleLeft: the client bundle should have gone back and could not (Log
+	// says why).
+	BundleLeft bool
 }
 
 // ErrRolledBack wraps a failed install that was rolled back successfully: the
@@ -194,14 +199,12 @@ func (o *InstallOptions) logf(format string, a ...any) {
 //
 // Every refusal before step 4 changed nothing and wraps ErrNothingChanged.
 func Install(ctx context.Context, o InstallOptions) (InstallResult, error) {
-	if o.Bundle != nil && len(o.BundleBefore) > 0 {
-		o.BundleBefore = o.Bundle.Left(ctx, o.BundleBefore, nil)
-	}
 	res, err := o.install(ctx)
 	if err != nil && !res.swapped {
 		rbCtx, cancel := o.rollbackContext(ctx)
 		defer cancel()
-		o.restoreBundle(rbCtx, o.BundleBefore)
+		_, ok := o.restoreBundle(rbCtx, o.BundleBefore)
+		res.BundleLeft = !ok
 	}
 	return res, err
 }
@@ -288,8 +291,9 @@ func (o InstallOptions) install(ctx context.Context) (InstallResult, error) {
 	syncDir(o.InstallDir)
 	o.logf("installed %s (previous kept as %s)", live, prev)
 	if res.Previous != "" {
-		o.settleBundle(ctx, o.BundleBefore)
+		o.keepBundle(ctx, o.BundleBefore)
 	}
+	dropRollbackJournal(o.InstallDir) // this install decides what is live now
 	if o.NoRestart {
 		return res, nil
 	}
@@ -357,8 +361,13 @@ func (o InstallOptions) install(ctx context.Context) (InstallResult, error) {
 	}
 	// Last before the start: the migrations are undone, and fleet.prev is the
 	// live binary, which is what puts the generic bundle back.
-	o.restoreBundle(rbCtx, o.BundleBefore)
-	o.settleBundle(rbCtx, o.BundleBefore)
+	record := o.BundleBefore
+	if _, ok := o.restoreBundle(rbCtx, record); !ok {
+		res.BundleLeft = true
+	} else if o.Bundle != nil && len(record) > 0 {
+		record = o.Bundle.Settled(record, record)
+	}
+	o.keepBundle(rbCtx, record)
 	if err := restartAndProbe(rbCtx, o); err != nil {
 		return res, fmt.Errorf("%w; rolled back to %s, but it did not become ready either: %w", gateErr, prev, err)
 	}
@@ -382,25 +391,29 @@ func (o *InstallOptions) keepNew(ctx context.Context, res InstallResult, gateErr
 // nothing to swap, a restart on what else the update changed.
 func (o InstallOptions) reinstall(ctx context.Context, res InstallResult, prev string) (InstallResult, error) {
 	res.Unchanged, res.swapped = true, true
+	defer dropRollbackJournal(o.InstallDir)
 	if _, err := os.Stat(prev); err == nil {
 		res.Previous = prev
 	}
 	o.logf("%s already is this binary — nothing to swap; %s left as it was", res.Live, prev)
 	if o.NoRestart {
-		o.keepBundleRecord(ctx)
+		o.followBundle(ctx)
 		return res, nil
 	}
 	err := restartAndProbe(ctx, o)
 	if err == nil {
 		res.Restarted = true
-		o.keepBundleRecord(ctx)
+		o.followBundle(ctx)
 		return res, nil
 	}
 	if !o.NoRollback {
 		rbCtx, cancel := o.rollbackContext(ctx)
 		defer cancel()
-		if o.restoreBundle(rbCtx, o.BundleBefore) {
-			o.keepBundleRecord(rbCtx)
+		changed, ok := o.restoreBundle(rbCtx, o.BundleBefore)
+		if res.BundleLeft = !ok; !ok {
+			o.followBundle(rbCtx)
+		}
+		if changed {
 			if rerr := restartAndProbe(rbCtx, o); rerr != nil {
 				return res, fmt.Errorf("%w; the client bundle was put back to what it was, but the service is not ready either: %w", err, rerr)
 			}
@@ -474,6 +487,15 @@ func Rollback(ctx context.Context, o InstallOptions) error {
 	defer cancel()
 
 	rec, hasRec := readSchemaRecord(o.InstallDir)
+	bundleThen := readBundleRecord(o.InstallDir)
+	j, resumed, err := o.resumeRollback()
+	if err != nil {
+		return unchanged(err)
+	}
+	if resumed {
+		o.logf("an earlier rollback was cut off: %s already is the previous binary, finishing it", liveName)
+		rec, hasRec, bundleThen = j.TargetSchema, j.TargetKnown, j.TargetBundle
+	}
 	var cur []int
 	curKnown, downTo, needDown := false, 0, false
 	switch {
@@ -511,9 +533,8 @@ func Rollback(ctx context.Context, o InstallOptions) error {
 			prevName, filepath.Join(o.InstallDir, schemaRecordName), prevName, prevName, prevName, prevName, prev))
 	}
 
-	bundleThen := readBundleRecord(o.InstallDir)
-	var bundleNow []byte
-	if o.Bundle != nil && bundleThen != nil {
+	bundleNow := j.LeavingBundle
+	if !resumed && o.Bundle != nil && bundleThen != nil {
 		// Before the service stops: it is what a second rollback returns to.
 		noteCtx, noted := bundleStep(rbCtx, bundleNoteLimit)
 		bundleNow, err = o.Bundle.Capture(noteCtx, bundleThen)
@@ -530,33 +551,49 @@ func Rollback(ctx context.Context, o InstallOptions) error {
 			return o.restartLive(rbCtx, fmt.Errorf("%w — nothing was swapped", err))
 		}
 	}
-	if err := o.swapPrev(cur, curKnown, rec, hasRec); err != nil {
-		if needDown {
-			return o.restartLive(rbCtx, fmt.Errorf("swap in %s: %w", prevName, err))
+	if !resumed {
+		o.startRollbackJournal(rollbackJournal{
+			TargetSchema: rec, TargetKnown: hasRec, TargetBundle: bundleThen,
+			LeavingSchema: cur, LeavingKnown: curKnown, LeavingBundle: bundleNow,
+		})
+		o.reached("journal")
+		if err := o.swapPrev(prevRecord{cur, curKnown, bundleNow}, prevRecord{rec, hasRec, bundleThen}); err != nil {
+			dropRollbackJournal(o.InstallDir)
+			if needDown {
+				return o.restartLive(rbCtx, fmt.Errorf("swap in %s: %w", prevName, err))
+			}
+			return err
 		}
-		return err
 	}
+	o.reached("swapped")
 	if needDown {
 		o.logf("undoing the database migrations above version %d so %s can run on it", downTo, liveName)
 		undone, err := o.Schema.DownTo(rbCtx, downTo)
 		if err != nil {
 			err = fmt.Errorf("undo the migrations above version %d: %w", downTo, err)
 			// The binary just swapped in would refuse this database: swap back.
-			if serr := o.swapPrev(rec, true, cur, true); serr != nil {
+			if serr := o.swapPrev(prevRecord{rec, true, bundleThen}, prevRecord{cur, true, bundleNow}); serr != nil {
 				return o.restartLive(rbCtx, fmt.Errorf("%w; and swapping the newer binary back failed too: %w", err, serr))
 			}
+			dropRollbackJournal(o.InstallDir)
 			return o.restartLive(rbCtx, fmt.Errorf("%w — the swap was undone", err))
 		}
 		o.logf("undid %s %s: the database is at version %d", plural.Word(len(undone), "migration", "migrations"), joinVersions(undone), downTo)
+		o.reached("migrated down")
 	}
 	switch {
 	case o.Bundle == nil:
 	case bundleThen == nil:
 		o.logf("no record of the client bundle %s ran with (%s): the bundle is left as it is", liveName, bundleRecordName)
 	default:
-		o.restoreBundle(rbCtx, bundleThen)
-		o.settleBundle(rbCtx, bundleNow)
+		if _, ok := o.restoreBundle(rbCtx, bundleThen); ok && len(bundleNow) > 0 {
+			bundleNow = o.Bundle.Settled(bundleNow, bundleThen)
+		}
+		o.reached("bundle back")
+		o.keepBundle(rbCtx, bundleNow)
 	}
+	dropRollbackJournal(o.InstallDir)
+	o.reached("done")
 	if o.NoRestart {
 		return nil
 	}
@@ -593,12 +630,34 @@ func (o *InstallOptions) restartLive(ctx context.Context, err error) error {
 	return fmt.Errorf("%w; %s was restarted on the live binary", err, o.Service)
 }
 
+// prevRecord is what is on file about fleet.prev: the database versions and the
+// client bundle it runs on.
+type prevRecord struct {
+	schema      []int
+	schemaKnown bool
+	bundle      []byte
+}
+
+func (o *InstallOptions) savePrevRecord(r prevRecord) {
+	o.saveSchemaRecord(r.schema, r.schemaKnown)
+	o.reached("schema recorded")
+	if o.Bundle != nil {
+		o.saveBundleRecord(r.bundle)
+	}
+}
+
+// reached lets a test stop at a step, as a power loss does.
+func (o *InstallOptions) reached(step string) {
+	if o.atStep != nil {
+		o.atStep(step)
+	}
+}
+
 // swapPrev exchanges fleet and fleet.prev: fleet.prev's bytes are staged,
-// the live binary is hard-linked as fleet.prev (its record becomes newRec),
-// and the staged copy renamed over fleet. If that rename fails, fleet.prev
-// and its record (oldRec) are put back, best effort, so the old binary is not
-// lost.
-func (o *InstallOptions) swapPrev(newRec []int, newKnown bool, oldRec []int, oldKnown bool) error {
+// the live binary is hard-linked as fleet.prev (its record becomes now), and
+// the staged copy renamed over fleet. If that rename fails, fleet.prev and its
+// record (was) are put back, best effort, so the old binary is not lost.
+func (o *InstallOptions) swapPrev(now, was prevRecord) error {
 	live := filepath.Join(o.InstallDir, liveName)
 	prev := filepath.Join(o.InstallDir, prevName)
 	staging := filepath.Join(o.InstallDir, rollbackName)
@@ -606,6 +665,7 @@ func (o *InstallOptions) swapPrev(newRec []int, newKnown bool, oldRec []int, old
 		_ = os.Remove(staging)
 		return err
 	}
+	o.reached("staged")
 	liveExists := false
 	if _, err := os.Stat(live); err == nil {
 		liveExists = true
@@ -613,11 +673,13 @@ func (o *InstallOptions) swapPrev(newRec []int, newKnown bool, oldRec []int, old
 			_ = os.Remove(staging)
 			return err
 		}
-		o.saveSchemaRecord(newRec, newKnown)
+		o.reached("linked")
+		o.savePrevRecord(now)
 	}
+	o.reached("recorded")
 	if err := renameIntoLive(staging, live); err != nil {
 		if liveExists && replaceLink(staging, prev) == nil {
-			o.saveSchemaRecord(oldRec, oldKnown)
+			o.savePrevRecord(was)
 		}
 		_ = os.Remove(staging)
 		return err

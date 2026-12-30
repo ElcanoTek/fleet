@@ -6,9 +6,11 @@ package release
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -64,14 +66,18 @@ func (w *bundleWorld) Capture(context.Context, []byte) ([]byte, error) {
 	return []byte(w.at + ">" + w.at), nil
 }
 
-func (w *bundleWorld) Left(_ context.Context, record, start []byte) []byte {
+func (w *bundleWorld) Follow(record, update []byte) []byte {
 	from, left, _ := strings.Cut(string(record), ">")
-	if start != nil {
-		if s, _, _ := strings.Cut(string(start), ">"); s != left {
-			return record
-		}
+	if began, now, _ := strings.Cut(string(update), ">"); began == left {
+		return []byte(from + ">" + now)
 	}
-	return []byte(from + ">" + w.at)
+	return record
+}
+
+func (w *bundleWorld) Settled(record, at []byte) []byte {
+	from, _, _ := strings.Cut(string(record), ">")
+	now, _, _ := strings.Cut(string(at), ">")
+	return []byte(from + ">" + now)
 }
 
 func (w *bundleWorld) Restore(ctx context.Context, record []byte) (bool, error) {
@@ -103,7 +109,7 @@ func (w *bundleWorld) Keep(ctx context.Context, record []byte) {
 func (w *bundleWorld) options(bin string) InstallOptions {
 	o := w.opts(bin)
 	o.Restarter, o.Prober = w, w
-	o.Bundle, o.BundleBefore = w, []byte("b1>b1")
+	o.Bundle, o.BundleBefore = w, []byte("b1>b2")
 	return o
 }
 
@@ -249,7 +255,7 @@ func TestRollbackAfterABundleOnlyUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := w.options(bin)
-	o.BundleBefore = []byte("b2>b2")
+	o.BundleBefore = []byte("b2>b3")
 	w.at = "b3"
 	if res, err := Install(context.Background(), o); err != nil || !res.Unchanged {
 		t.Fatalf("reinstall = %+v, %v", res, err)
@@ -259,7 +265,7 @@ func TestRollbackAfterABundleOnlyUpdate(t *testing.T) {
 	}
 	// Someone moved the bundle by hand before the next one: their commit is not
 	// this updater's to leave behind.
-	o.BundleBefore = []byte("hand>hand")
+	o.BundleBefore = []byte("hand>b2")
 	w.at = "b2"
 	if _, err := Install(context.Background(), o); err != nil {
 		t.Fatal(err)
@@ -274,7 +280,11 @@ func TestRollbackAfterABundleOnlyUpdate(t *testing.T) {
 func TestInstallWithoutABundleRecordDropsTheStaleOne(t *testing.T) {
 	w, bin := newBundleWorld(t)
 	w.ready["NEW"] = true
-	if err := os.WriteFile(filepath.Join(w.dir, bundleRecordName), []byte("b0>b1"), 0o600); err != nil {
+	sum, err := fileSHA256(filepath.Join(w.dir, liveName)) // what fleet.prev becomes
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(w.dir, bundleRecordName), []byte(sum+"\nb0>b1"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	o := w.options(bin)
@@ -284,5 +294,127 @@ func TestInstallWithoutABundleRecordDropsTheStaleOne(t *testing.T) {
 	}
 	if got := w.prevBundle(); got != "" {
 		t.Fatalf("fleet.prev.bundle = %q, want none", got)
+	}
+}
+
+// A commit someone made by hand between the update's pull and the install is
+// not the update's: it stays, and the output says so.
+func TestInstallRollbackKeepsACommitMadeMeanwhile(t *testing.T) {
+	w, bin := newBundleWorld(t)
+	w.at = "hand"
+	w.loads = nil
+	var log strings.Builder
+	o := w.options(bin)
+	o.Log = &log
+	res, err := Install(context.Background(), o)
+	if !errors.Is(err, ErrRolledBack) || !res.BundleLeft {
+		t.Fatalf("Install = %+v, %v; want a rollback that left the bundle", res, err)
+	}
+	if w.at != "hand" || !strings.Contains(log.String(), "did NOT go back") {
+		t.Fatalf("bundle at %s; log:\n%s", w.at, log.String())
+	}
+}
+
+// The machine goes down in the middle of `fleet release rollback`, at any step,
+// and the operator runs it again: the box ends where the first one was going,
+// each binary on file with its own bundle and schema, and one more rollback
+// returns to where it began.
+func TestRollbackCutOffAtAnyStepIsFinishedByTheNext(t *testing.T) {
+	type powerLoss struct{}
+	for _, migrated := range []bool{false, true} {
+		steps := []string{"journal", "staged", "linked", "schema recorded", "recorded", "swapped", "bundle back"}
+		if migrated {
+			steps = append(steps, "migrated down")
+		}
+		for _, stop := range steps {
+			t.Run(fmt.Sprintf("%s migrated=%v", stop, migrated), func(t *testing.T) {
+				w, bin := newBundleWorld(t)
+				w.ready["NEW"] = true
+				if !migrated {
+					w.ships["NEW"] = w.ships["OLD"]
+				}
+				o := w.options(bin)
+				o.MigrateDown = true
+				if _, err := Install(context.Background(), o); err != nil {
+					t.Fatal(err)
+				}
+				o.BundleBefore = nil
+				o.atStep = func(step string) {
+					if step == stop {
+						panic(powerLoss{})
+					}
+				}
+				func() {
+					defer func() {
+						if r := recover(); r != (powerLoss{}) {
+							t.Fatalf("the rollback never got to %q (%v)", stop, r)
+						}
+					}()
+					_ = Rollback(context.Background(), o)
+				}()
+				_ = w.Stop(context.Background(), "")
+				_ = w.Start(context.Background(), "") // the box comes up again
+
+				o.atStep = nil
+				if err := Rollback(context.Background(), o); err != nil {
+					t.Fatalf("the second rollback: %v", err)
+				}
+				check := func(live, prevBundle string, prevSchema int) {
+					t.Helper()
+					if got := w.started[len(w.started)-1]; got != live || w.refused {
+						t.Fatalf("runs %s (refused by the database: %v), want %s", got, w.refused, live)
+					}
+					if from, _, _ := strings.Cut(w.prevBundle(), ">"); from != prevBundle {
+						t.Fatalf("fleet.prev goes with %q, want %s", w.prevBundle(), prevBundle)
+					}
+					if got := w.record(); got != strconv.Itoa(prevSchema) {
+						t.Fatalf("fleet.prev.schema = %s, want %d", got, prevSchema)
+					}
+					if _, err := os.Stat(filepath.Join(w.dir, rollbackJournalName)); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("the journal is still there (%v)", err)
+					}
+				}
+				check("OLD@b1", "b2", w.ships["NEW"])
+				if err := Rollback(context.Background(), o); err != nil {
+					t.Fatalf("the third rollback: %v", err)
+				}
+				check("NEW@b2", "b1", w.ships["OLD"])
+			})
+		}
+	}
+}
+
+// An update after a rollback that was cut off goes on from the bundle that
+// belongs to the binary the rollback put back.
+func TestInterruptedRollbackBundle(t *testing.T) {
+	w, bin := newBundleWorld(t)
+	w.ready["NEW"], w.ships["NEW"] = true, w.ships["OLD"]
+	o := w.options(bin)
+	if _, err := Install(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	stopAt := func(stop string) {
+		defer func() { _ = recover() }()
+		o.atStep = func(step string) {
+			if step == stop {
+				panic(stop)
+			}
+		}
+		_ = Rollback(context.Background(), o)
+	}
+	stopAt("recorded") // the binary did not go back yet
+	if got := InterruptedRollbackBundle(w.dir); got != nil {
+		t.Fatalf("record %q while the newer binary is live, want none", got)
+	}
+	stopAt("swapped")
+	if got := string(InterruptedRollbackBundle(w.dir)); got != "b1>b2" {
+		t.Fatalf("record %q, want b1>b2", got)
+	}
+	o.atStep = nil
+	if _, err := Install(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	if got := InterruptedRollbackBundle(w.dir); got != nil {
+		t.Fatalf("record %q after an install, want none", got)
 	}
 }

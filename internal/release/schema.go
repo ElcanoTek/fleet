@@ -116,13 +116,8 @@ func (o *InstallOptions) saveSchemaRecord(vs []int, known bool) {
 	for i, v := range vs {
 		parts[i] = strconv.Itoa(v)
 	}
-	tmp := path + ".tmp"
-	err := os.WriteFile(tmp, []byte(strings.Join(parts, " ")+"\n"), 0o644) //nolint:gosec // G306: version numbers, read by the operator's tools.
-	if err == nil {
-		err = os.Rename(tmp, path)
-	}
-	if err != nil {
-		_ = os.Remove(tmp)
+	// 0644: version numbers, read by the operator's tools.
+	if err := replaceDurably(path, []byte(strings.Join(parts, " ")+"\n"), 0o644); err != nil {
 		_ = os.Remove(path)
 		o.logf("warning: could not record the database versions %s runs on in %s: %v", prevName, path, err)
 	}
