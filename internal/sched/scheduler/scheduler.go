@@ -81,6 +81,10 @@ type Scheduler struct {
 	// unattended question can't strand a task indefinitely.
 	pausedExpiryMin int
 
+	// startGate refuses the run of a due task whose budget is holding new
+	// work (docs/BUDGETS.md). nil = no gate. See gateDueTask.
+	startGate func(ctx context.Context, task *models.Task) error
+
 	// scheduledBatchSize is the page size ProcessScheduledTasks fetches due tasks
 	// in. Defaults to defaultScheduledBatchSize; a field only so tests can inject
 	// a small value and exercise the multi-batch / soft-hold paths cheaply.
@@ -689,6 +693,9 @@ func (s *Scheduler) ProcessScheduledTasks() {
 	// fetches strictly-later rows, and termination is structural (the due set is
 	// finite and `now` is fixed). A held prefix can't mask due work behind it,
 	// and the per-tick cost stays linear in the due-set size.
+	// One answer per budget principal for the whole tick: a due set is often
+	// many tasks of a few people.
+	gate := s.newTickGate()
 	var (
 		cursorScheduledFor time.Time
 		cursorID           uuid.UUID
@@ -743,11 +750,17 @@ func (s *Scheduler) ProcessScheduledTasks() {
 		}
 		cursorID = last.ID
 
-		recurringCount, gatedCount, deferredGates := 0, 0, 0
+		recurringCount, gatedCount, deferredGates, heldCount := 0, 0, 0, 0
 		promoteIDs := make([]uuid.UUID, 0, len(tasks))
 		for _, task := range tasks {
 			if task.Recurrence != "" {
 				recurringCount++
+			}
+			// The budget first: a run_if gate of a run that will not start has
+			// nothing to decide.
+			if !gate.admit(task) {
+				heldCount++
+				continue
 			}
 			if task.RunIf == nil {
 				promoteIDs = append(promoteIDs, task.ID)
@@ -765,7 +778,7 @@ func (s *Scheduler) ProcessScheduledTasks() {
 				deferredGates++
 			}
 		}
-		logging.From(s.ctx).Info("Processing scheduled tasks", "tasks", len(tasks), "recurring", recurringCount, "gated_dispatched", gatedCount-deferredGates, "gated_deferred", deferredGates)
+		logging.From(s.ctx).Info("Processing scheduled tasks", "tasks", len(tasks), "recurring", recurringCount, "gated_dispatched", gatedCount-deferredGates, "gated_deferred", deferredGates, "budget_held", heldCount)
 
 		batchCtx, batchCancel := s.storeCtx()
 		promoted, err := s.storage.UpdateTasksStatusBatchCtx(batchCtx, promoteIDs, models.TaskStatusScheduled, models.TaskStatusPending)
@@ -880,7 +893,7 @@ func (s *Scheduler) evalAndSettleGate(task *models.Task) {
 func (s *Scheduler) promoteGatedTask(task *models.Task) {
 	ctx, cancel := s.settleCtx()
 	defer cancel()
-	n, err := s.storage.SettleGatedTaskCtx(ctx, task.ID, task.ScheduledFor, models.TaskStatusPending)
+	n, err := s.storage.SettleGatedTaskCtx(ctx, task.ID, task.ScheduledFor, "", models.TaskStatusPending)
 	if err != nil {
 		logging.From(s.ctx).Error("Error promoting gated task", "task_id", task.ID, "err", err)
 		return
@@ -983,7 +996,21 @@ func (s *Scheduler) evalRunIf(task *models.Task) (shouldRun bool, reason string,
 // command every 30s tick forever). The same backoff covers a recurring task
 // whose ComputeNextRun errored. Failures are logged; they never abort the tick.
 func (s *Scheduler) handleSkip(task *models.Task, reason string) {
+	// Distinguish a check_error (the gate timed out / crashed) from a clean
+	// check_failed (the command exited with an unexpected code) for the metric
+	// label, so dashboards can separate "gate is misconfigured" from "gate is
+	// declining work".
 	class := "check_failed"
+	if strings.HasPrefix(reason, "check_error:") {
+		class = "check_error"
+	}
+	s.skipOccurrence(task, reason, reason, class)
+}
+
+// skipOccurrence is handleSkip for any reason a due run is skipped. The task
+// records reason, or endReason when the skipped run was the last one before the
+// recurrence's end date, which ends the task. class is the metric's label.
+func (s *Scheduler) skipOccurrence(task *models.Task, reason, endReason, class string) {
 	var nextRun time.Time
 	if task.Recurrence != "" {
 		computed, err := s.storage.ComputeNextRun(task)
@@ -998,12 +1025,13 @@ func (s *Scheduler) handleSkip(task *models.Task, reason string) {
 			// reschedule that landed while the gate ran (it may have changed the
 			// recurrence or its end date) invalidates this cancel too.
 			sctx, scancel := s.settleCtx()
-			n, cerr := s.storage.SettleGatedTaskCtx(sctx, task.ID, task.ScheduledFor, models.TaskStatusCancelled)
+			n, cerr := s.storage.SettleGatedTaskCtx(sctx, task.ID, task.ScheduledFor, endReason, models.TaskStatusCancelled)
 			scancel()
 			switch {
 			case cerr != nil:
 				logging.From(s.ctx).Error("Error ending recurrence for skipped task", "task_id", task.ID, "err", cerr)
 			case n > 0:
+				metrics.RecordTaskSkipped(class)
 				logging.From(s.ctx).Info("Recurrence for task ended at skip: next tick is past recurrence_until", "task_id", task.ID, "next_tick", computed.Format(time.RFC3339), "recurrence_until", task.RecurrenceUntil.Format(time.RFC3339))
 			default:
 				logging.From(s.ctx).Info("Task changed while its run_if gate ran — stale end-of-recurrence verdict discarded", "task_id", task.ID)
@@ -1033,13 +1061,6 @@ func (s *Scheduler) handleSkip(task *models.Task, reason string) {
 		// never happened — the next due tick re-evaluates the current row.
 		logging.From(ctx).Info("Task changed while its run_if gate ran — stale skip verdict discarded", "task_id", task.ID)
 		return
-	}
-	// Distinguish a check_error (the gate timed out / crashed) from a clean
-	// check_failed (the command exited with an unexpected code) for the metric
-	// label, so dashboards can separate "gate is misconfigured" from "gate is
-	// declining work".
-	if strings.HasPrefix(reason, "check_error:") {
-		class = "check_error"
 	}
 	metrics.RecordTaskSkipped(class)
 	nextStr := nextRun.Format(time.RFC3339)

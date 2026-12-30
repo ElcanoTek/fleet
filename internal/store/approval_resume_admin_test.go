@@ -23,7 +23,7 @@ func stageAdminResume(t *testing.T, s *Store, convID, tool string, arm bool) *Ap
 		t.Fatalf("staged card names administrator %q, want %q", a.AdminEmail, resumeAdmin)
 	}
 	if arm {
-		ok, err := s.ArmApprovalResume(ctx, resumeUser, a.ID, false)
+		ok, err := s.ArmApprovalResume(ctx, resumeUser, a.ID, false, false)
 		if err != nil || !ok {
 			t.Fatalf("ArmApprovalResume = %t, %v", ok, err)
 		}

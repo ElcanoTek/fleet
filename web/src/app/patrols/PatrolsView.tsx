@@ -2,6 +2,7 @@ import { getLanguage, sentenceStart, t as tr, tCount } from "@/app/lib/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChatSchedule, ConversationApprovalMode } from "@/app/chat/ui/history";
 import { AutonomousRiskModal } from "@/app/chat/ui/AutonomousRiskModal";
+import { ChatEmailGrants } from "@/app/chat/ui/EmailGrants";
 import {
   APPROVAL_MODE_OPTIONS,
   approvalModeLabel,
@@ -91,6 +92,7 @@ function runText(run: PatrolRun): string {
     if (run.reason === "approval_pending") return tr("Skipped: an approval was waiting");
     if (run.reason === "patrol_in_flight") return tr("Skipped: the previous run was still going");
     if (run.reason === "queue_full") return tr("Skipped: the chat's queue was full");
+    if (run.reason === "budget") return tr("Skipped: the budget had reached its limit");
     return tr("Skipped: the chat was busy");
   }
   return tr("Stopped: the chat was no longer available");
@@ -481,6 +483,7 @@ function PatrolCard({
                   {APPROVAL_MODE_OPTIONS.find((o) => o.id === (patrol.approval_mode ?? "manual"))?.desc}{" "}
                   {tr("It is the chat's setting, so it applies to every patrol in that chat.")}
                 </p>
+                <ChatEmailGrants conversationId={patrol.conversation_id} labelClass={LABEL_CLASS} />
               </div>
             ) : own ? (
               <div className="grid content-start gap-1.5" data-testid="patrol-mode-readonly">

@@ -228,10 +228,18 @@ func (a *approvalStager) armApprovalResume(approval *store.Approval) {
 	if !agentcore.ResumeAfterApproval(approval.ToolName) && !a.isPatrolOrPatrolResume() {
 		return
 	}
-	ok, err := a.store.ArmApprovalResume(a.ctx, a.userEmail, approval.ID, a.inputKind == agent.InputKindApprovalResume)
+	grantsApply := a.mayUseEmailGrants != nil && a.mayUseEmailGrants()
+	ok, err := a.store.ArmApprovalResume(a.ctx, a.userEmail, approval.ID, a.inputKind == agent.InputKindApprovalResume, grantsApply)
 	if err != nil || !ok {
 		logging.From(a.ctx).Error("approval resume: arm failed", "approval_id", safe.LogSafe(approval.ID), "ok", ok, "err", err)
 		return
+	}
+	if grantsApply && !a.mayUseEmailGrants() {
+		// Lost while this card was written, perhaps after steerMailbox.offer
+		// had been over the others.
+		if err := a.store.EndGrantsOfWaitingCards(a.ctx, a.userEmail, a.conversationID); err != nil {
+			logging.From(a.ctx).Error("approval resume: could not end the email grants of a card", "approval_id", safe.LogSafe(approval.ID), "err", err)
+		}
 	}
 	approval.ResumeState = store.ApprovalResumeArmed
 }

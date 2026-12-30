@@ -98,6 +98,7 @@
     "Task not found",
     "Task published no artifacts",
     "Tasks are private to their creator",
+    "The budget this trigger runs on has reached its limit; send the event again later",
     "The selected model can't use tools, and every chat here needs them. Pick a different model to continue.",
     "This Fleet's accounts are managed in Auth. Add people in Auth: granting them Fleet there creates their account here.",
     "This Fleet's accounts are managed in Auth. Change roles and teams there; Auth sends them here.",
@@ -237,6 +238,10 @@
     "email_edits cannot be combined with a narrowed approval",
     "email_edits goes with an approval; to decline, send approved false without it",
     "email_edits is null: send the edited fields, or leave it out to send the email as staged",
+    "email_grant covers later emails; use scope once",
+    "email_grant goes with an approval; to decline, send approved false without it",
+    "email_grant is only taken from the web app; send this approval without it",
+    "email_grant names too many recipients",
     "empty approval id",
     "empty card",
     "empty memory patch",
@@ -636,6 +641,7 @@
     "this chat is archived; unarchive it before starting a patrol or timer",
     "this chat is being deleted",
     "this chat is changing owner; try again in a moment",
+    "this choice is not possible for these recipients: untick \"Don't ask again\" and send the email",
     "this client is not permitted to refresh access — reconnect required",
     "this connection needs to be re-authorized",
     "this connection's saved credential cannot be read on this server (its encryption key changed, for example after a restore) — remove the connection and add it again, or ask your administrator to put the previous key back",
@@ -693,7 +699,8 @@
     "you are not in a team, so there are no team chats to use this memory in",
     "you chose to decline emails like this one in this chat, so the edited email cannot be sent",
     "your account is already linked",
-    "your account is not linked"
+    "your account is not linked",
+    "your budget could not be checked, so nothing was sent; try again in a moment"
   ],
   "formatted": [
     {
@@ -3597,6 +3604,12 @@
       ]
     },
     {
+      "message": "stops must be one of new_tasks|everything (got {0})",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
       "message": "stored notification secrets cannot be decrypted (was FLEET_MCP_OAUTH_ENCRYPTION_KEY rotated?): smtp password: {0}",
       "fields": [
         "%w"
@@ -3742,6 +3755,13 @@
       ]
     },
     {
+      "message": "the budget of {0} has reached its limit; runs go on after {1}, or when the limit is raised",
+      "fields": [
+        "%s",
+        "%s"
+      ]
+    },
+    {
       "message": "the change was partly applied: {0}; reload",
       "fields": [
         "%s"
@@ -3814,6 +3834,12 @@
       "message": "the subject is longer than {0} characters: shorten it",
       "fields": [
         "%d"
+      ]
+    },
+    {
+      "message": "the task ended: its last run was skipped because the budget of {0} had reached its limit",
+      "fields": [
+        "%s"
       ]
     },
     {

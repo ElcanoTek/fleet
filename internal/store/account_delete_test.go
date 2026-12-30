@@ -165,6 +165,8 @@ var accountColumns = map[string]accountColumnRule{
 		       INSERT INTO chat.memories (id, user_email, project_id, content, created_at, updated_at) VALUES ('guard-learning', $1, 'guard-mate-learn-proj', 'l', 1, 1)`},
 	"chat.memory_dismissals.user_email": {kind: "deleted",
 		seed: `INSERT INTO chat.memory_dismissals (id, user_email, conversation_id, content, created_at) VALUES ('guard-dismissal', $1, 'guard-mate', 'c', 1)`},
+	"chat.email_grants.user_email": {kind: "deleted",
+		seed: `INSERT INTO chat.email_grants (id, conversation_id, user_email, tool_name, mcp_server, kind, value, created_at) VALUES ('guard-grant', 'guard-mate', $1, 't', 's', 'address', 'a@b.example', 1)`},
 	"chat.user_memory_prefs.user_email": {kind: "deleted",
 		seed: `INSERT INTO chat.user_memory_prefs (user_email, auto_save_preferences, updated_at) VALUES ($1, TRUE, 1)`},
 	"chat.memory_entities.user_email": {kind: "deleted",
@@ -242,6 +244,9 @@ var accountColumns = map[string]accountColumnRule{
 	"chat.account_events.email":                           {kind: "kept", why: "the account-events outbox (legacy/chat/067) records what happened; nothing reads it as an account's state"},
 	"chat.approvals.email_editable_json":                  {kind: "kept", why: "argument names an email card offers to edit"},
 	"chat.approvals.email_edit_json":                      {kind: "kept", why: "the edited recipients, subject and body of an email, beside the staged call in the same approval row, which goes with its user_email; it names whom the email went to and grants nothing"},
+	"chat.approvals.email_grant_json":                     {kind: "kept", why: "which of the chat's grants let an email go, on that email's receipt, which goes with its user_email; it is a record and allows nothing"},
+	"chat.approvals.email_grant_held":                     {kind: "kept", why: "not an account: why a card was shown"},
+	"chat.email_grants.mcp_account":                       {kind: "kept", why: "a connector account label inside a grant, which goes with its user_email"},
 	"chat.approvals.mcp_account":                          {kind: "kept", why: "a connector account label inside an approval row, which goes with its user_email"},
 	"chat.conversation_branch_origins.source_owner_email": {kind: "kept", why: "provenance shown on another person's branch of a chat; it grants nothing"},
 	"chat.escalation_events.user_email":                   {kind: "kept", why: "a per-turn signal in a chat's history: it goes with its conversation (ON DELETE CASCADE); in a teammate's chat it is that chat's history"},
@@ -1013,6 +1018,7 @@ var accountWriterExempt = map[string]string{
 	"internal/store/webhook_deliveries.go:CreateWebhookConversation": "a webhook's chat may belong to an address with no account",
 	"internal/store/admin_chats.go:QueueAdminMessage":                "the message is the chat owner's and is written under the chat's row lock: deleting the owner deletes the chat",
 	"internal/store/approval_resume.go:ClaimApprovalResume":          "writes under the chat's row lock, which DeleteUser takes first for every chat the account has approvals in (lockParticipantChatsTx)",
+	"internal/store/email_grants.go:ClaimEmailGrantSend":             "locks the account row itself, FOR SHARE, before the chat's (lockEmailGrantOwnerTx), and writes nothing when the account is gone",
 	"internal/store/autonomous.go:sweepOneUIAutoSubmit":              "writes under the chat's row lock, which DeleteUser takes first for every chat the account has countdowns in (lockParticipantChatsTx)",
 	"internal/store/remote_mcp_shares.go:ShareRemoteMCPServer":       "a connector may be shared with an address before its account exists",
 	"internal/store/users.go:ExternalSessionEpoch":                   "central sign-in, which may come before the person's account exists",
@@ -1024,7 +1030,7 @@ var accountWriterExempt = map[string]string{
 
 // accountTablesWithForeignKey reference core.users(email), so an insert for a
 // missing account fails on its own and waits on the same row lock.
-var accountTablesWithForeignKey = map[string]bool{"shared_conversation_pins": true, "project_user_state": true, "memory_dismissals": true}
+var accountTablesWithForeignKey = map[string]bool{"shared_conversation_pins": true, "project_user_state": true, "memory_dismissals": true, "email_grants": true}
 
 // accountTableConstants are the Go constants an INSERT names its table by.
 var accountTableConstants = map[string]string{

@@ -34,6 +34,10 @@ var (
 	// ErrChatScheduleQueueFull: Run now found the conversation's input queue
 	// full. The run is refused, not deferred: nothing runs it later.
 	ErrChatScheduleQueueFull = errors.New("the conversation's input queue is full; try again once it drains")
+	// ErrChatScheduleBudget: Run now found the person's budget at its limit
+	// (docs/BUDGETS.md). Refused like a full queue; the delivery's OpensAt
+	// says when the budget opens.
+	ErrChatScheduleBudget = errors.New("the budget has reached its limit, so this did not run")
 )
 
 // ChatScheduleTrigger says what fired a run.
@@ -57,8 +61,8 @@ const (
 	// does not count and is not recorded; Run now answers it as
 	// ErrChatScheduleFiring.
 	ChatScheduleCoalesced ChatScheduleOutcome = "coalesced"
-	// ChatScheduleBusy: a scheduled fire found a patrol in flight or a full
-	// input queue. The slot is skipped; Delivery.Reason (and the run
+	// ChatScheduleBusy: a scheduled fire found a patrol in flight, a full
+	// input queue or its person's budget at its limit. The slot is skipped; Delivery.Reason (and the run
 	// history's reason) says which.
 	ChatScheduleBusy ChatScheduleOutcome = "busy"
 	// ChatScheduleGone: the conversation was deleted or the owner can no
@@ -72,8 +76,8 @@ const (
 	// fire is retried on a later tick. Nothing is recorded.
 	ChatScheduleDeferred ChatScheduleOutcome = "deferred"
 	// ChatScheduleRejected: the chat server refused a manual fire for a
-	// reason a retry would not change on its own (Delivery.Reason; today
-	// "queue_full"). The fire ends — not counted, not recorded, never retried
+	// reason a retry would not change on its own (Delivery.Reason: a full
+	// queue or a budget at its limit). The fire ends — not counted, not recorded, never retried
 	// — and Run now answers it as an error. (A scheduled fire meeting a full
 	// queue is busy instead: its slot is skipped, as the chat sweeper did.)
 	ChatScheduleRejected ChatScheduleOutcome = "rejected"
@@ -100,6 +104,11 @@ const (
 	// ChatScheduleBusyQueueFull: the conversation's input queue is full. (A
 	// manual fire meeting a full queue is rejected with the same reason.)
 	ChatScheduleBusyQueueFull = "queue_full"
+	// ChatScheduleBusyBudget: the budget of the schedule's person has reached
+	// its limit and stops everything (docs/BUDGETS.md). A skipped slot like
+	// the others: no run happened, so nothing counts it as a failure. (Run now
+	// is rejected with the same reason.)
+	ChatScheduleBusyBudget = "budget"
 )
 
 // PatrolResult is how a queued run's turn ended (sched.chat_schedule_run_results).
@@ -197,14 +206,22 @@ type ChatScheduleFire struct {
 	DefVersion int64
 	// ClaimedAt is the claim time.
 	ClaimedAt time.Time
+	// BudgetOpensAt is set by the chat server before the delivery when the
+	// person's budget holds new work: when its window ends (Unix seconds); 0
+	// otherwise. The delivery then queues nothing, unless this fire's turn is
+	// queued already.
+	BudgetOpensAt int64
 }
 
 // ChatScheduleDelivery is the chat server's answer to a fire.
 type ChatScheduleDelivery struct {
 	Outcome ChatScheduleOutcome
-	// Reason says why a fire was rejected ("queue_full") or busy (one of the
+	// Reason says why a fire was rejected or busy (one of the
 	// ChatScheduleBusy* reasons).
 	Reason string
+	// OpensAt goes with ChatScheduleBusyBudget: when the budget's window ends
+	// (Unix seconds).
+	OpensAt int64
 	// InputID is the chat_input_queue row of a queued or coalesced fire.
 	InputID string
 }

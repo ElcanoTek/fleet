@@ -240,6 +240,11 @@ func (s *Store) ApplyExternalAccess(ctx context.Context, next ExternalAccessStat
 		if err := endMessengerLinksTx(ctx, tx, next.Email); err != nil {
 			return ExternalAccessState{}, false, err
 		}
+		// What the account chose not to be asked about ends here; enabling it
+		// again does not bring it back.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM chat.email_grants WHERE user_email = $1`, next.Email); err != nil {
+			return ExternalAccessState{}, false, err
+		}
 		epoch, err := newExternalSessionEpoch()
 		if err != nil {
 			return ExternalAccessState{}, false, err

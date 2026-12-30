@@ -366,6 +366,8 @@ func chatRoutes() []chatRoute {
 		{"POST /api/approval-messengers/{name}/code", approvalMessenger("/code"), jsonBodyIfAny, passthroughJSON},
 		{"GET /api/sidebar", fixed("/sidebar"), noBody, textJSON},
 		{"PUT /api/sidebar", fixed("/sidebar"), jsonBodyIfAny, textJSON},
+		{"GET /api/email-grants", fixed("/email-grants"), noBody, textJSON},
+		{"DELETE /api/email-grants/{id}", func(r *http.Request) string { return "/email-grants/" + p(r, "id") }, noBody, textOK},
 		{"DELETE /api/sidebar", fixed("/sidebar"), jsonBodyIfAny, textJSON},
 		// omit_history, the history window (limit/before/from,
 		// docs/CHAT-HISTORY-WINDOW.md) and the sends asked about (sent,

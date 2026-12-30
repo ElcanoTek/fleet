@@ -141,6 +141,8 @@ const BUDGET: BudgetStatus = {
   spend_usd: 1,
   spend_tokens: 100,
   soft_alerted: false,
+  stops: "new_tasks",
+  exhausted: false,
 } as BudgetStatus;
 
 // Two chats and two tasks that rank differently by cost and by the other
@@ -350,6 +352,7 @@ describe("Analytics tabs keep their choices while the page is open", () => {
       hard_usd: 10,
       soft_tokens: 1000,
       hard_tokens: 2000,
+      stops: "everything",
     });
     await waitFor(() => expect(select("Budget principal").value).toBe(""));
     await openAdoption();

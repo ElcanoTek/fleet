@@ -67,6 +67,14 @@ export function getSettingsSearchEntries(isAdmin: boolean, demoMode = false): Se
       keywords: ["approval", "alerts", "mute", "silence", "opt out", "slack", "email", "notifications", "quiet"],
     },
     {
+      id: "general-email-grants",
+      href: "/settings",
+      title: tr("Emails sent without asking"),
+      section: tr("General"),
+      description: tr("See and remove the recipients you chose not to be asked about."),
+      keywords: ["email", "approval", "don't ask again", "allowed", "recipients", "domain", "grant", "permission"],
+    },
+    {
       id: "workspace-team",
       href: "/settings/team",
       title: tr("Team"),

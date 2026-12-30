@@ -25,6 +25,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/sched/budget"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 )
@@ -36,8 +37,13 @@ type BudgetGate interface {
 	// CheckCreate admits (nil) or refuses (*budget.ExceededError) a task-create
 	// for the given principals; any other error is an infrastructure failure.
 	CheckCreate(ctx context.Context, p models.BudgetPrincipals) error
+	// CheckUnattended is the same for a run an inbound event starts, over the
+	// budgets that stop everything.
+	CheckUnattended(ctx context.Context, p models.BudgetPrincipals) error
 	// Statuses evaluates every configured budget with live window spend.
 	Statuses(ctx context.Context) ([]models.BudgetStatus, error)
+	// Ceilings are the live per-run ceilings that cap every budget.
+	Ceilings() models.BudgetCeilings
 }
 
 // SetBudgetGate wires the budget enforcement seam. Call before serving traffic.
@@ -61,6 +67,52 @@ func (h *Handlers) budgetCapError(ctx context.Context, creator taskCreator) erro
 	return h.budgetGate.CheckCreate(ctx, p)
 }
 
+// triggerBudgetRefused is the gate for a run an inbound webhook or email
+// starts, on the budget of the trigger's template task (its creator or key).
+// It writes the answer and reports true when the run must not start. Call it
+// before the delivery is recorded: the sender's retry then runs once the
+// budget opens. The sender is outside the deployment, so it learns that and
+// when, never whose budget it is or what was spent.
+func (h *Handlers) triggerBudgetRefused(w http.ResponseWriter, r *http.Request, trig *models.TaskTrigger) bool {
+	if h.budgetGate == nil {
+		return false
+	}
+	err := func() error {
+		template, err := h.storage.GetTaskWithContext(r.Context(), trig.TaskID)
+		if err != nil || template == nil {
+			return err // a missing template is the spawn's own error to report
+		}
+		p, err := h.storage.TaskBudgetPrincipals(r.Context(), template)
+		if err != nil {
+			return err
+		}
+		return h.budgetGate.CheckUnattended(r.Context(), p)
+	}()
+	if err == nil {
+		return false
+	}
+	var exceeded *budget.ExceededError
+	if errors.As(err, &exceeded) {
+		logging.From(r.Context()).Info("trigger run not started: its budget has reached its limit",
+			"trigger_id", trig.ID, "task_id", trig.TaskID, "opens_at", exceeded.WindowEnd.UTC().Format(time.RFC3339))
+		setBudgetRetryAfter(w, exceeded)
+		writeError(w, http.StatusPaymentRequired, "The budget this trigger runs on has reached its limit; send the event again later")
+		return true
+	}
+	logging.From(r.Context()).Error("trigger budget check failed", "trigger_id", trig.ID, "err", err)
+	writeError(w, http.StatusInternalServerError, "Budget check failed")
+	return true
+}
+
+// setBudgetRetryAfter points Retry-After at the window rollover, by the
+// enforcer's clock and never below a second: RFC 9110 allows any non-negative
+// delta, and dropping the header entirely reads as "retry immediately", which
+// is never right for an exhausted window.
+func setBudgetRetryAfter(w http.ResponseWriter, exceeded *budget.ExceededError) {
+	wait := max(exceeded.RetryAfter, time.Second)
+	w.Header().Set("Retry-After", fmt.Sprintf("%d", int(wait.Seconds())))
+}
+
 // writeBudgetRefusal maps a budgetCapError failure onto the wire: a hard-bound
 // refusal is 402 Payment Required (the principal's spend allowance for the
 // window is exhausted — distinct from the 429 the per-key rate limiter uses)
@@ -69,14 +121,7 @@ func (h *Handlers) budgetCapError(ctx context.Context, creator taskCreator) erro
 func writeBudgetRefusal(w http.ResponseWriter, err error) {
 	var exceeded *budget.ExceededError
 	if errors.As(err, &exceeded) {
-		// Use the enforcer-computed wait (its clock), clamped to ≥1s — RFC 9110
-		// allows any non-negative delta and dropping the header entirely reads
-		// as "retry immediately", which is never right for an exhausted window.
-		wait := exceeded.RetryAfter
-		if wait < time.Second {
-			wait = time.Second
-		}
-		w.Header().Set("Retry-After", fmt.Sprintf("%d", int(wait.Seconds())))
+		setBudgetRetryAfter(w, exceeded)
 		writeError(w, http.StatusPaymentRequired, exceeded.Error())
 		return
 	}
@@ -85,8 +130,9 @@ func writeBudgetRefusal(w http.ResponseWriter, err error) {
 
 // ListBudgets handles GET /admin/budgets: every configured budget with its
 // live current-window evaluation (spend from the persisted metering, effective
-// hard bounds after the global-ceiling clamp, soft-alert state), and a label
-// naming each principal whose id alone does not (labelBudgetPrincipals).
+// hard bounds after the global-ceiling clamp, soft-alert state), a label naming
+// each principal whose id alone does not (labelBudgetPrincipals), and the
+// ceilings themselves, so the form can warn before a limit above them is saved.
 func (h *Handlers) ListBudgets(w http.ResponseWriter, r *http.Request) {
 	if !h.principalFromRequest(r).hasPermission(models.PermissionAdmin) {
 		writeError(w, http.StatusForbidden, "Admin access required")
@@ -94,9 +140,11 @@ func (h *Handlers) ListBudgets(w http.ResponseWriter, r *http.Request) {
 	}
 	var (
 		statuses []models.BudgetStatus
+		ceilings models.BudgetCeilings
 		err      error
 	)
 	if h.budgetGate != nil {
+		ceilings = h.budgetGate.Ceilings()
 		statuses, err = h.budgetGate.Statuses(r.Context())
 	} else {
 		// No gate wired (enforcement off): still list the raw configuration so
@@ -115,7 +163,7 @@ func (h *Handlers) ListBudgets(w http.ResponseWriter, r *http.Request) {
 		statuses = []models.BudgetStatus{}
 	}
 	h.labelBudgetPrincipals(r.Context(), statuses)
-	writeJSON(w, r, http.StatusOK, map[string]any{"budgets": statuses})
+	writeJSON(w, r, http.StatusOK, map[string]any{"budgets": statuses, "ceilings": ceilings})
 }
 
 // UpsertBudget handles POST /admin/budgets: create or replace the budget for

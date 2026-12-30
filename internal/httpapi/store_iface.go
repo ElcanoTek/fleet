@@ -152,6 +152,11 @@ type chatStore interface {
 	AcceptedInputSeq() int64
 	RemoveQueuedInput(ctx context.Context, userEmail, convID, id string) (bool, error)
 	PromoteQueuedInput(ctx context.Context, userEmail, convID, id string) (bool, error)
+	HoldInputsForBudget(ctx context.Context, row store.InputQueueRow, until int64) error
+	BudgetHeldInputs(ctx context.Context) ([]store.BudgetHold, error)
+	ExtendBudgetHold(ctx context.Context, userEmail string, until int64) error
+	ReleaseBudgetHold(ctx context.Context, userEmail, convID string) (int, error)
+	HasBudgetHeldInput(ctx context.Context, userEmail, convID string) (bool, error)
 	BindInputTurn(ctx context.Context, id, turnID string) (bool, error)
 	LookupInput(ctx context.Context, convID, clientID string) (*store.InputQueueRow, error)
 	SentInputs(ctx context.Context, userEmail, convID string, clientIDs []string) (map[string]store.SentInput, error)
@@ -320,6 +325,15 @@ type chatStore interface {
 	// person edited, writing the edits and their Private choice (nil = none
 	// made) in the same claim (docs/APPROVAL-EMAIL-EDIT.md).
 	ClaimApprovalEmailEdited(ctx context.Context, userEmail, approvalID, resultText, emailEditJSON string, private *bool) (bool, error)
+	// Email grants (docs/EMAIL-GRANTS.md): approve an email card and allow its
+	// recipients in one write, let a covered email go with its receipt, note
+	// on a card why one did not, and the person's own list.
+	ClaimApprovalWithEmailGrant(ctx context.Context, userEmail, approvalID, resultText, emailEditJSON string, private *bool, choice store.EmailGrantChoice) (bool, error)
+	EmailGrantsCover(ctx context.Context, in store.EmailGrantSend) (bool, error)
+	ClaimEmailGrantSend(ctx context.Context, in store.EmailGrantSend) (*store.Approval, string, error)
+	SetApprovalEmailGrantHeld(ctx context.Context, userEmail, approvalID, held string) (bool, error)
+	ListEmailGrants(ctx context.Context, userEmail string) ([]store.EmailGrant, error)
+	RemoveEmailGrant(ctx context.Context, userEmail, id string) (*store.EmailGrant, error)
 	// MarkApprovalStopRequested records, once, that the person pressed Stop
 	// on a still-executing call (docs/APPROVAL-STOP.md).
 	MarkApprovalStopRequested(ctx context.Context, userEmail, approvalID string) (bool, error)
@@ -361,7 +375,8 @@ type chatStore interface {
 	// Resume after approval (docs/RESUME-AFTER-APPROVAL.md): arm a staged
 	// card of an opted-in tool, and claim the settled armed cards of a
 	// conversation into one resume queue row (or a recorded skip), atomically.
-	ArmApprovalResume(ctx context.Context, userEmail, approvalID string, stagedByResume bool) (bool, error)
+	ArmApprovalResume(ctx context.Context, userEmail, approvalID string, stagedByResume, grantsApply bool) (bool, error)
+	EndGrantsOfWaitingCards(ctx context.Context, userEmail, convID string) error
 	ClaimApprovalResume(ctx context.Context, req store.ApprovalResumeRequest) (store.ApprovalResumeResult, error)
 	AppendApprovalResumeDroppedNotice(ctx context.Context, convID string) error
 	HasArmedApprovals(ctx context.Context, convID string) (bool, error)

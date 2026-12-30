@@ -42,6 +42,7 @@ import {
   type TurnOutcome,
 } from "./history";
 import { parseEmailEditable } from "./emailEdit";
+import { parseEmailGrantOffer, parseUsedEmailGrants } from "./emailGrant";
 import {
   answersPrompt,
   askingAfterSends,
@@ -137,7 +138,12 @@ export type QueuedInput = {
   submission_id?: string;
   /** The turn that claimed the row ("running" and later); "" before that. */
   turn_id?: string;
+  /** While the sender's budget holds the row (docs/BUDGETS.md): when it opens
+   *  again, in Unix seconds. 0 or absent when nothing holds it. */
+  budget_held_until?: number;
 };
+import { budgetHolds } from "./QueuedInputs";
+import { parseBudgetRefusal, readBudgetRefusal, type BudgetRefusal } from "@/app/shared/lib/budgetRefusal";
 import { formatBytes } from "./formatters";
 import { requestFollowBottom } from "./stickToBottom";
 import { joinTextSegments } from "./textSegments";
@@ -651,6 +657,7 @@ export interface TurnStreamDeps {
   nextPendingKey: () => string;
   // Composer helpers (usePerConvComposerState).
   setPromptForKey: PerConvComposerState["setPromptForKey"];
+  restorePromptForKey?: PerConvComposerState["restorePromptForKey"];
   setPendingAttachmentsForKey: PerConvComposerState["setPendingAttachmentsForKey"];
   setAttachmentErrorForKey: PerConvComposerState["setAttachmentErrorForKey"];
   markConvUploading: PerConvComposerState["markConvUploading"];
@@ -857,7 +864,11 @@ export interface UseTurnStream {
   finishTurn: (convId: string) => Promise<void>;
   // Follow the server-side drain of this conversation's queue to the screen
   // (#785). Call it whenever a turn's stream ends.
-  followQueueDrain: (convId: string) => Promise<void>;
+  followQueueDrain: (convId: string, opts?: { unseen?: boolean }) => Promise<void>;
+  // Per composer slot: why the last send was refused, when a budget was the
+  // reason (docs/BUDGETS.md). The next send clears it.
+  budgetNotices: ReadonlyMap<string, BudgetRefusal>;
+  dismissBudgetNotice: (key: string) => void;
   // Follow the conversation for the turn fleet starts on its own after an
   // approval card of a critical_tool_resume tool is settled
   // (docs/RESUME-AFTER-APPROVAL.md). waitMs bounds how long to keep looking.
@@ -876,6 +887,15 @@ const TERMINAL_TURN_EVENTS: ReadonlySet<string> = new Set([
 // follows it: its message is shown then, but not kept as an unsent one. Of the
 // page and not of the hook, for the visit to Patrols in between.
 const resentSends = new Set<string>();
+
+// The server refused a send because of the sender's budget: nothing was
+// stored or started.
+class BudgetRefusedError extends Error {
+  constructor(readonly refusal: BudgetRefusal) {
+    super("budget refused");
+    this.name = "BudgetRefusedError";
+  }
+}
 
 export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   // Destructure into the SAME local names the moved bodies already use, so
@@ -973,6 +993,19 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     queuedInputsRef.current = new Map(queuedInputsRef.current).set(convId, items);
     setQueuedInputs((cur) => new Map(cur).set(convId, items));
   };
+  const [budgetNotices, setBudgetNotices] = useState<ReadonlyMap<string, BudgetRefusal>>(
+    () => new Map<string, BudgetRefusal>(),
+  );
+  const putBudgetNotice = (key: string, refusal: BudgetRefusal | null) =>
+    setBudgetNotices((cur) => {
+      if (!refusal && !cur.has(key)) return cur;
+      const next = new Map(cur);
+      if (refusal) next.set(key, refusal);
+      else next.delete(key);
+      return next;
+    });
+  const restorePrompt = (key: string, text: string) =>
+    (deps.restorePromptForKey ?? setPromptForKey)(key, text);
   // The running turns' live snapshots. Each frame replaces the last; the entry
   // goes when the turn ends or this browser stops following it, so a later
   // turn never starts with an earlier one's numbers.
@@ -1169,7 +1202,13 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         notifySessionExpired();
         return undefined;
       }
-      if (!res.ok) return undefined;
+      if (!res.ok) {
+        // Refused before anything was stopped: the row is still queued.
+        const refusal = await readBudgetRefusal(res);
+        if (refusal) putBudgetNotice(convId, refusal);
+        return undefined;
+      }
+      putBudgetNotice(convId, null);
       const body = (await res.json().catch(() => null)) as { interrupt?: unknown } | null;
       const v = body?.interrupt;
       return v === "now" || v === "after_write" || v === "none" ? v : undefined;
@@ -3016,6 +3055,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         stoppable?: boolean;
         private_option?: boolean;
         email_editable?: unknown;
+        email_grant_offer?: unknown;
+        email_grant_held?: string;
         frozen_args?: unknown;
       };
       // send_email cards can land below an expanded preview iframe — queue
@@ -3046,6 +3087,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           stoppable: p.stoppable === true || undefined,
           privateOption: p.private_option === true || undefined,
           emailEditable: parseEmailEditable(p.email_editable, p.frozen_args),
+          emailGrantOffer: parseEmailGrantOffer(p.email_grant_offer),
+          emailGrantHeld: p.email_grant_held === "limit" || undefined,
         }),
       );
       return;
@@ -3071,6 +3114,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         mcp_server?: string;
         mcp_account?: string;
         enabled_optional?: string[];
+        email_grants?: unknown;
       };
       const running = p.record_running === true;
       if (Array.isArray(p.enabled_optional)) {
@@ -3095,6 +3139,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           resultText: (p.result_text ?? "").trim() || fallback,
           recorded: true,
           recordRunning: running || undefined,
+          emailGrants: parseUsedEmailGrants(p.email_grants),
           mcpServer: p.mcp_server,
           mcpAccount: p.mcp_account,
         }),
@@ -4040,6 +4085,9 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         const items = await refreshQueue(convId);
         if (items === null) return; // snapshot unknown — don't guess
         if (!hasPendingQueueWork(items)) break;
+        // A budget holds all of it: nothing drains until it opens, and the
+        // chat page looks again then (its held-row poll).
+        if (items.every((it) => it.state !== "running" && (it.state !== "queued" || budgetHolds(it)))) return;
         unseenWork = true;
         queueFollowReattachingRef.current.add(convId);
         let attached: boolean;
@@ -4143,6 +4191,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       }
       if (!attached && !attachedConvIdsRef.current.has(convId)) {
         await loadConversation(convId, { background: true });
+        // No turn came: its queue row says so when a budget holds it.
+        await refreshQueue(convId);
       }
     } finally {
       resumeFollowDeadlineRef.current.delete(convId);
@@ -4449,6 +4499,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         throw new SessionExpiredError();
       }
       const errorText = await response.text();
+      const overBudget = parseBudgetRefusal(response.status, errorText);
+      if (overBudget) throw new BudgetRefusedError(overBudget);
       if (response.status === 429) {
         const retry = (response.headers.get("Retry-After") ?? "").replace(/\D/g, "");
         throw new Error(
@@ -4712,6 +4764,15 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   const resendableFrom = (history: Message[], idx: number): boolean =>
     unsentEnd(history, idx) > 0 || !splitUnsent(history.slice(idx + 1)).rest.some((m) => m.role === "user");
 
+  // Whether the server refused to remove a turn because the re-send it makes
+  // room for would be over budget. It deleted nothing.
+  const refusedByBudget = async (res: Response, key: string): Promise<boolean> => {
+    if (res.ok) return false;
+    const refusal = await readBudgetRefusal(res);
+    if (refusal) putBudgetNotice(key, refusal);
+    return refusal !== null;
+  };
+
   const resendUserMessage = async (
     userMessageId: number,
     editedContent: string,
@@ -4749,6 +4810,13 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         if (res.status === 401) {
           notifySessionExpired();
           setConvMessages(targetKey, history);
+          return;
+        }
+        if (await refusedByBudget(res, targetKey)) {
+          // Nothing was deleted, so the turn is still there. The edit is new
+          // text: it goes to the composer.
+          setConvMessages(targetKey, history);
+          if (trimmedContent !== history[idx].content.trim()) restorePrompt(targetKey, trimmedContent);
           return;
         }
       } catch {
@@ -4806,6 +4874,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         const res = await fetch(truncateUrl, { method: "POST" });
         if (res.status === 401) {
           notifySessionExpired();
+          setConvMessages(targetKey, history);
+          return;
+        }
+        if (await refusedByBudget(res, targetKey)) {
           setConvMessages(targetKey, history);
           return;
         }
@@ -5114,6 +5186,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // nor restores what the user is typing, and never takes the composer's
     // pending attachments with it.
     const fromCard = opts?.fromCard === true;
+    putBudgetNotice(composerKey, null);
     const clearComposer = () => {
       if (!fromCard) setPromptForKey(composerKey, "");
     };
@@ -5180,6 +5253,12 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           return false;
         }
         const kind = classifyQueueSubmitResponse(res);
+        const overBudget = kind === "error" ? await readBudgetRefusal(res) : null;
+        if (overBudget) {
+          putBudgetNotice(composerKey, overBudget);
+          if (!fromCard) restorePrompt(composerKey, value);
+          return false;
+        }
         if (kind === "error") {
           restoreComposer(); // give the text back
           return false;
@@ -5554,6 +5633,28 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         if (!fromCard && originalPendingAttachments.length > 0) {
           setPendingAttachmentsForKey(composerKey, originalPendingAttachments);
         }
+        return false;
+      }
+      if (error instanceof BudgetRefusedError) {
+        // Refused before anything was stored: as if Send was never pressed,
+        // with the reason above the composer. For a chat not created yet that
+        // is the empty view, with its draft and its approval mode.
+        setConvMessages(target, (current) => current.filter((m) => m.id !== baseId && m.id !== assistantId));
+        if (activatedPendingSlot && activeConversationIdRef.current === initialTarget) {
+          activeConversationIdRef.current = null;
+          setActiveConversationId(null);
+        }
+        if (isUnpromoted && submittedAutoApprove && originPendingKey !== initialTarget) {
+          setPendingAutoApproveForKey?.(originPendingKey, true);
+          setPendingApprovalModeForKey?.(originPendingKey, submittedApprovalMode);
+        }
+        if (!fromCard) {
+          restorePrompt(composerKey, value);
+          if (originalPendingAttachments.length > 0) {
+            setPendingAttachmentsForKey(composerKey, originalPendingAttachments);
+          }
+        }
+        putBudgetNotice(composerKey, error.refusal);
         return false;
       }
       if (!accepted.value) {
@@ -6019,6 +6120,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     refreshQueue,
     removeQueuedInput,
     sendNowQueuedInput,
+    budgetNotices,
+    dismissBudgetNotice: (key: string) => putBudgetNotice(key, null),
     liveTurns,
     finishTurn,
   };

@@ -717,21 +717,27 @@ func run() error {
 	taskNotifier := buildTaskNotifier(pushSvc)
 	chatOpts = append(chatOpts, httpapi.WithPersonMailer(taskNotifier))
 
-	// Per-principal rolling budgets (#601 part 2): ONE enforcer shared by every
-	// task-create path — POST /tasks + /tasks/batch (via h.SetBudgetGate below)
-	// and the chat schedule_task seam (threaded into taskSchedulerProvider) —
-	// so the paths cannot drift. Spend is recomputed from the part-1 usage read
+	// Per-principal rolling budgets (#601 part 2, docs/BUDGETS.md): ONE enforcer
+	// shared by every path that starts work — POST /tasks + /tasks/batch and the
+	// inbound triggers (h.SetBudgetGate below), the chat schedule_task seam
+	// (taskSchedulerProvider), chat itself (WithBudgetGate), the scheduler and
+	// create_task (taskStartGate) — so the paths cannot drift. Spend is recomputed from the part-1 usage read
 	// model (task_iterations + the chat turn_metrics seam); the Ceilings func
 	// reads the LIVE #286 hot-reload accessors so a budget can never be more
 	// permissive than the current global FLEET_MAX_COST_USD /
 	// FLEET_MAX_TOTAL_TOKENS.
 	chatUsage := chatUsageProvider(chatStore)
 	budgetEnforcer := budget.New(budget.Config{
-		Store:     schedStorage,
-		ChatUsage: budget.ChatUsage(chatUsage),
-		Notifier:  taskNotifier,
-		Ceilings:  func() (float64, int) { return cfg.LiveMaxCostUSD(), cfg.LiveMaxTotalTokens() },
+		Store:       schedStorage,
+		ChatUsage:   budget.ChatUsage(chatUsage),
+		ChatSpend:   chatStore.PrincipalChatSpend,
+		ChatHolding: chatStore.BudgetHolding,
+		Notifier:    taskNotifier,
+		TellPerson:  budgetLimitMailer(schedStorage, taskNotifier, bundle.Branding.AppName),
+		Ceilings:    func() (float64, int) { return cfg.LiveMaxCostUSD(), cfg.LiveMaxTotalTokens() },
 	})
+	chatOpts = append(chatOpts, httpapi.WithBudgetGate(budgetEnforcer))
+	startGate := taskStartGate(schedStorage, budgetEnforcer)
 
 	// schedule_task (#239): let an approved interactive call create an
 	// orchestrator task in-process, reusing the SAME validated storage create
@@ -896,6 +902,9 @@ func run() error {
 
 	// ── scheduler ticker (promote scheduled→pending, recover leases, fire chat schedules) ──
 	sch.SetTickInterval(cfg.SchedTickSeconds)
+	// A due task whose person's budget stops everything and is at its limit
+	// is skipped or waits (docs/BUDGETS.md).
+	sch.SetStartGate(startGate)
 	// Automatic run-history retention (#252): a daily sweep prunes old terminal
 	// runs, always keeping the most recent KeepRunsPerTask per task. Off when
 	// RunLogRetentionDays<=0.
@@ -929,6 +938,7 @@ func run() error {
 		// in (allow_task_creation) can enqueue follow-up tasks through the shared
 		// sched storage. Tasks without the flag never see the tool.
 		TaskEnqueuer: schedStorage,
+		StartGate:    startGate,
 		// Per-user remote (hosted) MCP + OAuth (#443): the child-owned scope
 		// opener plus a creator-UUID → email resolver (the sched username IS the
 		// chat email for the elcano-auth tier). A nil opener leaves the feature off.

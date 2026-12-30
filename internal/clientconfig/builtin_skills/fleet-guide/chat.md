@@ -390,7 +390,9 @@ leaves durable receipt cards in the transcript (external emails/chats/invites,
 scheduled-task and patrol schedule changes, destructive storage or permission
 changes, bundle-blocked actions in `agent_policy.critical_tool_autonomous_blocked`,
 and `git push` still ask, and only turns triggered by the conversation owner use
-Auto-approve or Autonomous).
+Auto-approve or Autonomous). If the patrol emails the same people each time, you
+can [stop being asked about them](#stop-being-asked-about-the-same-recipients) the
+first time its card appears.
 If a patrol turn does stage an approval card, the card stays open for 24 hours
 by default (never less for a patrol, and a conversation or workspace can extend
 it up to 7 days) and automatically resumes the patrol turn as soon as you
@@ -736,9 +738,13 @@ but not change anything.
 **Settings → General → Browser notifications** turns on alerts in the browser
 you are using, even while the tab is in the background. By default you get one
 when a task you created finishes, when an action in one of your chats needs your
-approval, and, if your account has a usage budget, when you try to create a
-task while your spending is past its soft limit (**⚠ Budget alert**: it is
-checked then, not the moment spending crosses the limit). You also get one when
+approval, and, if your account has a usage budget, when new work of yours
+starts while your spending is past its soft limit (**⚠ Budget alert**: creating
+a task, and with a budget that stops everything also a message, patrol or
+scheduled run; it is checked then, not the moment spending crosses the limit),
+and once when
+[your budget's limit](#when-your-budget-reaches-its-limit) first holds
+something you are not watching. You also get one when
 [a patrol goes wrong](#when-a-patrol-goes-wrong), and
 [Cards that ask for a decision](#6-cards-that-ask-for-a-decision) describes the
 others. The browser asks for permission the first time. An alert shows only a
@@ -1752,7 +1758,9 @@ system outside the conversation. Your administrator can tell you. The card of
 an action that ran without asking is a receipt, not a decision, whatever kind
 of card it is: it is marked with a notebook icon, and its title says the action
 ran without asking ("Enable MCP connector · ran without asking"; an email to
-yourself reads **Email sent without asking**). The card appears as the action
+yourself, or to people you
+[chose not to be asked about](#stop-being-asked-about-the-same-recipients), reads
+**Email sent without asking**). The card appears as the action
 starts, so until it finishes the card says it is still running (an email to
 yourself reads **Sending without asking…**, another action "… · running
 without asking"), with no ✓, and then what became of it. The card of an action that ran
@@ -1786,12 +1794,56 @@ The sender and the attachments stay the same.
   not when you reload or close the page. If the card times out, or is decided
   in another window first, your changes are not sent; the card says so and keeps
   your text there to copy.
-- An edit is for that one email. It does not change later ones.
+- An edit is for that one email. It does not change later ones, unless you also
+  tick [**Don't ask again**](#stop-being-asked-about-the-same-recipients).
 
 The card then shows the email as it was sent, marked **Edited**, with the
 replaced parts under **Original email**. The assistant is told what you
 changed. An email without **Edit…** cannot be edited on its card in your
 workspace.
+
+### Stop being asked about the same recipients
+
+When a chat keeps writing to the same people, such as a patrol that sends a client
+its weekly numbers, you can stop answering the same card. On a **Send this
+email?** card in a chat you own, tick **Don't ask again in this chat for these
+recipients** and choose:
+
+- **Only** the addresses on this email. This is what it starts from.
+- **Anyone with an address at** their domain, such as `client.example`. Addresses
+  where anyone can get one, such as Gmail, Outlook, Google Groups or a private relay,
+  can only be allowed one by one. Fleet does not know every such service, so choose a
+  domain only when it belongs to the client.
+
+Then press **Send**. If you edited the recipients, the choice is about the ones
+you wrote. If you change **Private** on the card, the box is not there: the next
+email would not have that change. From then on, emails in this chat that go only to them, or to you, are
+sent without a card, in every approval mode.
+
+- The card comes back for anything else: one more recipient, also in Cc, Bcc or
+  the reply address; another domain, a subdomain or a look-alike; a name written
+  beside the address; another sender or email account; a template; or anything
+  unusual in the email, such as a line break in the subject.
+- Up to 20 emails in 24 hours go this way in one chat. After that the card comes
+  back and says why.
+- Each one leaves a card, **Email sent without asking**, with the email and the
+  address or domain that allowed it.
+- It works for messages you send here and for your own patrols in this chat. In a
+  Multiplayer chat, emails from other people's turns still ask, and so do turns
+  started by an administrator, a webhook, an API key or the terminal.
+- Only you can turn it on, by pressing **Send** here with the box ticked. The
+  assistant cannot do it for you.
+
+To be asked again, press **Remove**: on such a card, in the chat's **Patrols &
+timers**, on the [Patrols page](#the-patrols-page) when you expand the patrol, or
+under **Settings → General → Emails sent without asking**, which lists every chat.
+It also ends when the chat gets a new owner or is deleted, when your account is
+disabled, and when an administrator changes the instructions or the name of a patrol
+in the chat. After an administrator's change the chat shows a line that says so. A
+copy or branch of the chat starts without it.
+
+If a card has no such box, the choice is not possible for that email or your
+workspace keeps it to a decision each time.
 
 ### Two gentler cards
 
@@ -2659,6 +2711,7 @@ row below.
 | Nothing at all for a while | A model that reasons before it writes can be silent for a minute or more, and that is not a fault. By default the platform gives a model about a minute and a quarter to start. If it still has not started, you will see **Retrying** while the platform tries again by itself, and your deployment may try a backup model after that — which usually just answers, with nothing more for you to do. If the last attempt also never starts, a card says the model did not start responding. Retry from the card, or pick a different model. |
 | **Turn failed** | The turn did not complete. The reply or the banner says why when it can. On the latest turn, or a message of yours that never reached the server, **Retry** resends it; it is not offered when that turn was a patrol run, an automatic continue, a message from an administrator or a teammate's message in a Multiplayer chat, so send a new message instead. If it fails the same way twice, change something: the model, the ask, or the attachment. |
 | *"The workspace is at capacity right now"* | Every agent this workspace can run at once is busy, usually because several scheduled tasks start at the same time. The indicator above your account menu is red when this is the case, and a strip along the top of the message box says so. Wait a minute and send the message again. If it happens often, ask whoever owns the scheduled tasks to start them at different times. |
+| *"The budget of … has reached its limit"* | Your administrator gave you a spending limit and it is used up. Nothing was sent, and your text is still in the message box. See [below](#when-your-budget-reaches-its-limit). |
 | **Out of credits** | The deployment's API key has run out of credits or reached its spend limit. Top up the API key, or use **Contact licensing@elcanotek.com** on the card to add credits, then press **Retry**. |
 | Reply seems to stop | On a phone that locked, or a laptop that slept, the screen can lose the connection while the assistant keeps working. Wait a few seconds after the connection is back: the page re-checks by itself and either resumes the live stream or drops in the finished reply. If the turn had already failed while you were away, the page says what went wrong and offers **Retry** — or **Pick a different model**, when that is what the turn needed. After a long outage those checks space themselves out, so clicking back into the tab prompts one straight away. Refresh only if it is still stuck after that. The work was never lost either way. |
 | A notice at the top: **… was updated** | A newer version of the app has been released since this page loaded. Press **Reload** when it suits you, or dismiss the notice with **×**. It never reloads the page by itself. The same notice appears on every page of the app, and also when the app is added to an iPhone or iPad Home Screen, where there is no reload button of its own. |
@@ -2680,6 +2733,33 @@ including what every tool returned, so nothing needs re-describing and there is
 no option to forget. (**Include the agent's work** is offered on the two
 readable formats, which leave it out by default; Raw data does not show the
 checkbox because it never omits anything.)
+
+### When your budget reaches its limit
+
+An administrator can give a person a budget per day, week or month. If yours
+stops everything at its limit, then until it opens again:
+
+- A new message is not sent. It stays in the message box until you reload or
+  close the page, and the line above it says whose budget it is and when it
+  opens. **Edit** and **Retry** leave the chat as it was.
+- A message already waiting in the queue keeps its place and says until when it
+  waits. You can still remove it.
+- Your patrols skip their runs, and **Recent runs** says **Skipped: the budget
+  had reached its limit**. That does not count as a failure. A timer waits.
+- Your scheduled tasks do not start.
+
+A reply that is already being written is finished. You can still read, press
+**Stop**, approve and decline: an approved action runs, and the assistant's next
+reply waits.
+
+When the budget opens, or an administrator raises the limit, waiting messages,
+timers and patrols go on by themselves, one chat at a time. A message that was
+not sent is yours to send again. You are told once per window when the limit
+first holds something you are not watching: by email if your deployment sends
+email, and as a browser notification if you turned those on.
+
+In a Multiplayer chat each message counts towards the budget of the person who
+sent it, so one person's limit does not stop the others.
 
 ## 12. Working conventions
 

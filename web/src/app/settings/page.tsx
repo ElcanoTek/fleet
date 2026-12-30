@@ -12,6 +12,7 @@ import { ApprovalAlertsRow } from "./ApprovalAlertsRow";
 import { PatrolAlertsRow } from "./PatrolAlertsRow";
 import { ApprovalMessengersRow } from "./ApprovalMessengersRow";
 import { BrowserNotificationsRow } from "./BrowserNotificationsRow";
+import { EmailGrantsRow } from "./EmailGrantsRow";
 import { SetRow, SetSwitch, Segmented } from "./ui/atoms";
 import { SetSection } from "./ui/panels";
 import { Card } from "@/components/ui/card";
@@ -80,6 +81,7 @@ export default function GeneralSettingsPage() {
         <ApprovalAlertsRow />
         <PatrolAlertsRow />
         <ApprovalMessengersRow />
+        <EmailGrantsRow />
       </Card>
     </SetSection>
   );

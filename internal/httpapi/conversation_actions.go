@@ -148,7 +148,7 @@ func (s *Server) sentInputs(ctx context.Context, user, convID string, asked []st
 	return out, nil
 }
 
-func (s *Server) formatPendingApprovalCards(pending []store.Approval, id string, approvalIndex, isAutonomousConv, ownPrivate bool) []map[string]any {
+func (s *Server) formatPendingApprovalCards(ctx context.Context, pending []store.Approval, id, owner string, approvalIndex, isAutonomousConv, ownPrivate bool) []map[string]any {
 	// Shape pending approvals the same way tool.approval_required
 	// events do, so the frontend reuses its render path.
 	approvals := make([]map[string]any, 0, len(pending))
@@ -182,6 +182,7 @@ func (s *Server) formatPendingApprovalCards(pending []store.Approval, id string,
 		withApprovalNarrowable(card, &a)
 		// What the person may edit on an outbound email.
 		withApprovalEmailEditable(card, &a)
+		withEmailGrantOffer(card, &a, owner, func() bool { return s.isRemoteConnectionName(ctx, a.UserEmail, a.MCPServer) })
 		approvals = append(approvals, card)
 	}
 	return approvals
@@ -236,7 +237,7 @@ func (s *Server) handleConversationGet(w http.ResponseWriter, r *http.Request, u
 	}
 	var approvals []map[string]any
 	s.withCardPreviewFiles(conv, user, func(ownPrivate bool) {
-		approvals = s.formatPendingApprovalCards(pending, id, r.URL.Query().Get("approval_index") == "1", isAutonomousConv, ownPrivate)
+		approvals = s.formatPendingApprovalCards(r.Context(), pending, id, conv.UserEmail, r.URL.Query().Get("approval_index") == "1", isAutonomousConv, ownPrivate)
 	})
 	// Resolved approvals re-hydrate too, so the transcript keeps the shape
 	// it had live: the "Email sent ✓" outcome card, a timed-out card, and —
@@ -455,6 +456,9 @@ func (s *Server) handleConversationApprovalGetWithMode(w http.ResponseWriter, r 
 		}
 		applyCallNoSessionFlag(card, a.ToolName, a.ArgsJSON, isAutonomousConv)
 		withApprovalEmailEditable(card, a)
+		if conv != nil {
+			withEmailGrantOffer(card, a, conv.UserEmail, func() bool { return s.isRemoteConnectionName(r.Context(), a.UserEmail, a.MCPServer) })
+		}
 		pending = append(pending, card)
 	} else {
 		card := s.approvalClientState(a)
@@ -552,6 +556,11 @@ func (s *Server) handleConversationDelete(w http.ResponseWriter, r *http.Request
 // delete, for a chat handed to someone else in between.
 func (s *Server) handleConversationTruncate(w http.ResponseWriter, r *http.Request, user, id string) {
 	if _, ok := s.conversationOr404(w, r, user, id, false, "conversation not found"); !ok {
+		return
+	}
+	// The re-send this makes room for would be refused at the budget's limit,
+	// and the turn it replaces would be gone: refuse before deleting anything.
+	if s.refuseForBudget(w, r, user) {
 		return
 	}
 	q := r.URL.Query()

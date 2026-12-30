@@ -200,6 +200,9 @@ func (s *scheduleFakeStore) CancelChatSchedule(ctx context.Context, userEmail, c
 }
 
 func (s *scheduleFakeStore) DeliverChatScheduleFire(ctx context.Context, fire models.ChatScheduleFire, _ int) (models.ChatScheduleDelivery, error) {
+	if fire.BudgetOpensAt > 0 {
+		return models.ChatScheduleDelivery{Outcome: models.ChatScheduleRejected, Reason: models.ChatScheduleBusyBudget, OpensAt: fire.BudgetOpensAt}, nil
+	}
 	s.mu.Lock()
 	sc, ok := s.schedules[fire.ScheduleID]
 	s.mu.Unlock()
@@ -244,6 +247,9 @@ func (e *fakeChatScheduleEngine) RunChatScheduleNow(ctx context.Context, schedul
 	d, err := e.srv.DeliverChatScheduleFire(ctx, fire)
 	if err != nil {
 		return d, err
+	}
+	if d.Reason == models.ChatScheduleBusyBudget {
+		return d, models.ErrChatScheduleBudget
 	}
 	if d.Outcome == models.ChatScheduleQueued {
 		e.st.mu.Lock()

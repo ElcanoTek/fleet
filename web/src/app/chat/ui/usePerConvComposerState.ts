@@ -52,6 +52,9 @@ export type PerConvComposerState = {
   setAttachmentError: React.Dispatch<React.SetStateAction<string | null>>;
   // Explicit-key setters for callers that target a specific slot.
   setPromptForKey: (key: string, value: string) => void;
+  /** Puts text the server did not take back into a slot, above whatever has
+   *  been typed there since: neither is lost. */
+  restorePromptForKey: (key: string, value: string) => void;
   setPendingAttachmentsForKey: (key: string, value: PendingAttachment[]) => void;
   setAttachmentErrorForKey: (key: string, value: string | null) => void;
   // Upload-in-flight marks for a specific conv slot.
@@ -189,6 +192,13 @@ export function usePerConvComposerState(currentConvKey: string): PerConvComposer
       return value === "" ? clearSlot(prev, key) : setSlot(prev, key, value);
     });
   };
+  const restorePromptForKey = (key: string, value: string) => {
+    setPromptByConv((prev) => {
+      const typed = prev.get(key) ?? "";
+      if (typed.trim() === value.trim()) return prev;
+      return setSlot(prev, key, typed.trim() === "" ? value : `${value}\n\n${typed}`);
+    });
+  };
   const setPendingAttachments: React.Dispatch<
     React.SetStateAction<PendingAttachment[]>
   > = (next) => {
@@ -276,6 +286,7 @@ export function usePerConvComposerState(currentConvKey: string): PerConvComposer
     setPendingAttachments,
     setAttachmentError,
     setPromptForKey,
+    restorePromptForKey,
     setPendingAttachmentsForKey,
     setAttachmentErrorForKey,
     markConvUploading,

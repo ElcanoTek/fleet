@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -69,6 +70,10 @@ type steerMailbox struct {
 	// once none is left.
 	mu       sync.Mutex
 	stopping int
+
+	// emailGrants: the turn may send on the chat's email grants
+	// (chatRequest.mayUseEmailGrants).
+	emailGrants atomic.Bool
 }
 
 func newSteerMailbox(st chatStore, user, convID, turnID string, buf *turnBuffer) *steerMailbox {
@@ -79,7 +84,18 @@ func newSteerMailbox(st chatStore, user, convID, turnID string, buf *turnBuffer)
 // offer hands a queued steer row to the running turn. A full slot (one
 // pending steer at a time) silently leaves the row queued — the durable
 // fallback runs it as the next turn.
-func (m *steerMailbox) offer(id, text string) {
+//
+// fromPerson is steerFromPerson: a turn offered anything else asks about every
+// email from here on, taken or not, and so does the turn after a card that
+// waits in the chat. When that cannot be written the row is not offered.
+func (m *steerMailbox) offer(ctx context.Context, id, text string, fromPerson bool) {
+	if !fromPerson {
+		m.emailGrants.Store(false)
+		if err := m.store.EndGrantsOfWaitingCards(ctx, m.user, m.convID); err != nil {
+			logging.From(ctx).Error("steer not offered: could not end the email grants of waiting cards", "conv_id", safe.LogSafe(m.convID), "err", err)
+			return
+		}
+	}
 	select {
 	case m.slot <- agentcore.SteerMessage{ID: id, Text: text}:
 	default:
@@ -204,6 +220,9 @@ func queueItemsPayload(items []store.InputQueueRow) []map[string]any {
 			"has_attachments": it.Attachments != "" && it.Attachments != "[]",
 			"created_at":      it.CreatedAt,
 			"turn_id":         it.TurnID,
+			// When the sender's budget opens again, for a row it holds; 0
+			// otherwise.
+			"budget_held_until": it.BudgetHeldUntil,
 		})
 	}
 	return out
@@ -313,8 +332,9 @@ func (s *Server) handleBusySubmit(w http.ResponseWriter, r *http.Request, user s
 	mode := store.InputModeQueued
 	// Steering carries text only: attachments need the full turn-start
 	// multimodal path, so a steer submission with attachments downgrades to a
-	// queued follow-up (stated in the response).
-	if strings.EqualFold(req.Mode, "steer") && len(req.Attachments) == 0 {
+	// queued follow-up (stated in the response). So does one that goes behind
+	// inputs a budget held: the running turn would take it before them.
+	if strings.EqualFold(req.Mode, "steer") && len(req.Attachments) == 0 && !req.behindHeld {
 		mode = store.InputModeSteer
 	}
 	// The two ids are stored separately and never substituted for each other.
@@ -418,7 +438,7 @@ func (s *Server) handleBusySubmit(w http.ResponseWriter, r *http.Request, user s
 
 	if created && row.Mode == store.InputModeSteer && row.State != store.InputStateCancelled {
 		if entry, ok := s.getInflight(conv.ID); ok && entry.IsRunning() && entry.steer != nil && pgtext.SameEmail(entry.steer.user, user) {
-			entry.steer.offer(row.ID, req.Message)
+			entry.steer.offer(r.Context(), row.ID, req.Message, steerFromPerson(row))
 		}
 	}
 	s.emitQueueUpdate(r.Context(), user, conv.ID)
@@ -750,14 +770,65 @@ func (s *Server) stopGenMovedLocked(convID string, g stopGen) bool {
 		s.participantStopGens[participantStopKey(convID, g.sender)] != g.senderGen
 }
 
-// maybeDrainQueue claims and launches the conversation's next queued input
-// when no turn is running. Re-entrant and race-safe: the claim is DB-atomic,
+// queueDrain is one conversation's drain in progress (Server.queueDrains).
+type queueDrain struct {
+	// again is set by a kick that arrives meanwhile: this drain then looks
+	// once more before it ends, so no kick is lost.
+	again bool
+	// user is the sender of the input being launched ("" while none is).
+	user string
+}
+
+// maybeDrainQueue starts the conversation's next queued input when no turn is
+// running. One drain per conversation at a time, whoever the inputs belong to:
+// a chat runs one turn at a time, so a second launch beside the first could
+// only overtake it. A kick that finds a drain in progress is handed to it.
+//
+// Nothing has to free a conversation: the entry goes when the drain returns,
+// whatever became of the launch (started, refused by a budget, put back for a
+// failed read), and with the process if that dies; boot recovery then puts the
+// claimed row back in its place.
+func (s *Server) maybeDrainQueue(convID string) {
+	s.inflightMu.Lock()
+	if d := s.queueDrains[convID]; d != nil {
+		d.again = true
+		s.inflightMu.Unlock()
+		return
+	}
+	if s.queueDrains == nil {
+		s.queueDrains = make(map[string]*queueDrain)
+	}
+	d := &queueDrain{}
+	s.queueDrains[convID] = d
+	s.inflightMu.Unlock()
+	ended := false
+	defer func() {
+		if !ended { // a panic: the conversation's next kick must still drain
+			s.inflightMu.Lock()
+			delete(s.queueDrains, convID)
+			s.inflightMu.Unlock()
+		}
+	}()
+	for !ended {
+		s.drainQueueOnce(convID, d)
+		s.inflightMu.Lock()
+		d.user = ""
+		if ended = !d.again; ended {
+			delete(s.queueDrains, convID)
+		}
+		d.again = false
+		s.inflightMu.Unlock()
+	}
+}
+
+// drainQueueOnce claims and launches one input. Race-safe against everything
+// that is not a drain (maybeDrainQueue admits one): the claim is DB-atomic,
 // registerTurn refuses while a turn runs (the loser un-claims), a Stop
 // scope=all sweep holds the drain off until it has cancelled the queued set
 // (beginStopSweep), a claim that slipped past that check is refused by
 // stopGateForRow / registerTurnGated, and each launched turn tail-calls back
-// here on completion.
-func (s *Server) maybeDrainQueue(convID string) {
+// maybeDrainQueue on completion.
+func (s *Server) drainQueueOnce(convID string, d *queueDrain) {
 	s.notePublish("drain")
 	if s.IsDraining() {
 		if !s.shuttingDown.Load() && UpdateDrainActive() {
@@ -786,6 +857,9 @@ func (s *Server) maybeDrainQueue(convID string) {
 	if row == nil {
 		return
 	}
+	s.inflightMu.Lock()
+	d.user = row.UserEmail
+	s.inflightMu.Unlock()
 	if !s.launchQueuedTurn(convID, row) {
 		// A direct submission won the registerTurn race; put the row back.
 		// The winner's completion re-drains it, and the bounded re-kick
@@ -864,6 +938,9 @@ func (s *Server) launchQueuedTurn(convID string, row *store.InputQueueRow) bool 
 		s.terminalizeQueueRow(convID, row.ID, row.TurnID, store.InputStateCancelled)
 		return true
 	}
+	if !s.admitQueuedForBudget(lctx, convID, row) {
+		return true
+	}
 	if strings.TrimSpace(conv.Model) == "" && !conv.Lockdown {
 		defaultModel := agentcore.CurrentDefaultModel()
 		if err := s.store.SetModel(lctx, convOwnerEmail(conv, user), convID, defaultModel); err != nil {
@@ -918,6 +995,7 @@ func (s *Server) launchQueuedTurn(convID string, row *store.InputQueueRow) bool 
 	// direct send gets (docs/DASHBOARD-VIEW.md).
 	vc := decodeQueuedViewContext(row.ViewContext)
 	req.View, req.Board, req.showsAutoSaveNotice = vc.View, vc.Board, vc.Web
+	req.webUI, req.resumeGrantsApply = vc.Web, row.GrantsApply
 	req.autoSubmitted = strings.HasPrefix(row.ClientInputID, store.UIAutoSubmitClientInputPrefix)
 	switch row.Mode {
 	case store.InputModeResume:
@@ -1027,6 +1105,19 @@ func (s *Server) handleQueueRoutes(w http.ResponseWriter, r *http.Request, user,
 		w.WriteHeader(http.StatusNoContent)
 	case strings.HasSuffix(subArg, "/send-now") && r.Method == http.MethodPost:
 		inputID := strings.TrimSuffix(subArg, "/send-now")
+		// Before the promotion and the interrupt: at the budget's limit the
+		// row would not run, and the turn stopped for it would be lost.
+		if s.refuseForBudget(w, r, user) {
+			return
+		}
+		start, err := s.releaseBudgetHold(r.Context(), user, convID)
+		// Also when this row turns out to be gone: the others it released go
+		// on. After the promotion below, so that this one runs first.
+		defer start()
+		if err != nil {
+			writeInternalError(w, r, err)
+			return
+		}
 		ok, err := s.store.PromoteQueuedInput(r.Context(), user, convID, inputID)
 		if err != nil {
 			writeInternalError(w, r, err)
@@ -1055,7 +1146,7 @@ func (s *Server) handleQueueRoutes(w http.ResponseWriter, r *http.Request, user,
 					// (steering is text-only; the row drains as a full turn).
 					if it.ID == inputID && it.State == store.InputStateQueued &&
 						it.Mode == store.InputModeSteer && (it.Attachments == "" || it.Attachments == "[]") {
-						entry.steer.offer(it.ID, it.Message)
+						entry.steer.offer(r.Context(), it.ID, it.Message, steerFromPerson(it))
 						break
 					}
 				}

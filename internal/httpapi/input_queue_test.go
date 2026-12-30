@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1760,5 +1761,59 @@ func TestQueue_LookupInputByKey_AfterOwnershipTransfer(t *testing.T) {
 	eng.release <- struct{}{}
 	if code := <-first; code != http.StatusOK {
 		t.Fatalf("owner submission: %d", code)
+	}
+}
+
+// Queued inputs run in the order they were accepted, whoever sent them and
+// with no budget at a limit. While the first is being started (claimed, no
+// turn yet) a kick for the second starts nothing. That kick is not lost
+// either: a first one that goes back to the queue is tried again at once.
+func TestQueue_TheNextInputWaitsForTheOneBeingStarted(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		second string
+		sent   bool // through POST /chat, as a message sent just then
+		err    error
+	}{
+		"same sender":                  {second: mpOwner},
+		"another participant":          {second: mpParticipant},
+		"a message sent just then":     {second: mpOwner, sent: true},
+		"the first goes back at first": {second: mpParticipant, err: errors.New("down")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, conv, eng := participantQueueFixture(t)
+			g := newSwitchGate()
+			s.budgetGate = g
+			check := g.stallNext(tc.err)
+			enqueueAs(t, s, conv.ID, mpOwner, "1")
+			go s.maybeDrainQueue(conv.ID)
+			<-check.entered
+			if tc.sent {
+				eng.release <- struct{}{} // one that starts its own turn by mistake is answered, not waited for
+				if w := postChatJSON(t, s, tc.second, map[string]any{"message": "follow-up 2", "conversation_id": conv.ID}); w.Code != http.StatusAccepted {
+					t.Errorf("sent = %d, want it queued", w.Code)
+				}
+			} else {
+				enqueueAs(t, s, conv.ID, tc.second, "2")
+				s.maybeDrainQueue(conv.ID)
+			}
+			if n := eng.turns.Load(); n != 0 {
+				t.Errorf("%d turns started while the first input was being started", n)
+			}
+			close(check.resume)
+			for range 2 {
+				select {
+				case <-eng.started:
+				case <-time.After(10 * time.Second): // sooner than the retry of an unreadable budget
+					t.Fatal("no turn started")
+				}
+				eng.release <- struct{}{}
+			}
+			waitFor(t, "both to run", func() bool { return len(userTexts(t, s, conv.ID)) == 2 })
+			if got := userTexts(t, s, conv.ID); !slices.Equal(got, []string{"follow-up 1", "follow-up 2"}) {
+				t.Errorf("ran %q", got)
+			}
+		})
 	}
 }

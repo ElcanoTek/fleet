@@ -125,6 +125,30 @@ func (db *Database) TaskUsage(ctx context.Context, from, to time.Time, groupBy s
 	return out, rows.Err()
 }
 
+// PrincipalTaskSpend is one principal's bucket of TaskUsage over [from, to)
+// (groupBy "user", an account's email, or "key", a key_id), read by index
+// instead of by aggregating everyone's: the same rows and sums, for the check
+// a budget runs before every chat message. TestPrincipalSpendMatchesUsage
+// holds the two together.
+func (db *Database) PrincipalTaskSpend(ctx context.Context, from, to time.Time, groupBy, principal string) (usd float64, tokens int64, err error) {
+	var where string
+	switch groupBy {
+	case "user":
+		where = `ti.created_by IN (SELECT id FROM core.users WHERE email = $3)`
+	case "key":
+		where = `ti.created_by_key_id = $3`
+	default:
+		return 0, 0, fmt.Errorf("invalid group_by %q for one principal", groupBy)
+	}
+	err = db.conn.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(ti.cost_usd), 0)::float8,
+		       COALESCE(SUM(ti.prompt_tokens), 0) + COALESCE(SUM(ti.completion_tokens), 0)
+		FROM task_iterations ti
+		WHERE ti.started_at >= $1 AND ti.started_at < $2 AND `+where,
+		from.UTC(), to.UTC(), principal).Scan(&usd, &tokens)
+	return usd, tokens, err
+}
+
 // TaskUsageSplit aggregates the same per-iteration metering as TaskUsage over
 // [from, to) on two dimensions at once: groupBy, the time bucket (day|week),
 // and split, the value each bucket is split by (model) — the Models & Cost

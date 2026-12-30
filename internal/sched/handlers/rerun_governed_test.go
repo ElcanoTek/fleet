@@ -107,7 +107,13 @@ func (refusingBudgetGate) CheckCreate(context.Context, models.BudgetPrincipals) 
 	return &budget.ExceededError{RetryAfter: time.Minute}
 }
 
+func (refusingBudgetGate) CheckUnattended(context.Context, models.BudgetPrincipals) error {
+	return &budget.ExceededError{RetryAfter: time.Minute}
+}
+
 func (refusingBudgetGate) Statuses(context.Context) ([]models.BudgetStatus, error) { return nil, nil }
+
+func (refusingBudgetGate) Ceilings() models.BudgetCeilings { return models.BudgetCeilings{} }
 
 // TestRerunCloneRunIfPrivilegeBoundary locks rerun/clone to the SAME run_if
 // rule the edit path enforces. Before the fix rerunOrClone applied the run_if

@@ -19,6 +19,7 @@ import type {
 } from "@/app/chat/ui/history";
 import { conversationApiPath } from "@/app/lib/conversationApiUrl";
 import { responseErrorText } from "@/app/lib/responseError";
+import { budgetRunRefusal, readBudgetRefusal } from "./budgetRefusal";
 
 export type PatrolResponse = {
   /** The schedule a create made. */
@@ -73,7 +74,13 @@ async function send(
 ): Promise<PatrolResponse> {
   if (!path) throw new PatrolApiError(tr("Invalid conversation or schedule id."), 0);
   const res = await fetch(path, init);
-  if (!res.ok) throw new PatrolApiError(await responseErrorText(res, fallback), res.status);
+  if (!res.ok) {
+    if (res.status === 402 || res.status === 503) {
+      const refusal = await readBudgetRefusal(res);
+      if (refusal) throw new PatrolApiError(budgetRunRefusal(refusal), res.status);
+    }
+    throw new PatrolApiError(await responseErrorText(res, fallback), res.status);
+  }
   // A 2xx with no JSON body (an older server) still counts as done.
   return ((await res.json().catch(() => ({}))) ?? {}) as PatrolResponse;
 }

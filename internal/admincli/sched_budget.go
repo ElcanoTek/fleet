@@ -55,8 +55,8 @@ func schedBudgetList(argv []string) int {
 		return 0
 	}
 	for _, b := range budgets {
-		fmt.Printf("%s\t%s\t%s\t%s\tsoft_usd=%s hard_usd=%s soft_tok=%s hard_tok=%s\n",
-			b.ID, b.Scope, b.PrincipalID, b.Window,
+		fmt.Printf("%s\t%s\t%s\t%s\tstops=%s soft_usd=%s hard_usd=%s soft_tok=%s hard_tok=%s\n",
+			b.ID, b.Scope, b.PrincipalID, b.Window, b.Stops,
 			fmtOptFloat(b.SoftUSD), fmtOptFloat(b.HardUSD),
 			fmtOptInt(b.SoftTokens), fmtOptInt(b.HardTokens))
 	}
@@ -73,10 +73,12 @@ func schedBudgetCreate(argv []string) int {
 	hardUSD := fs.Float64("hard-usd", -1, "hard USD refusal bound (omit to leave unset)")
 	softTok := fs.Int64("soft-tokens", -1, "soft token alert bound (omit to leave unset)")
 	hardTok := fs.Int64("hard-tokens", -1, "hard token refusal bound (omit to leave unset)")
+	stops := fs.String("stops", "", "what the hard limit stops: everything (chat, patrols and scheduled runs too) | new_tasks (only the creation of new tasks); omitted: everything for a new budget, unchanged for an existing one")
 	if err := fs.Parse(argv); err != nil {
 		return 1
 	}
 	bc := models.BudgetCreate{
+		Stops:       strings.TrimSpace(*stops),
 		Scope:       strings.TrimSpace(*scope),
 		PrincipalID: strings.TrimSpace(*principal),
 		Window:      strings.TrimSpace(*window),
@@ -141,7 +143,10 @@ func schedBudgetCreate(argv []string) int {
 	if err != nil {
 		return errf(5, "save budget: %v", err)
 	}
-	fmt.Printf("saved budget %s (%s %s %s)\n", b.ID, b.Scope, b.PrincipalID, b.Window)
+	fmt.Printf("saved budget %s (%s %s %s, stops %s)\n", b.ID, b.Scope, b.PrincipalID, b.Window, b.Stops)
+	if b.HardUSD != nil || b.HardTokens != nil {
+		warnBudgetCeilings(os.Stderr, *b, configuredBudgetCeilings(context.Background(), *dbURL))
+	}
 	return 0
 }
 

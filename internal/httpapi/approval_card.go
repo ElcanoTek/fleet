@@ -330,6 +330,18 @@ const (
 	cardFallbackStore      = "store_error"
 )
 
+// describedCard is one answer of describeApproval.
+type describedCard struct {
+	json, fallback string
+	refusal        *ApprovalCardRefusal
+}
+
+func (a *approvalStager) describeCard(toolName, rawInput string) *describedCard {
+	var d describedCard
+	d.json, d.fallback, d.refusal = a.describeApproval(toolName, rawInput)
+	return &d
+}
+
 // describeApproval runs the bundle-declared describer for a staged call and
 // returns the canonical card JSON, or "" with a fallback reason. "" with no
 // reason means no describer is declared for the tool (nothing to report).

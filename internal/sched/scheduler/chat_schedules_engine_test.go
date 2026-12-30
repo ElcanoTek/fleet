@@ -32,6 +32,7 @@ type fakeDeliverer struct {
 	delay     time.Duration            // every delivery takes this long
 	queueFull bool                     // the conversation's input queue is full
 	hang      bool                     // every delivery waits until its context ends
+	budget    bool                     // the person's budget is at its limit
 }
 
 func newFakeDeliverer() *fakeDeliverer {
@@ -43,6 +44,10 @@ func (d *fakeDeliverer) DeliverChatScheduleFire(ctx context.Context, f models.Ch
 	if d.fail[f.ScheduleID] {
 		d.mu.Unlock()
 		return models.ChatScheduleDelivery{}, errors.New("delivery failed")
+	}
+	if d.budget && f.Trigger == models.ChatScheduleTriggerManual {
+		d.mu.Unlock()
+		return models.ChatScheduleDelivery{Outcome: models.ChatScheduleRejected, Reason: models.ChatScheduleBusyBudget}, nil
 	}
 	if d.queueFull && f.Trigger == models.ChatScheduleTriggerManual {
 		d.mu.Unlock()

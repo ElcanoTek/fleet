@@ -274,6 +274,13 @@ running twice.
   agent's Observer stream, and `user.message` with `kind`) are persisted in
   the turn's event ledger like every frame.
 
+### At a budget's limit
+
+The approved call runs: it asks no model. The follow-up turn waits in the queue
+while the person's budget is at its limit ([BUDGETS.md](BUDGETS.md)), says so
+in its row, and starts by itself when the budget opens, one chat of a person at
+a time.
+
 ## Deviations
 
 - **The durable turn journal (#798) gets no new record kind.** Its two kinds

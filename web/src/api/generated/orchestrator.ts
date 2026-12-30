@@ -172,7 +172,7 @@ export interface paths {
         };
         /**
          * List per-principal rolling budgets with their live window spend (#601 part 2).
-         * @description Every configured budget plus its current-window evaluation — spend recomputed from the persisted metering (the part-1 usage read model), the effective hard bounds after the fail-safe clamp against the live global ceilings (#286), and whether this window's soft alert fired. Admin-only; like /admin/usage the gate is enforced in-handler on the admin permission so both the admin API key and an admin-role dashboard session are accepted (#458).
+         * @description Every configured budget plus its current-window evaluation — spend recomputed from the persisted metering (the part-1 usage read model), the effective hard bounds after the fail-safe clamp against the live global ceilings (#286), and whether this window's soft alert fired; and those ceilings, so a client can warn before it saves a hard bound above them. Admin-only; like /admin/usage the gate is enforced in-handler on the admin permission so both the admin API key and an admin-role dashboard session are accepted (#458).
          */
         get: {
             parameters: {
@@ -191,6 +191,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             budgets: components["schemas"]["BudgetStatus"][];
+                            ceilings: components["schemas"]["BudgetCeilings"];
                         };
                     };
                 };
@@ -201,7 +202,7 @@ export interface paths {
         put?: never;
         /**
          * Create or replace a per-principal rolling budget (#601 part 2).
-         * @description Upserts on (scope, principal_id, window) — one budget per principal per window kind — and resets the once-per-window soft-alert marker so an edited budget re-arms its alert. Enforcement applies at every task-create path (POST /tasks, POST /tasks/batch, chat schedule_task): at a soft bound one notify alert fires per window crossing; at a hard bound new task creation is refused with 402 until the window rolls over. Budgets only narrow the live global FLEET_MAX_COST_USD / FLEET_MAX_TOTAL_TOKENS ceilings, never exceed them. Admin-only (in-handler admin gate, #458).
+         * @description Upserts on (scope, principal_id, window) — one budget per principal per window kind — and resets the once-per-window soft-alert marker so an edited budget re-arms its alert. At a soft bound one notify alert fires per window crossing. At a hard bound every task-create path (POST /tasks, POST /tasks/batch, chat schedule_task) is refused with 402 until the window rolls over, and, with stops set to everything, no other work of the principal starts either: chat messages, patrols and timers, runs of recurring and scheduled tasks, runs that webhook or email triggers and other runs start. Work already running is not cut off. stops omitted means everything for a new budget and no change for an existing one. Budgets only narrow the live global FLEET_MAX_COST_USD / FLEET_MAX_TOTAL_TOKENS ceilings, never exceed them. Admin-only (in-handler admin gate, #458).
          */
         post: {
             parameters: {
@@ -3549,6 +3550,15 @@ export interface paths {
                 };
                 400: components["responses"]["Error"];
                 401: components["responses"]["Error"];
+                /** @description The budget the run would be on stops everything and is at its limit; Retry-After names the window rollover. No run, and the delivery is not recorded, so sending it again later starts one. */
+                402: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 403: components["responses"]["Error"];
                 413: components["responses"]["Error"];
             };
@@ -3615,6 +3625,15 @@ export interface paths {
                 };
                 400: components["responses"]["Error"];
                 401: components["responses"]["Error"];
+                /** @description The budget the run would be on stops everything and is at its limit; Retry-After names the window rollover. No run, and the delivery is not recorded, so sending it again later starts one. */
+                402: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 403: components["responses"]["Error"];
             };
         };
@@ -4258,6 +4277,11 @@ export interface components {
             soft_tokens?: number;
             /** @description Token spend at which new task creation is refused (402). */
             hard_tokens?: number;
+            /**
+             * @description What reaching a hard bound stops. Omitted: everything for a new budget, unchanged for an existing one.
+             * @enum {string}
+             */
+            stops?: "new_tasks" | "everything";
         };
         /** @description One persisted per-principal rolling budget (#601 part 2). Holds only configuration plus the soft-alert dedup marker — spend is recomputed from the persisted metering (the part-1 usage read model) at each check, never accumulated here. */
         Budget: {
@@ -4273,16 +4297,31 @@ export interface components {
             soft_tokens?: number;
             hard_tokens?: number;
             /**
+             * @description What reaching a hard bound stops: new_tasks, only the creation of new tasks; everything, also chat messages, patrols and timers, and runs that start by themselves (docs/BUDGETS.md).
+             * @enum {string}
+             */
+            stops: "new_tasks" | "everything";
+            /**
              * Format: date-time
              * @description UTC start of the window the one soft alert fired for (dedup marker).
              */
             soft_alert_window_start?: string;
             /** Format: date-time */
             soft_alert_at?: string;
+            /**
+             * Format: date-time
+             * @description UTC start of the window the one limit-reached message was sent for (dedup marker).
+             */
+            stop_alert_window_start?: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @description The live per-run ceilings (FLEET_MAX_COST_USD, FLEET_MAX_TOTAL_TOKENS, or their admin settings). They also cap every budget: a hard bound above one applies at the ceiling. A ceiling that is off is omitted. */
+        BudgetCeilings: {
+            max_cost_usd?: number;
+            max_total_tokens?: number;
         };
         /** @description One GET /admin/budgets row (#601 part 2): the configured budget plus its live evaluation — current window [start, end), spend recomputed from the persisted metering, the EFFECTIVE hard bounds after the fail-safe clamp against the live global ceilings (#286; a budget can only narrow FLEET_MAX_COST_USD / FLEET_MAX_TOTAL_TOKENS, never exceed them), and whether this window's soft alert has fired. */
         BudgetStatus: {
@@ -4297,10 +4336,20 @@ export interface components {
             hard_usd?: number;
             soft_tokens?: number;
             hard_tokens?: number;
+            /**
+             * @description What reaching a hard bound stops: new_tasks, only the creation of new tasks; everything, also chat messages, patrols and timers, and runs that start by themselves (docs/BUDGETS.md).
+             * @enum {string}
+             */
+            stops: "new_tasks" | "everything";
             /** Format: date-time */
             soft_alert_window_start?: string;
             /** Format: date-time */
             soft_alert_at?: string;
+            /**
+             * Format: date-time
+             * @description UTC start of the window the one limit-reached message was sent for (dedup marker).
+             */
+            stop_alert_window_start?: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -4314,6 +4363,17 @@ export interface components {
             effective_hard_usd?: number;
             effective_hard_tokens?: number;
             soft_alerted: boolean;
+            /** @description A hard bound is reached: what stops names does not start until window_end, or until the bound is raised. */
+            exhausted: boolean;
+            /** @description What an exhausted budget with stops=everything keeps from starting now. Omitted for any other budget. */
+            holding?: {
+                /** @description Chat messages waiting in a queue. */
+                queued_messages: number;
+                /** @description Active patrols and timers with a run due before the budget opens. */
+                patrols: number;
+                /** @description Scheduled tasks whose runs are skipped or wait. */
+                scheduled_tasks: number;
+            };
             /** @description Names principal_id when the id alone does not: a key budget's key name (a revoked key keeps its name) or, when the key store has no such key_id or no account has a user budget's email, "(deleted key)" / "(deleted account)" if the key store recorded its deletion or, for a key, a task or task iteration names it as its creating key (with principal_deleted set), and "(no such key)" / "(no account)" otherwise (with principal_missing set: no deletion of it is known, and it may never have existed). A user budget's email is compared as saved, as the budget gate matches it, so one saved under a live account's email in another form binds to no account and is marked missing. Omitted for a budget saved under a live account's email (the email is the principal) and when the lookup could not run. */
             principal_label?: string;
             /** @description True when the budget's key or account existed and was deleted. Omitted otherwise. */

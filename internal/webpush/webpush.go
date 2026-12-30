@@ -690,6 +690,10 @@ func eventTitle(ev notify.Event) (title string, ok bool) {
 			// answer. Name already reads "Budget alert: <scope> <principal>
 			// (<window> window)".
 			return "⚠ " + ev.Name, true
+		case notify.KindBudgetLimit:
+			// Name reads "Budget limit reached: <scope> <principal> (<window>
+			// window)". The leading sign is the one every pause carries.
+			return "⏸ " + ev.Name, true
 		case notify.KindProgressNote:
 			// The agent's mid-run notify tool, which ADR-0111 removed, so this
 			// branch is unreachable: the run carried on. The note itself

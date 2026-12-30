@@ -177,6 +177,9 @@ type approvalStager struct {
 	// tools, enforce at least a 24h timeout on any remaining staged cards, and arm
 	// resume-after-approval automatically.
 	inputKind string
+	// mayUseEmailGrants reports whether the turn may still send on the chat's
+	// email grants (email_grants.go). nil never.
+	mayUseEmailGrants func() bool
 	// turnStaged holds, per tool, the cards this stager (this turn) staged for
 	// a critical tool or one of fleet's own gated tools (keepsTurnBatch). A
 	// later call to the same tool in the same turn keeps them pending instead
@@ -1465,6 +1468,16 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 	if sentinel, ok := a.tryPreResolveAfterMaterialize(toolName, toolCallID, callInput, rawInput); ok {
 		return sentinel, nil
 	}
+	// Recipients the chat's owner chose not to be asked about again
+	// (email_grants.go), in any approval mode.
+	var described *describedCard
+	went, grantHeld := a.tryEmailGrant(toolName, toolCallID, callInput, rawInput, func() (string, *ApprovalCardRefusal) {
+		described = a.describeCard(toolName, rawInput)
+		return described.json, described.refusal
+	})
+	if went {
+		return agentcore.RecordedSentinel, nil
+	}
 
 	// A scheduled task inherits this conversation's connectors (ADR-0068): snap
 	// them into the staged args now so the card shows exactly what the task
@@ -1488,7 +1501,10 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 	// the supersede below: that rejects the previous card irreversibly, so a
 	// turn stopped during the describer's few seconds must not leave the user
 	// with neither the old card nor its replacement.
-	cardJSON, cardFallback, refusal := a.describeApproval(toolName, rawInput)
+	if described == nil { // else asked above, for an email a grant covers
+		described = a.describeCard(toolName, rawInput)
+	}
+	cardJSON, cardFallback, refusal := described.json, described.fallback, described.refusal
 	// The describer says its server will refuse this call whatever the
 	// person decides (ADR-0121): stage nothing, so nobody approves a call that
 	// cannot run, and the model learns what to fix now. Before the supersede
@@ -1567,8 +1583,11 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 		})
 	}
 
+	a.noteEmailGrantHeld(approval, grantHeld)
+
 	reqEv := approvalRequiredEvent(approval, rawInput, a.conversationID, true, a.emailLogoPath)
 	withApprovalEmailEditable(reqEv, approval)
+	withEmailGrantOffer(reqEv, approval, a.convOwnerEmail(), func() bool { return a.isDynamicRemoteServerTool(toolName) })
 	if !sessionApprovalAllowedForCall(toolName, rawInput, a.isAutonomous()) {
 		reqEv["no_session_approval"] = true
 	}
@@ -2197,6 +2216,13 @@ type approvalRequest struct {
 	// staged. Only with approved=true and scope once; anything else is
 	// refused before a claim.
 	EmailEdits emailEditsField `json:"email_edits"`
+	// EmailGrant is "Don't ask again" on an outbound email card: who later
+	// emails in this chat may go to without a card (email_grants.go). Refused
+	// unless clickedInWeb.
+	EmailGrant emailGrantField `json:"email_grant"`
+	// clickedInWeb: a person's request from the web UI, not another client's.
+	// Set only by handleApproval, never decoded.
+	clickedInWeb bool
 }
 
 // sanitizeTaskTagSlice normalizes common agent separator characters (':' and
@@ -2413,6 +2439,7 @@ func (s *Server) handleApproval(w http.ResponseWriter, r *http.Request, convID, 
 		http.Error(w, "bad json: "+err.Error(), http.StatusBadRequest)
 		return
 	}
+	req.clickedInWeb = fromWebUI(r)
 
 	d := s.decideApproval(r.Context(), r.Context().Done(), user, convID, approvalID, req)
 	if d.suggest != nil {
@@ -2515,6 +2542,9 @@ func requestedChoices(a *store.Approval, req approvalRequest) (*approvalNarrowin
 		return nil, err
 	}
 	if err := checkRequestedPrivate(a, req, narrowing); err != nil {
+		return nil, err
+	}
+	if err := checkEmailGrantRequest(req); err != nil {
 		return nil, err
 	}
 	return narrowing, checkEmailEditRequest(req, narrowing)
@@ -2621,6 +2651,10 @@ func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{
 	} else if conv != nil {
 		owner = conv.UserEmail
 	}
+	emailGrant, err := s.requestedEmailGrant(ctx, approval, req, emailEdit, owner)
+	if err != nil {
+		return approvalError(http.StatusBadRequest, err.Error())
+	}
 
 	// Admit the execution before claiming: once a shutdown drain has begun,
 	// a new approval is refused while still pending (nothing is claimed or
@@ -2662,7 +2696,7 @@ func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{
 		}
 		return approvalError(http.StatusForbidden, errApprovalAccountBeingDeleted)
 	}
-	claimed, err := s.claimApproved(ctx, user, convID, approval, narrowing, emailEdit, req.Private)
+	claimed, err := s.claimApproved(ctx, user, convID, approval, narrowing, emailEdit, req.Private, emailGrant)
 	if err != nil || !claimed {
 		s.executingApprovals.unregister(approvalID)
 		if stoppable {
@@ -2670,7 +2704,7 @@ func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{
 		}
 	}
 	if err != nil {
-		return approvalInternalError(ctx, err)
+		return approvalClaimError(ctx, err)
 	}
 	if !claimed {
 		return s.resolvedApprovalDecision(ctx, user, approvalID)
@@ -2709,15 +2743,23 @@ func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{
 		})
 		reply <- s.executeClaimedApproval(execCtx, user, convID, approvalID, approval, req)
 	}()
+	// The claim that stored a "Don't ask again" choice says so; an answer to a
+	// card decided elsewhere first never does.
+	answer := func(body map[string]any) approvalDecision {
+		if emailGrant != nil {
+			body["email_grant_given"] = true
+		}
+		return approvalBody(body)
+	}
 	wait, early0 := s.approvalEarlyReplyWait(approval)
 	if !early0 {
-		return approvalBody(<-reply)
+		return answer(<-reply)
 	}
 	early := time.NewTimer(wait)
 	defer early.Stop()
 	select {
 	case out := <-reply:
-		return approvalBody(out)
+		return answer(out)
 	case <-early.C:
 		running := map[string]any{
 			"status":      "approved",
@@ -2727,7 +2769,7 @@ func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{
 		// A narrowed approval says what was approved while it still runs, so
 		// the running card keeps its "Approved k of n" and left-out rows;
 		// critical_tool_stop: the running card offers Stop.
-		return approvalBody(s.resumeReplyFlag(execCtx, withApprovalStop(withApprovedChoices(running, approval), approval), approval))
+		return answer(s.resumeReplyFlag(execCtx, withApprovalStop(withApprovedChoices(running, approval), approval), approval))
 	case <-done:
 		// The client is gone; nobody reads a reply. The execution carries on
 		// detached and records its outcome for the next "Check result".
@@ -3128,7 +3170,7 @@ func (s *Server) approvalClientState(a *store.Approval) map[string]any {
 	// every other row, so its payload is unchanged. So is what a narrowed
 	// approval approved (approval_narrowing.go), and an email card's Private
 	// choice (approval_private.go) and edits (approval_email_edit.go).
-	return withApprovalStop(withApprovedChoices(s.withApprovalResultCard(out, a), a), a)
+	return withEmailGrantReceipt(withApprovalStop(withApprovedChoices(s.withApprovalResultCard(out, a), a), a), a)
 }
 
 // writeResolvedApprovalState answers a request that lost the claim race

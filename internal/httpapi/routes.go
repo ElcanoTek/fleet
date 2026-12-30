@@ -103,6 +103,9 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("/approval-messengers", auth(member(http.HandlerFunc(s.handleApprovalMessengers))))
 	mux.Handle("/approval-messengers/{name}", auth(member(mutate(http.HandlerFunc(s.handleApprovalMessenger)))))
 	mux.Handle("/approval-messengers/{name}/code", auth(member(mutate(http.HandlerFunc(s.handleApprovalMessengerCode)))))
+	// The recipients the caller chose not to be asked about (docs/EMAIL-GRANTS.md).
+	mux.Handle("/email-grants", auth(member(http.HandlerFunc(s.emailGrants))))
+	mux.Handle("/email-grants/", auth(member(mutate(http.HandlerFunc(s.emailGrantByID)))))
 	// Per-user remote (hosted) MCP servers + OAuth (#443). The /oauth/mcp/callback
 	// completion is POSTed here by the browser-facing web-tier callback route.
 	mux.Handle("/remote-mcp-servers", auth(member(mutate(http.HandlerFunc(s.remoteMCPServers)))))

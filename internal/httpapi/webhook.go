@@ -169,10 +169,8 @@ func (s *Server) postWebhook(w http.ResponseWriter, r *http.Request) {
 	// limiter is consulted here (not before auth) so an attacker probing unknown
 	// slugs never creates a bucket and cannot use rate-limit behavior as a
 	// slug-existence oracle.
-	if ok, retry := s.webhookRL.Allow(trig.Slug); !ok {
-		metrics.RecordWebhookTrigger(trig.Slug, "throttled")
-		w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())))
-		http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+	// Then the budget the turn is on.
+	if !s.admitWebhookTurn(w, r, trig) {
 		return
 	}
 
@@ -483,6 +481,35 @@ func (s *Server) abandonWebhookConversation(slug, deliveryKey, token, ownTurnID 
 		logging.From(ctx).Error("webhook trigger: give back delivery failed", "err", err)
 	}
 	return completed, err
+}
+
+// admitWebhookTurn asks whether an authenticated, new delivery may start its
+// turn now: the slug's rate limit, then the budget of notify_user, whom the
+// turn is metered to. A refusal is written before the conversation exists and
+// gives the delivery back, so the sender's retry starts it once the budget
+// opens. The sender is outside the deployment and learns only that and when.
+func (s *Server) admitWebhookTurn(w http.ResponseWriter, r *http.Request, trig clientconfig.WebhookTriggerDef) bool {
+	if ok, retry := s.webhookRL.Allow(trig.Slug); !ok {
+		metrics.RecordWebhookTrigger(trig.Slug, "throttled")
+		w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())))
+		http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+		return false
+	}
+	exceeded, err := s.checkBudgetUnattended(r.Context(), trig.NotifyUser)
+	switch {
+	case err != nil:
+		metrics.RecordWebhookTrigger(trig.Slug, "error")
+		logging.From(r.Context()).Error("webhook trigger: budget check failed", "slug", safe.LogSafe(trig.Slug), "err", safe.LogSafe(err.Error()))
+		http.Error(w, "Budget check failed", http.StatusServiceUnavailable)
+		return false
+	case exceeded != nil:
+		metrics.RecordWebhookTrigger(trig.Slug, "budget")
+		setBudgetRetryAfter(w, exceeded.WindowEnd)
+		http.Error(w, "The budget this trigger runs on has reached its limit; send the event again later", http.StatusPaymentRequired)
+		return false
+	default:
+		return true
+	}
 }
 
 // webhookDeliveryKey names one delivery for the per-slug idempotency claim.

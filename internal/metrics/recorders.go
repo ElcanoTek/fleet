@@ -259,10 +259,11 @@ func RecordSLAFail(taskName string) {
 		[]string{"task_name"}, []string{taskName}, 1)
 }
 
-// RecordTaskSkipped counts one scheduled task whose pre-run gate (#269) declined
-// to run it, labeled by the bounded outcome class: "check_failed" (the command
-// exited with an unexpected code) or "check_error" (the check itself errored —
-// timeout/crash — and on_error was "skip"). The label is a small fixed set
+// RecordTaskSkipped counts one skipped run of a scheduled task, labeled by the
+// bounded outcome class: its pre-run gate (#269) declined it ("check_failed",
+// the command exited with an unexpected code, or "check_error", the check
+// itself errored — timeout/crash — and on_error was "skip"), or its person's
+// budget is holding new work ("budget", docs/BUDGETS.md). The label is a small fixed set
 // rather than a per-task name to bound the time-series cardinality (see
 // RecordDeadLetterQueued). Pair with fleet_tasks_completed_total /
 // fleet_tasks_failed_total so skip rate is visible in dashboards.
@@ -270,7 +271,7 @@ func RecordTaskSkipped(reason string) {
 	if reason == "" {
 		reason = "unknown"
 	}
-	incCounter(nameTasksSkipped, "Total scheduled tasks skipped by the pre-run gate, by reason class.",
+	incCounter(nameTasksSkipped, "Total scheduled task runs skipped, by reason class.",
 		[]string{"reason"}, []string{reason}, 1)
 }
 

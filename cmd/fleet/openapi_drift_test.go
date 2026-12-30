@@ -260,9 +260,10 @@ var schemaModelRegistry = map[string]any{
 	"AdoptionTotals": models.AdoptionTotals{},
 	// Per-principal rolling budgets (#601 part 2): the /admin/budgets CRUD
 	// surface accepts/returns these models verbatim via readJSON/writeJSON.
-	"Budget":       models.Budget{},
-	"BudgetCreate": models.BudgetCreate{},
-	"BudgetStatus": models.BudgetStatus{},
+	"Budget":         models.Budget{},
+	"BudgetCreate":   models.BudgetCreate{},
+	"BudgetCeilings": models.BudgetCeilings{},
+	"BudgetStatus":   models.BudgetStatus{},
 	// Hybrid prompt library: the merged wire item and mutable request are
 	// exported handler DTOs because the Git and database models have different
 	// internal shapes.
