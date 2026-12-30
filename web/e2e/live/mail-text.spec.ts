@@ -51,9 +51,10 @@ test("a letter's text has the words, the order and the gaps Chromium shows", asy
       }
       return out;
     };
-    // What the text adds: addresses, list markers, a line and empty cells.
+    // What the text adds: addresses, the markers of lists in lists, a line
+    // (---) and empty cells.
     const own = (text: string) =>
-      text.replace(/ ?\((?:https|mailto):[^)\s]*\)/g, "").replace(/^ *(?:-|\d+\.) ?/gm, "").replace(/^---$/gm, "").replace(/—/g, "");
+      text.replace(/ ?\((?:https|mailto):[^)\s]*\)/g, "").replace(/^(?: *(?:-|\d+\.) ?)+/gm, "").replace(/—/g, "");
 
     const found: string[] = [];
     all.forEach(({ html, text }, i) => {
@@ -65,7 +66,7 @@ test("a letter's text has the words, the order and the gaps Chromium shows", asy
       const said = read(own(text));
       const at = shown.findIndex((s, j) => s !== said[j]);
       if (at >= 0 || shown.length !== said.length) {
-        const j = at < 0 ? shown.length : at;
+        const j = Math.max(2, at < 0 ? Math.min(shown.length, said.length) : at);
         found.push(`#${i}: shown ${JSON.stringify(shown.slice(j - 2, j + 3))}, said ${JSON.stringify(said.slice(j - 2, j + 3))}\n${html.slice(0, 1500)}\n---\n${text.slice(0, 600)}`);
         return;
       }
