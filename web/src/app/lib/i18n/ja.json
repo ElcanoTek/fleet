@@ -5566,6 +5566,7 @@
   "Your boards up top, opened as live dashboards; chat is one click away.": "上部にボードをライブダッシュボードとして表示し、ワンクリックでチャットを開けます。",
   "Your budget could not be checked, so this did not run. Try again in a moment.": "予算を確認できなかったため、実行されませんでした。しばらくしてからもう一度お試しください。",
   "Your budget could not be checked, so your message was not sent. It is kept here. Try again in a moment.": "予算を確認できなかったため、メッセージは送信されませんでした。内容はここに残っています。しばらくしてからもう一度お試しください。",
+  "Your budget reaches its limit and holds a message, patrol or scheduled run.": "予算が上限に達し、メッセージ、パトロール、またはスケジュール実行が保留されたとき。",
   "Your chats": "自分のチャット",
   "Your chats and pins, nothing else": "自分のチャットとピン留めのみ",
   "Your chats, memories, and connectors stay yours — a team never exposes them on its own.": "チャット、メモリ、コネクターは自分だけのものとして保持されます — チームに所属しても自動で公開されることはありません。",

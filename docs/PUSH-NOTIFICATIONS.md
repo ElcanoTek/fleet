@@ -174,6 +174,7 @@ none, in the most recently used fleet tab; see the click note below).
 | Task terminal: failure (error, retry-exhausted dead-letter, interrupted) | `FLEET_PUSH_ON_TASK_COMPLETE` | `✗ Task failed: <name> (<duration>)` |
 | Task terminal: success with a recorded blocked outcome ([ADR-0092](adr/0092-blocked-is-a-notification-status.md)) | `FLEET_PUSH_ON_TASK_COMPLETE` | `⚠ Blocked: <name> (<duration>)` (the reason stays off the lock screen) |
 | A user-scoped budget crossed its soft threshold (`internal/sched/budget`) | `FLEET_PUSH_ON_TASK_COMPLETE` | `⚠ Budget alert: user <email> (<window> window)` |
+| A user-scoped budget that stops everything reached its hard limit and held something nobody was watching: a queued message, a patrol, a scheduled run ([BUDGETS.md](BUDGETS.md)), once per window | `FLEET_PUSH_ON_TASK_COMPLETE` | `⏸ Budget limit reached: user <email> (<window> window)` |
 | Chat approval card staged (#292) | `FLEET_PUSH_ON_APPROVAL_REQUEST` | `⚠ Approval needed: <tool name>` (high urgency) |
 | An approved call of a tool in `agent_policy.critical_tool_progress` finished ([APPROVAL-PROGRESS.md](APPROVAL-PROGRESS.md)) | `FLEET_PUSH_ON_APPROVAL_REQUEST` | `✓ Done: <card title or tool name>` / `✗ Not applied: …` (normal urgency) |
 | The automatic continue after approvals was skipped over its hourly cap or a full queue ([RESUME-AFTER-APPROVAL.md](RESUME-AFTER-APPROVAL.md)) | `FLEET_PUSH_ON_APPROVAL_REQUEST` | `⏸ Waiting for you: the chat did not continue on its own` (high urgency) |
@@ -196,6 +197,8 @@ Notes on honest scope:
   nothing is waiting on an answer. It pushes to the budget's principal only
   for a user-scoped budget. It carries no link, so a click brings an open
   fleet window forward, or opens the app root.
+- The limit-reached message travels the same way, with `Kind: budget_limit`.
+  A message the person sends themselves and sees refused does not raise it.
 - The approval push fires for approvals staged **by an agent turn**. The
   user-initiated "promote to scheduled task" card does not push — the user is
   looking at it when it appears.

@@ -308,6 +308,7 @@ export function BrowserNotificationsRow() {
               </li>
               <li>{tr("One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.")}</li>
               <li>{tr("You create a task after going over your spending alert limit.")}</li>
+              <li>{tr("Your budget reaches its limit and holds a message, patrol or scheduled run.")}</li>
             </ul>
             <p className="mb-0 mt-[0.35rem]">
               {tr("Alerts show only a short title, such as the start of a task. They never show the conversation or its results.")}

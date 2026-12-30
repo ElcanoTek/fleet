@@ -304,6 +304,10 @@ func TestEventTitle_BudgetAlert(t *testing.T) {
 	if !ok || got != "⚠ Budget alert: user alice@example.com (day window)" {
 		t.Errorf("eventTitle(budget alert) = %q ok=%v", got, ok)
 	}
+	ev.Kind, ev.Name = notify.KindBudgetLimit, "Budget limit reached: user alice@example.com (day window)"
+	if got, ok := eventTitle(ev); !ok || got != "⏸ Budget limit reached: user alice@example.com (day window)" {
+		t.Errorf("eventTitle(budget limit) = %q ok=%v", got, ok)
+	}
 }
 
 // The agent's mid-run notify tool also travels as StatusProgress, but the run
