@@ -487,7 +487,7 @@ func (s *Store) CancelActiveUIAutoSubmits(ctx context.Context, convID, callID st
 // cancelActiveUIAutoSubmitsTx takes), and every pending, paused or just-fired
 // auto-submit. The owner's delete calls it for the chats it is about to remove
 // (internal/httpapi conversation_removal.go). Unlike a Stop
-// (CancelQueuedInputs) it has no acceptance boundary: nothing in a chat being
+// (StopInputsOf) it has no acceptance boundary: nothing in a chat being
 // deleted is to run. The conversations are locked in id order first, as
 // CancelActiveUIAutoSubmits locks its one, so an auto-submit sweep enqueueing
 // into one of them either committed before or waits and enqueues after; a

@@ -284,7 +284,7 @@ func TestQueue_DrainedLockdownTurnMigratesDelistedModel(t *testing.T) {
 }
 
 // sweepHoldStore forces the race Stop scope=all has to win: its queue sweep
-// (CancelQueuedInputs) does not proceed until the cancelled turn has finished
+// (StopInputsOf) does not proceed until the cancelled turn has finished
 // and settled — the point right before that turn's completion tail-calls
 // maybeDrainQueue. Without the stopSweeps interlock the drain then races the
 // sweep for the still-queued follow-up; with it, the drain defers. The
@@ -303,7 +303,7 @@ func (w *sweepHoldStore) SettleTurnInputs(ctx context.Context, turnID, drainedID
 	return w.chatStore.SettleTurnInputs(ctx, turnID, drainedID)
 }
 
-func (w *sweepHoldStore) CancelQueuedInputs(ctx context.Context, userEmail, convID string, upTo int64) (int, error) {
+func (w *sweepHoldStore) StopInputsOf(ctx context.Context, userEmail, convID string, upTo int64) (int, error) {
 	if !w.srv.stopSweepPending(convID) {
 		w.t.Error("Stop swept the queue without holding the drain interlock: a cancelled turn's tail-call drain could claim the FIFO head first")
 	}
@@ -312,7 +312,7 @@ func (w *sweepHoldStore) CancelQueuedInputs(ctx context.Context, userEmail, conv
 	case <-time.After(5 * time.Second):
 		w.t.Error("sweep held 5s without the cancelled turn settling: Stop must cancel the active turn before it sweeps")
 	}
-	return w.chatStore.CancelQueuedInputs(ctx, userEmail, convID, upTo)
+	return w.chatStore.StopInputsOf(ctx, userEmail, convID, upTo)
 }
 
 func TestQueue_StopCoversQueuedWork(t *testing.T) {
@@ -833,7 +833,7 @@ type postStopEnqueueStore struct {
 	postRow    store.InputQueueRow
 }
 
-func (w *postStopEnqueueStore) CancelQueuedInputs(ctx context.Context, userEmail, convID string, upTo int64) (int, error) {
+func (w *postStopEnqueueStore) StopInputsOf(ctx context.Context, userEmail, convID string, upTo int64) (int, error) {
 	w.epoch = upTo
 	row, created, err := w.EnqueueInput(ctx, store.InputQueueRow{
 		ID: "q-post", ConversationID: w.conv, UserEmail: w.user, ClientInputID: "cli-post",
@@ -843,7 +843,7 @@ func (w *postStopEnqueueStore) CancelQueuedInputs(ctx context.Context, userEmail
 		w.t.Errorf("post-Stop enqueue: created=%v err=%v", created, err)
 	}
 	w.postRow = row
-	return w.chatStore.CancelQueuedInputs(ctx, userEmail, convID, upTo)
+	return w.chatStore.StopInputsOf(ctx, userEmail, convID, upTo)
 }
 
 func TestQueue_StopSparesFollowUpSubmittedAfterStop(t *testing.T) {

@@ -562,9 +562,9 @@ func (c *countingCancelStore) CancelConversationsQueuedWork(ctx context.Context,
 	return c.chatStore.CancelConversationsQueuedWork(ctx, ids)
 }
 
-func (c *countingCancelStore) CancelQueuedInputs(ctx context.Context, user, convID string, upTo int64) (int, error) {
+func (c *countingCancelStore) StopInputsOf(ctx context.Context, user, convID string, upTo int64) (int, error) {
 	c.perChat.Add(1)
-	return c.chatStore.CancelQueuedInputs(ctx, user, convID, upTo)
+	return c.chatStore.StopInputsOf(ctx, user, convID, upTo)
 }
 
 func (c *countingCancelStore) CancelActiveUIAutoSubmits(ctx context.Context, convID, callID string) ([]store.UIAutoSubmit, int, error) {

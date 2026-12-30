@@ -607,44 +607,16 @@ func (s *Store) CompleteInjectedInputs(ctx context.Context, turnID string) error
 	return err
 }
 
-// CancelQueuedInputs cancels every still-queued row whose acceptance sequence
-// is at or below upTo — the Stop-covers-queue contract: /cancel scope=all
-// passes the counter value it read when it began (AcceptedInputSeq), so it
-// cancels the rows that existed at that instant and nothing accepted after it
-// (#1477); a follow-up submitted a moment after the Stop, while the cancelled
-// turn was still finishing, keeps the acknowledgement it was given.
-// Running/injected rows belong to the active turn's own lifecycle. The
-// claim-limbo gate in httpapi refuses by the same comparison, so the two
-// agree on exactly one swept set.
-func (s *Store) CancelQueuedInputs(ctx context.Context, userEmail, convID string, upTo int64) (int, error) {
-	var (
-		res sql.Result
-		err error
-	)
-	if userEmail == "" {
-		res, err = s.db.ExecContext(ctx,
-			`UPDATE chat_input_queue SET state = 'cancelled', updated_at = $2
-			  WHERE conversation_id = $1 AND state = 'queued'
-			    AND COALESCE(accepted_seq, 0) <= $3`,
-			convID, time.Now().Unix(), upTo)
-	} else {
-		res, err = s.db.ExecContext(ctx,
-			`UPDATE chat_input_queue SET state = 'cancelled', updated_at = $3
-			  WHERE conversation_id = $1 AND user_email = $2 AND state = 'queued'
-			    AND COALESCE(accepted_seq, 0) <= $4`,
-			convID, userEmail, time.Now().Unix(), upTo)
-	}
-	if err != nil {
-		return 0, err
-	}
-	n, err := res.RowsAffected()
-	return int(n), err
-}
-
-// StopInputsOf is the queue half of a multiplayer participant's own Stop
-// scope=all. It covers every input userEmail sent in convID with an
-// acceptance sequence at or below upTo (the Stop's boundary, as for
-// CancelQueuedInputs) whose input has not committed:
+// StopInputsOf is the queue half of a Stop scope=all. It covers every input
+// in convID with an acceptance sequence at or below upTo whose input has not
+// committed: the Stop passes the counter value it read when it began
+// (AcceptedInputSeq), so it covers the inputs that existed at that instant
+// and nothing accepted after it (#1477); a follow-up submitted a moment after
+// the Stop, while the cancelled turn was still finishing, keeps the
+// acknowledgement it was given. The claim-limbo gate in httpapi refuses by
+// the same comparison, so the two agree on exactly one swept set. A row
+// written without accepted_seq (an older binary mid-deploy) reads as 0 and is
+// always covered.
 //
 //   - one that has not started is cancelled: still queued, or claimed and not
 //     yet bound to its turn (a drain's placeholder claim, or a direct claim
@@ -658,8 +630,11 @@ func (s *Store) CancelQueuedInputs(ctx context.Context, userEmail, convID string
 //     than return it to the queue for a drain to run after the Stop. A direct
 //     send's own row is not a queue row and is never re-queued.
 //
-// Other senders' inputs are left alone: the participant stops only their own
-// work. It reports how many rows it cancelled or stamped.
+// userEmail scopes the Stop. Empty is the whole chat's: the owner's Stop and
+// an administrator's (fleet chats stop). A multiplayer participant's own Stop
+// passes their address, and other senders' inputs are left alone: the
+// participant stops only their own work. It reports how many rows it
+// cancelled or stamped.
 func (s *Store) StopInputsOf(ctx context.Context, userEmail, convID string, upTo int64) (int, error) {
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE chat_input_queue AS q SET
@@ -668,7 +643,7 @@ func (s *Store) StopInputsOf(ctx context.Context, userEmail, convID string, upTo
 		    stop_requested_at = CASE WHEN q.state = 'queued' OR q.turn_id IS NULL OR q.turn_id LIKE $5
 		                             THEN q.stop_requested_at ELSE $3 END,
 		    updated_at = $3
-		  WHERE q.conversation_id = $1 AND q.user_email = $2
+		  WHERE q.conversation_id = $1 AND ($2 = '' OR q.user_email = $2)
 		    AND COALESCE(q.accepted_seq, 0) <= $4
 		    AND (q.state = 'queued'
 		      OR (q.state = 'running' AND ((q.mode = 'direct' AND q.turn_id IS NULL) OR q.turn_id LIKE $5))

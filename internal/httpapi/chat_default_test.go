@@ -1885,26 +1885,13 @@ func (s *fakeChatStore) CompleteInjectedInputs(_ context.Context, turnID string)
 	return nil
 }
 
-func (s *fakeChatStore) CancelQueuedInputs(_ context.Context, userEmail, convID string, upTo int64) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	n := 0
-	for i := range s.queue {
-		if s.queue[i].ConversationID == convID && (userEmail == "" || pgtext.SameEmail(s.queue[i].UserEmail, userEmail)) && s.queue[i].State == store.InputStateQueued && s.queue[i].AcceptedSeq <= upTo {
-			s.queue[i].State = store.InputStateCancelled
-			n++
-		}
-	}
-	return n, nil
-}
-
 func (s *fakeChatStore) StopInputsOf(_ context.Context, userEmail, convID string, upTo int64) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
 	for i := range s.queue {
 		it := s.queue[i]
-		if it.ConversationID != convID || !pgtext.SameEmail(it.UserEmail, userEmail) || it.AcceptedSeq > upTo {
+		if it.ConversationID != convID || (userEmail != "" && !pgtext.SameEmail(it.UserEmail, userEmail)) || it.AcceptedSeq > upTo {
 			continue
 		}
 		unbound := (it.Mode == store.InputModeDirect && it.TurnID == "") || strings.HasPrefix(it.TurnID, store.ClaimTurnPrefix)

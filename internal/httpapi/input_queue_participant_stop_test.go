@@ -531,3 +531,57 @@ func TestQueue_ParticipantStopCoversTheirSendQueuedBehindAnotherTurn(t *testing.
 		t.Fatalf("the stopped send ran %d turn(s)", n)
 	}
 }
+
+// The owner's Stop (scope=all) and an administrator's Stop (fleet chats stop)
+// cover every sender's work, so a drained input whose turn they cancel before
+// its user entry commits is stopped too: its turn's settlement cancels it
+// rather than return it to the queue, where it would show as queued, hold the
+// next input back, and run after a restart. The input queued behind it is
+// cancelled by the same Stop.
+func TestQueue_OwnerAndAdminStopCancelTheStartedInput(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		stop func(t *testing.T, s *Server, convID string)
+	}{
+		{"owner", func(t *testing.T, s *Server, convID string) {
+			if w := postCancel(t, s, mpOwner, convID); w.Code != http.StatusNoContent {
+				t.Fatalf("owner Stop: %d %s, want 204", w.Code, w.Body.String())
+			}
+		}},
+		{"admin", func(t *testing.T, s *Server, convID string) {
+			if !s.adminStopConversation(t.Context(), convID) {
+				t.Fatal("admin Stop found no running turn")
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, conv, gated := participantQueueFixture(t)
+			s.agent = precommitEngine{gated}
+			enqueueAs(t, s, conv.ID, mpParticipant, "hold-b1")
+			s.maybeDrainQueue(conv.ID)
+			select {
+			case <-gated.started:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the drained input never started")
+			}
+			enqueueAs(t, s, conv.ID, mpOwner, "a-1")
+
+			tc.stop(t, s, conv.ID)
+			waitFor(t, "stopped turn settled", func() bool {
+				return inputState(t, s, conv.ID, "hold-b1") != store.InputStateRunning
+			})
+			if got := inputState(t, s, conv.ID, "hold-b1"); got != store.InputStateCancelled {
+				t.Fatalf("the stopped input settled %q, want cancelled: it went back to the queue after the Stop", got)
+			}
+			if got := inputState(t, s, conv.ID, "a-1"); got != store.InputStateCancelled {
+				t.Fatalf("the input queued before the Stop is %q, want cancelled", got)
+			}
+			time.Sleep(150 * time.Millisecond)
+			if n := gated.turns.Load(); n != 1 {
+				t.Fatalf("turns = %d, want only the stopped one", n)
+			}
+		})
+	}
+}

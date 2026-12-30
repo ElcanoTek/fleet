@@ -1108,8 +1108,8 @@ func (s *Server) handleConversationCancel(w http.ResponseWriter, r *http.Request
 		}
 		qctx, qcancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 		defer qcancel()
-		if n, err := s.store.CancelQueuedInputs(qctx, "", id, epoch); err != nil {
-			logging.From(r.Context()).Error("cancel queued inputs failed", "conv_id", id, "err", err)
+		if n, err := s.store.StopInputsOf(qctx, "", id, epoch); err != nil {
+			logging.From(r.Context()).Error("stop inputs failed", "conv_id", id, "err", err)
 		} else if n > 0 {
 			s.emitQueueUpdate(qctx, "", id)
 		}

@@ -491,7 +491,7 @@ func (s *Server) rekickDrainAfter(convID string, d time.Duration) {
 //     Stop still does no database work before cancelling the turn). Every
 //     row accepted before the Stop carries a sequence at or below it, every
 //     row accepted after carries a greater one, whatever the wall clock does.
-//     It is returned so the caller can bound CancelQueuedInputs to the rows
+//     It is returned so the caller can bound StopInputsOf to the rows
 //     that existed when the Stop began (#1477), and it is the key the launch
 //     gate refuses claim-limbo rows by;
 //   - the interlock (stopSweeps). Until the matching endStopSweep,
