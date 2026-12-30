@@ -7,12 +7,15 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
@@ -145,13 +148,21 @@ func (s *Server) messengerCard(ch messenger.Channel, a *store.Approval, in messe
 	}
 
 	full := base
-	content := cardContent(a, say)
+	var size func(string) string
+	if waiting {
+		// Later the files may be others, or gone.
+		size = func(rel string) string { return workspaceFileSize(a.ConversationID, rel) }
+	}
+	content := cardContent(a, say, size)
 	full.Title, full.Fields = content.title, content.fields
 	if in.chatTitle != "" {
 		full.Fields = append(full.Fields, messenger.Field{Label: say("chat"), Value: in.chatTitle})
 	}
 	if content.htmlBody {
 		notes = append(notes, say("html"))
+	}
+	if !waiting && !content.complete {
+		notes = append(notes, say("shortened"))
 	}
 	can := content.complete && messengerCanApprove(a)
 	if can || !waiting {
@@ -167,6 +178,8 @@ func (s *Server) messengerCard(ch messenger.Channel, a *store.Approval, in messe
 		}
 	} else if waiting {
 		notes = append(notes, say("partial"))
+	} else if content.complete {
+		notes = append(notes, say("shortened"))
 	}
 	short := full
 	short.Title = clipRunes(full.Title, 100)
@@ -225,17 +238,25 @@ type messengerContent struct {
 	// complete: every argument of the call is in fields.
 	complete bool
 	htmlBody bool
+	// size says how large a file of the chat's workspace is, "" when it is not
+	// there. nil: sizes are not shown.
+	size func(rel string) string
 }
 
 // cardContent lists what the call will do. Every argument of the call has to
 // appear, those fleet has words for under its own label and the rest under
 // their own name: c.arg is the only way to mark one as shown, and one that is
 // not marked makes the content incomplete, which takes Approve away.
-func cardContent(a *store.Approval, say func(string, ...string) string) messengerContent {
-	var c messengerContent
+func cardContent(a *store.Approval, say func(string, ...string) string, size func(string) string) messengerContent {
+	c := messengerContent{size: size}
 	frozen := frozenApprovalArgs(a.ArgsJSON)
 	args, _ := frozen["args"].(map[string]any)
 	c.complete = frozen["complete"] == true
+	if a.PrivateChoice != nil && privateOptionTool(a.ToolName) && args != nil {
+		// The person's box decided over the call's own argument
+		// (approvalPrivateRequestMeta).
+		args["private"] = *a.PrivateChoice
+	}
 	label := formatApprovalAlertToolLabel(a.ToolName, a.MCPServer)
 	c.title = say("title_action", "tool", label)
 
@@ -318,7 +339,7 @@ func (c *messengerContent) email(convID string, args map[string]any, say func(st
 	switch {
 	case strings.HasPrefix(kind, "text/html") || kind == "html" || (kind == "" && sniffContentType(body) == "text/html"):
 		c.htmlBody = true
-		text, whole := mailtext.FromHTML(body, mailtext.Words{Hidden: say("hidden"), Struck: say("struck")})
+		text, whole := mailtext.FromHTML(body)
 		if !whole || text == "" || (kind != "" && kind != "text/html" && kind != "html") {
 			c.complete = false
 		}
@@ -399,6 +420,11 @@ func (c *messengerContent) file(convID string, item any) string {
 		} else {
 			more = append(more, shown)
 		}
+		if whole && c.size != nil {
+			if size := c.size(shown); size != "" {
+				more = append(more, size)
+			}
+		}
 	}
 	keys := make([]string, 0, len(entry))
 	for k := range entry {
@@ -414,6 +440,40 @@ func (c *messengerContent) file(convID string, item any) string {
 		name += " (" + strings.Join(more, ", ") + ")"
 	}
 	return name
+}
+
+// messengerFileWait bounds a look at a file on a filesystem that is stuck: the
+// message goes out without the size.
+const messengerFileWait = 2 * time.Second
+
+// workspaceFileSize is the size of a file in the chat's workspace, for a
+// person to recognise it by; "" when it is not there. What is in the file is
+// not looked at.
+func workspaceFileSize(convID, rel string) string {
+	if convID == "" {
+		return ""
+	}
+	release, ok := acquireFSWorker()
+	if !ok {
+		return ""
+	}
+	size := make(chan string, 1)
+	go func() {
+		defer release()
+		f, info, err := openWorkspaceFileNoFollow(context.Background(), filepath.Join(agentcore.WorkspaceRootDir(), convID), rel)
+		if err != nil {
+			size <- ""
+			return
+		}
+		_ = f.Close()
+		size <- humanSize(info.Size())
+	}()
+	select {
+	case s := <-size:
+		return s
+	case <-time.After(messengerFileWait):
+		return ""
+	}
 }
 
 // files lists attachments one to a line.

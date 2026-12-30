@@ -136,6 +136,7 @@ createServer(async (req, res) => {
     }
     return json(404, { error: "not found" });
   } catch (e) {
-    return json(400, { error: String(e) });
+    console.error(e); // to the run's outside.log
+    return json(400, { error: "bad request" });
   }
 }).listen(port, "127.0.0.1");

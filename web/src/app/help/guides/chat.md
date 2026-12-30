@@ -1643,8 +1643,11 @@ sends you a direct message when a card waits for you, with **Approve**,
   stays in your Slack history. Formatting and images in an email are not shown.
 - **Approve** is missing when the message cannot show all of the request, or when
   the card has choices Slack cannot show, such as rows to untick or a schedule.
-  A long email is one case, and so is an email with its own design, such as a
-  newsletter. Open the chat to approve those.
+  A long email is one case. Another is an email with a design: colours behind the
+  text, pictures, columns, or struck-out words, as in a newsletter. A plain
+  letter can be approved in Slack. Open the chat to approve the others.
+- Attached files are listed by name and size. What is in them is not shown, so
+  open the chat if you want to look first.
 - The **Private** box of an email is only in the chat. Approve the email there
   if you want to change it.
 - To change an email before it goes out, use **Edit…** on the card in the chat.

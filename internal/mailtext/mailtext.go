@@ -1,43 +1,34 @@
 // Copyright (c) 2026 ElcanoTek
 // SPDX-License-Identifier: MIT
 
-// Package mailtext writes an HTML email as text that a person can read in a
-// place without an HTML view and approve from (docs/SLACK-APPROVALS.md).
+// Package mailtext writes an HTML email as text that a person can approve it
+// from, in a place without an HTML view (docs/SLACK-APPROVALS.md).
 //
-// It answers two questions: what the mail says, and whether the text says the
-// same as the mail will. The second is decided by lists of what is known to be
-// harmless (allow.go), never by a list of tricks: every tag, attribute, CSS
-// property and value has to be on them, and anything else, a new trick or an
-// ordinary thing nobody has looked at, makes the text incomplete. Text that a
-// reader of the mail would not see is still written, marked as hidden.
+// The text stands for the mail only when the mail is a plain letter: words in
+// paragraphs, headings, lists, links and simple tables, dark on the white they
+// come on. That is a small closed grammar (grammar.go), and complete is false
+// for everything outside it. Nothing here works out how a design would look:
+// markup that could cover, hide, move, recolour or strike out a word is simply
+// not in the grammar, whatever it would have done.
 package mailtext
 
 import (
-	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 )
 
-// Words are the marks the text uses, in the reader's language.
-type Words struct {
-	Hidden string // "hidden": a reader of the mail would not see this
-	Struck string // "struck out"
-}
-
-// FromHTML returns body as text, with the address of every link and image
-// beside it. complete is true only when the text says all that the mail will
-// say and nothing else.
-func FromHTML(body string, words Words) (text string, complete bool) {
-	doc, err := html.Parse(strings.NewReader(body))
-	if err != nil {
-		return "", false
-	}
-	w := &writer{words: words, complete: true}
-	w.node(doc, look{fg: []rgb{black}, bg: []rgb{white}, px: 16})
-	return strings.TrimSpace(blankLines.ReplaceAllString(w.b.String(), "\n\n")), w.complete
+// FromHTML returns body as text, with the address of every link beside it.
+// complete is true only when the text says all that the mail will say and
+// nothing else. The text of an incomplete mail is for recognising it.
+func FromHTML(body string) (text string, complete bool) {
+	root, whole := parse(body)
+	w := &writer{whole: &whole}
+	w.nodes(root.kids)
+	return w.b.String(), whole
 }
 
 // HasMarkup reports whether s contains an HTML tag. A mail that does not say
@@ -57,291 +48,186 @@ func HasMarkup(s string) bool {
 	}
 }
 
-var blankLines = regexp.MustCompile(`\n[ \t]*\n[ \t\n]*`)
-
-// look is what decides whether text at a place in the mail can be seen.
-type look struct {
-	hidden bool
-	struck bool
-	// fg and bg hold every colour the text and what is behind it may have:
-	// more than one where mail programs differ (see writer.look).
-	fg, bg []rgb
-	px     float64 // font size
-	line   float64 // line height, 0 for one that follows the font size
-	indent float64 // room beside the text, all ancestors together
-}
-
-// Below these a reader can miss the text.
-const (
-	minFontPx   = 9
-	minContrast = 2.0
-	maxIndentPx = 600
-)
-
-func (l look) visible() bool {
-	if l.boxHidden() || l.px < minFontPx || (l.line > 0 && l.line < 0.8*l.px) {
-		return false
-	}
-	for _, c := range l.fg {
-		for _, b := range l.bg {
-			if contrast(c, b) < minContrast {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// boxHidden is what also applies to a picture, which has no font or colour.
-func (l look) boxHidden() bool { return l.hidden || l.indent > maxIndentPx }
-
+// writer collects the text. Line breaks and spaces wait until the next word,
+// so any number of them between two words comes out as one gap.
 type writer struct {
-	b        strings.Builder
-	words    Words
-	complete bool
-	pre      int
-	doctype  bool
-	bodyFg   []rgb
-	lists    []int // the next number of each open list; -1 for bullets
+	b      strings.Builder
+	whole  *bool
+	breaks int  // line breaks before the next word; 2 leaves an empty line
+	space  bool // a space before the next word
+	glued  bool // the next word stands right after a list marker
+	pre    bool
+	lists  []list
 }
 
-func (w *writer) node(n *html.Node, l look) {
-	switch n.Type {
-	case html.TextNode:
-		w.text(n.Data, l)
-	case html.CommentNode:
-		// Nobody sees a comment, except the kind some mail programs run.
-		if s := strings.ToLower(n.Data); strings.Contains(s, "[if") || strings.Contains(s, "[endif") {
-			w.complete = false
+type list struct {
+	numbered bool
+	next     int
+}
+
+func (w *writer) put(s string) {
+	if w.b.Len() > 0 && !w.glued {
+		if w.breaks > 0 {
+			w.b.WriteString("\n\n"[:min(w.breaks, 2)])
+		} else if w.space {
+			w.b.WriteByte(' ')
 		}
-	case html.ElementNode:
-		w.element(n, l)
-	case html.DoctypeNode:
-		w.doctype = true
-	case html.DocumentNode:
-		w.children(n, l)
-	case html.ErrorNode, html.RawNode:
-		w.complete = false
+	}
+	w.breaks, w.space, w.glued = 0, false, false
+	w.b.WriteString(s)
+}
+
+func (w *writer) newline(n int) {
+	if !w.glued {
+		w.breaks = max(w.breaks, n)
 	}
 }
 
-func (w *writer) children(n *html.Node, l look) {
-	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		w.node(c, l)
+func (w *writer) nodes(list []*node) {
+	for _, n := range list {
+		w.node(n)
 	}
 }
 
-// between writes n's children with before and after around them.
-func (w *writer) between(before string, n *html.Node, l look, after string) {
-	w.b.WriteString(before)
-	w.children(n, l)
-	w.b.WriteString(after)
+// block writes n's children on lines of their own, n apart from the rest.
+func (w *writer) block(n *node, apart int) {
+	w.newline(apart)
+	w.nodes(n.kids)
+	w.newline(apart)
 }
 
-func (w *writer) element(n *html.Node, l look) {
-	if n.Namespace != "" || !tags[n.DataAtom] {
-		w.complete = false
-	}
-	l = w.look(n, l)
-	switch n.DataAtom {
-	case atom.Title: // shown in no mail program
-	case atom.Script, atom.Style, atom.Template, atom.Noscript, atom.Meta, atom.Link: // no text of their own
-	case atom.Body:
-		w.bodyFg = l.fg
-		w.children(n, l)
-	case atom.Br:
-		w.b.WriteString("\n")
-	case atom.Hr:
-		w.b.WriteString("\n---\n")
-	case atom.Img:
-		w.image(n, l)
-	case atom.A:
-		w.link(n, l)
-	case atom.Pre:
-		w.pre++
-		w.between("\n", n, l, "\n")
-		w.pre--
-	case atom.Sup:
-		w.between("^", n, l, "") // 10², not 102
-	case atom.Sub:
-		w.between("_", n, l, "")
-	case atom.Q:
-		w.between("“", n, l, "”")
-	case atom.Ul, atom.Ol:
-		next := -1
-		if n.DataAtom == atom.Ol {
-			next = 1
-			if s, err := strconv.Atoi(attr(n, "start")); err == nil {
-				next = s
-			}
+func (w *writer) node(n *node) {
+	switch n.tag {
+	case "#text":
+		w.text(n)
+	case "br":
+		w.newline(min(w.breaks+1, 2))
+	case "hr":
+		w.newline(1)
+		w.put("---")
+		w.newline(1)
+	case "a":
+		w.link(n)
+	case "pre":
+		w.pre = true
+		w.block(n, 2)
+		w.pre = false
+	case "p", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "table":
+		w.block(n, 2)
+	case "ul", "ol":
+		w.lists = append(w.lists, list{n.numbered, 1})
+		apart := 1
+		if len(w.lists) == 1 {
+			apart = 2
 		}
-		w.lists = append(w.lists, next)
-		w.between("\n\n", n, l, "\n\n")
+		w.block(n, apart)
 		w.lists = w.lists[:len(w.lists)-1]
-	case atom.Li:
-		w.between("\n"+w.bullet(), n, l, "")
-	case atom.Td, atom.Th:
-		w.between("", n, l, "  ")
-	case atom.P, atom.H1, atom.H2, atom.H3, atom.H4, atom.H5, atom.H6, atom.Blockquote, atom.Table:
-		w.between("\n\n", n, l, "\n\n")
-	case atom.Div, atom.Tr, atom.Section, atom.Article, atom.Header, atom.Footer, atom.Main, atom.Center, atom.Dt, atom.Dd,
-		atom.Caption, atom.Figure, atom.Figcaption, atom.Address:
-		w.between("\n", n, l, "\n")
+	case "li":
+		w.item(n)
+	case "tr":
+		w.row(n)
+	case "div":
+		w.block(n, 1)
 	default:
-		w.children(n, l)
+		w.nodes(n.kids)
 	}
 }
 
-func (w *writer) bullet() string {
-	if len(w.lists) == 0 || w.lists[len(w.lists)-1] < 0 {
-		return "- "
-	}
-	i := len(w.lists) - 1
-	w.lists[i]++
-	return strconv.Itoa(w.lists[i]-1) + ". "
-}
-
-// look applies what n's tag, attributes and style do to its text, and notes
-// anything that is not on the lists.
-func (w *writer) look(n *html.Node, l look) look {
-	switch n.DataAtom {
-	case atom.S, atom.Strike, atom.Del:
-		l.struck = true
-	case atom.Small, atom.Sub, atom.Sup, atom.H5, atom.Pre, atom.Code:
-		l.px *= 0.81
-	case atom.H6:
-		l.px *= 0.67
-	case atom.Blockquote, atom.Ul, atom.Ol, atom.Dd, atom.Figure:
-		l.indent += 40
-	case atom.Mark:
-		l.fg, l.bg = []rgb{black}, []rgb{{255, 255, 0}}
-	case atom.Thead:
-		// Drawn above its table's rows wherever it is written.
-		for p := n.PrevSibling; p != nil; p = p.PrevSibling {
-			if p.Type == html.ElementNode && p.DataAtom != atom.Caption && p.DataAtom != atom.Colgroup {
-				w.complete = false
+// text writes words. Every kind of space is one space: two words with any gap
+// between them in the mail have one here.
+func (w *writer) text(n *node) {
+	start := -1
+	flush := func(end int) {
+		if start >= 0 {
+			w.put(n.text[start:end])
+			start = -1
+			if n.px < minTextPx || n.px > maxTextPx {
+				*w.whole = false
 			}
 		}
-	case atom.A:
-		if attr(n, "href") != "" {
-			l.fg = []rgb{{0, 0, 238}}
-		}
-	case atom.Table:
-		// Without a doctype a table does not take the colour around it.
-		if !w.doctype {
-			l.fg = append(append([]rgb{}, l.fg...), black)
-			l.fg = append(l.fg, w.bodyFg...)
-		}
-	default:
 	}
-	style := ""
-	for _, a := range n.Attr {
-		if a.Key != "href" && a.Key != "src" && a.Key != "alt" && !plainASCII(a.Val) {
-			// A space or a letter that a mail program does not take for one.
-			w.complete = false
-		}
-		if a.Namespace == "" && a.Key == "style" {
-			style = a.Val
-			continue
-		}
-		if a.Namespace != "" || !w.attribute(n, a.Key, a.Val, &l) {
-			w.complete = false
+	for i, r := range n.text {
+		switch {
+		case r == '\n' && w.pre:
+			flush(i)
+			w.newline(min(w.breaks+1, 2))
+		case r == '\n' || r == '\t' || unicode.Is(unicode.Zs, r):
+			flush(i)
+			w.space = true
+			if r == '\u1680' { // drawn as a line, not as a gap
+				*w.whole = false
+			}
+		default:
+			if unicode.In(r, unicode.Cc, unicode.Zl, unicode.Zp) {
+				*w.whole = false // a gap to some programs and nothing to others
+			}
+			if start < 0 {
+				start = i
+			}
 		}
 	}
-	if style != "" && !w.style(n, style, &l) {
-		w.complete = false
-	}
-	return l
+	flush(len(n.text))
 }
 
-func (w *writer) text(s string, l look) {
-	words := s
-	if w.pre == 0 {
-		words = strings.Join(strings.Fields(s), " ")
-	}
-	if strings.TrimSpace(words) == "" {
-		if w.pre > 0 {
-			w.b.WriteString(s)
-		} else if s != "" {
-			w.space()
-		}
+func (w *writer) link(n *node) {
+	start := w.b.Len()
+	w.nodes(n.kids)
+	shown := strings.Trim(w.b.String()[start:], " \n")
+	if n.href == "" || n.href == shown || n.href == "mailto:"+shown {
 		return
 	}
-	if w.pre == 0 && strings.TrimLeft(s, " \t\r\n\f") != s {
-		w.space()
+	if shown == "" {
+		w.put("(" + n.href + ")")
+		return
 	}
-	w.b.WriteString(w.mark(words, l, l.visible()))
-	if w.pre == 0 && strings.TrimRight(s, " \t\r\n\f") != s {
-		w.b.WriteString(" ")
-	}
+	// The address belongs to the words before it, not to what follows them.
+	w.b.WriteString(" (" + n.href + ")")
 }
 
-// mark says in place what a reader of the mail would not see, or see crossed
-// out.
-func (w *writer) mark(s string, l look, visible bool) string {
-	if l.struck {
-		s = "[" + w.words.Struck + ": " + s + "]"
-	}
-	if !visible {
-		w.complete = false
-		s = "[" + w.words.Hidden + ": " + s + "]"
-	}
-	return s
-}
-
-// space writes one space unless the text so far already ends in one.
-func (w *writer) space() {
-	if s := w.b.String(); s != "" && !strings.HasSuffix(s, " ") && !strings.HasSuffix(s, "\n") {
-		w.b.WriteString(" ")
-	}
-}
-
-func (w *writer) link(n *html.Node, l look) {
-	start := w.b.Len()
-	w.children(n, l)
-	shown := strings.TrimSpace(w.b.String()[start:])
-	if href := strings.TrimSpace(attr(n, "href")); href != "" && href != shown {
-		w.b.WriteString(" (" + href + ")")
-	}
-}
-
-func (w *writer) image(n *html.Node, l look) {
-	src := strings.TrimSpace(attr(n, "src"))
-	if strings.HasPrefix(strings.ToLower(src), "data:") {
-		w.complete = false // the picture itself is in the mail, and has no address
-		src = "data:…"
-	}
-	w.b.WriteString(w.mark("["+strings.TrimSpace(strings.Join(strings.Fields(attr(n, "alt")), " ")+" "+src)+"]", l, !l.boxHidden()))
-}
-
-func plainASCII(s string) bool {
-	for i := range len(s) {
-		if c := s[i]; c > '~' || (c < ' ' && c != '\t' && c != '\n' && c != '\r') {
-			return false
+func (w *writer) item(n *node) {
+	w.glued = false // also after an item with nothing in it
+	w.newline(1)
+	marker, depth := "- ", len(w.lists)
+	if depth > 0 {
+		if l := &w.lists[depth-1]; l.numbered {
+			marker = strconv.Itoa(l.next) + ". "
+			l.next++
 		}
+		marker = strings.Repeat("  ", depth-1) + marker
 	}
-	return true
+	w.put(marker)
+	w.glued = true
+	w.nodes(n.kids)
+	w.glued = false
+	w.newline(1)
 }
 
-func attr(n *html.Node, key string) string {
-	for _, a := range n.Attr {
-		if a.Namespace == "" && a.Key == key {
-			return a.Val
+// row writes the cells of a row on one line. Cells of more than one line stand
+// side by side in the mail, which lines of text cannot do.
+func (w *writer) row(n *node) {
+	var cells []string
+	for _, c := range n.kids {
+		if c.tag != "td" && c.tag != "th" {
+			continue
 		}
+		cell := &writer{whole: w.whole}
+		cell.nodes(c.kids)
+		cells = append(cells, cell.b.String())
 	}
-	return ""
-}
-
-// hasContent reports whether n holds words or a picture: a size that would hide
-// them is harmless on an empty spacer.
-func hasContent(n *html.Node) bool {
-	if n.DataAtom == atom.Img || (n.Type == html.TextNode && strings.TrimSpace(n.Data) != "") {
-		return true
-	}
-	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		if hasContent(c) {
-			return true
+	w.newline(1)
+	switch {
+	case len(cells) == 1 && cells[0] != "":
+		w.put(cells[0])
+	case len(cells) > 1:
+		for i, c := range cells {
+			if c == "" {
+				cells[i] = "—"
+			}
+			if strings.Contains(c, "\n") {
+				*w.whole = false
+			}
 		}
+		w.put(strings.Join(cells, " | "))
 	}
-	return false
+	w.newline(1)
 }

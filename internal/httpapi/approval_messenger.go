@@ -64,6 +64,7 @@ type approvalMessengerStore interface {
 	EnqueueApprovalMessages(ctx context.Context, channel, workspaceID, approvalID string, minAge time.Duration) (int64, error)
 	DueApprovalMessages(ctx context.Context, channel string, limit int) ([]store.ApprovalMessage, error)
 	ApprovalMessagesToRecheck(ctx context.Context, channel string, lockdownOnly bool) ([]store.ApprovalMessageAccess, error)
+	RunningApprovalMessages(ctx context.Context, channel string) ([]store.ApprovalMessage, error)
 	RedrawApprovalMessage(ctx context.Context, id string) error
 	GetApprovalMessage(ctx context.Context, id string) (*store.ApprovalMessage, error)
 	ClearApprovalMessageDirty(ctx context.Context, id string) error
@@ -192,6 +193,9 @@ func (m *approvalMessenger) round(ctx context.Context) {
 	if err := m.recheckAccess(ctx); err != nil && ctx.Err() == nil {
 		log.Warn("approval messenger: access check failed", "channel", m.ch.Name(), "err", err)
 	}
+	if err := m.recheckRunning(ctx); err != nil && ctx.Err() == nil {
+		log.Warn("approval messenger: outcome check failed", "channel", m.ch.Name(), "err", err)
+	}
 	// Bounded: what is still due after this waits for the next tick.
 	for range 5 {
 		due, err := st.DueApprovalMessages(ctx, m.ch.Name(), messengerBatch)
@@ -233,19 +237,41 @@ func (m *approvalMessenger) recheckAccess(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// One chat that cannot be read must not keep the others' content in the app.
+	var failed error
 	for _, msg := range list {
 		conv, err := m.s.getOwnedOrMultiplayerConversation(ctx, msg.UserEmail, msg.ConversationID)
-		if err != nil {
-			return err
+		if err == nil && (conv == nil || m.s.lockdownApplies(conv.Lockdown)) {
+			err = m.store().RedrawApprovalMessage(ctx, msg.ID)
 		}
-		if conv != nil && !m.s.lockdownApplies(conv.Lockdown) {
-			continue
-		}
-		if err := m.store().RedrawApprovalMessage(ctx, msg.ID); err != nil {
-			return err
+		if err != nil && failed == nil {
+			failed = err
 		}
 	}
-	return nil
+	return failed
+}
+
+// recheckRunning asks for a redraw of the messages that say "running" about a
+// call that is not: one whose outcome this server could not write
+// (outcomeWriteFailed) still reads as running in its row until a restart.
+func (m *approvalMessenger) recheckRunning(ctx context.Context) error {
+	list, err := m.store().RunningApprovalMessages(ctx, m.ch.Name())
+	if err != nil {
+		return err
+	}
+	var failed error
+	for _, msg := range list {
+		a, err := m.s.store.GetApproval(ctx, msg.UserEmail, msg.ApprovalID)
+		if err == nil && a != nil && a.Status != "pending" {
+			if _, state := messengerOutcome(a, m.s.approvalOutcomeFlags(a)); state != store.ApprovalMessageRunning {
+				err = m.store().RedrawApprovalMessage(ctx, msg.ID)
+			}
+		}
+		if err != nil && failed == nil {
+			failed = err
+		}
+	}
+	return failed
 }
 
 func (m *approvalMessenger) problem(ctx context.Context, e *messenger.Error) {
@@ -560,7 +586,7 @@ func (m *approvalMessenger) decide(link *store.MessengerLink, a *store.Approval,
 	case rec.status == http.StatusForbidden || rec.status == http.StatusNotFound:
 		return "no_access"
 	default:
-		logging.From(ctx).Warn("approval messenger: the decision was refused", "channel", m.ch.Name(), "status", rec.status, "approval_id", safe.LogSafe(a.ID))
+		logging.From(ctx).Warn("approval messenger: the decision was refused", "channel", m.ch.Name(), "status", http.StatusText(rec.status), "approval_id", safe.LogSafe(a.ID))
 		return "try_again"
 	}
 }

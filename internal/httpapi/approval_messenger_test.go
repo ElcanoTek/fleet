@@ -6,11 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -112,13 +115,19 @@ func (f *fakeSlack) setReply(fn func(string, http.ResponseWriter) bool) {
 type countingBroker struct {
 	mu     sync.Mutex
 	calls  []map[string]any
-	answer string // "" = "sent"
+	answer string        // "" = "sent"
+	hold   chan struct{} // when set, a call returns once it is closed
 }
 
 func (b *countingBroker) CallMCP(_ context.Context, _, _ string, args map[string]any) (string, bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.calls = append(b.calls, args)
+	if b.hold != nil {
+		b.mu.Unlock()
+		<-b.hold
+		b.mu.Lock()
+	}
 	if b.answer != "" {
 		return b.answer, false, nil
 	}
@@ -534,6 +543,105 @@ func TestSlackMessage_AnUnknownArgumentIsShownOrStopsApprove(t *testing.T) {
 	}
 }
 
+// drawn renders a card on Slack without sending it.
+func drawn(t *testing.T, s *Server, a store.Approval, outcome string) messengerView {
+	t.Helper()
+	app, err := slackapp.New(slackapp.Config{BotToken: "placeholder-bot-token", SigningSecret: slackAppTestSecret})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.messengerCard(app, &a, messengerCardInput{id: "m", lang: "en", outcome: outcome})
+}
+
+func (v messengerView) field(label string) string {
+	for _, f := range v.msg.Fields {
+		if f.Label == label {
+			return f.Value
+		}
+	}
+	return "(not shown)"
+}
+
+// The Private box of the card wins over the call's own argument, so that is
+// what a decided message says.
+func TestSlackMessage_SaysThePrivateThatWasUsed(t *testing.T) {
+	t.Parallel()
+	s := serverFixture(t)
+	yes, no := true, false
+	for _, tc := range []struct {
+		arg    string
+		choice *bool
+		want   string
+	}{
+		{"", nil, "(not shown)"}, {`,"private":true`, nil, "true"}, {`,"private":true`, &no, "false"}, {"", &yes, "true"}, {`,"private":false`, &yes, "true"},
+	} {
+		a := store.Approval{ToolName: "mcp_mail_send_email", ArgsJSON: `{"to_email":"a@x","subject":"s","content":"a"` + tc.arg + `}`, Status: "approved", PrivateChoice: tc.choice}
+		if got := drawn(t, s, a, "Approved.").field("private"); got != tc.want {
+			t.Errorf("argument %q, choice %v: %q, want %q", tc.arg, tc.choice, got, tc.want)
+		}
+	}
+}
+
+// A decided message that does not hold all of the request says so, also when
+// it shows an edited email as the approved version.
+func TestSlackMessage_SaysWhenItIsShortened(t *testing.T) {
+	t.Parallel()
+	s := serverFixture(t)
+	const says = "Not all of it is shown here. Open Fleet to read all of it."
+	many := ""
+	for i := range 60 {
+		many += fmt.Sprintf(`,"extra_%d":"x"`, i)
+	}
+	for name, tc := range map[string]struct {
+		content, more string
+		want          bool
+	}{
+		"whole":           {"Hello", "", false},
+		"a long body":     {strings.Repeat("A long line. ", 2000), "", true},
+		"many fields":     {"Hello", many, true},
+		"a designed mail": {"<table bgcolor='#ddd'><tr><td>Hello</td></tr></table>", `,"content_type":"text/html"`, true},
+	} {
+		a := store.Approval{ToolName: "mcp_mail_send_email", ArgsJSON: `{"to_email":"a@x","subject":"s","content":"` + tc.content + `"` + tc.more + `}`, Status: "approved"}
+		v := drawn(t, s, a, "Approved.")
+		if got := strings.Contains(strings.Join(v.msg.Notes, "\n"), says); got != tc.want || len(v.msg.Fields) == 0 {
+			t.Errorf("%s: says shortened %v, want %v: %q", name, got, tc.want, v.msg.Notes)
+		}
+		a.Status = "pending"
+		if v := drawn(t, s, a, ""); strings.Contains(strings.Join(v.msg.Notes, "\n"), says) || v.canApprove == tc.want {
+			t.Errorf("%s, waiting: Approve %v, %q", name, v.canApprove, v.msg.Notes)
+		}
+	}
+}
+
+// A waiting message says how large an attached file is; what is in it is
+// neither shown nor checked.
+func TestSlackMessage_SaysTheSizeOfAFile(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("FLEET_WORKSPACE_ROOT", root)
+	const conv = "0b9f8a3e-1111-4222-8333-444455556666"
+	if err := os.MkdirAll(filepath.Join(root, conv, "out"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{filepath.Join(root, conv, "out", "report.pdf"), filepath.Join(root, "other.pdf")} {
+		if err := os.WriteFile(file, make([]byte, 2048), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(root, "other.pdf"), filepath.Join(root, conv, "link.pdf")); err != nil {
+		t.Fatal(err)
+	}
+	s := serverFixture(t)
+	a := store.Approval{ConversationID: conv, ToolName: "mcp_mail_send_email", Status: "pending",
+		ArgsJSON: `{"to_email":"a@x","subject":"s","content":"a","attachments":["out/report.pdf",{"filename":"Q4.pdf","path":"out/report.pdf"},"gone.pdf","link.pdf","../other.pdf"]}`}
+	v := drawn(t, s, a, "")
+	if got, want := v.field("Attachments"), "out/report.pdf (2.0 KB)\nQ4.pdf (out/report.pdf, 2.0 KB)\ngone.pdf\nlink.pdf\n../other.pdf"; got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+	if got := drawn(t, s, a, "Approved.").field("Attachments"); strings.Contains(got, "KB") {
+		t.Errorf("a decided message says a size from today: %q", got)
+	}
+}
+
 func TestMessengerAttachments_SayWhichFile(t *testing.T) {
 	t.Parallel()
 	const conv = "0b9f8a3e-1111-4222-8333-444455556666"
@@ -939,6 +1047,51 @@ func TestSlackMessage_ChatClosedAfterwards(t *testing.T) {
 	}
 }
 
+// unreadableChat fails to read one chat.
+type unreadableChat struct {
+	*store.Store
+	id string
+}
+
+func (u *unreadableChat) Get(ctx context.Context, user, id string) (*store.Conversation, error) {
+	if id == u.id {
+		return nil, errors.New("no answer")
+	}
+	return u.Store.Get(ctx, user, id)
+}
+
+// A chat that cannot be read does not keep the content of the others in Slack.
+func TestSlackMessage_OneUnreadableChatDoesNotHoldTheOthers(t *testing.T) {
+	t.Parallel()
+	f := newSlackFixture(t)
+	f.link(slackOwner, "U00OWNER")
+	var chats []string
+	for range 3 {
+		conv, err := f.st.CreateConversation(context.Background(), slackOwner, "Budget chat", "victoria", "m1", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.convID = conv.ID
+		f.stage("mcp_mail_send_email", slackEmailArgs)
+		chats = append(chats, conv.ID)
+	}
+	f.round()
+	f.sql(`UPDATE chat.conversations SET lockdown = TRUE`)
+	for i, id := range chats {
+		// Whichever chat is read first, the other two are redrawn.
+		f.s.store = &unreadableChat{f.st, id}
+		f.round()
+		if i == 0 {
+			if n := len(f.slack.all("chat.update")); n != 2 {
+				t.Fatalf("%d messages redrawn, want the other 2", n)
+			}
+		}
+	}
+	if n := len(f.slack.all("chat.update")); n != 3 {
+		t.Errorf("%d messages redrawn in all, want 3", n)
+	}
+}
+
 // Only the person who linked an app has a tab that looks for its answers.
 func TestServerConfig_SaysWhetherTheReaderLinked(t *testing.T) {
 	t.Parallel()
@@ -1081,6 +1234,64 @@ func TestSlackMessage_ResultAndModelNotesStayOff(t *testing.T) {
 		if strings.Contains(text, bad) {
 			t.Errorf("%q is on the message: %s", bad, text)
 		}
+	}
+}
+
+// losesOutcomes cannot write what became of a call.
+type losesOutcomes struct{ *store.Store }
+
+func (losesOutcomes) SetApprovalResult(context.Context, string, string, string, bool) error {
+	return errors.New("no answer")
+}
+
+// "It is running" is never the last word: it ends as the outcome, or as an
+// outcome nobody knows when fleet could not write it, without a restart.
+func TestSlackMessage_RunningAlwaysEnds(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		lost bool
+		says string
+	}{
+		"written":     {false, "Approved in Fleet. It ran."},
+		"not written": {true, "The outcome is not known"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newSlackFixture(t)
+			f.link(slackOwner, "U00OWNER")
+			a := f.stage("mcp_mail_send_email", slackEmailArgs)
+			f.sentOne()
+			if tc.lost {
+				f.s.store = losesOutcomes{f.st}
+			}
+			f.broker.hold = make(chan struct{})
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				do(t, f.h, http.MethodPost, "/conversations/"+f.convID+"/approvals/"+a.ID, map[string]any{"approved": true}, slackOwner)
+			}()
+			for f.broker.count() == 0 {
+				time.Sleep(5 * time.Millisecond)
+			}
+			wantAll(t, f.lastUpdate().text(), "It is running.")
+			before := len(f.slack.all("chat.update"))
+			f.round()
+			if n := len(f.slack.all("chat.update")); n != before {
+				t.Errorf("redrawn %d times while it runs", n-before)
+			}
+			close(f.broker.hold)
+			<-done
+			up := f.lastUpdate()
+			wantAll(t, up.text(), tc.says)
+			if ids, _ := up.buttons(); strings.Join(ids, ",") != "open" {
+				t.Errorf("buttons %v", ids)
+			}
+			before = len(f.slack.all("chat.update"))
+			f.round()
+			if n := len(f.slack.all("chat.update")); n != before {
+				t.Errorf("a settled message is redrawn")
+			}
+		})
 	}
 }
 

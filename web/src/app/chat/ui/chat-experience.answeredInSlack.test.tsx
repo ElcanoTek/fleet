@@ -34,7 +34,7 @@ function mockBackend(linked: boolean, card: typeof BASH_CARD | typeof EMAIL_CARD
   const conv: ConversationSummary = {
     id: "conv-a", title: "Mail", persona: "assistant", model: "vendor/one", pinned: false, updated_at: 1767225600,
   };
-  const state = { answered: "" };
+  const state = { answered: "", linked };
   const history = () => [
     { id: 1, type: "text", role: "user", content: { text: "Push it." } },
     { id: 2, type: "text", role: "assistant", content: { text: "Waiting for you." } },
@@ -49,7 +49,8 @@ function mockBackend(linked: boolean, card: typeof BASH_CARD | typeof EMAIL_CARD
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = withoutHistoryWindow(String(input));
     if (init?.method && init.method !== "GET") return json({}, 500);
-    if (url === "/api/server-config") return json({ approval_messengers: linked });
+    if (url === "/api/server-config") return json({ approval_messengers: state.linked });
+    if (url === "/api/client-config") return json({});
     if (url === "/api/conversations") return json({ conversations: [conv] });
     if (url === "/api/conversations?archived=true") return json({ conversations: [] });
     if (url === "/api/personas") return json({ personas: ["assistant"], default: "assistant" });
@@ -121,6 +122,20 @@ describe("a card answered in Slack while its chat is open", () => {
     expect(screen.getByTestId("email-edit-unsent")).toHaveTextContent(unsent);
     expect(screen.getByTestId("email-edit-unsent")).toHaveTextContent("Q4 figures");
     expect(screen.queryByRole("button", { name: "Send edited email" })).toBeNull();
+  });
+
+  // Linking happens in Settings, often in another tab; coming back to this one
+  // is a window focus.
+  it("is looked for in a tab that was open before the reader linked", async () => {
+    const server = mockBackend(false);
+    render(<ChatExperience initialUserEmail="user@example.com" />);
+    await screen.findByRole("button", { name: "Approve & run" });
+    server.linked = true;
+    window.dispatchEvent(new Event("focus"));
+    await advance(100);
+    server.answered = "approved";
+    await advance(MULTIPLAYER_POLL_MS * 2);
+    expect(await screen.findByTestId("approval-decided-via")).toHaveTextContent("Approved in Slack.");
   });
 
   it("is not looked for when the reader has linked no chat app", async () => {

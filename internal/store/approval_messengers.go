@@ -399,6 +399,31 @@ func (s *Store) ApprovalMessagesToRecheck(ctx context.Context, channel string, l
 	return out, rows.Err()
 }
 
+// RunningApprovalMessages returns the messages that say their call is still
+// running, which is not a last word. Usually the row says when the call ended
+// (DueApprovalMessages); a server that failed to write the outcome is the only
+// one that knows, so it looks at these itself.
+func (s *Store) RunningApprovalMessages(ctx context.Context, channel string) ([]ApprovalMessage, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT `+approvalMessageCols+`, a.user_email
+		  FROM chat.approval_messages m
+		  JOIN chat.approvals a ON a.id = m.approval_id
+		 WHERE m.channel = $1 AND m.state = 'running' AND NOT m.dirty`, channel)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []ApprovalMessage
+	for rows.Next() {
+		var m ApprovalMessage
+		if err := rows.Scan(append(m.scanDest(), &m.UserEmail)...); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 // RedrawApprovalMessage asks for a message to be shown again. Unlike a click
 // (MarkApprovalMessageDirty) it keeps the note and any wait the app asked for.
 func (s *Store) RedrawApprovalMessage(ctx context.Context, id string) error {

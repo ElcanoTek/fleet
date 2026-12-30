@@ -116,7 +116,7 @@ and follow it when Settings is opened in another one.
 
 | Card | Message | Approve |
 |---|---|---|
-| Email with its text in the call | To, Cc, Bcc, From, subject, the whole body, the attachments, every other argument | yes, when the text says all the email will |
+| Email with its text in the call | To, Cc, Bcc, From, subject, the whole body, the names of the attachments, every other argument | yes, for plain text and for a plain letter in HTML |
 | Shell command | the whole command and every other argument | yes |
 | Connector call | the readable card when the connector provides one, and always every argument by name | yes |
 | Any of these that does not fit | the start of it, and a note | no |
@@ -128,25 +128,30 @@ on it, by fleet's label or by its own name, or there is no Approve. The buttons
 carry a fingerprint of the call they were drawn for, and a press counts only
 while the card still has it.
 
-- **HTML emails** are shown as text, with the address of each link and image
-  beside it and a note that formatting is not shown. Approve is there only when
-  the text says all that the email will, which is decided by a list of what is
-  known to be harmless (`internal/mailtext/allow.go`): ordinary structure and
-  formatting, colours and sizes that can be read. Everything else takes Approve
-  away. That includes any style sheet or `<style>` element, conditional comments
-  for Outlook, pictures inside the email, background pictures, right-to-left
-  marks (`dir`), forms, scripts, and any tag, attribute or CSS property that is
-  not on the list. Many designed newsletters use one of these, so expect to
-  approve those in fleet. Words the design would hide are shown in place, as in
-  `We will [hidden: not] pay`, and struck-out words as `[crossed out: 500]`.
+- **HTML emails** are shown as text. Approve is there only for a plain letter:
+  words in paragraphs, headings, lists, links and simple tables, dark letters on
+  the white they come on, with ordinary fonts, sizes and spacing. fleet does not
+  work out how a design would look. It accepts a short list of tags, attributes
+  and style values (`internal/mailtext/grammar.go`), and one thing outside it
+  takes Approve away. So an email with a colour behind the text, a picture, a
+  layout in columns, a style sheet, a `class`, struck-out words, raised or
+  lowered letters, a comment or a tag left open is approved in fleet. Most
+  designed newsletters are of that kind.
+- **How a letter reads in Slack.** A link has its address beside it when the two
+  differ. The cells of a table row are separated by `|`, and an empty one is `—`.
+  Any kind of space is one space. A note says that formatting is not shown.
 - **An email that does not say whether it is HTML** and contains tags comes
   without Approve, and so does one of a type fleet does not know.
 - **Attachments** are listed by the name the recipient sees and, when it is
-  another, the file: `Invoice.pdf (hr/salaries.xlsx)`. A file outside the chat's
-  workspace takes Approve away.
+  another, the file, with its size while the card waits:
+  `Invoice.pdf (hr/salaries.xlsx, 12.4 KB)`. **What is in a file is neither shown
+  nor checked**: an Approve covers whatever the file holds when the email is sent.
+  Open the chat to look at it first. A file outside the chat's workspace takes
+  Approve away.
 - **The Private box** of an email card is not in Slack. An email approved there
   goes out as the assistant asked: privately only if the call says so, which the
-  message then shows as `private`. To choose, approve it in fleet.
+  message then shows as `private`. To choose, approve it in fleet. The message
+  then shows the choice that was used.
 - **Editing an email** ([APPROVAL-EMAIL-EDIT.md](APPROVAL-EMAIL-EDIT.md)) is only
   in fleet. Approve in Slack always sends the email as it is on the message.
 - **Limits.** Slack takes 50 blocks of at most 3,000 characters. fleet also
@@ -174,7 +179,8 @@ while the card still has it.
    press never creates a standing approval.
 4. The approval records `decided_via = slack`, and the card in fleet says
    **Approved in Slack**. A chat that is open in fleet shows it within about five
-   seconds, for a person who has linked Slack.
+   seconds, for a person who has linked Slack. A tab that was open before they
+   linked learns of the link when they come back to it, or within five minutes.
 
 If the chat is locked down after the message went out, or the person can no
 longer open it (it was deleted, or they left it), a press decides nothing. fleet
@@ -188,13 +194,14 @@ When the card is settled anywhere (in fleet, in Slack, by its deadline, by a
 newer request, or because the chat was deleted), the message loses Approve and
 Reject and says what happened and where. The result of the action is not on it,
 nor what fleet tells the assistant about it. An email that its provider refused
-reads as failed.
+reads as failed. If fleet cannot write down how an action ended, the message says
+that the outcome is not known.
 
 If the person edited the email in fleet and sent that, the message changes to the
 email that was approved and says so. If fleet can no longer read the record of
 the edit, the message shows no email and only says that it was edited. For
 another card approved in fleet, the message adds that changes made there are not
-shown.
+shown. A decided message that does not hold all of the request says so.
 
 If a card is answered in Slack while the person has changes to the email open in
 fleet, those changes are not sent. The card in fleet says so and keeps their text
@@ -218,7 +225,8 @@ message.
 
 - `internal/messenger` is the contract between approvals and a chat app, and
   the message texts in 18 languages. `internal/slackapp` is Slack and knows
-  nothing about approvals. `internal/mailtext` turns an HTML email into text.
+  nothing about approvals. `internal/mailtext` turns an HTML letter into text;
+  `web/e2e/live/mail-text.spec.ts` compares a few hundred with what Chromium shows.
   `internal/httpapi/approval_messenger*.go` decides who gets what and what a
   press does. A second app is another
   `messenger.Channel`.
