@@ -236,6 +236,13 @@ func (f *slackFixture) stage(tool, args string) *store.Approval {
 	return a
 }
 
+func (f *slackFixture) sql(q string, args ...any) {
+	f.t.Helper()
+	if _, err := rawChatDB(f.t, f.db).Exec(q, args...); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 func (f *slackFixture) queuedID() (id string) {
 	f.t.Helper()
 	if err := rawChatDB(f.t, f.db).QueryRow(`SELECT id FROM chat.approval_messages`).Scan(&id); err != nil {
@@ -323,7 +330,7 @@ func TestSlackApprovals_AbsentWithoutASlackApp(t *testing.T) {
 	if rec := do(t, h, http.MethodPost, "/approval-messengers/slack/code", nil, slackOwner); rec.Code != 404 {
 		t.Errorf("code: %d", rec.Code)
 	}
-	if rec := do(t, h, http.MethodGet, "/config", nil, slackOwner); strings.Contains(rec.Body.String(), "approval_messengers") {
+	if rec := do(t, h, http.MethodGet, "/server-config", nil, slackOwner); strings.Contains(rec.Body.String(), "approval_messengers") {
 		t.Errorf("config: %s", rec.Body)
 	}
 	req := httptest.NewRequest(http.MethodPost, "/webhooks/slack/interactions", strings.NewReader("payload={}"))
@@ -775,7 +782,7 @@ func TestSlackDecide_GoesThroughTheAccountGate(t *testing.T) {
 	}
 	stale := *link
 	stale.AccountID = "00000000-0000-0000-0000-000000000000"
-	if note := f.s.messengers[0].decide(&stale, a, true); note == "" || f.broker.count() != 0 {
+	if note := f.s.messengers[0].decide(&stale, a, true); note != "no_access" || f.broker.count() != 0 {
 		t.Fatalf("an account that is not the linked one decided: %q", note)
 	}
 	if note := f.s.messengers[0].decide(link, a, true); note != "" || f.broker.count() != 1 {
@@ -863,9 +870,8 @@ func TestSlackClick_LostCopyOfAnOlderRequest(t *testing.T) {
 	f.slack.setReply(func(_ string, w http.ResponseWriter) bool { w.WriteHeader(http.StatusBadGateway); return true })
 	f.round()
 	f.slack.setReply(nil)
-	raw := rawChatDB(t, f.db)
-	_, _ = raw.Exec(`UPDATE chat.approvals SET args_json = replace(args_json, 'alice@', 'mallory@')`)
-	_, _ = raw.Exec(`UPDATE chat.approval_messages SET next_attempt_at = 0`)
+	f.sql(`UPDATE chat.approvals SET args_json = replace(args_json, 'alice@', 'mallory@')`)
+	f.sql(`UPDATE chat.approval_messages SET next_attempt_at = 0`)
 	f.sentOne()
 	f.s.messengers[0].Click(messenger.Click{Who: messenger.Member{WorkspaceID: "T1", MemberID: "U00OWNER"},
 		Ref: messenger.Ref{Place: "DU00OWNER", MessageID: "0.9", AppID: "A1"}, MessageID: oldID, Action: messenger.Approve})
@@ -885,14 +891,14 @@ func TestSlackMessage_ChatClosedAfterwards(t *testing.T) {
 		buttons string
 	}{
 		"locked down": {func(f *slackFixture) {
-			_, _ = rawChatDB(f.t, f.db).Exec(`UPDATE chat.conversations SET lockdown = TRUE`)
+			f.sql(`UPDATE chat.conversations SET lockdown = TRUE`)
 		}, "This chat is locked down", "open"},
 		"every chat locked down": {func(f *slackFixture) { f.s.cfg.LockdownOnly = true }, "This chat is locked down", "open"},
 		"no longer theirs": {func(f *slackFixture) {
-			_, _ = rawChatDB(f.t, f.db).Exec(`UPDATE chat.conversations SET user_email = 'other@x'`)
+			f.sql(`UPDATE chat.conversations SET user_email = 'other@x'`)
 		}, "You can no longer open this chat", ""},
 		"in the bin": {func(f *slackFixture) {
-			_, _ = rawChatDB(f.t, f.db).Exec(`UPDATE chat.conversations SET deleted_at = 1`)
+			f.sql(`UPDATE chat.conversations SET deleted_at = now()`)
 		}, "You can no longer open this chat", ""},
 	} {
 		for _, press := range []string{"", "approve", "reject"} {
@@ -929,29 +935,13 @@ func TestSlackMessage_ChatClosedAfterwards(t *testing.T) {
 	}
 }
 
-// A refusal for want of access, met only while deciding, says that too.
-func TestSlackDecide_NoAccessIsNotTryAgain(t *testing.T) {
-	t.Parallel()
-	f := newSlackFixture(t)
-	f.link(slackOwner, "U00OWNER")
-	a := f.stage("mcp_mail_send_email", slackEmailArgs)
-	link, err := f.st.MessengerLinkForMember(context.Background(), "slack", "T1", "U00OWNER")
-	if err != nil || link == nil {
-		t.Fatal(link, err)
-	}
-	_, _ = rawChatDB(t, f.db).Exec(`UPDATE chat.conversations SET user_email = 'other@x'`)
-	if note := f.s.messengers[0].decide(link, a, true); note != "no_access" || f.broker.count() != 0 {
-		t.Fatalf("%q, %d calls", note, f.broker.count())
-	}
-}
-
 // Only the person who linked an app has a tab that looks for its answers.
 func TestServerConfig_SaysWhetherTheReaderLinked(t *testing.T) {
 	t.Parallel()
 	f := newSlackFixture(t)
 	f.link(slackOwner, "U00OWNER")
 	for user, want := range map[string]bool{slackOwner: true, "other@x": false} {
-		if got := strings.Contains(do(t, f.h, http.MethodGet, "/config", nil, user).Body.String(), `"approval_messengers":true`); got != want {
+		if got := strings.Contains(do(t, f.h, http.MethodGet, "/server-config", nil, user).Body.String(), `"approval_messengers":true`); got != want {
 			t.Errorf("%s: %v", user, got)
 		}
 	}
@@ -972,14 +962,14 @@ func TestSlackMessage_FollowsTheCard(t *testing.T) {
 			do(f.t, f.h, http.MethodPost, "/conversations/"+f.convID+"/approvals/"+a.ID, map[string]any{"approved": false}, slackOwner)
 		}, "Rejected in fleet."},
 		"timed out": {func(f *slackFixture, _ *store.Approval) {
-			_, _ = rawChatDB(f.t, f.db).Exec(`UPDATE chat.approvals SET expires_at = 1`)
+			f.sql(`UPDATE chat.approvals SET expires_at = 1`)
 			_, _ = f.s.SweepExpiredApprovals(context.Background())
 		}, "Nobody answered in time"},
 		"superseded": {func(f *slackFixture, a *store.Approval) {
 			_, _ = f.st.ClaimApproval(context.Background(), slackOwner, a.ID, "rejected", "Superseded by a newer turn.")
 		}, "Replaced by a newer request"},
 		"chat deleted": {func(f *slackFixture, _ *store.Approval) {
-			_, _ = rawChatDB(f.t, f.db).Exec(`DELETE FROM chat.conversations`)
+			f.sql(`DELETE FROM chat.conversations`)
 		}, "no longer exists"},
 	}
 	for name, tc := range settle {
@@ -1065,7 +1055,7 @@ func TestSlackErrors_RetryLimitAndShorten(t *testing.T) {
 		t.Fatalf("after a 502: %s %d %d", state, attempts, next-now)
 	}
 	// Slack refuses the blocks: the person still gets a message with a link.
-	_, _ = raw.Exec(`UPDATE chat.approval_messages SET next_attempt_at = 0`)
+	f.sql(`UPDATE chat.approval_messages SET next_attempt_at = 0`)
 	first := true
 	f.slack.setReply(func(_ string, w http.ResponseWriter) bool {
 		if !first {
@@ -1148,7 +1138,7 @@ func TestSlackLogsCarryNoContent(t *testing.T) {
 	f.stage("mcp_mail_send_email", slackEmailArgs)
 	f.round()
 	f.slack.setReply(nil)
-	_, _ = rawChatDB(t, f.db).Exec(`UPDATE chat.approval_messages SET next_attempt_at = 0`)
+	f.sql(`UPDATE chat.approval_messages SET next_attempt_at = 0`)
 	m := f.sentOne()
 	f.press(slackPress{action: "approve", at: m})
 	f.lastUpdate()
