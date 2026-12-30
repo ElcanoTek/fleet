@@ -464,12 +464,12 @@ BUNDLE_MOVING=0
 CHECK_TMP=""
 on_exit() {
   trap '' INT TERM
+  fleet_clear_drain "${backend_env_file:-/etc/fleet/fleet.env}"
   if [[ -n "$BUNDLE_RECORD" ]]; then
-    [[ "$BUNDLE_MOVING" == "1" ]] && "$NEW_FLEET" release bundle moved --file "$BUNDLE_RECORD"
+    [[ "$BUNDLE_MOVING" != "1" ]] || "$NEW_FLEET" release bundle moved --file "$BUNDLE_RECORD" || true
     "$NEW_FLEET" release bundle restore --file "$BUNDLE_RECORD" --install-dir "$INSTALL_DIR" || true
   fi
   [[ -z "$CHECK_TMP" ]] || rm -rf "$CHECK_TMP"
-  fleet_clear_drain "${backend_env_file:-/etc/fleet/fleet.env}"
 }
 trap on_exit EXIT
 trap 'fleet_clear_drain "${backend_env_file:-/etc/fleet/fleet.env}"; exit 130' INT TERM
@@ -2032,8 +2032,8 @@ else
   # back — those migrations could not be undone and the previous binary
   # refuses a newer schema, so the new binary was kept and restarted (7 ready,
   # 10 not ready); 11 the release was already live and did not come up with the
-  # new client bundle, which was put back; 8 refused before changing anything (the previous binary
-  # still runs); 5 anything else (docs/RELEASE-ARTIFACTS.md). The drain is handed
+  # new client bundle, which was put back; 8 refused before changing anything
+  # (the previous binary still runs); 5 anything else (docs/RELEASE-ARTIFACTS.md). The drain is handed
   # to it (the marker's path and this run's owner token): it stops the old
   # process, removes the marker, and only then starts the new binary — and
   # does the same for the previous binary if it has to roll back.
