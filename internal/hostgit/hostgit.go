@@ -147,17 +147,24 @@ func Move(ctx context.Context, dir, commit, branch string, keepBranch bool) erro
 	if strings.TrimSpace(dir) == "" || commit == "" || strings.HasPrefix(commit, "-") || strings.HasPrefix(branch, "-") {
 		return fmt.Errorf("hostgit: move %q to %q %q: %w", dir, commit, branch, ErrRefused)
 	}
-	args := []string{"-c", "safe.directory=" + dir, "checkout", "--quiet", "--detach", commit}
+	args := []string{"checkout", "--quiet", "--detach", commit}
 	switch {
 	case keepBranch:
-		args = append(args[:2], "reset", "--quiet", "--keep", commit)
+		args = []string{"reset", "--quiet", "--keep", commit}
 	case branch != "":
-		args = append(args[:2], "checkout", "--quiet", branch, "--")
+		args = []string{"checkout", "--quiet", branch, "--"}
 	}
 	ctx, cancel := context.WithTimeout(ctx, MaxDuration)
 	defer cancel()
-	if out, err := build(ctx, dir, args).CombinedOutput(); err != nil {
-		return fmt.Errorf("git %s: %w: %s", args[2], err, strings.TrimSpace(string(out)))
+	git := func(args ...string) *exec.Cmd {
+		return build(ctx, dir, append([]string{"-c", "safe.directory=" + dir}, args...))
+	}
+	// A file the index has other times for (the update's chown, a rewrite with
+	// the same content) counts as edited until the index is refreshed. It exits
+	// non-zero when a file really is; the move decides.
+	_ = git("update-index", "-q", "--refresh").Run()
+	if out, err := git(args...).CombinedOutput(); err != nil {
+		return fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
