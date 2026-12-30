@@ -425,8 +425,11 @@ export function movePinned(ids: readonly string[], from: number, to: number): st
 export function recentUnfiled<T extends OrganizableConversation>(
   conversations: readonly T[],
   knownProjectIds?: ReadonlySet<string>,
+  // Also the chats filed in a project (the sidebar's "Project chats in Chats
+  // too"), pinned or not: Pinned never lists a filed chat.
+  projectChats = false,
 ): T[] {
-  return conversations.filter((c) => !c.pinned && isUnfiled(c.project_id, knownProjectIds));
+  return conversations.filter((c) => (isUnfiled(c.project_id, knownProjectIds) ? !c.pinned : projectChats));
 }
 
 // ── Projects in the rail (#509 follow-up) ────────────────────────────────────
@@ -509,7 +512,7 @@ export function projectGroups<T extends OrganizableConversation, P extends Proje
 // and the rendered rows (in ConversationSidebar) can never drift. When a filter
 // is active the sidebar shows filteredConversations verbatim; otherwise it shows
 // pinned-unfiled then recent-unfiled (project conversations live only under
-// their project and are not keyboard-navigable from the main list).
+// their project, unless the person lists them in Chats too).
 // Archived rows are a separate collapsible section and are intentionally
 // excluded.
 export function visibleConversationOrder<T extends OrganizableConversation>(args: {
@@ -524,13 +527,15 @@ export function visibleConversationOrder<T extends OrganizableConversation>(args
   // same reason.
   pinOrder?: readonly string[];
   recentSort?: RecentSort;
+  // The layout's project_chats, for the same reason.
+  projectChats?: boolean;
 }): T[] {
   if (args.filtering) {
     return [...args.filtered];
   }
   return [
     ...pinnedUnfiled(args.all, args.knownProjectIds, args.pinOrder),
-    ...sortRecent(recentUnfiled(args.all, args.knownProjectIds), args.recentSort),
+    ...sortRecent(recentUnfiled(args.all, args.knownProjectIds, args.projectChats), args.recentSort),
   ];
 }
 

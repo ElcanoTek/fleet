@@ -311,6 +311,7 @@ import {
 } from "./useTurnStream";
 import { readChatSession, writeChatSession } from "./chatSessionStore";
 import { takeChatHandoff, type ChatHandoff } from "@/app/shared/sidebar/chatHandoff";
+import { useSidebar } from "@/app/shared/sidebar/store";
 import { rememberSidebarLibrary } from "@/app/shared/sidebar/useSidebarLibrary";
 import { markPatrolsSeen, patrolsChanged } from "@/app/shared/sidebar/targets";
 import { boardManifest } from "./dashboard/board";
@@ -2487,6 +2488,7 @@ export function ChatExperience({
     // Storage unavailable: the choice lasts for this page only.
     writePref(RECENT_SORT_ITEM, next);
   }, []);
+  const projectChatsInChats = useSidebar().layout.project_chats;
   const visibleOrder = useMemo(
     () =>
       visibleConversationOrder({
@@ -2499,6 +2501,7 @@ export function ChatExperience({
           projects.length > 0 ? new Set(projects.map((p) => p.id)) : undefined,
         pinOrder: chatOrders[PINNED_ORDER_SCOPE],
         recentSort,
+        projectChats: projectChatsInChats,
       }),
     [
       conversations,
@@ -2509,6 +2512,7 @@ export function ChatExperience({
       projects,
       chatOrders,
       recentSort,
+      projectChatsInChats,
     ],
   );
 
@@ -6576,9 +6580,9 @@ export function ChatExperience({
   // no-op if the row isn't mounted (e.g. the rail is collapsed on desktop).
   useEffect(() => {
     if (!focusedConversationId || typeof document === "undefined") return;
-    const row = document.querySelector(
-      `[data-conversation-id="${CSS.escape(focusedConversationId)}"]`,
-    );
+    // A chat listed under its project and in Chats has two rows: the marked one.
+    const rows = `[data-conversation-id="${CSS.escape(focusedConversationId)}"]`;
+    const row = document.querySelector(`${rows}[data-focused]`) ?? document.querySelector(rows);
     row?.scrollIntoView({ block: "nearest" });
   }, [focusedConversationId]);
 

@@ -273,6 +273,16 @@ describe("Customize — Lists", () => {
     expect(latest.dates_off).toBeUndefined();
   });
 
+  it("adds project chats to Chats only when asked", () => {
+    render(<Editor start={BUILTIN_LAYOUT} />);
+    const both = screen.getByRole("switch", { name: "Project chats in Chats too" });
+    expect(both).not.toBeChecked();
+    fireEvent.click(both);
+    expect(latest.project_chats).toBe(true);
+    fireEvent.click(both);
+    expect(latest.project_chats).toBeUndefined();
+  });
+
   it("lists the projects used last first, with a switch back to the last edited", () => {
     render(<Editor start={BUILTIN_LAYOUT} />);
     const order = screen.getByRole("switch", { name: "Projects you used last first" });

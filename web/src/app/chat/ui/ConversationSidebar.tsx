@@ -208,7 +208,7 @@ export function ConversationSidebar({
   focusedConversationId: string | null;
   // Rename trigger from the parent's `r` shortcut: a monotonically-bumped nonce
   // paired with the target id. The sidebar owns the inline-edit state
-  // (editingId), so the parent asks for a rename via this signal rather than
+  // (editingRow), so the parent asks for a rename via this signal rather than
   // reaching into that state. null before the first request.
   renameSignal: { id: string; nonce: number } | null;
   loadConversation: (
@@ -347,7 +347,9 @@ export function ConversationSidebar({
   // on another page that did not save).
   notice?: ReactNode;
 }) {
-  const [editingId, setEditingId] = useState<string | null>(null);
+  // `repeat`: in its row under the project, when it is in Chats as well
+  // (ChatRow), so one rename never draws two fields.
+  const [editingRow, setEditingRow] = useState<{ id: string; repeat: boolean } | null>(null);
   // The person's sidebar layout (docs/SIDEBAR.md): the order, names and
   // visibility of the Pinned, Projects, Chats and Team chats sections, what
   // is kept at the top, and how much a row says.
@@ -381,12 +383,12 @@ export function ConversationSidebar({
   // Whose chats the Chats list shows (the chips over it).
   const [scope, setScope] = useState<ChatScope>("all");
   // The project being renamed inline (menu → Rename), mirroring the chat
-  // rows' editingId.
+  // rows' editingRow.
   const [renamingProjectId, setRenamingProjectId] = useState<string | null>(null);
   // Rename started from a kept row's menu at the top of the sidebar: its own
   // state, so the field is drawn at the top and only there, whatever list
   // also shows that chat or project (a search, a label filter, an expanded
-  // project), each of which draws its rows' fields from editingId and
+  // project), each of which draws its rows' fields from editingRow and
   // renamingProjectId.
   const [topRename, setTopRename] = useState<{ kind: "chat" | "project"; ref: string } | null>(null);
   // Unified search (#308 merged into the rail): alongside the client-side
@@ -452,7 +454,7 @@ export function ConversationSidebar({
   const [seenRenameNonce, setSeenRenameNonce] = useState<number | null>(renameSignal?.nonce ?? null);
   if (renameSignal && renameSignal.nonce !== seenRenameNonce) {
     setSeenRenameNonce(renameSignal.nonce);
-    if (!readOnly) setEditingId(renameSignal.id);
+    if (!readOnly) setEditingRow({ id: renameSignal.id, repeat: false });
   }
 
   const onChat = activeView === "chat";
@@ -579,7 +581,8 @@ export function ConversationSidebar({
   // list) teammates' chats, under one sort. The chips narrow whose are
   // shown. A chat is listed once: a teammate's row wins over a copy in the
   // own list, and a teammate's chat the person pinned is in Pinned.
-  const recentOwn = recentUnfiled(conversations, knownProjectIds).filter(
+  const projectChats = Boolean(railLayout.project_chats);
+  const recentOwn = recentUnfiled(conversations, knownProjectIds, projectChats).filter(
     (c) => !topChatIds.has(c.id) && !(unified && teamRowIds.has(c.id)),
   );
   const teamInChats = unified ? listedTeamChats.filter((c) => !teamInPinnedIds.has(c.id)) : [];
@@ -736,7 +739,7 @@ export function ConversationSidebar({
   const commitRename = (id: string, title: string) => {
     const trimmed = title.trim();
     if (trimmed) void renameConversation(id, trimmed);
-    setEditingId(null);
+    setEditingRow(null);
   };
 
   const rowKebab = (conversation: ConversationSummary, opts: { onRename?: () => void } = {}): ReactNode => (
@@ -747,7 +750,7 @@ export function ConversationSidebar({
       hasPatrol={isPatrol(conversation.id)}
       readOnly={readOnly}
       onPin={() => void togglePin(conversation)}
-      onRename={opts.onRename ?? (() => setEditingId(conversation.id))}
+      onRename={opts.onRename ?? (() => setEditingRow({ id: conversation.id, repeat: false }))}
       onDownload={() => void downloadConversation(conversation)}
       onPromote={() => void promoteConversation(conversation)}
       onSavePrompt={() => savePromptFromConversation(conversation)}
@@ -777,11 +780,12 @@ export function ConversationSidebar({
   // One of the person's own chats.
   const renderOwnRow = (
     conversation: ConversationSummary,
-    opts: { inResults?: boolean; icon?: string } = {},
+    opts: { inResults?: boolean; icon?: string; showProject?: boolean; repeat?: boolean } = {},
   ) => (
     <ChatRow
       key={conversation.id}
       own
+      repeat={opts.repeat}
       conversation={conversation}
       icon={opts.icon}
       status={rowStatus(conversation, true)}
@@ -789,13 +793,13 @@ export function ConversationSidebar({
       now={nowSeconds}
       titleNode={opts.inResults ? markMatches(conversation.title, tokens) : undefined}
       context={
-        opts.inResults && conversation.project_id
+        (opts.inResults || opts.showProject) && conversation.project_id
           ? projects.find((p) => p.id === conversation.project_id)?.name
           : undefined
       }
       active={openConversationId === conversation.id}
-      focused={focusedConversationId === conversation.id}
-      editing={editingId === conversation.id}
+      focused={focusedConversationId === conversation.id && !opts.repeat}
+      editing={editingRow?.id === conversation.id && editingRow.repeat === Boolean(opts.repeat)}
       selecting={selecting}
       checked={selectedIds.has(conversation.id)}
       onOpen={() => {
@@ -804,8 +808,10 @@ export function ConversationSidebar({
       }}
       onToggleSelect={() => onToggleSelection(conversation.id)}
       onCommitRename={(title) => commitRename(conversation.id, title)}
-      onCancelRename={() => setEditingId(null)}
-      kebab={rowKebab(conversation)}
+      onCancelRename={() => setEditingRow(null)}
+      kebab={rowKebab(conversation, {
+        onRename: () => setEditingRow({ id: conversation.id, repeat: Boolean(opts.repeat) }),
+      })}
       onDragStart={
         selecting || readOnly
           ? undefined
@@ -853,7 +859,12 @@ export function ConversationSidebar({
   const renderChat = (c: ConversationSummary, icon?: string) =>
     teamRowIds.has(c.id) && c.user_email && c.user_email.trim().toLowerCase() !== userEmail.trim().toLowerCase()
       ? renderTeamRow(c, { icon })
-      : renderOwnRow(c, { icon });
+      : renderOwnRow(c, { icon, showProject: true });
+  // A project's chat that Chats is showing as well.
+  const inChats = new Set(
+    projectChats && chatsSectionOpen && !chatsSec.hidden && !filtering ? chatList.map((c) => c.id) : [],
+  );
+  const renderProjectChat = (c: ConversationSummary) => renderOwnRow(c, { repeat: inChats.has(c.id) });
 
   // ── A project's row, and its chats under it ───────────────────────────────
   // Three targets, each doing one thing and saying so: the NAME opens the
@@ -1105,7 +1116,7 @@ export function ConversationSidebar({
                 }
               />
             ) : (
-              chats.map(renderRow)
+              chats.map(renderProjectChat)
             )}
           </div>
         ) : null}

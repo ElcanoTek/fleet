@@ -78,6 +78,8 @@ export type SidebarLayout = {
   dates_off?: boolean;
   /** Projects by when each was last edited, not by the person's own latest activity. */
   projects_by_edit?: boolean;
+  /** Chats also lists the person's chats that are filed in a project, each with its project's name. */
+  project_chats?: boolean;
 };
 
 export const MAX_ITEMS = 60;
@@ -248,6 +250,7 @@ export function normalizeLayout(raw: unknown): SidebarLayout {
   if (r.status_off === true) layout.status_off = true;
   if (r.dates_off === true) layout.dates_off = true;
   if (r.projects_by_edit === true) layout.projects_by_edit = true;
+  if (r.project_chats === true) layout.project_chats = true;
   layout.home = validHome(layout, typeof r.home === "string" ? r.home : "");
   return layout;
 }
@@ -560,6 +563,7 @@ function arrange(
     status_off: layout.status_off || undefined,
     dates_off: layout.dates_off || undefined,
     projects_by_edit: layout.projects_by_edit || undefined,
+    project_chats: layout.project_chats || undefined,
   };
   return normalizeLayout(next);
 }
