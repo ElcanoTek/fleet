@@ -114,6 +114,17 @@ func TestLockdownOnlyShutsParticipantsOutOfTheirCards(t *testing.T) {
 	if w := do(t, h, http.MethodPost, "/conversations/"+convID+"/approvals/"+pending.ID, map[string]any{"approved": false}, mate); w.Code != http.StatusNotFound {
 		t.Errorf("mate rejects the pending card: %d %s, want 404", w.Code, w.Body.String())
 	}
+	// The card's other routes take the same gate, before anything about the
+	// card is read: Stop on the settled card, and a group decision naming the
+	// pending card under a group id it does not carry (a 409 there would tell
+	// mate the card exists and is pending).
+	if w := do(t, h, http.MethodPost, "/conversations/"+convID+"/approvals/"+settled.ID+"/stop", nil, mate); w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "sealed tool output") {
+		t.Errorf("mate stops the settled card: %d %s, want 404 without its result", w.Code, w.Body.String())
+	}
+	group := map[string]any{"decline": []string{pending.ID}}
+	if w := do(t, h, http.MethodPost, "/conversations/"+convID+"/approval-groups/not-its-group", group, mate); w.Code != http.StatusNotFound {
+		t.Errorf("mate decides a group with the pending card: %d %s, want 404", w.Code, w.Body.String())
+	}
 	if a, err := st.GetApproval(ctx, mate, pending.ID); err != nil || a == nil || a.Status != "pending" {
 		t.Errorf("pending card after the refused reject = %+v, %v; want still pending", a, err)
 	}

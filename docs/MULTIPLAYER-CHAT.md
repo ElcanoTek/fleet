@@ -46,7 +46,9 @@ When an owner enables Multiplayer mode on a conversation (`SetConversationMultip
    what is built on it, shut participants out of a chat shared before the
    switch, and the team listing (`?scope=team`) reports it as not
    Multiplayer. A participant's own approval cards in it can no longer be
-   decided or read back (404, the same as the Slack and Teams cards answer);
+   decided, stopped, decided as a group or read back: every card route
+   takes the chat's access check before reading the card (404, the same as
+   the Slack and Teams cards answer);
    a pending one is left for the expiry sweep's default deny. Its owner can
    still take people off it or turn Multiplayer off, which updates only the
    lists: the owner's current team is not stamped onto the chat, so a
