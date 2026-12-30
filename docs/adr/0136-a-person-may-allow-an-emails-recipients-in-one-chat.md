@@ -36,9 +36,10 @@ for a whole domain.
    argument has, down to a line break in the subject.
 3. **A grant is narrow.** One chat, one person, one tool of one connector
    account, and the Private choice it was given with. A domain matches itself
-   only, and a public mail provider's domain, or an ending many owners share,
-   cannot be allowed. The list of providers is never complete, so the card says
-   what a domain means: anyone with an address there.
+   only, and a domain where anyone can get an address (a mail provider, a mailing
+   list host, a relay), or an ending many owners share, cannot be allowed. The
+   list of those is never complete, so the card says what a domain means: anyone
+   with an address there.
 4. **Only turns acting as that person use it**: a message they send from the
    web, their own patrol, and fleet's turn after a card when every card it
    carries on came from such a turn. Who started the turn is recorded by the
@@ -55,8 +56,8 @@ for a whole domain.
 8. **Every such email leaves a receipt** naming the grant, with a way to remove
    it.
 9. **It ends** with the chat's ownership, the person's account or the chat, and
-   when an administrator rewrites a patrol in the chat, which the chat then
-   says. A branch starts without.
+   when an administrator rewrites or renames a patrol in the chat, which the
+   chat then says. A branch starts without.
 
 ## Consequences
 

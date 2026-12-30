@@ -15,7 +15,7 @@ func address(v string) Entry { return Entry{KindAddress, v} }
 func domain(v string) Entry  { return Entry{KindDomain, v} }
 
 // testdata/addresses.json is checked by the web's copy of the rule too
-// (emailGrant.test.ts): an empty address is one that has no plain form.
+// (EmailGrants.test.tsx): an empty address is one that has no plain form.
 func TestCanonical(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join("testdata", "addresses.json"))
@@ -159,24 +159,33 @@ func TestParseReadsOnlyTheShapeOfEachArgument(t *testing.T) {
 	}
 }
 
-// Whole domains nobody may allow: a provider's under any ending, a national
-// provider's, an ending many owners share. A company's own stays possible,
-// whatever its name contains.
+// Whole domains nobody may allow, of every kind public_domains.go names, and
+// companies' own, which stay possible whatever their names contain. The web
+// checks testdata/domains.json too (EmailGrants.test.tsx).
 func TestPublicDomain(t *testing.T) {
 	t.Parallel()
-	for domain, public := range map[string]bool{
-		"kakao.com": true, "nate.com": true, "walla.co.il": true, "yandex.ua": true, "mail.ua": true,
-		"seznam.cz": true, "docomo.ne.jp": true, "139.com": true, "bol.com.br": true, "terra.com.br": true,
-		"alice.it": true, "ziggo.nl": true, "mynet.com": true, "bellsouth.net": true, "gmx.us": true,
-		"hotmail.co.jp": true, "yahoo.com.ar": true, "yahoo.co.id": true, "outlook.kr": true, "gmail.com": true,
-		"yahoo.com.sg": true, "live.com.my": true, "icloud.com": true, "mail.ee": true, "aol.de": true,
-		"vip.qq.com": true, "yahoo.k12.ca.us": true,
-		"co.uk": true, "com.br": true, "co.jp": true, "com": true, "github.io": true, "blogspot.com": true, "co.id": true,
-		"client.example": false, "client.co.uk": false, "mail.client.com": false, "yahoo.client.com": false,
-		"livenation.com": false, "gmail-client.com": false, "client.github.io": false, "mail.client.co.jp": false,
-	} {
-		if got := PublicDomain(domain); got != public {
-			t.Errorf("PublicDomain(%q) = %v, want %v", domain, got, public)
+	raw, err := os.ReadFile(filepath.Join("testdata", "domains.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type kind struct {
+		Kind    string
+		Public  bool
+		Domains []string
+	}
+	var kinds []kind
+	if err := json.Unmarshal(raw, &kinds); err != nil || len(kinds) < 7 {
+		t.Fatalf("%d kinds, %v", len(kinds), err)
+	}
+	// Only the server has the public suffix list, which knows these.
+	kinds = append(kinds,
+		kind{"endings from the public suffix list", true, []string{"github.io", "blogspot.com", "yahoo.k12.ca.us"}},
+		kind{"a company's own under one", false, []string{"client.github.io"}})
+	for _, k := range kinds {
+		for _, d := range k.Domains {
+			if got := PublicDomain(d); got != k.Public {
+				t.Errorf("PublicDomain(%q) = %v, want %v (%s)", d, got, k.Public, k.Kind)
+			}
 		}
 	}
 }

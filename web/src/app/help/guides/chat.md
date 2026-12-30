@@ -1775,9 +1775,9 @@ recipients** and choose:
 
 - **Only** the addresses on this email. This is what it starts from.
 - **Anyone with an address at** their domain, such as `client.example`. Addresses
-  at public mail services such as Gmail or Outlook can only be allowed one by one.
-  Fleet does not know every such service, so choose a domain only when it belongs
-  to the client.
+  where anyone can get one, such as Gmail, Outlook, Google Groups or a private relay,
+  can only be allowed one by one. Fleet does not know every such service, so choose a
+  domain only when it belongs to the client.
 
 Then press **Send**. If you edited the recipients, the choice is about the ones
 you wrote. If you change **Private** on the card, the box is not there: the next
@@ -1802,9 +1802,9 @@ To be asked again, press **Remove**: on such a card, in the chat's **Patrols &
 timers**, on the [Patrols page](#the-patrols-page) when you expand the patrol, or
 under **Settings → General → Emails sent without asking**, which lists every chat.
 It also ends when the chat gets a new owner or is deleted, when your account is
-disabled, and when an administrator changes the instructions of a patrol in the
-chat. After an administrator's change the chat shows a line that says so. A copy
-or branch of the chat starts without it.
+disabled, and when an administrator changes the instructions or the name of a patrol
+in the chat. After an administrator's change the chat shows a line that says so. A
+copy or branch of the chat starts without it.
 
 If a card has no such box, the choice is not possible for that email or your
 workspace keeps it to a decision each time.

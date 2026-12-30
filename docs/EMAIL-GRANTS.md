@@ -75,13 +75,15 @@ name has:
 Anything else (an object where text belongs, a number, a nested recipient) brings
 the card back.
 
-**Domains that cannot be allowed whole.** At a mail provider, "anyone at the
-domain" is anyone. `PublicDomain` refuses a provider's name under any ending
-(`yahoo.*`, `outlook.*`, `yandex.*`, `mail.*`), about 700 national providers,
-telecoms with customer mailboxes and privacy services by name, and any ending
-that many owners share, such as `co.uk` or `github.io` (the public suffix list in
-`golang.org/x/net`). **No such list is complete.** A provider it does not know is
-offered as a domain, which is why the option on the card says "anyone with an
+**Domains that cannot be allowed whole.** Where anyone can get an address, "anyone
+at the domain" is anyone. `PublicDomain` refuses a mail provider's name under any
+ending (`yahoo.*`, `outlook.*`, `zoho.*`, `mail.*`), about 750 other domains by
+name, and any ending that many owners share, such as `co.uk` or `github.io` (the
+public suffix list in `golang.org/x/net`). The domains by name are of four kinds:
+mail providers (telecoms with customer mailboxes included), mailing lists and
+groups (`googlegroups.com`), relays and aliases (`privaterelay.appleid.com`,
+`duck.com`), and mail-in addresses of apps (`boards.trello.com`). **No such list is
+complete.** A host it does not know is offered as a domain, which is why the option on the card says "anyone with an
 address at". The web has the same names, without the public suffix list, for the
 recipients a person types; for the email as staged the server says which domains
 may be offered.
@@ -125,6 +127,10 @@ says what became of the email.
 - **Settings → General → Emails sent without asking**: all chats.
 - The receipt itself.
 
+The web shows a grant as held only while the list has it: the card it was given on,
+receipts and lists all read the same one, and a receipt says **Removed** only once
+the list was read after the receipt appeared, or the server confirmed a removal.
+
 Removing takes the same row lock a send does, so once it is confirmed no later
 email relies on the grant, also in a turn that is running.
 
@@ -132,8 +138,10 @@ email relies on the grant, also in a turn that is running.
 
 The chat changes owner; the account is disabled or deleted; the chat goes to the
 recycle bin (it stops there and is not brought back by a restore); an administrator
-changes what a patrol in the chat does. That last one the owner did not ask for, so
-the chat says it, also when the administrator chose not to announce the edit. A
+changes the instructions or the name of a patrol in the chat, both of which every
+run is given (a new schedule, a pause or a resume leaves the grants). That last one
+the owner did not ask for, so the chat says it, also when the administrator chose
+not to announce the edit. A
 branch or a copy of the chat has none.
 
 ## Data and API

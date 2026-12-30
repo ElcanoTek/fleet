@@ -1,0 +1,9 @@
+[
+  {"kind": "a provider's name under any ending", "public": true, "domains": ["gmail.com", "yandex.ua", "mail.ua", "gmx.us", "hotmail.co.jp", "yahoo.com.ar", "yahoo.co.id", "outlook.kr", "yahoo.com.sg", "live.com.my", "icloud.com", "mail.ee", "aol.de", "zoho.com", "zoho.in", "zoho.eu", "zoho.com.au", "zoho.jp", "t-online.de", "t-online.at"]},
+  {"kind": "mail providers", "public": true, "domains": ["kakao.com", "nate.com", "walla.co.il", "seznam.cz", "docomo.ne.jp", "139.com", "bol.com.br", "terra.com.br", "alice.it", "ziggo.nl", "mynet.com", "bellsouth.net", "vip.qq.com", "talktalk.co.uk", "talktalk.net", "kolabnow.com"]},
+  {"kind": "mailing lists and groups", "public": true, "domains": ["googlegroups.com", "groups.io", "team.groups.io", "freelists.org", "yahoogroups.com", "simplelists.com", "lists.sourceforge.net", "lists.launchpad.net"]},
+  {"kind": "relays and aliases", "public": true, "domains": ["privaterelay.appleid.com", "duck.com", "mozmail.com", "simplelogin.com", "simplelogin.fr", "aleeas.com", "slmail.me", "passmail.net", "anonaddy.me", "ann.anonaddy.com", "addymail.com", "addy.io", "33mail.com", "marketplace.amazon.com"]},
+  {"kind": "mail-in addresses", "public": true, "domains": ["boards.trello.com", "m.evernote.com", "zapiermail.com", "inbound.postmarkapp.com", "sandbox1.mailgun.org"]},
+  {"kind": "endings many owners share", "public": true, "domains": ["co.uk", "com.br", "co.jp", "co.id", "com"]},
+  {"kind": "a company's own", "public": false, "domains": ["client.example", "client.co.uk", "mail.client.com", "yahoo.client.com", "zoho.client.com", "livenation.com", "gmail-client.com", "groups.client.com", "lists.client.org", "mail.client.co.jp", "appleid.com", "trello.com", "google.com"]}
+]
