@@ -829,6 +829,7 @@ func (s *Server) stageEnableMCPConnectorsApproval(
 	if turnStager != nil {
 		turnStager.firePushNotification(tools.EnableMCPConnectorsToolName)
 	}
+	s.announceApproval(approval)
 
 	stagedConns := newlyAdded
 	var finalArgs stagedEnableMCPConnectorsArgs

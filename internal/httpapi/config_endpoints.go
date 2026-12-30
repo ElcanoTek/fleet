@@ -64,6 +64,10 @@ type serverConfigResponse struct {
 	ConversationUnpinnedCap int  `json:"conversation_unpinned_cap"`
 	AutonomousAccepted      bool `json:"autonomous_accepted"`
 	AutonomousPolicyVersion int  `json:"autonomous_policy_version"`
+	// ApprovalMessengers: a chat app is connected (docs/SLACK-APPROVALS.md), so
+	// a card on screen can be answered outside every browser, and an open chat
+	// that shows one checks for that. Omitted when none is.
+	ApprovalMessengers bool `json:"approval_messengers,omitempty"`
 }
 
 func (s *Server) serverConfig(w http.ResponseWriter, r *http.Request) {
@@ -83,6 +87,7 @@ func (s *Server) serverConfig(w http.ResponseWriter, r *http.Request) {
 		AutonomousAccepted:            accepted,
 		AutonomousPolicyVersion:       store.CurrentAutonomousPolicyVersion,
 	}
+	resp.ApprovalMessengers = len(s.messengers) > 0
 	if resp.LockdownAvailable {
 		resp.LockdownAllowedModels = append(resp.LockdownAllowedModels, s.cfg.LockdownModels()...)
 	}

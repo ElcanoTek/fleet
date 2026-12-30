@@ -103,6 +103,7 @@ func (r *approvalResumeScheduler) take(convID string, gen uint64) bool {
 // policy (the bundle dropped its tool across a restart), which still settles
 // into a decision rather than staying armed for good.
 func (s *Server) noteApprovalSettled(convID string, approval *store.Approval) {
+	s.kickMessengers()
 	if convID == "" || s.store == nil {
 		return
 	}

@@ -10,10 +10,11 @@ is genuine. The product owner dislikes mocked-only tests; this is the answer.
 | Go orchestrator listener (`/tasks`, logs) | ✅ | real scheduler + worker pool |
 | Podman sandbox (`bash`, `run_python`) | ✅ | per-turn container, hardened rootless flags |
 | Browser tier (SPA + `/api`, `internal/webui`) | ✅ | `vite build`, embedded in the fleet binary, served on `:$WEB_PORT` |
+| Slack's Web API and an email connector | ❌ stand-ins | `support/outside.mjs`, written from Slack's published reference; it records the messages and emails that reach it, for specs to read |
 | **LLM** | ❌ **STUBBED** | the wire-compatible fake `cmd/fake-llm`, reached via `OPENROUTER_BASE_URL` |
 | **Outgoing mail** | ❌ **STUBBED** | `cmd/fake-mail`, a stdio MCP server the boot script adds to the run's bundle: it writes each email, with its attachments, to `$E2E_ENV_FILE.mail.jsonl` |
 
-Only the LLM and outgoing mail are replaced. The fake LLM speaks the OpenRouter
+Only the LLM, outgoing mail and Slack are replaced. The fake LLM speaks the OpenRouter
 chat-completions wire format (SSE streaming + assistant `tool_calls`). The real fantasy provider,
 SSE parser, tool loop, scheduler and sandbox all run unchanged. Specs steer the
 fake deterministically by embedding a `[[scenario:NAME]]` marker in the prompt; a
@@ -55,6 +56,7 @@ trap. It is also what `playwright.config.ts` launches as the live `webServer`.
 | `edit-email.spec.ts` | an email staged with an attachment is edited on its card (after a refusal by fleet's own check and one by the connector's) and the run's mail connector (`cmd/fake-mail`) gets exactly the edited email with the original file; the reloaded card and the model's next context say it was edited. Also: a draft survives another chat, **Cancel edit** sends the staged email, a card declined in another tab sends nothing and says the changes were not sent, and a designed email at phone width. |
 | `open-chat-catch-up.spec.ts` | one person, two browsers: a turn sent, and an approval card answered, in one show up in the other when its tab is returned to; a return with nothing new does not read the chat again. With `FLEET_SSE_BUFFER_DURATION=1s make verify-live FLOW=open-chat-catch-up` it first waits until the server has dropped the turn from memory. |
 | `patrol-alerts.spec.ts` | the **real scheduler** fires a patrol whose model refuses (scenario `provider-switch`, switched with `PUT /_fake/provider-switch?up=true\|false`): the result and its one alert in Postgres, the emails a local SMTP server received, the red dot and the sidebar's count, the pause after the third failure, **Resume**, and a good run that turns it green. Each run is brought forward by setting its due time in the database (`liveDb.ts`), not by waiting. |
+| `slack-approvals.spec.ts` | links an account in Settings with a signed `/fleet` command, has the model stage an email (scenario `email-card`), and answers its direct message with signed presses: Approve sends the email **once** and settles the open tab, Reject sends nothing, another Slack user's press and a badly signed one decide nothing, a decision in the browser takes the buttons off the message, and Unlink ends it. Slack and the mailbox are stand-ins. |
 | `turn-lifecycle.spec.ts` | `write_file` → `bash` → `view_file` share one **sandbox** workspace both ways (the file tools run through the sandbox FileOp seam, #784); **Stop** ends a stalled turn server-side, so a follow-up message gets its reply instead of queuing; a provider that rejects the request (HTTP 400) fails the turn visibly instead of spinning. |
 
 ## Required / notable env (all defaulted by the boot script)
@@ -67,6 +69,7 @@ trap. It is also what `playwright.config.ts` launches as the live `webServer`.
 | `E2E_DATABASE_DSN` | local pg @ 5432 | admin DSN with CREATEDB; the boot makes `fleet_e2e` (schemas `chat` + `sched`). |
 | `E2E_WORKSPACE_BASE` | `$TMPDIR/fleet-e2e-<uid>` | sandbox workspace base; **must be world-traversable** (the container runs as uid 1000 and the workspace is bind-mounted at the same host path, so a path under a `0550` `$HOME` like `/root` breaks `run_python`'s chdir). |
 | `WEB_PORT` / `CHAT_PORT` / `ORCH_PORT` / `FAKE_LLM_ADDR` | 3100 / 18080 / 18000 / 127.0.0.1:18090 | fixed ports for determinism (`make verify-live` picks free ones). |
+| `E2E_OUTSIDE_PORT` | 18095 | the outside services' port. The run's client bundle is `config/default` plus the recording email connector `outbox`. |
 | `E2E_DB_NAME` | `fleet_e2e` | the database the run creates; `E2E_DROP_DB=1` drops it on exit. |
 | `E2E_PID_FILE` | unset | where the boot script records the server pids (make verify-live's backstop). |
 | `E2E_RUN_DIR` / `E2E_PG_THROWAWAY` / `E2E_PG_PORT` | `.e2e-run` / `0` / `55433` | logs + throwaway cluster directory; `1` never reuses a server on 127.0.0.1:5432; the cluster's port. |

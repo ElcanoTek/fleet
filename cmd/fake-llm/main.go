@@ -92,6 +92,14 @@ func registerLiveScenarios(s *fakellm.Server) {
 	// edit-email-html: the same with a designed HTML body, whose text the card
 	// does not offer to edit.
 	s.Scenario("edit-email-html", emailScenario(`"content":"<table style=\"width:100%\"><tr><td style=\"color:#223\">The report is attached.</td></tr></table>","content_type":"text/html"`))
+	// email-card: an email staged on the suite's recording connector
+	// (web/e2e/live/support/outside.mjs), so a spec can approve it, here or in
+	// the stand-in Slack, and count what was sent. The subject and body carry
+	// the characters Slack reads as markup.
+	s.Scenario("email-card", fakellm.Scenario{Steps: []fakellm.Step{
+		fakellm.ToolStep(fakellm.ToolCall{ID: "call_email", Name: "mcp_outbox_send_email", Arguments: emailCardArgs}),
+		fakellm.TextStep("FAKELLM_EMAIL_STAGED: the email is waiting for your approval."),
+	}})
 
 	s.Scenario("tool-loop", fakellm.Scenario{Steps: []fakellm.Step{
 		fakellm.BashStep("call_bash_1", "echo FAKELLM_BASH_OK"),
@@ -255,6 +263,10 @@ func emailScenario(body string) fakellm.Scenario {
 // approvalCardCommand is the approval-card scenario's bash command.
 // No command substitution: the bash tool refuses `$(` and backticks.
 const approvalCardCommand = `mkdir -p e2e-push && cd e2e-push && git init -q . && git push 2>&1; echo FAKELLM_APPROVED_RAN`
+
+// emailCardArgs is the email-card scenario's email.
+const emailCardArgs = `{"to_email":"alice@client.example","cc_emails":["bob@client.example"],"subject":"Q4 numbers <!channel>",` +
+	`"content":"Hello Alice,\n\nthe *final* numbers are at <https://client.example/q4|this page>.\n\nRegards & thanks","content_type":"text/plain"}`
 
 func envOr(k, def string) string {
 	if v := envreg.Get(k); v != "" {

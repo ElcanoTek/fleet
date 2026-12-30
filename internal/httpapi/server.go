@@ -25,6 +25,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/diskguard"
 	"github.com/ElcanoTek/fleet/internal/hoststats"
 	"github.com/ElcanoTek/fleet/internal/logging"
+	"github.com/ElcanoTek/fleet/internal/messenger"
 	"github.com/ElcanoTek/fleet/internal/principal"
 	"github.com/ElcanoTek/fleet/internal/ratelimit"
 	"github.com/ElcanoTek/fleet/internal/remotemcp"
@@ -312,6 +313,11 @@ type Server struct {
 	push *webpush.Service
 	// mailer emails one person; nil or not set up = no email (patrol_alerts.go).
 	mailer personMailer
+
+	// messengers are the connected chat apps approval cards are sent to and
+	// answered from (approval_messenger.go, docs/SLACK-APPROVALS.md). Empty
+	// when none is configured: no route, no message, no setting.
+	messengers []*approvalMessenger
 
 	// approvalAlertCooldown deduplicates burst direct-MCP approval alerts
 	// (docs/APPROVAL-ALERTS.md). Zero-value safe for struct-literal tests.
@@ -738,6 +744,13 @@ func WithPersonMailer(m personMailer) Option {
 // to leave the feature off: the /push/* endpoints then answer 501.
 func WithPush(svc *webpush.Service) Option {
 	return func(s *Server) { s.push = svc }
+}
+
+// WithApprovalMessenger connects a chat app that approval cards are sent to
+// and answered from (docs/SLACK-APPROVALS.md). RunApprovalMessengers does the
+// sending.
+func WithApprovalMessenger(ch messenger.Channel) Option {
+	return func(s *Server) { s.messengers = append(s.messengers, newApprovalMessenger(s, ch)) }
 }
 
 func WithStartTime(t time.Time) Option {

@@ -158,8 +158,8 @@ free_ports() { # n → n distinct free 127.0.0.1 ports, one per line
     })().catch((e) => { console.error(e); process.exit(1); });
   ' "$1"
 }
-mapfile -t PORTS < <(free_ports 5)
-[[ "${#PORTS[@]}" == 5 ]] || { say "FAIL: could not reserve free ports"; exit 1; }
+mapfile -t PORTS < <(free_ports 6)
+[[ "${#PORTS[@]}" == 6 ]] || { say "FAIL: could not reserve free ports"; exit 1; }
 
 DB_NAME="fleet_verify_$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
 
@@ -168,6 +168,7 @@ export E2E_DB_NAME="$DB_NAME" E2E_RUN_DIR="$RUN_DIR/run" E2E_ENV_FILE="$RUN_DIR/
 export E2E_WORKSPACE_BASE="$RUN_DIR/ws" E2E_PID_FILE="$RUN_DIR/server.pids"
 export WEB_PORT="${PORTS[0]}" CHAT_PORT="${PORTS[1]}" ORCH_PORT="${PORTS[2]}"
 export FAKE_LLM_ADDR="127.0.0.1:${PORTS[3]}" E2E_PG_PORT="${PORTS[4]}"
+export E2E_OUTSIDE_PORT="${PORTS[5]}"
 if [[ -n "$ADMIN_DSN" ]]; then
   export E2E_DATABASE_DSN="$ADMIN_DSN"
   say "database: $DB_NAME on the test server (dropped on exit)"
@@ -217,7 +218,7 @@ finish() {
     while read -r role pid; do
       [[ "$role" == server && -r "/proc/$pid/cmdline" ]] || continue
       cmd="$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null || true)"
-      if [[ "$cmd" == "$REPO_ROOT/.e2e-bin/"* ]]; then
+      if [[ "$cmd" == "$REPO_ROOT/.e2e-bin/"* || "$cmd" == *"$REPO_ROOT/web/e2e/live/support/outside.mjs"* ]]; then
         kill -KILL "$pid" 2>/dev/null || true
       fi
     done <"$RUN_DIR/server.pids"

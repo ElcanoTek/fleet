@@ -190,6 +190,13 @@ var accountColumns = map[string]accountColumnRule{
 		seed: `INSERT INTO chat.sidebar_layouts (user_email, layout, updated_at) VALUES ($1, '{}', 1)`},
 	"chat.user_approval_alert_prefs.user_email": {kind: "deleted",
 		seed: `INSERT INTO chat.user_approval_alert_prefs (user_email, muted, muted_rules, updated_at) VALUES ($1, TRUE, '["email-owner"]', 1)`},
+	"chat.messenger_links.user_email": {kind: "deleted",
+		seed: `INSERT INTO chat.messenger_links (channel, workspace_id, member_id, user_email, account_id, created_at) VALUES ('slack', 'T1', 'U1', $1, 'guard', 1)`},
+	"chat.messenger_links.account_id":  {kind: "deleted", by: "user_email"},
+	"chat.messenger_links.member_id":   {kind: "deleted", by: "user_email"},
+	"chat.messenger_links.member_name": {kind: "deleted", by: "user_email"},
+	"chat.messenger_link_codes.user_email": {kind: "deleted",
+		seed: `INSERT INTO chat.messenger_link_codes (channel, user_email, code_hash, expires_at) VALUES ('slack', $1, 'guard', 1)`},
 	"chat.ui_autosubmits.user_email": {kind: "deleted",
 		seed: `INSERT INTO chat.ui_autosubmits (id, conversation_id, user_email, call_id, action_id, values_json, deadline_ms, created_at_ms, updated_at_ms)
 		       VALUES ('guard-auto', 'guard-mate', $1, 'c', 'a', '{}', 1, 1, 1)`},
@@ -227,6 +234,7 @@ var accountColumns = map[string]accountColumnRule{
 	"chat.admin_notes.author":                             {kind: "kept", why: "who wrote an administrator's note pinned on a chat: a label on a row that goes with its conversation (ON DELETE CASCADE)"},
 	"chat.admin_notes.seen_by":                            {kind: "kept", why: "who last saw an administrator's note: a label on a row that goes with its conversation (ON DELETE CASCADE)"},
 	"chat.approvals.staged_by_resume":                     {kind: "kept", why: "not an account: whether a resume turn staged the card"},
+	"chat.approval_messages.member_id":                    {kind: "kept", why: "the chat-app user a message was sent to, so the message can lose its buttons after the account is gone; it names no fleet account, acts for none without a link (chat.messenger_links), and is pruned a month after the message closes"},
 	"chat.approvals.admin_email":                          {kind: "kept", why: "the administrator whose message the staging turn carried out: a label on a card that belongs to the chat's owner (user_email) and goes with it; it grants nothing, and keeps the resume the card starts in Manual approvals whether or not the administrator's account still exists"},
 	"chat.chat_input_queue.sender_email":                  {kind: "kept", why: "the administrator whose words an admin-mode message carries, or whose message a resume row carries on: a queued admin-mode message is cancelled when the account is deleted (deleteAccountKeyedRowsTx); a resume runs as the chat's owner (user_email) and keeps the name so it stays in Manual approvals; one already run stays as the chat's history"},
 	"chat.shared_files.updated_by":                        {kind: "kept", why: "who last wrote a file of the workspace's shared library: a label that grants nothing"},
@@ -1199,6 +1207,9 @@ func TestAccountWritesRacingDeletionLeaveNoRow(t *testing.T) {
 		"push subscription": func() error {
 			return s.UpsertPushSubscription(ctx, gone, "https://push.example/late", "a", "k")
 		},
+		"chat app link code": func() error {
+			return s.CreateMessengerLinkCode(ctx, "slack", "T1", gone, "late-hash", "en", time.Now().Add(time.Hour).Unix())
+		},
 		"chat":   func() error { _, err := s.CreateConversation(ctx, gone, "t", "victoria", "", false); return err },
 		"memory": func() error { _, err := s.CreateMemory(ctx, gone, "a late fact", "manual", ""); return err },
 		"project memory": func() error {
@@ -1259,7 +1270,7 @@ func TestAccountWritesRacingDeletionLeaveNoRow(t *testing.T) {
 	}
 	for _, table := range []string{"chat.autonomous_acceptances", "chat.push_subscriptions", "chat.conversations", "chat.memories",
 		"chat.user_skills", "chat.user_personas", "chat.user_connector_prefs", "chat.sidebar_layouts", "chat.user_approval_alert_prefs", "chat.user_memory_prefs", "chat.remote_mcp_servers",
-		"chat.remote_mcp_oauth_flow", "chat.ui_autosubmits"} {
+		"chat.remote_mcp_oauth_flow", "chat.ui_autosubmits", "chat.messenger_links", "chat.messenger_link_codes"} {
 		var n int
 		if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM `+table+` WHERE user_email = $1`, gone).Scan(&n); err != nil {
 			t.Fatalf("%s: %v", table, err)

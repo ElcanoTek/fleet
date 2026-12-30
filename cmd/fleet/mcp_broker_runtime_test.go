@@ -663,3 +663,15 @@ func TestScrubParentConnectorState_PinsConfiguredConnectorsFirst(t *testing.T) {
 		t.Fatalf("always-on after scrub = %+v, want [email]", on)
 	}
 }
+
+// The credentials that let Slack answer approvals stay in the fleet process
+// (docs/SLACK-APPROVALS.md): a connector process is not given them.
+func TestSlackAppCredentialsStayOutOfConnectorProcesses(t *testing.T) {
+	t.Parallel()
+	owned := parentOwnedRuntimeEnvNames(nil)
+	for _, name := range []string{"FLEET_SLACK_BOT_TOKEN", "FLEET_SLACK_SIGNING_SECRET"} {
+		if !slices.Contains(owned, name) {
+			t.Errorf("%s reaches connector processes", name)
+		}
+	}
+}

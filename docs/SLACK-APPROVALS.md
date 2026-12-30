@@ -1,0 +1,214 @@
+# Approving from Slack
+
+A person links their own Slack account in **Settings → General**. When a card
+waits for them, the bot sends them a direct message that shows what will
+happen, with **Approve**, **Reject** and **Open in fleet**. Pressing a button is
+the same decision as pressing it on the card in fleet, and the message then
+says what became of it.
+
+It is off, and nothing about it is shown, until the operator connects a Slack
+app. It is not a way to chat with fleet in Slack. Decision record:
+[ADR-0137](adr/0137-approvals-from-a-linked-chat-app.md).
+
+It is separate from [approval alerts](APPROVAL-ALERTS.md), which can post a
+notice to a Slack channel through a connector and never carry the request.
+
+## Set it up (operator)
+
+You need a public `https://` address for fleet and permission to install an app
+in your Slack workspace.
+
+1. Go to <https://api.slack.com/apps>, choose **Create New App → From a
+   manifest**, pick the workspace, and paste this with your own address in the
+   two URLs:
+
+   ```yaml
+   display_information:
+     name: Fleet
+     description: Approve or reject what Fleet wants to do
+   features:
+     app_home:
+       home_tab_enabled: false
+       messages_tab_enabled: true
+       messages_tab_read_only_enabled: true
+     bot_user:
+       display_name: Fleet
+       always_online: true
+     slash_commands:
+       - command: /fleet
+         url: https://fleet.example.com/webhooks/slack/commands
+         description: Link or unlink your Fleet account
+         usage_hint: link CODE | unlink
+         should_escape: false
+   oauth_config:
+     scopes:
+       bot:
+         - chat:write
+         - commands
+   settings:
+     interactivity:
+       is_enabled: true
+       request_url: https://fleet.example.com/webhooks/slack/interactions
+     org_deploy_enabled: false
+     socket_mode_enabled: false
+     token_rotation_enabled: false
+   ```
+
+2. **Install to Workspace**.
+3. Put two values in `fleet.env`:
+
+   ```sh
+   FLEET_SLACK_BOT_TOKEN=        # OAuth & Permissions → Bot User OAuth Token (xoxb-…)
+   FLEET_SLACK_SIGNING_SECRET=   # Basic Information → App Credentials → Signing Secret
+   ```
+
+   The **Open in fleet** link needs fleet's public address, `FLEET_PUBLIC_BASE_URL`
+   (or `FLEET_PUBLIC_URL`). Without it the message has no such button.
+4. Restart fleet. The log says `approvals in Slack: enabled`, and everybody
+   sees **Approve from Slack** in Settings → General. With only one of the two
+   values set, the log says so and the feature stays off.
+
+The two scopes are all it asks for: `chat:write` sends and updates its own
+messages, `commands` provides `/fleet`. It cannot read messages, list people or
+see email addresses. fleet calls three methods: `auth.test`,
+`chat.postMessage` and `chat.update`.
+
+The command must be called `/fleet`: that is the name fleet tells people to
+type. If another app in the workspace has it, Slack runs the newest one.
+
+The single-box Caddyfile and the Helm chart already pass `/webhooks/*` through.
+If a firewall in front of fleet only admits known addresses, it has to admit
+Slack's requests to the two paths above.
+
+To turn it off, remove both values and restart. Messages already sent keep
+their last look, and their buttons then do nothing.
+
+## What a person sees
+
+**Linking.** Settings → General → **Link Slack** shows a command such as
+`/fleet link 7KQ2M-XW9PA`. Typing it in Slack links that Slack account. The
+code is made for the signed-in fleet account, works once, lasts 10 minutes, and
+a new one replaces the last. So a link needs both a fleet session and a Slack
+session. fleet never matches people by email address or name. One Slack account
+(workspace and user id) belongs to one fleet account, and one fleet account to
+one Slack account.
+
+**Ending it.** **Unlink** in Settings or `/fleet unlink` in Slack. Disabling or
+deleting the fleet account ends the link too, and a later account at the same
+address does not get it back. Messages that were waiting lose their content and
+their buttons.
+
+**Muting.** The switch in the same row stops new messages. It is separate from
+**Approval alerts**. Messages already sent keep working.
+
+**Language.** Messages use the interface language of the browser that linked,
+and follow it when Settings is opened in another one.
+
+## What the message shows
+
+| Card | Message | Approve |
+|---|---|---|
+| Email with its text in the call | To, Cc, Bcc, From, subject, the whole body, attachment names, every other argument | yes |
+| Shell command | the whole command and every other argument | yes |
+| Connector call | the readable card when the connector provides one, and always every argument by name | yes |
+| Any of these that does not fit | the start of it, and a note | no |
+| A list to narrow, a group of cards, a schedule, connector suggestions, connector building, a browser session, a template email | what there is to show, and a note | no |
+| Any card in a locked-down chat | that something waits, and a link | no, and no Reject |
+
+Approve is only offered on a message that shows the whole call. fleet records a
+fingerprint of the call it showed, and a press counts only while the card still
+has it.
+
+- **HTML emails** are shown as text: every word, with the address of each link
+  and image beside it, and a note that formatting is not shown. Words the
+  design hides are shown. A body with something text cannot show (a form, a
+  script, an embedded page, words only Outlook displays) comes without Approve.
+- **Limits.** Slack takes 50 blocks of at most 3,000 characters. fleet also
+  keeps the whole message under 12,000 characters, because Slack refuses larger
+  ones although it documents no total. That is about 9,000 characters of email.
+- **Text is text.** `&`, `<` and `>` are escaped and values are sent as plain
+  text, so nothing in a request can become a link, a mention, bold text or a
+  button. Characters that are invisible or reverse the reading order are
+  spelled out.
+- The notification and the lock screen only say that something waits.
+- Previews of an email and the offer to switch to a stronger model send no
+  message: neither waits for a decision.
+
+## What a press does
+
+1. fleet checks Slack's signature over the raw body in constant time, refuses a
+   request older than five minutes or larger than 512 KiB, and answers at once.
+   The work happens afterwards.
+2. The message, the workspace, the app and the Slack user must all match the
+   message fleet sent. Anybody else's press is ignored and logged.
+3. fleet makes the same request the web makes, as the linked account, always
+   for this one call. So the account must still exist, be enabled and not be
+   read-only, and the card must be theirs, still waiting and not expired. A
+   press never creates a standing approval.
+4. The approval records `decided_via = slack`, and the card in fleet says
+   **Approved in Slack**. An open chat shows it within about five seconds.
+
+A second press, or a press on an old message, changes nothing and brings the
+message up to date.
+
+When the card is settled anywhere (in fleet, in Slack, by its deadline, by a
+newer request, or because the chat was deleted), the message loses Approve and
+Reject and says what happened and where. If somebody approved in fleet, the
+message adds that changes made there are not shown.
+
+## When Slack is slow or down
+
+Nothing in a chat waits for Slack. Staging a card only writes a row; a separate
+worker sends it. Calls have a 10 second limit, go only to `slack.com`, follow no
+redirect, and wait as long as `Retry-After` asks. A failed message is retried
+for about two hours, then given up. A card is always in fleet as well.
+
+If Slack took a message but its answer was lost, the message is sent again.
+Both copies work, and the card still runs once.
+
+If Slack cannot be reached for more than two hours after a card is settled, its
+message can keep its buttons. Pressing one decides nothing and corrects the
+message.
+
+## Where things are
+
+- `internal/messenger` is the contract between approvals and a chat app, and
+  the message texts in 18 languages. `internal/slackapp` is Slack and knows
+  nothing about approvals. `internal/httpapi/approval_messenger*.go` decides
+  who gets what and what a press does. A second app is another
+  `messenger.Channel`.
+- Tables `chat.messenger_links`, `chat.messenger_link_codes` (hashes only) and
+  `chat.approval_messages` (no content, only the fingerprint; settled rows go
+  after 30 days).
+- The bot token and signing secret stay in the fleet process. They are removed
+  from the environment of connector processes, and are never in the sandbox,
+  the model's context, a log line or a page. Logs name the approval and Slack's
+  error code, never the content or a Slack user.
+
+## What to know before turning it on
+
+- **The request leaves fleet.** The text of an email or a command is stored in
+  the person's Slack history under your workspace's retention rules. fleet
+  removes the buttons later, not the text (except after unlinking, or when the
+  chat was deleted while the card waited).
+- Whoever can use a person's Slack session can answer their approvals.
+- One workspace per fleet. Organization-wide installs are not supported.
+
+## Tested against a stand-in only
+
+No real Slack workspace was available. The tests talk to a stand-in written
+from Slack's published documentation (read December 2026). Check these when you
+first connect a workspace:
+
+- that a real message of about 12,000 characters is accepted;
+- that `&lt;`-style escapes in plain-text blocks appear as the characters;
+- that a message to a user id opens the direct message with `chat:write` alone;
+- how the buttons, long sections and right-to-left text look in Slack's apps;
+- that the app id in a press matches the one in the answer to a sent message
+  (fleet compares them only when Slack returned one).
+
+## Not in this change
+
+- Microsoft Teams. The contract leaves room for it.
+- Chatting with fleet in Slack, or messages in channels.
+- Narrowing, forms, schedules and grouped approvals in Slack.

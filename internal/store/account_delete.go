@@ -110,6 +110,12 @@ func deleteAccountKeyedRowsTx(ctx context.Context, tx *sql.Tx, email string) err
 		// own; those on its own connectors cascade with them.
 		{"connector sign-in flows",
 			`DELETE FROM chat.remote_mcp_oauth_flow WHERE user_email = $1`, []any{email}},
+		// The chat-app identity that may answer the account's approval cards
+		// (docs/SLACK-APPROVALS.md), and an unused code to link one.
+		{"chat app links",
+			`DELETE FROM chat.messenger_links WHERE user_email = $1`, []any{email}},
+		{"chat app link codes",
+			`DELETE FROM chat.messenger_link_codes WHERE user_email = $1`, []any{email}},
 		// Auto-submit countdowns the account armed in other people's chats.
 		{"auto-submit countdowns",
 			`DELETE FROM chat.ui_autosubmits WHERE user_email = $1`, []any{email}},

@@ -53,6 +53,13 @@ func fixed(path string) func(*http.Request) string {
 	return func(*http.Request) string { return path }
 }
 
+// approvalMessenger is one connected chat app's settings path.
+func approvalMessenger(suffix string) func(*http.Request) string {
+	return func(r *http.Request) string {
+		return "/approval-messengers/" + p(r, "name") + suffix
+	}
+}
+
 // withRawQuery appends the browser's query string verbatim (the routes that
 // forwarded request.nextUrl.search).
 func withRawQuery(path string, r *http.Request) string {
@@ -351,6 +358,12 @@ func chatRoutes() []chatRoute {
 		{"PUT /api/approval-alert-prefs", fixed("/approval-alert-prefs"), jsonBodyIfAny, passthroughJSON},
 		{"GET /api/patrol-alert-prefs", fixed("/patrol-alert-prefs"), noBody, passthroughJSON},
 		{"PUT /api/patrol-alert-prefs", fixed("/patrol-alert-prefs"), jsonBodyIfAny, passthroughJSON},
+		// Linking a chat app that approval cards are answered from
+		// (docs/SLACK-APPROVALS.md).
+		{"GET /api/approval-messengers", fixed("/approval-messengers"), noBody, passthroughJSON},
+		{"PUT /api/approval-messengers/{name}", approvalMessenger(""), jsonBodyIfAny, passthroughJSON},
+		{"DELETE /api/approval-messengers/{name}", approvalMessenger(""), noBody, passthroughJSON},
+		{"POST /api/approval-messengers/{name}/code", approvalMessenger("/code"), jsonBodyIfAny, passthroughJSON},
 		{"GET /api/sidebar", fixed("/sidebar"), noBody, textJSON},
 		{"PUT /api/sidebar", fixed("/sidebar"), jsonBodyIfAny, textJSON},
 		{"DELETE /api/sidebar", fixed("/sidebar"), jsonBodyIfAny, textJSON},

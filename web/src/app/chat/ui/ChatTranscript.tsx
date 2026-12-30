@@ -16,7 +16,7 @@ import { t as tr } from "@/app/lib/i18n";
 // SummarizeProgressCard — were module-level functions in chat-experience whose
 // only callers are this transcript JSX, so they move here verbatim (the
 // originals are removed from chat-experience to keep one definition each).
-import { Children, lazy, memo, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Children, Fragment, lazy, memo, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Dispatch, ReactNode, RefObject, SetStateAction } from "react";
 import { useFocusBackAfterEdit } from "@/app/shared/ui/focusAfterEdit";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -41,6 +41,7 @@ import {
 } from "@/app/shared/memories/MemoryDestination";
 import { AutoSavedMemoryChip } from "./AutoSavedMemoryChip";
 import { ConnectorReauthCard } from "./ConnectorReauthCard";
+import { DecidedViaNote } from "./DecidedViaNote";
 import { MessageFigures } from "./MessageFigures";
 import { MemoryProposalGroup } from "./MemoryProposalGroup";
 import { ConnectorNamesContext } from "./approvalToolLabel";
@@ -1622,22 +1623,24 @@ export function ChatTranscript({
                                     }
                                     const ap = item.approval;
                                     return (
-                                      <ApprovalCard
-                                        key={ap.id}
-                                        approval={ap}
-                                        conversationId={realConvId(currentConvKey) ?? ""}
-                                        onResolved={onResolved}
-                                        onModelSwitched={(model) => setSelectedModel(model)}
-                                        onMcpServersUpdated={onMcpServersUpdated}
-                                        onResumeExpected={onResumeExpected}
-                                        onSwitchAndRetry={lastPromptResendable ? switchAndRetry : undefined}
-                                        onAskAgain={(timedOut) => void submitPrompt(askAgainPrompt(timedOut, connectorNameMap))}
-                                        onRetryFailed={(settled, keys) =>
-                                          // A card's own request: it neither takes nor clears
-                                          // the composer's draft and attachments.
-                                          submitPrompt(retryFailedPrompt(settled, keys), { fromCard: true })
-                                        }
-                                      />
+                                      <Fragment key={ap.id}>
+                                        <ApprovalCard
+                                          approval={ap}
+                                          conversationId={realConvId(currentConvKey) ?? ""}
+                                          onResolved={onResolved}
+                                          onModelSwitched={(model) => setSelectedModel(model)}
+                                          onMcpServersUpdated={onMcpServersUpdated}
+                                          onResumeExpected={onResumeExpected}
+                                          onSwitchAndRetry={lastPromptResendable ? switchAndRetry : undefined}
+                                          onAskAgain={(timedOut) => void submitPrompt(askAgainPrompt(timedOut, connectorNameMap))}
+                                          onRetryFailed={(settled, keys) =>
+                                            // A card's own request: it neither takes nor clears
+                                            // the composer's draft and attachments.
+                                            submitPrompt(retryFailedPrompt(settled, keys), { fromCard: true })
+                                          }
+                                        />
+                                        <DecidedViaNote approval={ap} />
+                                      </Fragment>
                                     );
                                   })}
                                 </div>

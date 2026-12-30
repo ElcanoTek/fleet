@@ -13,6 +13,8 @@
 #   2. sandbox image   — built locally (or pulled; see CI) → $FLEET_SANDBOX_IMAGE
 #   3. fake-llm        — cmd/fake-llm on $FAKE_LLM_ADDR (OpenRouter wire fake)
 #                        and fake-mail, the bundle's outgoing mail connector
+#   3b. outside services — web/e2e/live/support/outside.mjs: a stand-in Slack API
+#                        and an email connector that records instead of sending
 #   4. fleet           — cmd/fleet: chat :$CHAT_PORT, orchestrator :$ORCH_PORT,
 #                        and the browser tier (the embedded SPA + /api) on
 #                        :$WEB_PORT — the web bundle is built first and compiled in
@@ -72,6 +74,11 @@ CHAT_PORT="${CHAT_PORT:-18080}"
 ORCH_PORT="${ORCH_PORT:-18000}"
 WEB_PORT="${WEB_PORT:-3100}"
 FAKE_LLM_ADDR="${FAKE_LLM_ADDR:-127.0.0.1:18090}"
+# The suite's outside services: a stand-in Slack and a recording email
+# connector (web/e2e/live/support/outside.mjs). Never started in canary mode.
+E2E_OUTSIDE_PORT="${E2E_OUTSIDE_PORT:-18095}"
+E2E_SLACK_BOT_TOKEN="e2e-slack-bot-token"
+E2E_SLACK_SIGNING_SECRET="e2e-slack-signing-secret" # web/e2e/live/support/slack.ts signs with it
 FLEET_SANDBOX_IMAGE="${FLEET_SANDBOX_IMAGE:-localhost/fleet-sandbox:latest}"
 E2E_TEST_EMAIL="${E2E_TEST_EMAIL:-e2e@example.com}"
 E2E_TEST_PASSWORD="${E2E_TEST_PASSWORD:-e2e-test-password}"
@@ -470,6 +477,20 @@ start_fake_llm() {
   wait_http "http://$FAKE_LLM_ADDR/healthz" 30 "fake-llm"
 }
 
+# ── 4b. start the outside services ──
+start_outside() {
+  if [[ "$E2E_CANARY" == "1" ]]; then
+    log "outside services: SKIPPED (canary mode)"
+    return
+  fi
+  log "outside services: starting on 127.0.0.1:$E2E_OUTSIDE_PORT"
+  E2E_SLACK_BOT_TOKEN="$E2E_SLACK_BOT_TOKEN" \
+    node "$REPO_ROOT/web/e2e/live/support/outside.mjs" "$E2E_OUTSIDE_PORT" >"$LOG_DIR/outside.log" 2>&1 &
+  PIDS+=("$!")
+  record_pid server "$!"
+  wait_http "http://127.0.0.1:$E2E_OUTSIDE_PORT/healthz" 30 "outside services"
+}
+
 # ── 5. boot fleet (both listeners) ──
 
 # client_bundle prints the client bundle fleet runs with: the generic one,
@@ -532,8 +553,17 @@ start_fleet() {
   # server's attachment sweep would prune a developer's own files against this
   # run's empty database. The attachment directory is also set outright. exec
   # keeps the background job's pid fleet's own.
+  local slack_token="" slack_secret="" slack_api=""
+  if [[ "$E2E_CANARY" != "1" ]]; then
+    slack_token="$E2E_SLACK_BOT_TOKEN" slack_secret="$E2E_SLACK_SIGNING_SECRET"
+    slack_api="http://127.0.0.1:$E2E_OUTSIDE_PORT/slack/api"
+  fi
   ( cd "$DATA_DIR" && \
   FLEET_CLIENT_CONFIG_DIR="$bundle" \
+  FLEET_SLACK_BOT_TOKEN="$slack_token" \
+  FLEET_SLACK_SIGNING_SECRET="$slack_secret" \
+  FLEET_SLACK_API_URL="$slack_api" \
+  FLEET_PUBLIC_URL="http://127.0.0.1:$WEB_PORT" \
   FLEET_SERVER_ADDR="127.0.0.1:$CHAT_PORT" \
   FLEET_ORCHESTRATOR_ADDR="127.0.0.1:$ORCH_PORT" \
   FLEET_WEB_ADDR="$web_addr" \
@@ -596,6 +626,7 @@ E2E_BASE_URL=http://127.0.0.1:$WEB_PORT
 CHAT_PORT=$CHAT_PORT
 ORCH_PORT=$ORCH_PORT
 FAKE_LLM_ADDR=$FAKE_LLM_ADDR
+E2E_OUTSIDE_PORT=$E2E_OUTSIDE_PORT
 CHAT_SERVER_URL=http://127.0.0.1:$CHAT_PORT
 ORCHESTRATOR_SERVER_URL=http://127.0.0.1:$ORCH_PORT
 ADMIN_API_KEY=$ADMIN_API_KEY
@@ -615,6 +646,7 @@ main() {
   build_binaries
   ensure_sandbox
   start_fake_llm
+  start_outside
   start_fleet
   seed_users
   start_web

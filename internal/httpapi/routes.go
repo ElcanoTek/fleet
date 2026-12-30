@@ -100,6 +100,9 @@ func (s *Server) Routes() http.Handler {
 	// The same for patrol alerts (docs/PATROL-ALERTS.md). A Viewer is sent
 	// those about the patrols they set up before, so they may turn them off.
 	mux.Handle("/patrol-alert-prefs", auth(member(http.HandlerFunc(s.handlePatrolAlertPrefs))))
+	mux.Handle("/approval-messengers", auth(member(http.HandlerFunc(s.handleApprovalMessengers))))
+	mux.Handle("/approval-messengers/{name}", auth(member(mutate(http.HandlerFunc(s.handleApprovalMessenger)))))
+	mux.Handle("/approval-messengers/{name}/code", auth(member(mutate(http.HandlerFunc(s.handleApprovalMessengerCode)))))
 	// Per-user remote (hosted) MCP servers + OAuth (#443). The /oauth/mcp/callback
 	// completion is POSTed here by the browser-facing web-tier callback route.
 	mux.Handle("/remote-mcp-servers", auth(member(mutate(http.HandlerFunc(s.remoteMCPServers)))))
@@ -162,6 +165,11 @@ func (s *Server) Routes() http.Handler {
 	// postWebhook + docs/adr/0016). It is EXEMPT from the OpenAPI route-parity
 	// test, which walks only the orchestrator chi router, not this chat mux.
 	mux.Handle("/webhooks/", http.HandlerFunc(s.postWebhook))
+	// The connected chat apps' signed requests (docs/SLACK-APPROVALS.md): exact
+	// paths under /webhooks/, which a trigger slug (no slash) cannot name.
+	// Like postWebhook they carry no session; each handler verifies the app's
+	// signature first. Without a connected app they do not exist.
+	s.mountMessengerRoutes(mux)
 	mux.Handle("/auth/membership", auth(member(http.HandlerFunc(s.handleMembership))))
 	// Self-serve identity + team (#1157): /me reports the caller's own role and
 	// team; PUT /me/team creates-or-leaves a team without an admin round trip
