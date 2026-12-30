@@ -71,6 +71,13 @@ type Store struct {
 	// (hard delete — no behavior change for existing deployments). Set via
 	// SetSoftDelete from FLEET_CONVERSATION_SOFT_DELETE.
 	softDelete bool
+	// lockdownOnly is FLEET_LOCKDOWN_ONLY: every chat runs under Lockdown,
+	// including one created before the switch was turned on, whose own
+	// lockdown column is still false (nothing rewrites existing rows). Every
+	// sharing rule that reads that column asks sealed instead, so Multiplayer
+	// access, the shared list and turning Multiplayer on treat such a chat as
+	// the Lockdown chat it now is. Set via SetLockdownOnly.
+	lockdownOnly bool
 	// uploadRefsScanned is set once this process has run
 	// BackfillMessageUploads to the end. Until then the attachment cleanup
 	// keeps every chat upload, even when an earlier start completed the
@@ -126,6 +133,18 @@ func (s *Store) SetSearchEnabled(enabled bool) { s.searchEnabled = enabled }
 // inside SweepExpired) permanently removes expired tombstones. Off (default)
 // → delete is a hard DELETE, unchanged from the historical behavior.
 func (s *Store) SetSoftDelete(enabled bool) { s.softDelete = enabled }
+
+// SetLockdownOnly records FLEET_LOCKDOWN_ONLY. cmd/fleet calls this from config
+// right after Open, before anything is served. On → sealed reports every
+// conversation as a Lockdown one, whatever its own column says.
+func (s *Store) SetLockdownOnly(enabled bool) { s.lockdownOnly = enabled }
+
+// sealed reports whether a conversation whose persisted lockdown column is
+// convLockdown runs under Lockdown: that column OR FLEET_LOCKDOWN_ONLY. It is
+// the store's copy of httpapi's Server.lockdownApplies, for the rules the
+// store enforces itself (Multiplayer access and sharing), which the HTTP
+// layer cannot re-check at every one of their callers.
+func (s *Store) sealed(convLockdown bool) bool { return convLockdown || s.lockdownOnly }
 
 // Conversation is the list-item shape exposed to handlers.
 type Conversation struct {
