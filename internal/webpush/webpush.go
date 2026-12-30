@@ -710,41 +710,61 @@ func eventTitle(ev notify.Event) (title string, ok bool) {
 	}
 }
 
-// NotifyApprovalRequired sends the chat-side "approval needed" push to the
-// conversation owner — high urgency, since a staged approval blocks the turn
-// until a human acts (#292). Only the TOOL NAME is included; the staged
-// arguments never enter the payload. A click opens the conversation, where the
-// pending card re-hydrates. Skipped when FLEET_PUSH_ON_APPROVAL_REQUEST is
-// off. nil-safe no-op when disabled.
-func (s *Service) NotifyApprovalRequired(ctx context.Context, userEmail, conversationID, toolName string) error {
-	if !s.Enabled() || !s.cfg.OnApprovalRequest {
-		return nil
+// A chat push names the chat in its title and says in its body what is waiting
+// or finished there, because a person with several chats running first needs to
+// know which one to open. chatTitle is "" when the chat has no name to show
+// (docs/PUSH-NOTIFICATIONS.md); the label then follows the prefix, alone. The
+// title is always one of the fixed prefixes sw.js translates, then the name:
+// "Approval needed: <chat>" keeps its order in every language, where
+// "Approval needed in <chat>" would not.
+func chatPushText(prefix, chatTitle, label string) (title, body string) {
+	if chatTitle == "" {
+		return prefix + label, ""
 	}
-	return s.sendToUser(ctx, userEmail, "⚠ Approval needed: "+toolName, "", s.ConversationLink(conversationID), UrgencyHigh)
+	return prefix + chatTitle, label
 }
 
-// NotifyApprovalFinished tells the conversation owner that an approved call
-// they may have walked away from has finished (docs/APPROVAL-PROGRESS.md).
-// label is the approval card's plain-words title when the bundle declared a
-// describer, else the tool name; the call's arguments and result never enter
-// the payload. Normal urgency: nothing is blocked on the person. Shares the
-// FLEET_PUSH_ON_APPROVAL_REQUEST gate with the other approval pushes.
-func (s *Service) NotifyApprovalFinished(ctx context.Context, userEmail, conversationID, label string, failed, unknown bool) error {
+// NotifyApprovalRequired sends the chat-side "approval needed" push to the
+// person the card waits for — high urgency, since a staged approval blocks the
+// turn until a human acts (#292). label is the action in plain words; the
+// staged arguments never enter the payload. A click opens the conversation,
+// where the pending card re-hydrates. Skipped when
+// FLEET_PUSH_ON_APPROVAL_REQUEST is off. nil-safe no-op when disabled.
+func (s *Service) NotifyApprovalRequired(ctx context.Context, userEmail, conversationID, chatTitle, label string) error {
 	if !s.Enabled() || !s.cfg.OnApprovalRequest {
 		return nil
 	}
-	return s.sendToUser(ctx, userEmail, approvalFinishedTitle(label, failed, unknown), "", s.ConversationLink(conversationID), UrgencyNormal)
+	title, body := chatPushText("⚠ Approval needed: ", chatTitle, label)
+	return s.sendToUser(ctx, userEmail, title, body, s.ConversationLink(conversationID), UrgencyHigh)
+}
+
+// NotifyApprovalFinished tells the person that an approved call they may have
+// walked away from has finished (docs/APPROVAL-PROGRESS.md). label is the
+// action in plain words; the call's arguments and result never enter the
+// payload. Normal urgency: nothing is blocked on the person. Shares the
+// FLEET_PUSH_ON_APPROVAL_REQUEST gate with the other approval pushes.
+func (s *Service) NotifyApprovalFinished(ctx context.Context, userEmail, conversationID, chatTitle, label string, failed, unknown bool) error {
+	if !s.Enabled() || !s.cfg.OnApprovalRequest {
+		return nil
+	}
+	title, body := chatPushText(approvalFinishedPrefix(failed, unknown), chatTitle, label)
+	return s.sendToUser(ctx, userEmail, title, body, s.ConversationLink(conversationID), UrgencyNormal)
 }
 
 // NotifyResumeSkipped tells the conversation owner that fleet did not carry
 // on by itself after their approvals (the hourly cap, or a full queue), so the
 // task waits for them (docs/RESUME-AFTER-APPROVAL.md). High urgency: nothing
-// happens until they reply. Same gate as the other approval pushes.
-func (s *Service) NotifyResumeSkipped(ctx context.Context, userEmail, conversationID string) error {
+// happens until they reply. Same gate as the other approval pushes. Without a
+// chat name the title is the whole sentence, which sw.js translates as one.
+func (s *Service) NotifyResumeSkipped(ctx context.Context, userEmail, conversationID, chatTitle string) error {
 	if !s.Enabled() || !s.cfg.OnApprovalRequest {
 		return nil
 	}
-	return s.sendToUser(ctx, userEmail, "⏸ Waiting for you: the chat did not continue on its own", "", s.ConversationLink(conversationID), UrgencyHigh)
+	title, body := "⏸ Waiting for you: the chat did not continue on its own", ""
+	if chatTitle != "" {
+		title, body = "⏸ Waiting for you: "+chatTitle, "The chat did not continue on its own."
+	}
+	return s.sendToUser(ctx, userEmail, title, body, s.ConversationLink(conversationID), UrgencyHigh)
 }
 
 // NotifyPatrolAlert tells a patrol's or timer's person that its runs are going
@@ -776,16 +796,16 @@ func PatrolAlertTitle(kind models.PatrolAlertKind, timer bool, label string) str
 	}
 }
 
-// approvalFinishedTitle renders the finished-call title. Pure, so the exact
-// text contract is unit-testable.
-func approvalFinishedTitle(label string, failed, unknown bool) string {
+// approvalFinishedPrefix is the finished-call push's outcome. Pure, so the
+// exact text contract (sw.js translates it) is unit-testable.
+func approvalFinishedPrefix(failed, unknown bool) string {
 	if unknown {
-		return "⚠ May have been applied, please check: " + label
+		return "⚠ May have been applied, please check: "
 	}
 	if failed {
-		return "✗ Not applied: " + label
+		return "✗ Not applied: "
 	}
-	return "✓ Done: " + label
+	return "✓ Done: "
 }
 
 // ConversationLink is the deep link a chat notification opens: the chat page
