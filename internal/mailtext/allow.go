@@ -106,28 +106,32 @@ func (w *writer) attribute(n *html.Node, key, val string, l *look) bool {
 	case atom.Html:
 		return key == "xmlns" && v == "http://www.w3.org/1999/xhtml"
 	case atom.Font:
-		switch key {
-		case "color":
-			c, ok := parseColour(attributeColour(v))
-			if ok {
-				l.fg = []rgb{c}
-			}
-			return ok
-		case "face":
-			return knownFonts(v)
-		case "size":
-			px := map[string]float64{"1": 10, "2": 13, "3": 16, "4": 18, "5": 24, "6": 32, "7": 48}[v]
-			if px > 0 {
-				l.px = px
-			}
-			return px > 0
-		}
-		return false
+		return fontAttribute(key, v, l)
 	case atom.Meta:
 		return metaAttribute(n, key, v)
 	default:
 		return false
 	}
+}
+
+func fontAttribute(key, v string, l *look) bool {
+	switch key {
+	case "color":
+		c, ok := parseColour(attributeColour(v))
+		if ok {
+			l.fg = []rgb{c}
+		}
+		return ok
+	case "face":
+		return knownFonts(v)
+	case "size":
+		px := map[string]float64{"1": 10, "2": 13, "3": 16, "4": 18, "5": 24, "6": 32, "7": 48}[v]
+		if px > 0 {
+			l.px = px
+		}
+		return px > 0
+	}
+	return false
 }
 
 func metaAttribute(n *html.Node, key, v string) bool {
