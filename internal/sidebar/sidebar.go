@@ -167,7 +167,7 @@ func Normalize(l Layout) (Layout, error) {
 		Version: Version, Compact: l.Compact, SeparateLists: l.SeparateLists,
 		StatusOff: l.StatusOff, DatesOff: l.DatesOff, ProjectsByEdit: l.ProjectsByEdit,
 		ProjectChats: l.ProjectChats,
-		Items: make([]Item, 0, len(l.Items)+len(BuiltinIDs)),
+		Items:        make([]Item, 0, len(l.Items)+len(BuiltinIDs)),
 	}
 	seen := map[string]bool{}
 	for i, in := range l.Items {
