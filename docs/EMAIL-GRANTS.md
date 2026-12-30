@@ -113,6 +113,11 @@ asking**, with the email, which address or domain allowed it, and **Remove** for
 each. Its row is written before the call, so a send that failed or never ran says
 so. Past the limit, the card that returns says that 20 emails already went.
 
+A patrol run's result ([PATROL-ALERTS.md](PATROL-ALERTS.md)) is about its turn, not
+its email: a run whose email went without a card, failed at the email service,
+waits on a card or was refused finished like any other. The receipt or the card
+says what became of the email.
+
 ### Seeing and removing
 
 - **Patrols & timers** in the chat, and each of the person's own patrols on the
