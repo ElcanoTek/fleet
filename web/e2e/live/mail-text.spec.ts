@@ -108,6 +108,13 @@ function look(all: Letter[]): string[] {
       if (!joined || !run) run = p;
       (p as Piece & { run: Piece }).run = run;
     });
+    // On a phone a word that is too long makes the whole table wider than the page.
+    const wide = new Set<Element | null>();
+    for (const p of pieces) {
+      if (p.r.right > width && (p as Piece & { run: Piece }).run.r.left <= content(p.block).left + 2 * p.px) {
+        for (let t = p.block.closest("table"); t; t = t.parentElement!.closest("table")) wide.add(t);
+      }
+    }
     let low = 0;
     let above: Piece | null = null;
     for (const p of pieces) {
@@ -122,7 +129,7 @@ function look(all: Letter[]): string[] {
       const box = content(p.block);
       const stuck = (p as Piece & { run: Piece }).run.r.left <= box.left + 2 * px; // it began a line, maybe after hard spaces, and is wider than the page
       if (r.left < -0.5) return `left of the page: ${word} at ${r.left}`;
-      if (r.right > width + 0.5 && (width === WIDE || !(p.cell || stuck))) return `right of the page: ${word} ends at ${r.right} of ${width}`;
+      if (r.right > width + 0.5 && (width === WIDE || !(p.cell || stuck || wide.has(p.block.closest("table"))))) return `right of the page: ${word} ends at ${r.right} of ${width}`;
       if (width === NARROW && !p.cell && (box.left > 230 || (!p.block.closest("table") && width - (box.right - box.left) > 235))) {
         return `far from the edge: ${word}, between ${box.left} and ${box.right} of ${width}`;
       }
@@ -146,6 +153,10 @@ function look(all: Letter[]): string[] {
     // ── Cells: something between the words of two that stand beside each other.
     for (const row of doc.querySelectorAll("tr")) {
       const at = [...row.children].map((c) => pieces.filter((p) => c.contains(p.node)).map((p) => p.r));
+      if (at.length > 1) {
+        const tall = [...row.children].find((c) => c.innerHTML && (c as HTMLElement).innerText.trim().includes("\n"));
+        if (tall) return `cells: several lines in ${row.innerText}`;
+      }
       for (let i = 1; i < at.length; i++) {
         if (at[i - 1].length === 0 || at[i].length === 0) continue;
         const room = Math.min(...at[i].map((r) => r.left)) - Math.max(...at[i - 1].map((r) => r.right));
@@ -174,6 +185,7 @@ function look(all: Letter[]): string[] {
       pen.font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
       const wide = pen.measureText(text).width;
       const first = pieces.find((p) => li.contains(p.node))?.r ?? new DOMRect(0, r.top, 0, num(s.fontSize));
+      if (markers.some((m) => Math.abs(m.r.top - first.top) < 4)) return `list: two markers in a line at ${first.top}`;
       markers.push({ word: `marker ${text}`, r: new DOMRect(r.left - wide, first.top, wide - 2, first.height) });
       if (r.left - wide < -3) return `list: ${text} at ${r.left - wide}`;
     }

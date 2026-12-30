@@ -264,11 +264,66 @@ func (c *corpus) table(depth int) string {
 	return c.tag("table", "<thead>"+row("th")+"</thead><tbody>"+row("td")+row("td")+"</tbody>"+c.pick("", "<tfoot>"+row("td")+"</tfoot>"))
 }
 
+// one is a letter with little else than one thing taken far, so that nothing
+// else in it is refused first.
+func (c *corpus) one() string {
+	c.wild = .4
+	style := func(props ...string) string { return ` style="` + strings.Join(props, ";") + `"` }
+	a, b := fmt.Sprintf("w%dz", c.words+1), fmt.Sprintf("w%dz", c.words+2)
+	c.words += 2
+	times := 1 + c.r.IntN(14)
+	switch c.r.IntN(7) {
+	case 0: // the same around itself
+		open, end := "<div"+style(c.room(c.pick("padding", "margin")))+">", "</div>"
+		if c.r.IntN(3) == 0 {
+			open, end = "<blockquote>", "</blockquote>"
+		}
+		return a + strings.Repeat(open, times) + b + strings.Repeat(end, times)
+	case 1: // the same in a row
+		return a + strings.Repeat(c.pick("<br>", "<p></p>", "<hr>", "&nbsp;", " &nbsp;", "<div"+style(c.room("padding"))+"></div>", "<p>&nbsp;</p>"), c.some()) + b
+	case 2, 3: // a table
+		columns := 2 + c.r.IntN(6)
+		cells := func() string {
+			row := ""
+			for range columns {
+				own := ""
+				if c.r.IntN(4) == 0 {
+					own = style(c.room("padding"))
+				}
+				row += "<td" + own + ">" + c.pick(a, a+" "+b, "$10", "0 now", a+" "+a+" "+a+" "+b, strings.Repeat("W", 1+c.r.IntN(20)), "<div>"+a+"</div>", a+"<br>"+b, "<p>"+a+"</p><p>"+b+"</p>") + "</td>"
+			}
+			return "<tr>" + row + "</tr>"
+		}
+		return fmt.Sprintf(`<table cellpadding="%d" cellspacing="%d" border="%d">`, c.r.IntN(16), c.r.IntN(4), c.r.IntN(2)) + cells() + cells() + "</table>"
+	case 4: // a list, at the edge of the page
+		room := c.pick("padding-left:", "margin-left:") + c.of("18px|20px|24px", "0|9px|17px|40px")
+		if strings.HasPrefix(room, "margin") {
+			room += ";padding:0"
+		}
+		name := c.pick("ul", "ol", "ol")
+		return "<body" + style("margin:"+c.pick("0", "0", "4px")) + "><" + name + style(room) + ">" + strings.Repeat("<li>"+a+"</li>", times) + "</" + name + "></body>"
+	case 5: // a list in a list
+		return "<ol><li>" + c.pick("", "", a) + "<ul><li>" + b + "</li></ul></li></ol>"
+	}
+	size := func() string {
+		return "font-size:" + c.pick("11px", "13px", "0.9em", "0.8em", "0.7em", "1.2em", "1.3em", "20px")
+	}
+	return "<p" + style("font-size:"+c.pick("12px", "14px", "16px", "20px", "40px")) + ">" + a + "<span" + style(size()) + ">.<b" + style(size()) + ">,</b></span>" + b + "</p>"
+}
+
 func (c *corpus) letter() string {
 	c.wild = []float64{0, .02, .06, .15, .3}[c.r.IntN(5)]
-	body := c.blocks(0)
+	body := ""
+	if c.r.IntN(2) == 0 {
+		body = c.blocks(0)
+	} else {
+		body = c.one()
+	}
 	switch c.r.IntN(3) {
 	case 0:
+		if strings.HasPrefix(body, "<body") {
+			return "<!doctype html><html>" + body + "</html>"
+		}
 		return "<!doctype html><html><head><meta charset=\"utf-8\"><title>x</title></head>" + "<body" + c.style("body") + ">" + body + "</body></html>"
 	case 1:
 		return "<!DOCTYPE html>\n" + body

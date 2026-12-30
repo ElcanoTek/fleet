@@ -155,7 +155,7 @@ func parse(body string, old bool) (root *node, standard, ok bool) {
 			}
 		case html.EndTagToken:
 			if len(open) > 1 && in.tag == t.Data {
-				ok = in.holds() && strings.EqualFold(raw, "</"+in.tag+">") && ok
+				ok = in.holds() && isEndTag(raw) && ok
 				open = open[:len(open)-1]
 			} else {
 				ok = false
@@ -213,6 +213,7 @@ var (
 var (
 	attribute = regexp.MustCompile(attributeForm)
 	isTag     = match(`<[a-zA-Z0-9]+(?:` + attributeForm + `)*\s*/?>`)
+	isEndTag  = match(`</[a-zA-Z0-9]+>`)
 )
 
 const attributeForm = `\s+[a-zA-Z-]+=(?:"[^"]*"|'[^']*'|[\w.:/#%-]+)`
