@@ -161,11 +161,12 @@ var echoMarker = regexp.MustCompile(`\[\[echo:([^\]]+)\]\]`)
 var quoteMarker = regexp.MustCompile(`\[\[quote:([^\]]+)\]\]`)
 
 // mailMarker matches "[[mail:to]]" or "[[mail:to cc:copy]]", with commas
-// between addresses. The turn whose message carries it calls send_email on the
+// between addresses, and with " odd" at the end for a subject that has a line
+// break in it. The turn whose message carries it calls send_email on the
 // live suite's mail connector (cmd/fake-mail) once, then answers with
 // FAKELLM_MAIL_DONE; a turn after it that carries none (fleet's own turn after
 // an approval) only answers.
-var mailMarker = regexp.MustCompile(`\[\[mail:([^\]]+?)(?: cc:([^\]]+))?\]\]`)
+var mailMarker = regexp.MustCompile(`\[\[mail:([^\] ]+)(?: cc:([^\] ]+))?( odd)?\]\]`)
 
 // Server is the configured fake. It is safe for concurrent use.
 type Server struct {
@@ -474,6 +475,9 @@ func mailScenario(msgs []chatMessage) (Scenario, bool) {
 	args := map[string]any{"to_email": mt[1], "subject": "Weekly numbers", "content": "Hello,\n\nAll went well this week."}
 	if mt[2] != "" {
 		args["cc_emails"] = strings.Split(mt[2], ",")
+	}
+	if mt[3] != "" {
+		args["subject"] = "Weekly numbers\r\nBcc: eve@else.example"
 	}
 	raw, _ := json.Marshal(args)
 	return Scenario{Steps: []Step{ToolStep(ToolCall{

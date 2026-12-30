@@ -1,11 +1,11 @@
 package emailgrant
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -14,44 +14,21 @@ const owner = "Owner@Agency.example"
 func address(v string) Entry { return Entry{KindAddress, v} }
 func domain(v string) Entry  { return Entry{KindDomain, v} }
 
+// testdata/addresses.json is checked by the web's copy of the rule too
+// (emailGrant.test.ts): an empty address is one that has no plain form.
 func TestCanonical(t *testing.T) {
 	t.Parallel()
-	for in, want := range map[string]string{
-		"ann@client.example":                        "ann@client.example",
-		" Ann.B+x@CLIENT.example ":                  "ann.b+x@client.example",
-		"o'neil@mail.client.co.uk":                  "o'neil@mail.client.co.uk",
-		"a@b-c.example":                             "a@b-c.example",
-		"ann@client.example.":                       "",
-		"Ann <ann@client.example>":                  "",
-		"<ann@client.example>":                      "",
-		`"ann"@client.example`:                      "",
-		"ann@client.example(x)":                     "",
-		"ann@@client.example":                       "",
-		"ann@evil.example@client.x":                 "",
-		"ann client@x.example":                      "",
-		"ann@client":                                "",
-		"ann@.example":                              "",
-		"ann@client..example":                       "",
-		"ann@-client.example":                       "",
-		"ann@[192.0.2.1]":                           "",
-		"ann@192.0.2.1":                             "",
-		"ann@xn--clent-l1a.example":                 "",
-		"ann@cliеnt.example":                        "", // Cyrillic е
-		"änn@client.example":                        "",
-		"ann@client.example\n":                      "",
-		"ann@client.example\u200b":                  "",
-		"\tann@client.example":                      "",
-		".ann@client.example":                       "",
-		"a..b@client.example":                       "",
-		"mailto:ann@client.example":                 "",
-		"@client.example":                           "",
-		"ann":                                       "",
-		"":                                          "",
-		strings.Repeat("a", 65) + "@client.example": "",
-	} {
-		got, ok := Canonical(in)
-		if got != want || ok != (want != "") {
-			t.Errorf("Canonical(%q) = %q, %v; want %q", in, got, ok, want)
+	raw, err := os.ReadFile(filepath.Join("testdata", "addresses.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct{ Text, Address string }
+	if err := json.Unmarshal(raw, &cases); err != nil || len(cases) < 40 {
+		t.Fatalf("%d cases, %v", len(cases), err)
+	}
+	for _, c := range cases {
+		if got, ok := Canonical(c.Text); got != c.Address || ok != (c.Address != "") {
+			t.Errorf("Canonical(%q) = %q, %v; want %q", c.Text, got, ok, c.Address)
 		}
 	}
 }
@@ -94,6 +71,112 @@ func TestParseReadsOnlyPlainEmails(t *testing.T) {
 	} {
 		if got, ok := Parse(args); ok {
 			t.Errorf("%s: read as %+v; want it refused", name, got)
+		}
+	}
+}
+
+// Every argument this package knows, given every value it is not meant to
+// hold. The names come from the package's own list, so a new one is here by
+// itself; its kind says which of the values are right for it.
+func TestParseReadsOnlyTheShapeOfEachArgument(t *testing.T) {
+	t.Parallel()
+	const email = `"to_email":"ann@client.example","subject":"Hi","content":"Hello.\n\tBye"`
+	read := func(name, value string) bool {
+		base := map[string]json.RawMessage{}
+		if err := json.Unmarshal([]byte("{"+email+"}"), &base); err != nil {
+			t.Fatal(err)
+		}
+		if name == "to" {
+			delete(base, "to_email")
+		}
+		if name != "" {
+			base[name] = json.RawMessage(value)
+		}
+		raw, err := json.Marshal(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, ok := Parse(string(raw))
+		return ok
+	}
+	if !read("", "") {
+		t.Fatal("the plain email is not read")
+	}
+	has := func(kinds ...kind) func(kind) bool {
+		return func(k kind) bool { return slices.Contains(kinds, k) }
+	}
+	never := has()
+	values := map[string]struct {
+		json string
+		// right are the kinds that may hold it.
+		right func(kind) bool
+	}{
+		"a line break and a header": {`"Hi\r\nBcc: eve@evil.example"`, has(kindBody)},
+		"a bare line feed":          {`"a\nb"`, has(kindBody)},
+		"a tab":                     {`"a\tb"`, has(kindBody)},
+		"a NUL":                     {`"a\u0000b"`, never},
+		"an escape character":       {`"a\u001bb"`, never},
+		"a next-line character":     {`"a\u0085b"`, never},
+		"a line separator":          {`"a\u2028b"`, has(kindBody)},
+		"a paragraph separator":     {`"a\u2029b"`, has(kindBody)},
+		"a direction override":      {`"a\u202eb"`, has(kindBody)},
+		"a zero-width space":        {`"a\u200bb"`, has(kindBody)},
+		"an invisible filler":       {`"a\u3164b"`, has(kindBody)},
+		"a half character":          {`"a\ud800b"`, has(kindBody)},
+		"plain text":                {`"Hi there \u2764\ufe0f"`, has(kindLine, kindBody)},
+		"an object":                 {`{}`, never},
+		"a nested recipient":        {`{"toRecipients":["eve@evil.example"],"cc":"eve@evil.example"}`, never},
+		"a list of nested ones":     {`[{"cc":"eve@evil.example"}]`, never},
+		"a list of lists":           {`[["eve@evil.example"]]`, never},
+		"an empty list":             {`[]`, has(kindCopy, kindReplyTo, kindFiles)},
+		"a list with a line break":  {`["a\nb"]`, never},
+		"a list of numbers":         {`[1]`, never},
+		"a number":                  {`1`, never},
+		"a yes":                     {`true`, has(kindPrivate)},
+		"null":                      {`null`, has(kindCopy, kindReplyTo, kindSender, kindFiles, kindPrivate)},
+		"an unknown file key":       {`[{"path":"a.pdf","bcc":"eve@evil.example"}]`, never},
+		"a file key with an object": {`[{"path":{"cc":"eve@evil.example"}}]`, never},
+		"a file name with a break":  {`[{"path":"a.pdf","filename":"a\r\nBcc: eve@evil.example"}]`, never},
+		"a file":                    {`[{"path":"a.pdf","filename":"b.pdf","cid":"x"},"c.pdf"]`, has(kindFiles)},
+	}
+	for name, k := range arguments {
+		for what, v := range values {
+			if got := read(name, v.json); got != v.right(k) {
+				t.Errorf("%s with %s: read = %v, want %v", name, what, got, v.right(k))
+			}
+		}
+		if k == kindTemplate && read(name, `"welcome"`) {
+			t.Errorf("%s: a template email was read", name)
+		}
+	}
+	if read("", "") && read("x_unknown", `"x"`) {
+		t.Error("an unknown argument was read")
+	}
+	for _, name := range fileKeys {
+		if read("attachments", `[{"`+name+`":"a\nb"}]`) || read("attachments", `[{"`+name+`":["a"]}]`) {
+			t.Errorf("attachments[].%s: read with a line break or a list", name)
+		}
+	}
+}
+
+// Whole domains nobody may allow: a provider's under any ending, a national
+// provider's, an ending many owners share. A company's own stays possible,
+// whatever its name contains.
+func TestPublicDomain(t *testing.T) {
+	t.Parallel()
+	for domain, public := range map[string]bool{
+		"kakao.com": true, "nate.com": true, "walla.co.il": true, "yandex.ua": true, "mail.ua": true,
+		"seznam.cz": true, "docomo.ne.jp": true, "139.com": true, "bol.com.br": true, "terra.com.br": true,
+		"alice.it": true, "ziggo.nl": true, "mynet.com": true, "bellsouth.net": true, "gmx.us": true,
+		"hotmail.co.jp": true, "yahoo.com.ar": true, "yahoo.co.id": true, "outlook.kr": true, "gmail.com": true,
+		"yahoo.com.sg": true, "live.com.my": true, "icloud.com": true, "mail.ee": true, "aol.de": true,
+		"vip.qq.com": true, "yahoo.k12.ca.us": true,
+		"co.uk": true, "com.br": true, "co.jp": true, "com": true, "github.io": true, "blogspot.com": true, "co.id": true,
+		"client.example": false, "client.co.uk": false, "mail.client.com": false, "yahoo.client.com": false,
+		"livenation.com": false, "gmail-client.com": false, "client.github.io": false, "mail.client.co.jp": false,
+	} {
+		if got := PublicDomain(domain); got != public {
+			t.Errorf("PublicDomain(%q) = %v, want %v", domain, got, public)
 		}
 	}
 }
@@ -201,12 +284,19 @@ func TestPublicDomainsMatchTheWebList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	names := regexp.MustCompile(`"([^"]+)"`).FindAllStringSubmatch(string(src), -1)
-	web := make([]string, 0, len(names))
-	for _, m := range names {
-		web = append(web, m[1])
+	sets := regexp.MustCompile(`(?s)new Set\(\[(.*?)\]\)`).FindAllStringSubmatch(string(src), -1)
+	want := [][]string{PublicMailNames, SharedSecondLevels, PublicDomains}
+	if len(sets) != len(want) {
+		t.Fatalf("publicMailDomains.ts holds %d lists, want %d", len(sets), len(want))
 	}
-	if !slices.Equal(web, PublicDomains) {
-		t.Error("web/src/app/chat/ui/publicMailDomains.ts differs from PublicDomains: copy the list over")
+	for n, set := range sets {
+		names := regexp.MustCompile(`"([^"]+)"`).FindAllStringSubmatch(set[1], -1)
+		web := make([]string, 0, len(names))
+		for _, m := range names {
+			web = append(web, m[1])
+		}
+		if !slices.Equal(web, want[n]) {
+			t.Errorf("list %d of web/src/app/chat/ui/publicMailDomains.ts differs from public_domains.go: copy it over", n+1)
+		}
 	}
 }

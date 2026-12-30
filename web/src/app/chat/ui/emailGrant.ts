@@ -4,7 +4,7 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { type EmailDraft } from "./emailEdit";
-import { PUBLIC_MAIL_DOMAINS } from "./publicMailDomains";
+import { isPublicMailDomain } from "./publicMailDomains";
 
 /** One allowed address or domain. */
 export type EmailGrantEntry = { kind: "address" | "domain"; value: string };
@@ -12,8 +12,9 @@ export type EmailGrantEntry = { kind: "address" | "domain"; value: string };
 /** A grant named on the receipt of an email it let go. */
 export type UsedEmailGrant = EmailGrantEntry & { id: string };
 
-/** Who a pending email goes to besides the chat's owner. */
-export type EmailGrantOffer = { owner: string; addresses: string[]; replyTo: string[] };
+/** Who a pending email goes to besides the chat's owner, and which of their
+ * domains the server would allow whole. */
+export type EmailGrantOffer = { owner: string; addresses: string[]; domains: string[]; replyTo: string[] };
 
 /** The approve request's `email_grant`. */
 export type EmailGrantChoice = { addresses: string[]; domains: string[] };
@@ -32,9 +33,10 @@ function strings(value: unknown): string[] | null {
 export function parseEmailGrantOffer(value: unknown): EmailGrantOffer | undefined {
   const v = record(value);
   const addresses = strings(v?.addresses);
+  const domains = strings(v?.domains);
   const replyTo = strings(v?.reply_to);
-  if (!v || typeof v.owner !== "string" || !addresses || !replyTo) return undefined;
-  return { owner: v.owner, addresses, replyTo };
+  if (!v || typeof v.owner !== "string" || !addresses || !domains || !replyTo) return undefined;
+  return { owner: v.owner, addresses, domains, replyTo };
 }
 
 export function parseUsedEmailGrants(value: unknown): UsedEmailGrant[] | undefined {
@@ -51,11 +53,13 @@ export function parseUsedEmailGrants(value: unknown): UsedEmailGrant[] | undefin
 
 // The one form addresses are compared in (emailgrant.Canonical): plain, ASCII,
 // lower case. A name beside the address, or a domain in another script, has
-// none, and such an email always gets its card.
-const PLAIN_ADDRESS = /^[a-z0-9!#$%&'*+/=?^_`{|}~.-]+@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]*[a-z][a-z0-9-]*$/;
+// none, and such an email always gets its card. Both rules answer the same
+// table of cases (internal/emailgrant/testdata/addresses.json).
+const PLAIN_ADDRESS =
+  /^(?=.{1,254}$)(?=[^@]{1,64}@)[a-z0-9_+'-]+(?:\.[a-z0-9_+'-]+)*@(?:(?!..--)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?!..--)(?=[0-9-]*[a-z])[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
-function plainAddress(text: string): string | null {
-  const address = text.trim().replace(/[A-Z]/g, (c) => c.toLowerCase());
+export function plainAddress(text: string): string | null {
+  const address = text.replace(/^ +| +$/g, "").replace(/[A-Z]/g, (c) => c.toLowerCase());
   return PLAIN_ADDRESS.test(address) ? address : null;
 }
 
@@ -96,7 +100,13 @@ export function emailGrantChoices(
   }
   addresses = [...new Set(addresses)].filter((a) => a !== offer.owner).sort();
   if (addresses.length === 0) return null;
-  const open = addresses.filter((a) => PUBLIC_MAIL_DOMAINS.has(domainOf(a)));
+  // The server has said which domains of the email as written it would allow;
+  // one the person typed is judged here first, and by the server on Send.
+  const staged = new Set(offer.addresses.map(domainOf));
+  const open = addresses.filter((a) => {
+    const domain = domainOf(a);
+    return staged.has(domain) ? !offer.domains.includes(domain) : isPublicMailDomain(domain);
+  });
   const domains = [...new Set(addresses.filter((a) => !open.includes(a)).map(domainOf))].sort();
   const covers = (c: EmailGrantChoice) =>
     c.addresses.length + c.domains.length <= MAX_ENTRIES &&
@@ -118,11 +128,13 @@ export type EmailGrant = UsedEmailGrant & {
   mcp_account?: string;
 };
 
-// The person's grants, shared by every receipt and list on the page: read when
-// the first one is shown, and again whenever one asks.
+// The person's grants, shared by every receipt and list on the page. One that
+// appears reads them again, together with all that appear while that read is on
+// its way; a change made here starts a read of its own.
 type Snapshot = { grants: EmailGrant[] | null; failed: boolean };
 let snapshot: Snapshot = { grants: null, failed: false };
 let latest = 0;
+let reading: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
 function set(next: Snapshot) {
@@ -130,7 +142,15 @@ function set(next: Snapshot) {
   for (const listener of listeners) listener();
 }
 
-export async function refreshEmailGrants(): Promise<void> {
+export function refreshEmailGrants(): Promise<void> {
+  const read = readEmailGrants().finally(() => {
+    if (reading === read) reading = null;
+  });
+  reading = read;
+  return read;
+}
+
+async function readEmailGrants(): Promise<void> {
   const mine = ++latest;
   let grants: EmailGrant[] | null = null;
   try {
@@ -162,7 +182,7 @@ function subscribe(listener: () => void) {
 export function useEmailGrants(active = true): Snapshot {
   const state = useSyncExternalStore(subscribe, () => snapshot);
   useEffect(() => {
-    if (active) void refreshEmailGrants();
+    if (active) void (reading ?? refreshEmailGrants());
   }, [active]);
   return state;
 }
@@ -170,5 +190,6 @@ export function useEmailGrants(active = true): Snapshot {
 /** For tests: forget what was read. */
 export function resetEmailGrants() {
   latest++;
+  reading = null;
   set({ grants: null, failed: false });
 }

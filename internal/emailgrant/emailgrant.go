@@ -12,6 +12,8 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // The two kinds of grant.
@@ -36,27 +38,47 @@ type Email struct {
 	Private bool
 }
 
-// The arguments an email call may carry, by what they hold. A call with any
-// other argument is not read: it could add a recipient, a header or a sender
-// this package does not know about. The names differ from one another under
-// case folding, and each may appear once, so a connector that matches names
-// ignoring case reads the same values as this package.
-var (
-	toArgs      = []string{"to", "to_email"}
-	copyArgs    = []string{"cc", "cc_email", "cc_emails", "bcc", "bcc_email", "bcc_emails"}
-	replyToArgs = []string{"reply_to", "reply_to_email"}
-	senderArgs  = []string{"from", "from_email", "from_name", "sender"}
-	contentArgs = []string{
-		"subject", "content", "content_file", "content_type", "html", "html_content", "text", "text_content",
-		"plain_text", "body", "attachments", "inline_attachments",
-		"template_id", "template", "template_data", "dynamic_template_data", "variables",
-	}
+// kind is what an argument holds, and so the only shape it is read in.
+type kind uint8
+
+const (
+	kindTo       kind = iota + 1 // one text of addresses, or a list of them
+	kindCopy                     // the same, for Cc and Bcc
+	kindReplyTo                  // the same
+	kindSender                   // must be empty: a custom sender always asks
+	kindLine                     // one line of text
+	kindBody                     // text that may have line breaks
+	kindFiles                    // attachments (fileKeys)
+	kindPrivate                  // true or false
+	kindTemplate                 // never covered: the person approved a written email
 )
 
-const privateArg = "private"
+// arguments are the names an email call may carry. A call with any other is
+// not read, and neither is one whose value is not exactly what its kind says:
+// it could add a recipient, a header or a sender this package does not know
+// about. The names differ from one another under case folding, and each may
+// appear once, so a connector that matches names ignoring case reads the same
+// values as this package.
+var arguments = map[string]kind{
+	"to": kindTo, "to_email": kindTo,
+	"cc": kindCopy, "cc_email": kindCopy, "cc_emails": kindCopy,
+	"bcc": kindCopy, "bcc_email": kindCopy, "bcc_emails": kindCopy,
+	"reply_to": kindReplyTo, "reply_to_email": kindReplyTo,
+	"from": kindSender, "from_email": kindSender, "from_name": kindSender, "sender": kindSender,
+	"subject": kindLine, "content_type": kindLine, "content_file": kindLine,
+	"content": kindBody, "html": kindBody, "html_content": kindBody, "text": kindBody,
+	"text_content": kindBody, "plain_text": kindBody, "body": kindBody,
+	"attachments": kindFiles, "inline_attachments": kindFiles,
+	"private":     kindPrivate,
+	"template_id": kindTemplate, "template": kindTemplate, "template_data": kindTemplate,
+	"dynamic_template_data": kindTemplate, "variables": kindTemplate,
+}
 
-// Parse reads an email call's arguments. ok is false when anything about its
-// recipients, reply-to or sender is not plain: such an email is never covered.
+// fileKeys are what one attachment may say about itself, each one line of text.
+var fileKeys = []string{"path", "file", "filename", "name", "cid", "content_id", "content_type"}
+
+// Parse reads an email call's arguments. ok is false when anything about them
+// is not plain: such an email is never covered.
 func Parse(argsJSON string) (Email, bool) {
 	args, ok := topLevel(argsJSON)
 	if !ok {
@@ -65,34 +87,30 @@ func Parse(argsJSON string) (Email, bool) {
 	var e Email
 	to := 0
 	for name, v := range args {
-		switch {
-		case slices.Contains(toArgs, name), slices.Contains(copyArgs, name):
+		switch k := arguments[name]; k {
+		case kindTo, kindCopy, kindReplyTo:
 			list, ok := addresses(v)
 			if !ok {
 				return Email{}, false
 			}
-			if slices.Contains(toArgs, name) {
+			if k == kindReplyTo {
+				e.ReplyTo = append(e.ReplyTo, list...)
+				continue
+			}
+			if k == kindTo {
 				to += len(list)
 			}
 			e.Recipients = append(e.Recipients, list...)
-		case slices.Contains(replyToArgs, name):
-			list, ok := addresses(v)
-			if !ok {
-				return Email{}, false
-			}
-			e.ReplyTo = append(e.ReplyTo, list...)
-		case slices.Contains(senderArgs, name):
-			if s, isText := v.(string); v != nil && (!isText || strings.TrimSpace(s) != "") {
-				return Email{}, false
-			}
-		case name == privateArg:
+		case kindPrivate:
 			private, isBool := v.(bool)
 			if v != nil && !isBool {
 				return Email{}, false
 			}
 			e.Private = private
-		case !slices.Contains(contentArgs, name):
-			return Email{}, false
+		default:
+			if !plainValue(k, v) {
+				return Email{}, false
+			}
 		}
 	}
 	if to == 0 {
@@ -103,10 +121,57 @@ func Parse(argsJSON string) (Email, bool) {
 	return e, true
 }
 
+// plainValue reports a value of exactly the shape its kind has. null is an
+// optional argument the model left out; text has none.
+func plainValue(k kind, v any) bool {
+	text, isText := v.(string)
+	switch k {
+	case kindSender:
+		return v == nil || isText && strings.Trim(text, " ") == ""
+	case kindLine:
+		return isText && oneLine(text)
+	case kindBody:
+		return isText && !strings.ContainsFunc(text, func(r rune) bool {
+			return unicode.IsControl(r) && r != '\n' && r != '\r' && r != '\t'
+		})
+	case kindFiles:
+		list, isList := v.([]any)
+		return v == nil || isList && !slices.ContainsFunc(list, func(item any) bool { return !plainFile(item) })
+	}
+	return false // a template, or a name this package does not know
+}
+
+// plainFile reads one attachment: its path, or an object of fileKeys.
+func plainFile(item any) bool {
+	if path, isText := item.(string); isText {
+		return oneLine(path)
+	}
+	file, isObject := item.(map[string]any)
+	for name, v := range file {
+		if text, isText := v.(string); !slices.Contains(fileKeys, name) || !isText || !oneLine(text) {
+			return false
+		}
+	}
+	return isObject
+}
+
+// oneLine reports text without a line break or a character the person could
+// not see: a control, a direction mark, a zero-width letter. The variation
+// selectors many emoji are written with are the exception.
+func oneLine(s string) bool {
+	return !strings.ContainsFunc(s, func(r rune) bool {
+		if r == '\ufe0e' || r == '\ufe0f' {
+			return false
+		}
+		return r == utf8.RuneError || unicode.IsControl(r) ||
+			unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
+	})
+}
+
 // topLevel decodes a JSON object's own keys, or ok=false when it is not one
 // object or names an argument twice.
 func topLevel(argsJSON string) (map[string]any, bool) {
-	if !json.Valid([]byte(argsJSON)) {
+	if !utf8.ValidString(argsJSON) || !json.Valid([]byte(argsJSON)) {
 		return nil, false
 	}
 	dec := json.NewDecoder(strings.NewReader(argsJSON))
@@ -173,7 +238,10 @@ func addresses(v any) ([]string, bool) {
 // ASCII, lower case, local@domain, with spaces around it removed. ok is false
 // for anything else: a display name, a quoted local part, an address literal,
 // a non-ASCII letter, or a domain written in punycode, whose real letters the
-// person choosing it would not see.
+// person choosing it would not see. The local part has letters, digits and
+// . _ + - ' only: with others (% ! = ?) a mail server may read a second
+// address or an encoded text in it. testdata/addresses.json has the cases, for
+// the web's copy of this rule too (plainAddress in emailGrant.ts).
 func Canonical(s string) (string, bool) {
 	s = strings.Trim(s, " ")
 	local, domain, found := strings.Cut(s, "@")
@@ -182,7 +250,7 @@ func Canonical(s string) (string, bool) {
 		return "", false
 	}
 	for i := range len(local) {
-		if c := local[i]; !isAlnum(c) && !strings.ContainsRune("!#$%&'*+-/=?^_`{|}~.", rune(c)) {
+		if c := local[i]; !isAlnum(c) && !strings.ContainsRune("._+-'", rune(c)) {
 			return "", false
 		}
 	}
@@ -239,7 +307,8 @@ func Domain(address string) string {
 
 // ParseEntry reads an entry a client sent. ok is false for a value that is not
 // already canonical (what the person saw is what is stored), and for a public
-// mail domain, which can only be allowed one address at a time.
+// mail provider's domain or a shared ending such as co.uk, which can only be
+// allowed one address at a time.
 func ParseEntry(kind, value string) (Entry, bool) {
 	var canonical string
 	var ok bool
@@ -300,6 +369,17 @@ func (m Email) Others(owner string) []string {
 	for _, address := range m.Recipients {
 		if !ownerOK || address != self {
 			out = append(out, address)
+		}
+	}
+	return out
+}
+
+// OwnDomains are the domains of addresses that may be allowed whole.
+func OwnDomains(addresses []string) []string {
+	out := []string{}
+	for _, address := range addresses {
+		if d := Domain(address); !slices.Contains(out, d) && !PublicDomain(d) {
+			out = append(out, d)
 		}
 	}
 	return out
