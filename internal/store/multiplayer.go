@@ -277,11 +277,12 @@ func (s *Store) mutateConversationMultiplayer(
 		return nil, ErrArchivedNotShareable
 	}
 	// A Lockdown chat is never shared: Multiplayer cannot be turned on and no
-	// one can be added. The one Lockdown chat that can already be Multiplayer
-	// is one shared before FLEET_LOCKDOWN_ONLY was turned on; its owner may
-	// still take people off it (or turn it off), which only narrows a list
-	// nobody can use while the switch is on.
-	if multiplayer && s.sealed(lockdown) && (!curMultiplayer || !narrowsMultiplayerAccess(curParticipants, curExcluded, nextParticipants, nextExcluded)) {
+	// one can be added, not even to the list of a chat that is not
+	// Multiplayer. The one Lockdown chat that can already be Multiplayer is
+	// one shared before FLEET_LOCKDOWN_ONLY was turned on; its owner may still
+	// take people off it (or turn it off), which only narrows a list nobody
+	// can use while the switch is on.
+	if s.sealed(lockdown) && ((multiplayer && !curMultiplayer) || !narrowsMultiplayerAccess(curParticipants, curExcluded, nextParticipants, nextExcluded)) {
 		return nil, ErrArchivedNotShareable
 	}
 	// Anyone explicitly excluded is removed from explicit participants so the

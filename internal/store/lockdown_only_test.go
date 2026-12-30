@@ -116,6 +116,13 @@ func TestLockdownOnlyRefusesWideningMultiplayer(t *testing.T) {
 		if _, err := s.SetConversationMultiplayer(ctx, owner, convID, true, []string{mate, other}, nil); !errors.Is(err, ErrArchivedNotShareable) {
 			t.Errorf("SetConversationMultiplayer(participants +other) err = %v; want ErrArchivedNotShareable", err)
 		}
+		private, err := s.CreateConversation(ctx, owner, "Private pre-switch chat", "victoria", "", false)
+		if err != nil {
+			t.Fatalf("CreateConversation: %v", err)
+		}
+		if _, err := s.UpdateConversationMultiplayerAccess(ctx, owner, private.ID, []string{other}, nil); !errors.Is(err, ErrArchivedNotShareable) {
+			t.Errorf("UpdateConversationMultiplayerAccess(add, Multiplayer off) err = %v; want ErrArchivedNotShareable", err)
+		}
 		if c, _ := s.Get(ctx, owner, convID); c == nil || containsEmail(c.MultiplayerParticipants, other) {
 			t.Errorf("participants after the refusals = %v; want %s not added", c.MultiplayerParticipants, other)
 		}
