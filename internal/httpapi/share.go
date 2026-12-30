@@ -634,6 +634,23 @@ func (s *Server) projectConvIDsBestEffort(ctx context.Context, projectID string)
 	return ids
 }
 
+// SettleLockdownOnlyMultiplayer runs at boot, before the listeners start.
+// Under FLEET_LOCKDOWN_ONLY a chat made before the switch admits nobody but
+// its owner (store.SetLockdownOnly), but what its participants left in it
+// while they could take part (a pending approval card, a queued message, a
+// patrol) is still theirs and still waiting. Nothing else revokes it: the
+// switch is not a roster change, so no write runs the revocation that removing
+// a person runs. This runs that revocation for every chat that may hold such
+// an item, so a participant's card is rejected as on removal instead of
+// staying decidable by someone who can no longer open the chat, or stranding
+// the owner behind it. A no-op without the switch.
+func (s *Server) SettleLockdownOnlyMultiplayer(ctx context.Context) {
+	if s.cfg == nil || !s.cfg.LockdownOnly {
+		return
+	}
+	s.reconcileAllMultiplayerAccess(ctx)
+}
+
 func (s *Server) reconcileAllMultiplayerAccess(ctx context.Context, extraConvIDs ...string) {
 	seen := make(map[string]bool)
 	var convIDs []string

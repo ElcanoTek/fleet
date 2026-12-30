@@ -292,9 +292,12 @@ func (s *Store) mutateConversationMultiplayer(
 	// column is false and whose Multiplayer settings predate it. Its owner may
 	// still narrow those (turn Multiplayer off, remove people), which is all
 	// the share dialog offers on such a chat; anything that would admit
-	// someone the stored settings did not is refused.
-	if multiplayer && (lockdown || s.lockdownOnly) &&
-		multiplayerWidens(curMultiplayer, curParticipants, curExcluded, nextParticipants, nextExcluded) {
+	// someone the stored settings did not, now or once Multiplayer or the
+	// switch is turned on again, is refused, whether or not this write
+	// leaves Multiplayer on.
+	sealed := lockdown || s.lockdownOnly
+	if sealed && ((multiplayer && !curMultiplayer) ||
+		multiplayerListsWiden(curParticipants, curExcluded, nextParticipants, nextExcluded)) {
 		return nil, ErrArchivedNotShareable
 	}
 
@@ -303,6 +306,19 @@ func (s *Store) mutateConversationMultiplayer(
 
 	var res sql.Result
 	switch {
+	case multiplayer && sealed:
+		// Narrowing a sealed chat that was in Multiplayer before the switch
+		// (the check above refused anything else): only the lists change.
+		// The team stamp is left as it is, never set to the owner's team now,
+		// which would open the chat's read-only team view to that team.
+		res, err = tx.ExecContext(ctx, `
+			UPDATE conversations SET
+				multiplayer_participants = $1,
+				multiplayer_excluded = $2,
+				updated_at = $3
+			WHERE id = $4 AND user_email = $5 AND deleted_at IS NULL AND archived_at IS NULL`,
+			partJSON, exclJSON, now, convID, ownerEmail,
+		)
 	case !multiplayer:
 		// Turning off multiplayer clears multiplayer = FALSE. Preserve
 		// team_visible and the team audience stamp ONLY when the conversation
@@ -397,15 +413,11 @@ func (s *Store) mutateConversationMultiplayer(
 	return updated, nil
 }
 
-// multiplayerWidens reports whether moving a chat's Multiplayer settings from
-// (curMultiplayer, curParticipants, curExcluded) to Multiplayer on with
-// nextParticipants and nextExcluded could admit someone who was not admitted
-// before: turning Multiplayer on, naming a participant who was not one (or
-// was excluded), or dropping an exclusion.
-func multiplayerWidens(curMultiplayer bool, curParticipants, curExcluded, nextParticipants, nextExcluded []string) bool {
-	if !curMultiplayer {
-		return true
-	}
+// multiplayerListsWiden reports whether moving a chat's Multiplayer lists
+// from (curParticipants, curExcluded) to (nextParticipants, nextExcluded)
+// could admit someone who was not admitted before: naming a participant who
+// was not one (or was excluded), or dropping an exclusion.
+func multiplayerListsWiden(curParticipants, curExcluded, nextParticipants, nextExcluded []string) bool {
 	for _, p := range nextParticipants {
 		if !containsEmail(curParticipants, p) || containsEmail(curExcluded, p) {
 			return true

@@ -1193,6 +1193,10 @@ func run() error {
 		pool.Run(ctx)
 	}()
 
+	// FLEET_LOCKDOWN_ONLY: revoke what Multiplayer participants of chats made
+	// before the switch left waiting in them, before anyone can act on it.
+	chatSrv.SettleLockdownOnlyMultiplayer(ctx)
+
 	errCh := make(chan error, 4) // three listeners + the ownership watch
 	go func() {
 		// A panic in the serve loop triggers graceful shutdown (errCh) rather than

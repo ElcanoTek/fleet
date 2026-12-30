@@ -372,7 +372,10 @@ func (s *Store) ListProjectTeamConversations(ctx context.Context, callerEmail, p
 	}
 	callerCanParticipate := caller.Role != RoleViewer
 	for i := range list {
-		if list[i].Multiplayer && (!callerCanParticipate || list[i].Lockdown || containsEmail(list[i].MultiplayerExcluded, callerEmail)) {
+		// Under FLEET_LOCKDOWN_ONLY every chat is a Lockdown chat, which
+		// admits nobody but its owner (multiplayerAdmits).
+		lockdown := list[i].Lockdown || (s.lockdownOnly && normalizeEmail(list[i].UserEmail) != callerEmail)
+		if list[i].Multiplayer && (!callerCanParticipate || lockdown || containsEmail(list[i].MultiplayerExcluded, callerEmail)) {
 			list[i].Multiplayer = false
 		}
 		list[i].MultiplayerExcluded = nil

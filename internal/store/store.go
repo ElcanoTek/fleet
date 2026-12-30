@@ -2317,11 +2317,12 @@ func (s *Store) ListTeamConversations(ctx context.Context, callerEmail string) (
 	}
 	// Belt-and-suspenders: never serialize a teammate's share token or
 	// exclusion list, and mask Multiplayer = false if the caller cannot
-	// participate in multiplayer (excluded, viewer, or lockdown).
+	// participate in multiplayer (excluded, viewer, or lockdown, which under
+	// FLEET_LOCKDOWN_ONLY is every chat).
 	callerCanParticipate := caller.Role != RoleViewer
 	for i := range list {
 		list[i].ShareToken = ""
-		if list[i].Multiplayer && (normalizeEmail(list[i].UserEmail) != callerEmail && (!callerCanParticipate || list[i].Lockdown || containsEmail(list[i].MultiplayerExcluded, callerEmail))) {
+		if list[i].Multiplayer && (normalizeEmail(list[i].UserEmail) != callerEmail && (!callerCanParticipate || list[i].Lockdown || s.lockdownOnly || containsEmail(list[i].MultiplayerExcluded, callerEmail))) {
 			list[i].Multiplayer = false
 		}
 		list[i].MultiplayerExcluded = nil

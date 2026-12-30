@@ -49,15 +49,28 @@ halves of the rule read it alongside the column:
 - **Access.** The one access rule (`multiplayerAdmits`) refuses every
   participant, so `GetMultiplayerConversation`, the shared listing, turn and
   approval writes (`lockAndVerifyOwnedOrMultiplayerTx`), approval resume and
-  team links all treat such a chat as closed. A teammate on the chat's team
-  keeps the team share's read-only view when the chat is also shared with the
-  team, exactly as for an excluded teammate.
+  team links all treat such a chat as closed, and the team and project
+  listings (`ListTeamConversations`, `ListProjectTeamConversations`) report it
+  to a teammate as not Multiplayer. A teammate on the chat's team keeps the
+  team share's read-only view when the chat is also shared with the team,
+  exactly as for an excluded teammate.
 - **Writes.** `SetConversationMultiplayer` and
   `UpdateConversationMultiplayerAccess` refuse (409, `ErrArchivedNotShareable`)
   any change that would admit someone the stored settings did not: turning
   Multiplayer on, naming a new participant, or dropping an exclusion
-  (`multiplayerWidens`). Turning Multiplayer off and removing people still
-  work, which is what the share dialog offers on such a chat (#2480).
+  (`multiplayerListsWiden`), whether or not the write leaves Multiplayer on, so
+  nothing widens the lists for when the switch is turned off again. Turning
+  Multiplayer off and removing people still work, which is what the share
+  dialog offers on such a chat (#2480). A removal that leaves Multiplayer on
+  writes only the lists: it never stamps the chat to the owner's team, which
+  would open its read-only team view.
+- **What participants left behind.** At boot, before the listeners start,
+  `Server.SettleLockdownOnlyMultiplayer` runs the same revocation that
+  removing a person runs (`reconcileAllMultiplayerAccess`) over every chat in
+  Multiplayer or holding a pending card, queued message or patrol: a
+  participant's pending approval card is rejected, their queued messages are
+  removed and their patrols cancelled, so nobody who can no longer open the
+  chat decides a card in it, and the owner is not left behind one.
 
 The stored Multiplayer settings are left as they are, so turning the switch off
 again restores the chat as it was.

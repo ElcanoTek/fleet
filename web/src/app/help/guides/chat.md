@@ -2375,7 +2375,9 @@ you share it yourself. When Multiplayer mode is on:
 - A chat in **Lockdown** is never in Multiplayer mode. When your admin makes
   every chat a Lockdown chat, that includes chats from before: one that was
   already in Multiplayer mode is closed to everyone but its owner, and the
-  share dialog offers only **Turn off** and **Remove** on it.
+  share dialog offers only **Turn off** and **Remove** on it. What the other
+  people in it left waiting there (an approval card, a queued message, a
+  patrol) is cancelled, as when the owner removes someone.
 
 **Transferring a chat.** To hand a chat to someone else, with its dashboard,
 files and patrols, open the chat's `⋯` menu in the sidebar and choose
