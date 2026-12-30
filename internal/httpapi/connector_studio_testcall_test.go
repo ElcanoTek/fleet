@@ -89,7 +89,7 @@ type saveAndTestFixture struct {
 	upstream *httptest.Server
 	mu       sync.Mutex
 	calls    []upstreamCall
-	fail     bool
+	fail     int // the status the upstream fails with; 0 = it works
 }
 
 func (f *saveAndTestFixture) received() []upstreamCall {
@@ -110,8 +110,8 @@ func newSaveAndTestFixture(t *testing.T) *saveAndTestFixture {
 		fail := f.fail
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		if fail {
-			w.WriteHeader(http.StatusInternalServerError)
+		if fail != 0 {
+			w.WriteHeader(fail)
 			_, _ = w.Write([]byte(`{"error":"login form changed"}`))
 			return
 		}
@@ -245,22 +245,30 @@ func TestSaveAndTest_FailedSaveRunsNoTest(t *testing.T) {
 	}
 }
 
-// A test that fails fails the approval, and says the connector was saved.
+// A test the API refuses fails the approval; one it answered with a 500 may
+// have acted, so its outcome is unknown. Both say the connector was saved.
 func TestSaveAndTest_FailedTestSaysTheConnectorWasSaved(t *testing.T) {
 	t.Parallel()
-	f := newSaveAndTestFixture(t)
-	f.fail = true
-	reply := f.run(t, f.args(`"test_call":{"tool_name":"archive_item","tool_args":{"id":"c-1"}}`))
-	if reply["is_err"] != true {
-		t.Fatalf("reply = %#v, want a failure", reply)
-	}
-	for _, want := range []string{"the connector was saved, but its test run failed", "mcp_acme_ads_archive_item", "login form changed", `"status": "connected"`} {
-		if !strings.Contains(f.st.result, want) {
-			t.Fatalf("outcome %q lacks %q", f.st.result, want)
+	for status, want := range map[int]struct {
+		field, says string
+	}{
+		http.StatusUnprocessableEntity: {"is_err", "the connector was saved, but its test run failed"},
+		http.StatusInternalServerError: {"execution_unknown", "the connector was saved, but its test run ended without a clear result"},
+	} {
+		f := newSaveAndTestFixture(t)
+		f.fail = status
+		reply := f.run(t, f.args(`"test_call":{"tool_name":"archive_item","tool_args":{"id":"c-1"}}`))
+		if reply[want.field] != true || f.st.unknown != (want.field == "execution_unknown") {
+			t.Fatalf("%d: reply = %#v, want %s", status, reply, want.field)
 		}
-	}
-	if f.savedConnectors(t) != 1 {
-		t.Fatal("the connector should stay saved when its test fails")
+		for _, w := range []string{want.says, "mcp_acme_ads_archive_item", "login form changed", `"status": "connected"`} {
+			if !strings.Contains(f.st.result, w) {
+				t.Fatalf("%d: outcome %q lacks %q", status, f.st.result, w)
+			}
+		}
+		if f.savedConnectors(t) != 1 {
+			t.Fatal("the connector should stay saved when its test fails")
+		}
 	}
 }
 

@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-30
 - **Deciders:** fleet maintainers
-- **Relates to:** [ADR-0083](0083-a-settled-approval-card-may-start-one-chat-turn.md)
+- **Relates to:** [ADR-0083](0083-a-settled-approval-card-may-start-a-turn.md)
   (a failed approved action starts one recovery turn; this narrows "failed")
 - **Design notes:** [`APPROVAL-CARDS.md`](../APPROVAL-CARDS.md#what-an-approved-actions-end-is-called),
   [`RESUME-AFTER-APPROVAL.md`](../RESUME-AFTER-APPROVAL.md)

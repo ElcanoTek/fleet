@@ -283,6 +283,7 @@
     "file unavailable",
     "file_names must pair 1:1 with files",
     "file_names requires files",
+    "fleet hit an internal error while the action ran",
     "forbidden",
     "forbidden — not an admin",
     "forbidden — only an admin can turn a skill on for everyone",
@@ -3788,6 +3789,14 @@
       "message": "the connector name {0} is already a built-in connector's, so a test under it would not reach the saved connector; save it under another name",
       "fields": [
         "%q"
+      ]
+    },
+    {
+      "message": "the connector was saved, but its test run ended without a clear result.\nTest run: {0}\nError: {1}\nSave result:\n{2}",
+      "fields": [
+        "%s",
+        "%w",
+        "%s"
       ]
     },
     {

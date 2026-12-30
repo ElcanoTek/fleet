@@ -261,11 +261,10 @@ func (s *Server) runStagedConnectorSaveAndTest(ctx context.Context, approval *st
 	full, text, testErr := s.runConnectorTestCall(ctx, approval, saved, tc)
 	if testErr != nil {
 		savedText, _ := json.MarshalIndent(saved, "", "  ")
-		ended := "failed"
 		if mayHaveTakenEffect(testErr) {
-			ended = "ended without a clear result"
+			return "", fmt.Errorf("the connector was saved, but its test run ended without a clear result.\nTest run: %s\nError: %w\nSave result:\n%s", full, testErr, savedText)
 		}
-		return "", fmt.Errorf("the connector was saved, but its test run %s.\nTest run: %s\nError: %w\nSave result:\n%s", ended, full, testErr, savedText)
+		return "", fmt.Errorf("the connector was saved, but its test run failed.\nTest run: %s\nError: %w\nSave result:\n%s", full, testErr, savedText)
 	}
 	out := make(map[string]any)
 	for k, v := range saved {
