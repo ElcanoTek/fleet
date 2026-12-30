@@ -56,6 +56,12 @@ const (
 	MethodBearer AuthMethod = "bearer"
 	// MethodAdminKey is the bootstrap ADMIN_API_KEY.
 	MethodAdminKey AuthMethod = "admin_key"
+	// MethodMessenger is a button pressed in a linked chat app
+	// (docs/SLACK-APPROVALS.md): the app signed the request, and the press came
+	// from the one chat user the account linked itself to. It only ever reaches
+	// the approval decision, in-process, and carries KeyAccountID so Resolve
+	// admits it for the account that was linked and no later one.
+	MethodMessenger AuthMethod = "messenger"
 )
 
 // Session is the session claim a MethodSession principal carries: what the
@@ -95,8 +101,8 @@ type Principal struct {
 	Scopes []string
 	// KeyID is the API key's id, for an API-key or bearer principal.
 	KeyID string
-	// KeyAccountID is the account id (core.users.id) the user API key that
-	// named Email is bound to, or "" when no user key did or the key is not
+	// KeyAccountID is the account id (core.users.id) the user API key (or the
+	// chat-app link) that named Email is bound to, or "" when no user key did or the key is not
 	// bound yet. Resolve admits such a principal only for that account: a key
 	// acts as the account it was minted for, never as a later account created
 	// under the same email.
@@ -126,7 +132,7 @@ func (p Principal) IsBrowserSession() bool {
 // browser, so a cross-site request cannot carry it.
 func (p Principal) IsCredential() bool {
 	switch p.AuthMethod {
-	case MethodAPIKey, MethodBearer, MethodAdminKey:
+	case MethodAPIKey, MethodBearer, MethodAdminKey, MethodMessenger:
 		return true
 	case MethodSession, MethodGateway:
 		return false

@@ -80,6 +80,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/scheduledrun"
 	"github.com/ElcanoTek/fleet/internal/secretbox"
 	"github.com/ElcanoTek/fleet/internal/sharedfiles"
+	"github.com/ElcanoTek/fleet/internal/slackapp"
 	"github.com/ElcanoTek/fleet/internal/store"
 	"github.com/ElcanoTek/fleet/internal/taskrun"
 	"github.com/ElcanoTek/fleet/internal/tools"
@@ -706,6 +707,10 @@ func run() error {
 		chatOpts = append(chatOpts, httpapi.WithPush(pushSvc))
 	}
 
+	if slack := connectSlack(ownedCtx); slack != nil {
+		chatOpts = append(chatOpts, httpapi.WithApprovalMessenger(slack))
+	}
+
 	// Task notifier (email/webhook/Web Push) — built here, before the runner
 	// pool, because the budget gate below reuses the SAME delivery pipeline for
 	// its soft-limit alerts (#601 part 2). See buildTaskNotifier.
@@ -1198,6 +1203,8 @@ func run() error {
 	serveInBackground("orchestrator", orchServer, errCh)
 	serveInBackground("web", webServer, errCh) // nil (skipped) when FLEET_WEB_ADDR=off
 	startApprovalSweepers(ctx, chatSrv)
+	// Approval cards in a connected chat app; returns at once without one.
+	go chatSrv.RunApprovalMessengers(ctx)
 	// One maintenance loop drives every periodic reclaimer on the box (chat
 	// retention sweeps, attachment + temp-upload files, orphan workspaces,
 	// stale git worktrees). See startMaintenanceLoop.
@@ -1356,6 +1363,22 @@ func startApprovalSweepers(ctx context.Context, chatSrv *httpapi.Server) {
 			}
 		}
 	}()
+}
+
+// connectSlack returns the operator's Slack app (docs/SLACK-APPROVALS.md), or
+// nil. A half-made setup leaves the feature off and says so: approvals work in
+// fleet without it, so it is no reason to refuse to start.
+func connectSlack(ctx context.Context) *slackapp.App {
+	app, err := slackapp.New(slackapp.Load())
+	switch {
+	case errors.Is(err, slackapp.ErrNotConfigured):
+		return nil
+	case err != nil:
+		logging.From(ctx).Error("approvals in Slack are off", "err", err)
+		return nil
+	}
+	logging.From(ctx).Info("approvals in Slack: enabled")
+	return app
 }
 
 // keepChatScheduleCascade runs db.KeepChatScheduleCascade (5s doubling to a

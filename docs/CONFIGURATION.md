@@ -370,6 +370,9 @@ client bundle's manifest names them, and fleet admits them at startup ([MCP-BUND
 | `FLEET_VAPID_PUBLIC_KEY` | string | — | server | Web Push VAPID public key (`fleet generate-vapid-keys`). Push is off unless all three VAPID keys are set. |
 | `FLEET_VAPID_PRIVATE_KEY` | string | — | server | Web Push VAPID private key. **Secret.** |
 | `FLEET_VAPID_CONTACT` | string | — | server | Web Push VAPID contact (mailto: or https: URL). |
+| `FLEET_SLACK_BOT_TOKEN` | string | — | server | Bot token of your Slack app (xoxb-…). With FLEET_SLACK_SIGNING_SECRET, people can link Slack and answer approvals there (docs/SLACK-APPROVALS.md). Off unless both are set. **Secret.** |
+| `FLEET_SLACK_SIGNING_SECRET` | string | — | server | Signing secret of the same Slack app; every request from Slack is checked with it. **Secret.** |
+| `FLEET_SLACK_API_URL` | url | `https://slack.com/api` | server | Slack API address, for tests against a stand-in on this machine. Only a loopback IP address is accepted. |
 | `FLEET_PUSH_ON_TASK_COMPLETE` | strict-bool | `true` | server | Push when a task finishes. *Validated at boot*. |
 | `FLEET_PUSH_ON_APPROVAL_REQUEST` | strict-bool | `true` | server | Push when an approval is requested. *Validated at boot*. |
 
@@ -525,6 +528,7 @@ client bundle's manifest names them, and fleet admits them at startup ([MCP-BUND
 | `E2E_RUN_DIR` | path | `.e2e-run` | test | e2e-boot-server.sh: directory for the run's logs and throwaway Postgres cluster. *Process env only* (fleet's env-file loader does not admit it; export it). |
 | `E2E_PG_THROWAWAY` | bool | `0` | test | e2e-boot-server.sh: with no E2E_DATABASE_DSN, always start a throwaway Postgres cluster instead of using one found on 127.0.0.1:5432. *Process env only* (fleet's env-file loader does not admit it; export it). |
 | `E2E_PG_PORT` | int | `55433` | test | e2e-boot-server.sh: port of the throwaway Postgres cluster. *Process env only* (fleet's env-file loader does not admit it; export it). |
+| `E2E_OUTSIDE_PORT` | int | `18095` | test | e2e-boot-server.sh: port of the live suite's stand-in Slack and recording email connector (web/e2e/live/support/outside.mjs). *Process env only* (fleet's env-file loader does not admit it; export it). |
 | `E2E_PID_FILE` | path | — | test | e2e-boot-server.sh: file the server pids are recorded in, so make verify-live can stop them if the boot script dies first. *Process env only* (fleet's env-file loader does not admit it; export it). |
 | `E2E_FRESH_SERVER` | bool | `0` | test | web/playwright.config.ts: never reuse a server already on the e2e port (make verify-live). *Process env only* (fleet's env-file loader does not admit it; export it). |
 | `E2E_BROWSER_CHANNEL` | string | — | test | web/playwright.config.ts: installed browser channel for the live project (chrome); make verify-live sets chrome when Google Chrome is installed. *Process env only* (fleet's env-file loader does not admit it; export it). |

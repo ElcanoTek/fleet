@@ -167,6 +167,8 @@ their place.
   sent**.
 - The terminal chat client and approvals from outside the web page send the
   staged email or decline; they do not edit. They show nothing about drafts.
+  A Slack message about an email edited here changes to the approved one
+  ([SLACK-APPROVALS.md](SLACK-APPROVALS.md)).
 - The time a card waits does not change.
 
 ## Tests

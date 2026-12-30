@@ -563,6 +563,7 @@ func parentOwnedRuntimeEnvNames(bundle *clientconfig.Bundle) []string {
 		"OPENROUTER_API_KEY", "FLEET_SERVER_TOKEN", "ADMIN_API_KEY",
 		"DATABASE_URL", "DB_PASSWORD",
 		"TAVILY_API_KEY", "BROWSERBASE_API_KEY", "FLEET_SMTP_PASSWORD", "FLEET_WEBHOOK_SECRET", "FLEET_VAPID_PRIVATE_KEY",
+		"FLEET_SLACK_BOT_TOKEN", "FLEET_SLACK_SIGNING_SECRET",
 		// Retired (ADR-0096, ADR-0098) but still stripped: systemd hands a
 		// stale value in the env file to the process all the same.
 		"FLEET_ACCOUNT_EVENTS_URL", "FLEET_ACCOUNT_EVENTS_SECRET",

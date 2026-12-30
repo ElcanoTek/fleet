@@ -583,6 +583,7 @@
     "the body is longer than 1 MiB: shorten it",
     "the body is plain text and cannot contain HTML tags: remove them",
     "the browser session has ended",
+    "the chat app cannot be reached; try again in a moment",
     "the chat is archived or Lockdown",
     "the chat made with this client_request_id was deleted; retry with a new one",
     "the chat no longer exists",
@@ -635,6 +636,7 @@
     "this action is not running: decline it instead",
     "this authorization server requires a client secret (it accepts no public clients) — add the OAuth client's secret along with its client ID",
     "this card does not offer editing one of the changed fields: reload it and try again",
+    "this chat app is not connected",
     "this chat is archived; unarchive it before running a patrol or timer",
     "this chat is archived; unarchive it before starting a patrol or timer",
     "this chat is being deleted",
@@ -696,6 +698,8 @@
     "you are not in a team yet, so there is nobody to share this chat with",
     "you are not in a team, so there are no team chats to use this memory in",
     "you chose to decline emails like this one in this chat, so the edited email cannot be sent",
+    "your account is already linked",
+    "your account is not linked",
     "your budget could not be checked, so nothing was sent; try again in a moment"
   ],
   "formatted": [

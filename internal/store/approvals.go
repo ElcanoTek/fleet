@@ -505,6 +505,10 @@ type Approval struct {
 	// card's settlement starts carries them on and runs in Manual approvals.
 	// Empty for a card the owner's, or a participant's, own turn staged.
 	AdminEmail string
+	// DecidedVia names the chat app the person decided the card in ("slack",
+	// migration 0233, docs/SLACK-APPROVALS.md), written by the claim itself
+	// (WithDecidedVia). Empty for a card decided in fleet, or by nobody.
+	DecidedVia string
 	// EmailGrantJSON names the grants that let this email go without a card
 	// (docs/EMAIL-GRANTS.md): []UsedEmailGrant, written with
 	// the row by ClaimEmailGrantSend. Empty for every other row.
@@ -512,6 +516,22 @@ type Approval struct {
 	// EmailGrantHeld is why the chat's grants, which cover this email, did not
 	// let it go: EmailGrantHeldLimit, or "".
 	EmailGrantHeld string
+}
+
+type decidedViaKey struct{}
+
+// WithDecidedVia returns ctx marked so that an approval claimed with it
+// (ClaimApproval and its narrowed and private forms) records in decided_via
+// that the person decided it in the chat app named via. It travels in the
+// context so the one decision path (httpapi.decideApproval) stays the same
+// whoever calls it.
+func WithDecidedVia(ctx context.Context, via string) context.Context {
+	return context.WithValue(ctx, decidedViaKey{}, via)
+}
+
+func decidedVia(ctx context.Context) string {
+	via, _ := ctx.Value(decidedViaKey{}).(string)
+	return via
 }
 
 // approvalCols is the one column list the full approval readers select
@@ -527,7 +547,7 @@ const approvalCols = `id, conversation_id, user_email, tool_name, args_json, sta
 	is_err, COALESCE(card_json, ''), resume_state, COALESCE(group_id, ''), COALESCE(progress_json, ''),
 	COALESCE(result_card_json, ''), COALESCE(narrowed_json, ''), COALESCE(stop_requested_at, 0), COALESCE(narrowable_arg, ''),
 	private_choice, admin_email, COALESCE(email_edit_json, ''), COALESCE(email_editable_json, ''),
-	COALESCE(email_grant_json, ''), email_grant_held`
+	COALESCE(email_grant_json, ''), email_grant_held, decided_via`
 
 // scanApproval scans one row selected with approvalCols.
 func scanApproval(row rowScanner) (Approval, error) {
@@ -537,7 +557,7 @@ func scanApproval(row rowScanner) (Approval, error) {
 		&a.ArgsJSON, &a.Status, &a.ResultText, &a.CreatedAt, &a.ResolvedAt, &a.ToolCallID, &a.ExpiresAt,
 		&a.MCPServer, &a.MCPAccount, &a.IsErr, &a.CardJSON, &a.ResumeState, &a.GroupID, &a.ProgressJSON, &a.ResultCardJSON,
 		&a.NarrowedJSON, &a.StopRequestedAt, &a.NarrowableArg, &private, &a.AdminEmail, &a.EmailEditJSON, &a.EmailEditableJSON,
-		&a.EmailGrantJSON, &a.EmailGrantHeld)
+		&a.EmailGrantJSON, &a.EmailGrantHeld, &a.DecidedVia)
 	if private.Valid {
 		a.PrivateChoice = &private.Bool
 	}
@@ -1216,9 +1236,9 @@ func (s *Store) claimApprovalTx(ctx context.Context, userEmail, approvalID, resu
 		`UPDATE approvals SET status = 'approved', result_text = $2, resolved_at = $1,
 		        narrowed_json = COALESCE(NULLIF($3, ''), narrowed_json),
 		        private_choice = COALESCE($6::boolean, private_choice),
-		        email_edit_json = COALESCE(NULLIF($7, ''), email_edit_json)
+		        email_edit_json = COALESCE(NULLIF($7, ''), email_edit_json), decided_via = $8
 		 WHERE id = $4 AND user_email = $5 AND `+approvalClaimable,
-		now, resultText, narrowedJSON, approvalID, userEmail, privateChoice, emailEditJSON,
+		now, resultText, narrowedJSON, approvalID, userEmail, privateChoice, emailEditJSON, decidedVia(ctx),
 	)
 	if err != nil {
 		return false, err
@@ -1245,9 +1265,9 @@ func (s *Store) ClaimApproval(ctx context.Context, userEmail, approvalID, newSta
 		return s.claimApprovalForAuthorizedUser(ctx, userEmail, approvalID, resultText, "", "", sql.NullBool{})
 	}
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE approvals SET status = $2, result_text = $3, resolved_at = $1
+		`UPDATE approvals SET status = $2, result_text = $3, resolved_at = $1, decided_via = $6
 		 WHERE id = $4 AND user_email = $5 AND `+approvalClaimable,
-		time.Now().Unix(), newStatus, resultText, approvalID, userEmail,
+		time.Now().Unix(), newStatus, resultText, approvalID, userEmail, decidedVia(ctx),
 	)
 	if err != nil {
 		return false, err

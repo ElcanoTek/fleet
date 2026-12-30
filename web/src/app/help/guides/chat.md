@@ -1638,6 +1638,38 @@ live under **Settings → Admin → Approval alerts**. You can also press `/` or
 the search bar at the top of **Settings** to jump straight to any personal or
 admin setting.
 
+**Approving from Slack.** If your administrator has connected Slack, **Settings →
+General** has a row called **Approve from Slack**. Press **Link Slack**, then
+type the command it shows (`/fleet link` and a code) in any Slack conversation.
+The code works once and expires after 10 minutes. From then on the Fleet bot
+sends you a direct message when a card waits for you, with **Approve**,
+**Reject** and a button that opens the chat. A few things to know:
+
+- The message shows the whole request, such as the full text of an email, and
+  stays in your Slack history. Formatting and images in an email are not shown.
+- **Approve** is missing when the message cannot show all of the request, or when
+  the card has choices Slack cannot show, such as rows to untick or a schedule.
+  A long email is one case. Another is an email with a design: colours, fonts,
+  pictures, buttons or a table, or a formatted one in Hebrew or Arabic. An email
+  of plain paragraphs, lists and links can be approved in Slack. Open the chat to
+  approve the others.
+- Attached files are listed by name and size. What is in them is not shown, so
+  open the chat if you want to look first.
+- The **Private** box of an email is only in the chat. Approve the email there
+  if you want to change it.
+- To change an email before it goes out, use **Edit…** on the card in the chat.
+  The message in Slack then shows the email you sent. **Approve** in Slack sends
+  the email as the message shows it: changes you have open in the chat are not
+  sent, and the card there says so and keeps your text.
+- For a chat in **Lockdown** the message only says that something is waiting.
+- A press counts for that one action, never for the rest of the chat. If the
+  card was already answered or has expired, the message says so and nothing runs.
+- The card in the chat then says **Approved in Slack** or **Rejected in Slack**.
+- The switch in the same row turns the messages off, and **Unlink** (or
+  `/fleet unlink` in Slack) ends the link.
+
+If you do not see the row, Slack is not connected in your deployment.
+
 A deployment can also **group** chosen actions (booking the same plan in
 several external systems, for example): when the assistant asks for two or
 more of them in one reply, they arrive as one card titled **N actions to

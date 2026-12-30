@@ -235,6 +235,11 @@ func (s *Store) ApplyExternalAccess(ctx context.Context, next ExternalAccessStat
 		if _, err := tx.ExecContext(ctx, `UPDATE core.users SET enabled = FALSE, session_salt = $2, updated_at = $3 WHERE email = $1`, next.Email, salt, now); err != nil {
 			return ExternalAccessState{}, false, err
 		}
+		// A disabled account answers nothing from a chat app either, and a
+		// later grant does not bring the old link back: the person links again.
+		if err := endMessengerLinksTx(ctx, tx, next.Email); err != nil {
+			return ExternalAccessState{}, false, err
+		}
 		// What the account chose not to be asked about ends here; enabling it
 		// again does not bring it back.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM chat.email_grants WHERE user_email = $1`, next.Email); err != nil {

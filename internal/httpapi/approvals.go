@@ -3152,6 +3152,11 @@ func (s *Server) approvalClientState(a *store.Approval) map[string]any {
 	for k, v := range s.approvalOutcomeFlags(a) {
 		out[k] = v
 	}
+	if a.DecidedVia != "" {
+		// The chat app the person answered in (docs/SLACK-APPROVALS.md);
+		// absent for a card answered in fleet.
+		out["decided_via"] = a.DecidedVia
+	}
 	if out["execution_unknown"] == true && a.ResultText == approvalExecutingSentinel {
 		out["result_text"] = "Execution outcome could not be recorded. Verify the external result before taking further action."
 	}

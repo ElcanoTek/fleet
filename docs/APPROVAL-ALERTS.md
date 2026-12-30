@@ -13,6 +13,9 @@ the target MCP tool host-side through either the credential-owning MCP broker
 (for bundle connectors) or the user's connected remote MCP overlay (for hosted
 OAuth/API-key connectors like Slack).
 
+An alert is a notice with a link. To let people read the request and answer it in
+a direct message, see [approving from Slack](SLACK-APPROVALS.md).
+
 ## Manifest configuration
 
 Declare an ordered `approval_alerts:` list in `manifest.yaml`:

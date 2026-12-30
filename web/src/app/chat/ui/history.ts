@@ -537,6 +537,8 @@ export type Approval = {
    * message holding that call, so the transcript keeps its live shape.
    */
   toolCallId?: string;
+  /** The chat app the card was answered in ("slack"), absent for fleet itself. */
+  decidedVia?: string;
   /**
    * Unix-seconds default-deny deadline (#225). When > 0 the card renders a
    * countdown and transitions to a timed-out state at this instant; the
@@ -831,6 +833,7 @@ export function hydrateResolvedApproval(p: {
   mcp_server?: string;
   mcp_account?: string;
   tool_call_id?: string;
+  decided_via?: string;
   recorded?: boolean;
   record_running?: boolean;
   not_run?: boolean;
@@ -880,6 +883,7 @@ export function hydrateResolvedApproval(p: {
     mcpServer: p.mcp_server,
     mcpAccount: p.mcp_account,
     toolCallId: p.tool_call_id,
+    decidedVia: p.decided_via || undefined,
     executing: executing || undefined,
   };
 }

@@ -1940,6 +1940,7 @@ func (s *Server) newTurnStager(ctx context.Context, conv *store.Conversation, us
 		push:              s.push,
 		fireAlert: func(approval *store.Approval) {
 			s.fireApprovalAlerts(approval, ownerEmail, conv.Title)
+			s.announceApproval(approval)
 		},
 		bg:                  &s.background,
 		persistenceFailures: &s.approvalPersistenceFailures,

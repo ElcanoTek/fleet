@@ -435,6 +435,9 @@ export type ServerConfig = {
   teamChatsSharedByDefault?: boolean;
   autonomousAccepted?: boolean;
   autonomousPolicyVersion?: number;
+  // The reader has linked a chat app (docs/SLACK-APPROVALS.md), so a card on
+  // screen can be answered outside every browser.
+  approvalMessengers?: boolean;
 };
 
 // parseServerConfigPayload maps GET /api/server-config onto ServerConfig.
@@ -451,6 +454,7 @@ export function parseServerConfigPayload(cfg: {
   team_chats_shared_by_default?: boolean;
   autonomous_accepted?: boolean;
   autonomous_policy_version?: number;
+  approval_messengers?: boolean;
 }): ServerConfig {
   return {
     lockdownAvailable: cfg.lockdown_available === true,
@@ -482,6 +486,7 @@ export function parseServerConfigPayload(cfg: {
       typeof cfg.autonomous_policy_version === "number"
         ? cfg.autonomous_policy_version
         : undefined,
+    approvalMessengers: cfg.approval_messengers === true,
   };
 }
 
@@ -8307,14 +8312,22 @@ export function ChatExperience({
   // While the open conversation is idle and the tab is visible, watch for
   // turns this tab did not start (catchUp): a patrol's, and in a
   // Multiplayer chat another person's. Multiplayer was missing here (QA
-  // #2101): a teammate's message showed only after a reload.
+  // #2101): a teammate's message showed only after a reload. For a reader who
+  // linked a chat app, a card on screen that waits is watched too: it may be
+  // answered there (docs/SLACK-APPROVALS.md).
   const activeIsMultiplayer = Boolean(activeConversation?.multiplayer);
+  const answerableElsewhere = useMemo(
+    () =>
+      Boolean(serverConfig.approvalMessengers) &&
+      cardMessages.some((m) => m.approvals?.some((a) => a.status === "pending")),
+    [serverConfig.approvalMessengers, cardMessages],
+  );
   useEffect(() => {
     const convId = activeConversationId;
     if (
       !convId ||
       isPendingKey(convId) ||
-      (activePatrolCount === 0 && !activeIsMultiplayer) ||
+      (activePatrolCount === 0 && !activeIsMultiplayer && !answerableElsewhere) ||
       isStreaming
     ) {
       return;
@@ -8325,9 +8338,9 @@ export function ChatExperience({
       }
       if (attachedConvIdsRef.current.has(convId)) return;
       void catchUp(convId);
-    }, activeIsMultiplayer ? MULTIPLAYER_POLL_MS : PATROL_TURN_POLL_MS);
+    }, activeIsMultiplayer || answerableElsewhere ? MULTIPLAYER_POLL_MS : PATROL_TURN_POLL_MS);
     return () => window.clearInterval(id);
-  }, [activeConversationId, activePatrolCount, activeIsMultiplayer, isStreaming, attachedConvIdsRef, catchUp]);
+  }, [activeConversationId, activePatrolCount, activeIsMultiplayer, answerableElsewhere, isStreaming, attachedConvIdsRef, catchUp]);
 
   // Stream watchdog. The tab-return listener above only fires on a visibility
   // /focus/online transition, and a phone that unlocks straight back into the

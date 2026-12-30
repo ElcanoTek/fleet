@@ -359,9 +359,14 @@ var preRegistryAllowedEnvVars = map[string]bool{
 	// and never logged or shipped into the sandbox; the public key is served
 	// to browsers. The two flags gate the triggers and default ON when the
 	// keys are configured. FLEET_PUBLIC_URL (above) is reused for deep links.
-	"FLEET_VAPID_PUBLIC_KEY":         true,
-	"FLEET_VAPID_PRIVATE_KEY":        true,
-	"FLEET_VAPID_CONTACT":            true,
+	"FLEET_VAPID_PUBLIC_KEY":  true,
+	"FLEET_VAPID_PRIVATE_KEY": true,
+	"FLEET_VAPID_CONTACT":     true,
+	// Approvals in Slack (docs/SLACK-APPROVALS.md): off unless the token and
+	// the signing secret are both set.
+	"FLEET_SLACK_BOT_TOKEN":          true,
+	"FLEET_SLACK_SIGNING_SECRET":     true,
+	"FLEET_SLACK_API_URL":            true,
 	"FLEET_PUSH_ON_TASK_COMPLETE":    true,
 	"FLEET_PUSH_ON_APPROVAL_REQUEST": true,
 
