@@ -40,7 +40,7 @@ const (
 	// says where to answer it, and fleet sends its token there, so any other
 	// host is refused.
 	serviceHost = "smba.trafficmanager.net"
-	tokenScope  = "https://api.botframework.com/.default"
+	tokenScope  = "https://api.botframework.com/.default" //nolint:gosec // G101: a public scope name, not a credential.
 
 	// callTimeout bounds one request, connection included.
 	callTimeout = 10 * time.Second
@@ -287,10 +287,10 @@ func (a *App) call(ctx context.Context, method, target string, in, out any) erro
 	if err != nil {
 		return err
 	}
-	switch {
-	case status == http.StatusUnauthorized:
+	switch status {
+	case http.StatusUnauthorized:
 		a.forgetToken(token) // revoked, perhaps: the next call signs in again
-	case status == http.StatusTooManyRequests:
+	case http.StatusTooManyRequests:
 		wait := a.retryAfter(header.Get("Retry-After"))
 		a.setPause(wait)
 		return &messenger.Error{Kind: messenger.Limited, Code: "ratelimited", RetryAfter: wait}
@@ -321,7 +321,7 @@ func (a *App) do(req *http.Request) (int, http.Header, []byte, error) {
 // one there is about to end. One caller signs in at a time and the others wait
 // for it; a failure is remembered briefly.
 func (a *App) accessToken(ctx context.Context) (string, error) {
-	if token, err, done := a.keptToken(); done {
+	if token, done, err := a.keptToken(); done {
 		return token, err
 	}
 	select {
@@ -330,7 +330,7 @@ func (a *App) accessToken(ctx context.Context) (string, error) {
 	case <-ctx.Done():
 		return "", &messenger.Error{Kind: messenger.Temporary, Code: "network"}
 	}
-	if token, err, done := a.keptToken(); done {
+	if token, done, err := a.keptToken(); done {
 		return token, err
 	}
 	token, lifetime, err := a.login(ctx)
@@ -353,18 +353,18 @@ func (a *App) accessToken(ctx context.Context) (string, error) {
 }
 
 // keptToken answers from memory; done is false when a sign-in is due.
-func (a *App) keptToken() (token string, err error, done bool) {
+func (a *App) keptToken() (token string, done bool, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()
 	failed := a.loginErr != nil && now.Before(a.loginErrTill)
 	switch {
 	case a.token != "" && (now.Before(a.tokenRenewAt) || (failed && now.Before(a.tokenEndsAt))):
-		return a.token, nil, true
+		return a.token, true, nil
 	case failed:
-		return "", a.loginErr, true
+		return "", true, a.loginErr
 	}
-	return "", nil, false
+	return "", false, nil
 }
 
 func (a *App) forgetToken(token string) {

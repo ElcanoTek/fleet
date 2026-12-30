@@ -82,13 +82,13 @@ func (ms *microsoft) serve(w http.ResponseWriter, r *http.Request) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
 	raw, _ := io.ReadAll(r.Body)
-	switch {
-	case r.URL.Path == "/botframework/openidconfiguration":
+	switch r.URL.Path {
+	case "/botframework/openidconfiguration":
 		_ = json.NewEncoder(w).Encode(map[string]any{"issuer": tokenIssuer, "jwks_uri": ms.URL + "/botframework/keys", "id_token_signing_alg_values_supported": []string{"RS256"}})
-	case r.URL.Path == "/botframework/keys":
+	case "/botframework/keys":
 		ms.keyReads++
 		_ = json.NewEncoder(w).Encode(map[string]any{"keys": ms.keys})
-	case r.URL.Path == "/login/"+testTenant+"/oauth2/v2.0/token":
+	case "/login/" + testTenant + "/oauth2/v2.0/token":
 		ms.logins = append(ms.logins, string(raw))
 		if ms.loginBad != 0 {
 			w.WriteHeader(ms.loginBad)
@@ -261,7 +261,7 @@ func TestTokenIsKept(t *testing.T) {
 	// fleet does not hammer.
 	pass(6 * time.Minute)
 	ms.loginBad = 503
-	if get() != "token-1" || get() != "token-1" || len(ms.logins) != 2 {
+	if first, second := get(), get(); first != "token-1" || second != "token-1" || len(ms.logins) != 2 {
 		t.Fatalf("%d sign-ins", len(ms.logins))
 	}
 	pass(5 * time.Minute)
@@ -478,8 +478,9 @@ func TestLiteral(t *testing.T) {
 func TestRenderKeepsTheWholeValue(t *testing.T) {
 	t.Parallel()
 	body := "Hello,\n\n  indented & <b>\nlast"
-	var lines []string
-	for _, e := range value(body).Items {
+	items := value(body).Items
+	lines := make([]string, 0, len(items))
+	for _, e := range items {
 		lines = append(lines, e.Inlines[0].Text)
 	}
 	if got := strings.ReplaceAll(strings.Join(lines, "\n"), "\u00a0", " "); got != "Hello,\n \n  indented & <b>\nlast" {
@@ -518,7 +519,6 @@ func TestFits(t *testing.T) {
 // ── Inbound ──
 
 type recordingHub struct {
-	mu     sync.Mutex
 	clicks []messenger.Click
 	links  []messenger.LinkAttempt
 	unlink []messenger.Member

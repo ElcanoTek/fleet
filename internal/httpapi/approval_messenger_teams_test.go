@@ -199,11 +199,12 @@ func (f *teamsFixture) linkTeams(account, member string) {
 	}
 }
 
-func (f *teamsFixture) pressCard(member, action, id string, card teamsCall) *httptest.ResponseRecorder {
+// pressCard presses Approve.
+func (f *teamsFixture) pressCard(member, id string, card teamsCall) *httptest.ResponseRecorder {
 	f.t.Helper()
 	_, data := card.buttons()
 	return f.deliver(member, map[string]any{"type": "invoke", "name": "adaptiveCard/action", "replyToId": id,
-		"value": map[string]any{"trigger": "manual", "action": map[string]any{"type": "Action.Execute", "verb": "fleet_" + action, "data": data}}})
+		"value": map[string]any{"trigger": "manual", "action": map[string]any{"type": "Action.Execute", "verb": "fleet_approve", "data": data}}})
 }
 
 // sentCard is the one card sent so far, and its id.
@@ -294,12 +295,12 @@ func TestTeamsClick_ApprovesOnceAndOnlyForItsPerson(t *testing.T) {
 		t.Fatalf("buttons %v", verbs)
 	}
 	// Another linked person, with the very same button data.
-	f.pressCard(teamsOtherID, "approve", id, card)
+	f.pressCard(teamsOtherID, id, card)
 	if got := f.approval(a.ID); got.Status != "pending" || f.broker.count() != 0 {
 		t.Fatalf("another person decided: %s", got.Status)
 	}
 	for range 2 {
-		if rec := f.pressCard(teamsOwnerID, "approve", id, card); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"statusCode":200`) {
+		if rec := f.pressCard(teamsOwnerID, id, card); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"statusCode":200`) {
 			t.Fatalf("%d %s", rec.Code, rec.Body)
 		}
 	}
@@ -335,7 +336,7 @@ func TestTeamsAndSlack_TheFirstAnswerSettlesBoth(t *testing.T) {
 	if verbs, _ := last.buttons(); fmt.Sprint(verbs) != "[open]" {
 		t.Errorf("Teams keeps %v", verbs)
 	}
-	f.pressCard(teamsOwnerID, "approve", id, card)
+	f.pressCard(teamsOwnerID, id, card)
 	if got := f.approval(a.ID); got.Status != "rejected" || f.broker.count() != 0 {
 		t.Fatalf("a later press in Teams: %s, ran %d", got.Status, f.broker.count())
 	}
@@ -351,7 +352,7 @@ func TestTeamsAndSlack_AtTheSameTimeRunOnce(t *testing.T) {
 	card, id := f.sentCard()
 	dm := f.slack.all("chat.postMessage")[0]
 	var wg sync.WaitGroup
-	wg.Go(func() { f.pressCard(teamsOwnerID, "approve", id, card) })
+	wg.Go(func() { f.pressCard(teamsOwnerID, id, card) })
 	wg.Go(func() { f.press(slackPress{action: "approve", at: dm}) })
 	wg.Wait()
 	f.s.background.wg.Wait()
@@ -422,9 +423,9 @@ func TestTeamsLogsCarryNoContent(t *testing.T) {
 	f.linkTeams(slackOwner, teamsOwnerID)
 	a := f.stage("mcp_mail_send_email", slackEmailArgs)
 	card, id := f.sentCard()
-	f.pressCard(teamsOtherID, "approve", id, card)
+	f.pressCard(teamsOtherID, id, card)
 	f.teams.Close() // the update fails
-	f.pressCard(teamsOwnerID, "approve", id, card)
+	f.pressCard(teamsOwnerID, id, card)
 	f.round()
 	if got := f.approval(a.ID); got.Status != "approved" {
 		t.Fatal(got.Status)

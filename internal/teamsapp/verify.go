@@ -26,7 +26,7 @@ import (
 // key is one Microsoft endorses for Teams.
 
 const (
-	tokenIssuer = "https://api.botframework.com"
+	tokenIssuer = "https://api.botframework.com" //nolint:gosec // G101: a public issuer name, not a credential.
 	// endorsement is what a key must carry to speak for Teams; the activity's
 	// channelId must be the same.
 	endorsement = "msteams"
