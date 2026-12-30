@@ -37,6 +37,7 @@
   "gone": "Ta prośba już nie istnieje.",
   "no_access": "Nie możesz już otworzyć tego czatu, więc nie możesz odpowiedzieć na tę prośbę.",
   "unlinked": "To konto {channel} nie jest już połączone z {app}.",
+  "received": "Odebrano. Za chwilę ta wiadomość pokaże wynik.",
   "try_again": "{app} nie może teraz przyjąć Twojej odpowiedzi. Nic nie postanowiono: spróbuj ponownie.",
   "read_only": "Twoje konto w {app} jest tylko do odczytu, więc nic nie postanowiono.",
   "changed": "Ta wiadomość nie zgadza się już z prośbą. Otwórz {app}, aby zdecydować.",

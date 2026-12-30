@@ -2443,6 +2443,7 @@
   "In the sidebar": "In der Seitenleiste",
   "In {0}": "In {0}",
   "In {0}, set {1} to {2} (no client secret is needed). Then in {3}, enable these permissions and click {4}:": "Setzen Sie in {0} {1} auf {2} (ein Client-Secret ist nicht erforderlich). Aktivieren Sie dann in {3} diese Berechtigungen und klicken Sie auf {4}:",
+  "In {0}, open your chat with the app and send it this message:": "Öffnen Sie in {0} Ihren Chat mit der App und senden Sie ihr diese Nachricht:",
   "In {0}, type this command in any conversation and send it. Only you see it:": "Geben Sie diesen Befehl in {0} in einer beliebigen Unterhaltung ein und senden Sie ihn ab. Nur Sie sehen ihn:",
   "In-Chat Patrol & Timer": "Patrouille & Timer im Chat",
   "Inbox": "Posteingang",

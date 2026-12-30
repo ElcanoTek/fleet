@@ -2443,6 +2443,7 @@
   "In the sidebar": "サイドバー内",
   "In {0}": "{0} 内",
   "In {0}, set {1} to {2} (no client secret is needed). Then in {3}, enable these permissions and click {4}:": "{0} で {1} を {2} に設定してください（クライアントシークレットは不要です）。次に {3} で以下の権限を有効にし、{4} をクリックしてください:",
+  "In {0}, open your chat with the app and send it this message:": "{0} でアプリとのチャットを開き、このメッセージを送信してください:",
   "In {0}, type this command in any conversation and send it. Only you see it:": "{0} の任意の会話でこのコマンドを入力して送信してください。あなたにだけ表示されます:",
   "In-Chat Patrol & Timer": "チャット内パトロールとタイマー",
   "Inbox": "受信トレイ",

@@ -2443,6 +2443,7 @@
   "In the sidebar": "في الشريط الجانبي",
   "In {0}": "في {0}",
   "In {0}, set {1} to {2} (no client secret is needed). Then in {3}, enable these permissions and click {4}:": "في {0}، اضبط {1} على {2} (لا حاجة لسر العميل). ثم في {3}، فعّل هذه الصلاحيات وانقر على {4}:",
+  "In {0}, open your chat with the app and send it this message:": "في {0}، افتح محادثتك مع التطبيق وأرسل إليه هذه الرسالة:",
   "In {0}, type this command in any conversation and send it. Only you see it:": "في {0}، اكتب هذا الأمر في أي محادثة وأرسله. لن يراه أحد سواك:",
   "In-Chat Patrol & Timer": "الدورية والمؤقت داخل المحادثة",
   "Inbox": "البريد الوارد",

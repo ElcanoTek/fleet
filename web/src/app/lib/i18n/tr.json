@@ -2443,6 +2443,7 @@
   "In the sidebar": "Kenar çubuğunda",
   "In {0}": "{0} içinde",
   "In {0}, set {1} to {2} (no client secret is needed). Then in {3}, enable these permissions and click {4}:": "{0} içinde {1} ayarını {2} olarak belirleyin (istemci gizli anahtarı gerekmez). Ardından {3} içinde şu izinleri etkinleştirin ve {4} öğesine tıklayın:",
+  "In {0}, open your chat with the app and send it this message:": "{0} içinde uygulamayla olan sohbetinizi açın ve ona bu iletiyi gönderin:",
   "In {0}, type this command in any conversation and send it. Only you see it:": "{0} içinde herhangi bir konuşmaya bu komutu yazıp gönderin. Yalnızca siz görürsünüz:",
   "In-Chat Patrol & Timer": "Sohbet İçi Devriye ve Zamanlayıcı",
   "Inbox": "Gelen kutusu",

@@ -37,9 +37,9 @@ proper. Each `Entry` carries:
 | `Knob` | makes it a boot-validated typed knob: `Min`/`Max`, `ReadBy` (a consumer outside `config.Load`), `Lenient`/`Why` |
 | `Helm` | the chart value that sets it (the explicit values↔settings mapping) |
 
-The table holds 405 settings. 279 are admitted from the env file under their
+The table holds 409 settings. 283 are admitted from the env file under their
 canonical name; with the bare `PERSONA` / `PERSONA_DEFAULT` that makes the
-281-key allowlist (the old allowlist's 300 keys also held 22 legacy alias
+285-key allowlist (the old allowlist's 300 keys also held 22 legacy alias
 spellings, removed by ADR-0106). The other 125 are read only from the process
 environment and were in no table before: CLI, Kubernetes, platform and harness
 variables, and the operator-facing inputs of the shell scripts.

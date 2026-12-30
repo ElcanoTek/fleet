@@ -240,8 +240,8 @@ message.
   nothing about approvals. `internal/mailtext` turns an unstyled HTML email
   into text.
   `internal/httpapi/approval_messenger*.go` decides who gets what and what a
-  press does. A second app is another
-  `messenger.Channel`.
+  press does. A second app is another `messenger.Channel`, as
+  [Microsoft Teams](TEAMS-APPROVALS.md) is.
 - Tables `chat.messenger_links`, `chat.messenger_link_codes` (hashes only) and
   `chat.approval_messages` (no content, only the fingerprint; settled rows go
   after 30 days).
@@ -274,6 +274,5 @@ first connect a workspace:
 
 ## Not in this change
 
-- Microsoft Teams. The contract leaves room for it.
 - Chatting with fleet in Slack, or messages in channels.
 - Narrowing, forms, schedules and grouped approvals in Slack.

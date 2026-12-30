@@ -37,6 +37,7 @@
   "gone": "Dit verzoek bestaat niet meer.",
   "no_access": "Je kunt deze chat niet meer openen en dit verzoek dus niet beantwoorden.",
   "unlinked": "Dit {channel}-account is niet meer aan {app} gekoppeld.",
+  "received": "Ontvangen. Dit bericht toont zo dadelijk het resultaat.",
   "try_again": "{app} kon je antwoord nu niet aannemen. Er is niets beslist: probeer het opnieuw.",
   "read_only": "Je {app}-account is alleen-lezen, dus er is niets beslist.",
   "changed": "Dit bericht komt niet meer overeen met het verzoek. Open {app} om te beslissen.",

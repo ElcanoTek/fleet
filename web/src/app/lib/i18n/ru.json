@@ -2443,6 +2443,7 @@
   "In the sidebar": "На боковой панели",
   "In {0}": "В {0}",
   "In {0}, set {1} to {2} (no client secret is needed). Then in {3}, enable these permissions and click {4}:": "В {0} задайте для {1} значение {2} (секрет клиента не требуется). Затем в {3} включите эти разрешения и нажмите {4}:",
+  "In {0}, open your chat with the app and send it this message:": "В {0} откройте свой чат с приложением и отправьте ему это сообщение:",
   "In {0}, type this command in any conversation and send it. Only you see it:": "В {0} введите эту команду в любой беседе и отправьте. Её видите только вы:",
   "In-Chat Patrol & Timer": "Патруль и таймер в чате",
   "Inbox": "Входящие",

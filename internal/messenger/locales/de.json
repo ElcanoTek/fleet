@@ -37,6 +37,7 @@
   "gone": "Diese Anfrage existiert nicht mehr.",
   "no_access": "Sie können diesen Chat nicht mehr öffnen und daher diese Anfrage nicht beantworten.",
   "unlinked": "Dieses {channel}-Konto ist nicht mehr mit {app} verknüpft.",
+  "received": "Empfangen. Diese Nachricht zeigt gleich das Ergebnis.",
   "try_again": "{app} konnte Ihre Antwort gerade nicht annehmen. Es wurde nichts entschieden: Versuchen Sie es noch einmal.",
   "read_only": "Ihr {app}-Konto ist schreibgeschützt, deshalb wurde nichts entschieden.",
   "changed": "Diese Nachricht stimmt nicht mehr mit der Anfrage überein. Öffnen Sie {app}, um zu entscheiden.",

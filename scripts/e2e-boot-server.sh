@@ -13,8 +13,8 @@
 #   2. sandbox image   — built locally (or pulled; see CI) → $FLEET_SANDBOX_IMAGE
 #   3. fake-llm        — cmd/fake-llm on $FAKE_LLM_ADDR (OpenRouter wire fake)
 #                        and fake-mail, a stdio mail connector in the bundle
-#   3b. outside services — web/e2e/live/support/outside.mjs: a stand-in Slack API
-#                        and a second email connector, over HTTP, that records
+#   3b. outside services — web/e2e/live/support/outside.mjs: stand-ins for Slack
+#                        and Microsoft Teams, and a second email connector, over HTTP, that records
 #   4. fleet           — cmd/fleet: chat :$CHAT_PORT, orchestrator :$ORCH_PORT,
 #                        and the browser tier (the embedded SPA + /api) on
 #                        :$WEB_PORT — the web bundle is built first and compiled in
@@ -74,11 +74,14 @@ CHAT_PORT="${CHAT_PORT:-18080}"
 ORCH_PORT="${ORCH_PORT:-18000}"
 WEB_PORT="${WEB_PORT:-3100}"
 FAKE_LLM_ADDR="${FAKE_LLM_ADDR:-127.0.0.1:18090}"
-# The suite's outside services: a stand-in Slack and a recording email
-# connector (web/e2e/live/support/outside.mjs). Never started in canary mode.
+# The suite's outside services: a stand-in Slack, a stand-in Teams and a
+# recording email connector (web/e2e/live/support/outside.mjs). Never started in canary mode.
 E2E_OUTSIDE_PORT="${E2E_OUTSIDE_PORT:-18095}"
 E2E_SLACK_BOT_TOKEN="e2e-slack-bot-token"
 E2E_SLACK_SIGNING_SECRET="e2e-slack-signing-secret" # web/e2e/live/support/slack.ts signs with it
+E2E_TEAMS_APP_ID="e2e00000-0000-4000-8000-00000000000a" # web/e2e/live/support/teams.ts names both ids
+E2E_TEAMS_TENANT_ID="e2e00000-0000-4000-8000-00000000000b"
+E2E_TEAMS_CLIENT_SECRET="e2e-teams-client-secret"
 FLEET_SANDBOX_IMAGE="${FLEET_SANDBOX_IMAGE:-localhost/fleet-sandbox:latest}"
 E2E_TEST_EMAIL="${E2E_TEST_EMAIL:-e2e@example.com}"
 E2E_TEST_PASSWORD="${E2E_TEST_PASSWORD:-e2e-test-password}"
@@ -485,6 +488,9 @@ start_outside() {
   fi
   log "outside services: starting on 127.0.0.1:$E2E_OUTSIDE_PORT"
   E2E_SLACK_BOT_TOKEN="$E2E_SLACK_BOT_TOKEN" \
+  E2E_TEAMS_APP_ID="$E2E_TEAMS_APP_ID" \
+  E2E_TEAMS_TENANT_ID="$E2E_TEAMS_TENANT_ID" \
+  E2E_TEAMS_CLIENT_SECRET="$E2E_TEAMS_CLIENT_SECRET" \
     node "$REPO_ROOT/web/e2e/live/support/outside.mjs" "$E2E_OUTSIDE_PORT" >"$LOG_DIR/outside.log" 2>&1 &
   PIDS+=("$!")
   record_pid server "$!"
@@ -561,15 +567,22 @@ start_fleet() {
   # run's empty database. The attachment directory is also set outright. exec
   # keeps the background job's pid fleet's own.
   local slack_token="" slack_secret="" slack_api=""
+  local teams_app="" teams_tenant="" teams_secret="" teams_api=""
   if [[ "$E2E_CANARY" != "1" ]]; then
     slack_token="$E2E_SLACK_BOT_TOKEN" slack_secret="$E2E_SLACK_SIGNING_SECRET"
     slack_api="http://127.0.0.1:$E2E_OUTSIDE_PORT/slack/api"
+    teams_app="$E2E_TEAMS_APP_ID" teams_tenant="$E2E_TEAMS_TENANT_ID" teams_secret="$E2E_TEAMS_CLIENT_SECRET"
+    teams_api="http://127.0.0.1:$E2E_OUTSIDE_PORT/teams"
   fi
   ( cd "$DATA_DIR" && \
   FLEET_CLIENT_CONFIG_DIR="$bundle" \
   FLEET_SLACK_BOT_TOKEN="$slack_token" \
   FLEET_SLACK_SIGNING_SECRET="$slack_secret" \
   FLEET_SLACK_API_URL="$slack_api" \
+  FLEET_TEAMS_APP_ID="$teams_app" \
+  FLEET_TEAMS_TENANT_ID="$teams_tenant" \
+  FLEET_TEAMS_CLIENT_SECRET="$teams_secret" \
+  FLEET_TEAMS_API_URL="$teams_api" \
   FLEET_PUBLIC_URL="http://127.0.0.1:$WEB_PORT" \
   FLEET_SERVER_ADDR="127.0.0.1:$CHAT_PORT" \
   FLEET_ORCHESTRATOR_ADDR="127.0.0.1:$ORCH_PORT" \

@@ -1,6 +1,6 @@
-// The outside services of the live suite: a stand-in for Slack's Web API and
-// an email connector (an MCP server over HTTP) that records instead of
-// sending. scripts/e2e-boot-server.sh starts it before fleet and points fleet
+// The outside services of the live suite: stand-ins for Slack's Web API and for
+// what a Teams bot talks to, and an email connector (an MCP server over HTTP)
+// that records instead of sending. scripts/e2e-boot-server.sh starts it before fleet and points fleet
 // at it; specs read what reached it on /control/*.
 //
 //   node outside.mjs <port>
@@ -10,7 +10,13 @@
 // the D… channel it opened), chat.update, and their documented error codes.
 // It checks the block limits fleet relies on, so a message Slack would refuse
 // is refused here too.
+//
+// The Teams half follows Microsoft Learn (read 2026-12-30): the sign-in that
+// turns the client secret into a token, the published signing keys, and the
+// conversation service that takes and replaces activities. It hands the private
+// key to the specs, which sign requests with it as the Bot Connector does.
 
+import { generateKeyPairSync } from "node:crypto";
 import { createServer } from "node:http";
 
 const port = Number(process.argv[2]);
@@ -81,6 +87,60 @@ function slackCall(method, req, args) {
   return { ok: false, error: "unknown_method" };
 }
 
+const TEAMS_APP = process.env.E2E_TEAMS_APP_ID ?? "";
+const TEAMS_TENANT = process.env.E2E_TEAMS_TENANT_ID ?? "";
+const TEAMS_SECRET = process.env.E2E_TEAMS_CLIENT_SECRET ?? "";
+const TEAMS_TOKEN = "e2e-teams-token";
+
+const signingKey = (kid, endorsements) => {
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  return {
+    pem: privateKey.export({ type: "pkcs8", format: "pem" }),
+    jwk: { ...publicKey.export({ format: "jwk" }), use: "sig", kid, endorsements },
+  };
+};
+const teamsKey = signingKey("e2e-teams-key", ["msteams"]);
+const webchatKey = signingKey("e2e-webchat-key", ["webchat"]);
+
+/** @type {{messages: any[], privateKey: string, webchatKey: string}} */
+const teams = { messages: [], privateKey: teamsKey.pem, webchatKey: webchatKey.pem };
+
+/** One request under /teams, as [status, body]. */
+function teamsCall(req, path, body) {
+  if (path === `/login/${TEAMS_TENANT}/oauth2/v2.0/token`) {
+    const form = new URLSearchParams(body);
+    const good = form.get("grant_type") === "client_credentials" && form.get("client_id") === TEAMS_APP &&
+      form.get("client_secret") === TEAMS_SECRET && form.get("scope") === "https://api.botframework.com/.default";
+    return good ? [200, { token_type: "Bearer", expires_in: 3599, access_token: TEAMS_TOKEN }] : [401, { error: "invalid_client" }];
+  }
+  if (path === "/botframework/openidconfiguration") {
+    return [200, {
+      issuer: "https://api.botframework.com", jwks_uri: `http://127.0.0.1:${port}/teams/botframework/keys`,
+      id_token_signing_alg_values_supported: ["RS256"],
+    }];
+  }
+  if (path === "/botframework/keys") return [200, { keys: [teamsKey.jwk, webchatKey.jwk] }];
+
+  const at = /^\/service\/v3\/conversations\/([^/]+)\/activities(?:\/([^/]+))?$/.exec(path);
+  if (!at) return [404, { error: { code: "NotFound" } }];
+  if (req.headers.authorization !== `Bearer ${TEAMS_TOKEN}`) return [401, { error: { code: "BotNotRegistered" } }];
+  if (body.length * 2 > 100_000) return [413, { error: { code: "MessageSizeTooBig" } }]; // counted in UTF-16
+  const [conversation, id] = [decodeURIComponent(at[1]), at[2] && decodeURIComponent(at[2])];
+  const activity = JSON.parse(body);
+  if (req.method === "POST" && !id) {
+    const message = { conversation, id: String(1_800_000_000_000 + ++clock), activity, updates: 0 };
+    teams.messages.push(message);
+    return [201, { id: message.id }];
+  }
+  if (req.method === "PUT" && id) {
+    const message = teams.messages.find((m) => m.conversation === conversation && m.id === id);
+    if (!message) return [404, { error: { code: "ActivityNotFoundInConversation" } }];
+    Object.assign(message, { activity, updates: message.updates + 1 });
+    return [200, { id }];
+  }
+  return [405, { error: { code: "MethodNotAllowed" } }];
+}
+
 const sendEmail = {
   name: "send_email",
   description: "Send an email.",
@@ -123,8 +183,10 @@ createServer(async (req, res) => {
     const body = await read(req);
     if (pathname === "/healthz") return json(200, { ok: true });
     if (pathname === "/control/slack") return json(200, slack);
+    if (pathname === "/control/teams") return json(200, teams);
     if (pathname === "/control/mail") return json(200, mail);
     if (pathname.startsWith("/slack/api/")) return json(200, slackCall(pathname.slice("/slack/api/".length), req, JSON.parse(body || "{}")));
+    if (pathname.startsWith("/teams/")) return json(...teamsCall(req, pathname.slice("/teams".length), body));
     if (pathname === "/mail/mcp") {
       if (req.method !== "POST") return json(405, { error: "POST only" });
       const rpc = JSON.parse(body);

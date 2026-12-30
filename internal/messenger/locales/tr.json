@@ -37,6 +37,7 @@
   "gone": "Bu istek artık yok.",
   "no_access": "Bu sohbeti artık açamazsınız, bu yüzden bu isteği yanıtlayamazsınız.",
   "unlinked": "Bu {channel} hesabı artık {app} ile bağlantılı değil.",
+  "received": "Alındı. Bu ileti birazdan sonucu gösterecek.",
   "try_again": "{app} yanıtınızı şu anda alamadı. Hiçbir karar verilmedi: yeniden deneyin.",
   "read_only": "{app} hesabınız salt okunur, bu yüzden hiçbir karar verilmedi.",
   "changed": "Bu mesaj artık istekle eşleşmiyor. Karar vermek için {app} uygulamasını açın.",

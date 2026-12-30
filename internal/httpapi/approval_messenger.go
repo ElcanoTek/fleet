@@ -405,7 +405,7 @@ func (m *approvalMessenger) view(ctx context.Context, msg store.ApprovalMessage,
 		if link == nil {
 			key = "unlinked"
 		}
-		return messengerView{msg: messenger.Message{ID: msg.ID, Title: say("title_hidden"), Notice: say("notice"), Outcome: say(key)}}, store.ApprovalMessageClosed, nil
+		return messengerView{msg: messenger.Message{ID: msg.ID, Language: msg.Language, Title: say("title_hidden"), Notice: say("notice"), Outcome: say(key)}}, store.ApprovalMessageClosed, nil
 	}
 	conv, err := m.s.getOwnedOrMultiplayerConversation(ctx, a.UserEmail, a.ConversationID)
 	if err != nil {
@@ -436,7 +436,7 @@ func (m *approvalMessenger) view(ctx context.Context, msg store.ApprovalMessage,
 		if in.outcome == "" {
 			in.outcome = say("no_access")
 		}
-		return messengerView{noAccess: true, msg: messenger.Message{ID: msg.ID, Title: say("title_hidden"), Notice: say("notice"), Outcome: in.outcome}}, next, nil
+		return messengerView{noAccess: true, msg: messenger.Message{ID: msg.ID, Language: msg.Language, Title: say("title_hidden"), Notice: say("notice"), Outcome: in.outcome}}, next, nil
 	}
 	in.lockdown, in.chatTitle = m.s.lockdownApplies(conv.Lockdown), conv.Title
 	return m.s.messengerCard(m.ch, a, in), next, nil

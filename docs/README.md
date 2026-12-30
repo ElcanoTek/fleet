@@ -290,6 +290,7 @@ above fails otherwise.
 - [`APPROVAL-NARROWING.md`](APPROVAL-NARROWING.md) — Approval narrowing: untick records on a readable card and approve the rest of one call in one click (ADR-0089)
 - [`APPROVAL-EMAIL-EDIT.md`](APPROVAL-EMAIL-EDIT.md) — Editing an email on its approval card: change To, Cc, Bcc, the subject or the body, and send that version (ADR-0135)
 - [`SLACK-APPROVALS.md`](SLACK-APPROVALS.md) — Approving from Slack: the Slack app to create, linking an account, what the direct message shows, what a press does, and what was tested against a stand-in only (ADR-0137)
+- [`TEAMS-APPROVALS.md`](TEAMS-APPROVALS.md) — Approving from Microsoft Teams: the Azure bot and Teams app to create, linking, what differs from Slack, how a request is checked, and what to check with the first real tenant (ADR-0137)
 - [`EMAIL-GRANTS.md`](EMAIL-GRANTS.md) — "Don't ask again" for an email's recipients: a chat's owner allows an address or a domain on the card, and later emails there go without one, with a receipt (ADR-0136)
 - [`APPROVED-CALL-BUDGET.md`](APPROVED-CALL-BUDGET.md) — Approved-call budget: how long an approved card's MCP call may run, and the early "executing" reply
 - [`ATTACHMENT-SCOPING.md`](ATTACHMENT-SCOPING.md) — Attachment scoping, and where a turn's injected context lives

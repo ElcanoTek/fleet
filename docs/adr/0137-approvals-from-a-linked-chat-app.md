@@ -6,7 +6,8 @@
 - **Relates to:** [ADR-0036](0036-sandboxed-file-tools-and-host-io-exceptions.md)
   (host-side brokers), [ADR-0001](0001-one-governed-run-loop.md) (one governed
   run loop)
-- **Design note:** [`SLACK-APPROVALS.md`](../SLACK-APPROVALS.md)
+- **Design notes:** [`SLACK-APPROVALS.md`](../SLACK-APPROVALS.md),
+  [`TEAMS-APPROVALS.md`](../TEAMS-APPROVALS.md)
 
 ## Context
 
@@ -40,6 +41,8 @@ on a copy of the request in somebody else's product.
    be settled reaches the app without knowing about it.
 6. **Credentials stay in the fleet process**, outside connector processes, the
    sandbox, the model's context and logs. Requests go to the app's fixed host.
+   Where the app names the address itself (Teams), only its documented host is
+   accepted.
 7. **The operator turns it on** by configuring an app. Without one there is no
    route, setting or message.
 
@@ -50,7 +53,10 @@ on a copy of the request in somebody else's product.
 - An account's approvals are as safe as the linked app session.
 - Sending is a fixed host-side operation like the notifications in ADR-0036; it
   is not a tool, and a model cannot call or address it.
-- A second app implements `messenger.Channel` and adds no approval code.
+- A second app implements `messenger.Channel` and adds no approval code. Slack
+  and Microsoft Teams are the two there are.
+- A person may link more than one app. Each gets a message, and the first answer
+  settles all of them.
 - A message can be sent twice when the app's answer is lost. The claim in the
   database still lets the action run once.
 

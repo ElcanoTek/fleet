@@ -37,6 +37,7 @@
   "gone": "Questa richiesta non esiste più.",
   "no_access": "Non puoi più aprire questa chat, quindi non puoi rispondere a questa richiesta.",
   "unlinked": "Questo account {channel} non è più collegato a {app}.",
+  "received": "Ricevuto. Questo messaggio mostrerà il risultato tra un momento.",
   "try_again": "{app} non ha potuto ricevere la tua risposta in questo momento. Non è stato deciso nulla: riprova.",
   "read_only": "Il tuo account {app} è di sola lettura, quindi non è stato deciso nulla.",
   "changed": "Questo messaggio non corrisponde più alla richiesta. Apri {app} per decidere.",
