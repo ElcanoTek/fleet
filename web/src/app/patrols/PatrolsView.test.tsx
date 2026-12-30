@@ -1015,6 +1015,28 @@ describe("how a patrol is doing (docs/PATROL-ALERTS.md)", () => {
     expect(green).toEqual([false, false, false, true, false]);
   });
 
+  // Neither moves the run count, the last run's time, the status or the next run.
+  it.each([
+    ["failed", { run_pending: true, last_result: "failed", last_result_at: NOW }, { result: "failed", cause: "credits_exhausted" }, "Failed: The AI provider account is out of credits."],
+    ["was stopped", { run_pending: false }, { result: "stopped" }, "Stopped by a person"],
+  ] as const)("an open run history follows a run that %s", async (_, ended, result, text) => {
+    const run = { at: NOW - 60, trigger: "schedule", outcome: "queued", run_number: 44 };
+    list = [patrol({ run_pending: true })];
+    detail["pt-1"] = { patrol: MINE, runs: [{ ...run, result: "running" }] };
+    render(<Page />);
+    await waitFor(() => expect(screen.getAllByTestId("patrol-card")).toHaveLength(1));
+    expand("pt-1");
+    expect(await within(card("pt-1")).findByTestId("patrol-runs")).toHaveTextContent("Still running");
+
+    list = [patrol(ended)];
+    detail["pt-1"] = { patrol: MINE, runs: [{ ...run, ...result }] };
+    await act(async () => {
+      await refreshPatrols();
+    });
+    await waitFor(() => expect(within(card("pt-1")).getByTestId("patrol-runs")).toHaveTextContent(text));
+    expect(within(card("pt-1")).getByTestId("patrol-runs")).not.toHaveTextContent("Still running");
+  });
+
   it("tells the server that what went wrong was seen, for the person's own patrols only", async () => {
     list = [patrol({ last_result: "failed", alert_unseen: true }), patrol({ id: "pt-2" }), THEIRS];
     await shown();

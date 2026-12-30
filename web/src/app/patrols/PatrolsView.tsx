@@ -236,9 +236,9 @@ function PatrolCard({
     setDetailState(d ? "idle" : "failed");
   }, [patrol.id]);
   // Read when the row opens, and again while it is open whenever the list
-  // says the patrol has moved on (a run, a pause, or a skipped slot, which
-  // moves next_run_at without a run but is in the history too), so Recent
-  // runs follows the row's own count and next check.
+  // says the patrol has moved on (a run, how one ended, a pause, or a skipped
+  // slot, which moves next_run_at without a run but is in the history too), so
+  // Recent runs never says less than the row above it.
   useEffect(() => {
     if (!expanded) return;
     let live = true;
@@ -252,7 +252,18 @@ function PatrolCard({
     return () => {
       live = false;
     };
-  }, [expanded, patrol.id, patrol.run_count, patrol.last_run_at, patrol.status, patrol.next_run_at]);
+  }, [
+    expanded,
+    patrol.id,
+    patrol.run_count,
+    patrol.last_run_at,
+    patrol.status,
+    patrol.next_run_at,
+    // The end of a run moves none of those. A run a person stopped changes
+    // run_pending alone.
+    patrol.run_pending,
+    patrol.last_result_at,
+  ]);
 
   // One action at a time per patrol: a Run now during a save would race it.
   const act = async (fn: () => Promise<unknown>, failed: string) => {
