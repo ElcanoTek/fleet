@@ -120,7 +120,7 @@ function look(all: Letter[]): string[] {
       if (1.05 / (0.2126 * red + 0.7152 * green + 0.0722 * blue + 0.05) < 4.4) return `pale: ${word} is ${s.color}`;
 
       const box = content(p.block);
-      const stuck = (p as Piece & { run: Piece }).run.r.left <= box.left + 1; // it began a line and is wider than the page
+      const stuck = (p as Piece & { run: Piece }).run.r.left <= box.left + 2 * px; // it began a line, maybe after hard spaces, and is wider than the page
       if (r.left < -0.5) return `left of the page: ${word} at ${r.left}`;
       if (r.right > width + 0.5 && (width === WIDE || !(p.cell || stuck))) return `right of the page: ${word} ends at ${r.right} of ${width}`;
       if (width === NARROW && !p.cell && (box.left > 230 || (!p.block.closest("table") && width - (box.right - box.left) > 235))) {
@@ -133,7 +133,9 @@ function look(all: Letter[]): string[] {
         const line = above.r.bottom > r.top + 1 && above.r.top < r.bottom - 1;
         const row = above.cell && p.cell && above.cell.parentElement === p.cell.parentElement;
         if (!row && r.bottom <= above.r.top + 1) return `order: ${word} is above ${above.word}`;
-        if (line && !row && above.block === p.block && r.left - above.r.right > 3.1 * Math.max(px, above.px)) {
+        // Hebrew and Arabic run the other way, in Slack too.
+        const turned = /[\u0590-\u08ff]/.test(above.word + word);
+        if (line && !row && !turned && above.block === p.block && r.left - above.r.right > 3.1 * Math.max(px, above.px)) {
           return `far apart: ${above.word} and ${word}, ${r.left - above.r.right}`;
         }
       }

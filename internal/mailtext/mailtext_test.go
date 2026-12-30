@@ -137,6 +137,7 @@ func TestWhatIsNoPlainLetterIsIncomplete(t *testing.T) {
 		"cells of two directions":      `<table cellpadding="8"><tr><td>שם</td><td>100</td><td>500</td></tr></table>`,
 		"cells over the edge":          `<table cellpadding="8"><tr>` + strings.Repeat("<td>a</td>", 30) + `</tr></table>`,
 		"cells of long words":          `<table cellpadding="8"><tr>` + strings.Repeat("<td>"+strings.Repeat("a", 20)+"</td>", 5) + `</tr></table>`,
+		"cells of long words, apart":   `<table cellpadding="14"><tr>` + strings.Repeat("<td>"+strings.Repeat("a", 20)+"</td>", 5) + `</tr></table>`,
 		// Markers of lists.
 		"a list with no room":           `<body style="margin:0"><ol style="padding:0"><li>a</li></ol></body>`,
 		"a list with little room":       `<ol style="padding-left:17px"><li>a</li></ol>`,
