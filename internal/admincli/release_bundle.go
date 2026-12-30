@@ -78,6 +78,7 @@ const (
 	mcpRequirementStamp = "mcp-requirements.sha256"
 	sandboxReclaimList  = "sandbox-image.reclaim"
 	pipTimeout          = 3 * time.Minute
+	podmanTimeout       = 2 * time.Minute
 )
 
 // sandboxStamps describe the image in the service user's store; update.sh
@@ -201,6 +202,10 @@ func (r *bundleRecord) captureSandbox(ctx context.Context) {
 	if _, err := exec.LookPath("podman"); err != nil {
 		return
 	}
+	// podman waits for a start that is copying an image. Without an answer the
+	// record goes without the image, and a rollback says so.
+	ctx, cancel := context.WithTimeout(ctx, podmanTimeout)
+	defer cancel()
 	r.SandboxTag = strings.TrimSpace(r.State["sandbox-image.ref"])
 	if r.SandboxTag == "" {
 		r.SandboxTag = manifestSandboxTag(r.Dir)
