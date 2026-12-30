@@ -61,6 +61,15 @@ import {
 } from "./emailEdit";
 import { useDisabledKeepsFocus } from "@/hooks/use-disabled-keeps-focus";
 import { EmailCopies, EmailEditActions, EmailEditFields, EmailEditUnsent, EmailFieldList } from "./EmailEditForm";
+import { type EmailGrantChoice, emailGrantChoices, refreshEmailGrants } from "./emailGrant";
+import {
+  EmailGrantGiven,
+  EmailGrantHeld,
+  type EmailGrantPick,
+  EmailGrantPicker,
+  EmailGrantReceipt,
+  pickedEmailGrant,
+} from "./EmailGrants";
 import {
   ApprovalCardDetails,
   ApprovalCardItems,
@@ -625,6 +634,27 @@ export function ApprovalCard({
     setEditError(null);
     setSubmitError(null);
   });
+  // "Don't ask again" (docs/EMAIL-GRANTS.md): off until the person ticks it,
+  // and always about the recipients the card shows now, edits included. It and
+  // "allow all" exclude each other: one decision, one scope.
+  const [grantPick, setGrantPick] = useState<EmailGrantPick>("off");
+  const [grantGiven, setGrantGiven] = useState<EmailGrantChoice | undefined>(undefined);
+  const grantChoices = approval.status === "pending" && !executing && !applyAll ? emailGrantChoices(approval.emailGrantOffer, editing.draft) : null;
+  const emailGrant = pickedEmailGrant(grantChoices, grantPick);
+  const emailGrantControls =
+    approval.emailGrantHeld || grantChoices ? (
+      <>
+        {approval.emailGrantHeld ? <EmailGrantHeld /> : null}
+        {grantChoices ? (
+          <EmailGrantPicker choices={grantChoices} pick={grantPick} onPick={setGrantPick} disabled={submitting !== null} />
+        ) : null}
+      </>
+    ) : null;
+  const emailGrantSettled = approval.emailGrants ? (
+    <EmailGrantReceipt grants={approval.emailGrants} />
+  ) : grantGiven ? (
+    <EmailGrantGiven choice={grantGiven} />
+  ) : null;
 
   // Approval timeout countdown (#225). Called unconditionally before the
   // bash/suggest early-returns to satisfy the rules of hooks; the bash card
@@ -689,12 +719,13 @@ export function ApprovalCard({
           // (hidden) checkbox is in: the server would refuse it with a 400.
           // A narrowed approval covers this call only (the server refuses a
           // wider scope with approved_values), and so does an edited email.
-          scope: executing || approval.noSessionApproval || narrowing || draft ? "once" : applyAll ? "session" : "once",
+          scope: executing || approval.noSessionApproval || narrowing || draft || emailGrant ? "once" : applyAll ? "session" : "once",
           ...(!executing && edits && Object.keys(edits).length > 0 ? { edits } : {}),
           ...(narrowing ? { approved_values: approvedValues, narrowed_arg: narrowedArg } : {}),
           ...(approved && !executing && renderedCardSha256 ? { card_sha256: renderedCardSha256 } : {}),
           ...(approved && !executing && approval.privateOption ? { private: privateSend } : {}),
           ...(edited ? { email_edits: emailEdits } : {}),
+          ...(approved && !executing && emailGrant ? { email_grant: emailGrant } : {}),
         }),
       });
       if (!response.ok) {
@@ -719,6 +750,7 @@ export function ApprovalCard({
         private_choice?: unknown;
         email_edit?: unknown;
         email_edit_applied?: boolean;
+        email_grant_given?: boolean;
         stoppable?: boolean;
         stopped?: boolean;
         enabled_optional?: string[];
@@ -726,6 +758,11 @@ export function ApprovalCard({
       // False when the card was decided elsewhere, or timed out, before this
       // Send: the draft stays, and the closed card says it was not sent.
       if (draft && data.email_edit_applied !== false) setEmailDraft(approval.id, undefined);
+      // False when the card was decided elsewhere first: nothing was allowed.
+      if (approved && !executing && emailGrant && data.email_grant_given === true) {
+        setGrantGiven(emailGrant);
+        void refreshEmailGrants();
+      }
       const nextStatus = approvalStatusFromOutcome(data);
       const narrowed = parseApprovalNarrowed(data.narrowed) ?? approval.narrowed;
       const privateChoice = parsePrivateChoice(data.private_choice) ?? approval.privateChoice;
@@ -913,6 +950,9 @@ export function ApprovalCard({
         onStop={() => void stop()}
         applyAll={applyAll}
         onApplyAllChange={setApplyAll}
+        grantControls={emailGrantControls}
+        grantPicked={emailGrant !== undefined}
+        grantSettled={emailGrantSettled}
         onAskAgain={onAskAgain}
         onRetryFailed={onRetryFailed}
       />
@@ -1200,6 +1240,7 @@ export function ApprovalCard({
                 {tr("Private: don't save to the Outbox")}
               </label>
             ) : null}
+            {emailGrantControls}
             {draft ? (
               <EmailEditActions
                 submitting={submitting}
@@ -1236,7 +1277,7 @@ export function ApprovalCard({
             {/* Batch approval (#300): pre-approve/deny the rest of this tool's
                 calls for the conversation so the agent isn't gated per call.
                 Withheld when the bundle requires a decision per call. */}
-            {approval.noSessionApproval || draft ? null : (
+            {approval.noSessionApproval || draft || emailGrant ? null : (
               <label className="flex items-center gap-1.5 text-[0.72rem] text-[var(--color-card-text-muted)]">
                 <input
                   type="checkbox"
@@ -1258,9 +1299,11 @@ export function ApprovalCard({
               {tr("Private: not saved to the Outbox")}
             </div>
           ) : null}
-          {/* The title says a preview was replaced; "superseded" would only
-              say it again in the server's words. */}
-          {approval.resultText && !replacedPreview ? (
+          {emailGrantSettled}
+          {/* The title says a preview was replaced, and the receipt why an
+              email went without asking; the server's own text would only say
+              it again. */}
+          {approval.resultText && !replacedPreview && !(approval.emailGrants && (record?.outcome === "ran" || record?.outcome === "running")) ? (
             isPreviewOnly || approval.status === "execution_unknown" ? (
               <ApprovalResult text={approval.resultText} />
             ) : (
@@ -1482,6 +1525,9 @@ function GenericActionCard({
   onStop,
   applyAll,
   onApplyAllChange,
+  grantControls,
+  grantPicked,
+  grantSettled,
   onAskAgain,
   onRetryFailed,
 }: {
@@ -1503,6 +1549,11 @@ function GenericActionCard({
   onStop?: () => void;
   applyAll: boolean;
   onApplyAllChange: (v: boolean) => void;
+  // "Don't ask again" on a template email (docs/EMAIL-GRANTS.md): the choice
+  // while it waits, whether one is picked, and what it says once settled.
+  grantControls?: ReactNode;
+  grantPicked?: boolean;
+  grantSettled?: ReactNode;
   onAskAgain?: (approval: Approval) => void;
   onRetryFailed?: (approval: Approval, keys: string[]) => void | Promise<void | boolean>;
 }) {
@@ -1839,6 +1890,7 @@ function GenericActionCard({
           />
         ) : (
         <div className="mt-3 flex flex-col gap-2">
+          {grantControls}
           {draft ? (
             <EmailEditActions
               submitting={submitting}
@@ -1874,7 +1926,7 @@ function GenericActionCard({
           {countdown.expired ? <AskAgainButton approval={approval} onAskAgain={onAskAgain} /> : null}
           {/* Batch approval (#300), same contract as the email card —
               withheld when the bundle requires a decision per call. */}
-          {approval.noSessionApproval || draft ? null : (
+          {approval.noSessionApproval || draft || grantPicked ? null : (
             <label className="flex items-center gap-1.5 text-[0.72rem] text-[var(--color-card-text-muted)]">
               <input
                 type="checkbox"
@@ -1891,7 +1943,10 @@ function GenericActionCard({
         )
       ) : (
         <>
-          {approval.resultText ? <ApprovalResult text={approval.resultText} /> : null}
+          {grantSettled}
+          {approval.resultText && !(approval.emailGrants && (record?.outcome === "ran" || record?.outcome === "running")) ? (
+            <ApprovalResult text={approval.resultText} />
+          ) : null}
           {editing.unsent ? <EmailEditUnsent approvalId={approval.id} draft={editing.unsent} status={approval.status} /> : null}
           {timedOut ? <AskAgainButton approval={approval} onAskAgain={onAskAgain} /> : null}
         </>

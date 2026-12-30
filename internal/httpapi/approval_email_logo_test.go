@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"os"
@@ -126,7 +127,7 @@ func TestEmailCards_ShowBundleBrandLogo(t *testing.T) {
 	rows := []store.Approval{{ID: "a", ToolName: "mcp_ses_outbound_send_email", ArgsJSON: raw, Status: "approved"}}
 	want := `<img src="` + pngDataURL(pngSignature+"bundle") + `">`
 	for name, cards := range map[string][]map[string]any{
-		"pending": s.formatPendingApprovalCards(rows, "c1", false, false, true),
+		"pending": s.formatPendingApprovalCards(context.Background(), rows, "c1", "", false, false, true),
 		"settled": s.formatResolvedApprovalCards(rows, "c1", false, true),
 	} {
 		summary, _ := cards[0]["summary"].(map[string]any)

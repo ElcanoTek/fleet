@@ -3,6 +3,7 @@ package fakellm_test
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -94,6 +95,37 @@ func TestFakeLLM_Quote(t *testing.T) {
 		}
 		if got := strings.TrimSpace(res.Response.Content.Text()); got != want {
 			t.Errorf("%s: got %q, want %q", prompt, got, want)
+		}
+	}
+}
+
+// "[[mail:...]]" sends one email per message that carries it: the turn after
+// it, and one whose message has no marker, only answer.
+func TestFakeLLM_Mail(t *testing.T) {
+	ts := httptest.NewServer(fakellm.New().Handler())
+	defer ts.Close()
+	post := func(messages string) string {
+		res, err := http.Post(ts.URL+"/api/v1/chat/completions", "application/json", strings.NewReader(`{"model":"m","stream":true,"messages":[`+messages+`]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		b, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	const ask = `{"role":"user","content":"send it [[mail:ann@client.example cc:bea@client.example]]"}`
+	if got := post(ask); !strings.Contains(got, "mcp_fakemail_send_email") || !strings.Contains(got, "bea@client.example") {
+		t.Errorf("the message that asks: %s", got)
+	}
+	for name, after := range map[string]string{
+		"after the call":   `,{"role":"assistant","content":""},{"role":"tool","content":"sent"}`,
+		"the next message": `,{"role":"user","content":"The card was approved."}`,
+	} {
+		if got := post(ask + after); strings.Contains(got, "send_email") || !strings.Contains(got, "FAKELLM_MAIL_DONE") {
+			t.Errorf("%s: %s", name, got)
 		}
 	}
 }

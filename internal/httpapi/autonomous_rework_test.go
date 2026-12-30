@@ -26,7 +26,7 @@ type patrolRecordStageStore struct {
 	recordStageStore
 }
 
-func (s *patrolRecordStageStore) ArmApprovalResume(context.Context, string, string, bool) (bool, error) {
+func (s *patrolRecordStageStore) ArmApprovalResume(context.Context, string, string, bool, bool) (bool, error) {
 	return true, nil
 }
 
@@ -271,7 +271,7 @@ func (s *selfEmailStageStore) ListChatSchedules(context.Context, string, string,
 	return nil, nil
 }
 
-func (s *selfEmailStageStore) ArmApprovalResume(_ context.Context, _, id string, _ bool) (bool, error) {
+func (s *selfEmailStageStore) ArmApprovalResume(_ context.Context, _, id string, _, _ bool) (bool, error) {
 	s.armed = append(s.armed, id)
 	return true, nil
 }

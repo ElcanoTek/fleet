@@ -42,6 +42,7 @@ import {
   type TurnOutcome,
 } from "./history";
 import { parseEmailEditable } from "./emailEdit";
+import { parseEmailGrantOffer, parseUsedEmailGrants } from "./emailGrant";
 import {
   answersPrompt,
   askingAfterSends,
@@ -3016,6 +3017,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         stoppable?: boolean;
         private_option?: boolean;
         email_editable?: unknown;
+        email_grant_offer?: unknown;
+        email_grant_held?: string;
         frozen_args?: unknown;
       };
       // send_email cards can land below an expanded preview iframe — queue
@@ -3046,6 +3049,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           stoppable: p.stoppable === true || undefined,
           privateOption: p.private_option === true || undefined,
           emailEditable: parseEmailEditable(p.email_editable, p.frozen_args),
+          emailGrantOffer: parseEmailGrantOffer(p.email_grant_offer),
+          emailGrantHeld: p.email_grant_held === "limit" || undefined,
         }),
       );
       return;
@@ -3071,6 +3076,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         mcp_server?: string;
         mcp_account?: string;
         enabled_optional?: string[];
+        email_grants?: unknown;
       };
       const running = p.record_running === true;
       if (Array.isArray(p.enabled_optional)) {
@@ -3095,6 +3101,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           resultText: (p.result_text ?? "").trim() || fallback,
           recorded: true,
           recordRunning: running || undefined,
+          emailGrants: parseUsedEmailGrants(p.email_grants),
           mcpServer: p.mcp_server,
           mcpAccount: p.mcp_account,
         }),

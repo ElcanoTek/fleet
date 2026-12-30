@@ -1284,8 +1284,14 @@ func (s *Store) AdminMoveChatToBin(ctx context.Context, convID, notice string) (
 
 // AdminRestoreChat takes a chat out of the recycle bin. Its patrols stay
 // paused (the delete paused them); the owner or an administrator resumes them.
+// Its email grants ended with the delete and do not come back.
 func (s *Store) AdminRestoreChat(ctx context.Context, convID string) error {
-	res, err := s.db.ExecContext(ctx,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx,
 		`UPDATE chat.conversations SET deleted_at = NULL, updated_at = $2
 		  WHERE id = $1 AND deleted_at IS NOT NULL`,
 		convID, time.Now().Unix())
@@ -1295,7 +1301,10 @@ func (s *Store) AdminRestoreChat(ctx context.Context, convID string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("%w: this chat is not in the recycle bin", ErrAdminChatNotAllowed)
 	}
-	return nil
+	if err := dropChatEmailGrantsTx(ctx, tx, convID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // AdminPurgeChat deletes a chat permanently, live or in the recycle bin: the

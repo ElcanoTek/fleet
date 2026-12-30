@@ -88,6 +88,9 @@ type InputQueueRow struct {
 	// the resume carries on began with (resumeAdminEmail, ADR-0115): the turn
 	// runs in Manual approvals like the message's own. "" on every other row.
 	SenderEmail string
+	// GrantsApply, on an InputModeResume row: its turn may use the chat's email
+	// grants (resumeGrantsApply). False on every other row.
+	GrantsApply bool
 	// PatrolFullHistory is the schedule's full_history as the launch read it
 	// (RefreshClaimedPatrolInput); not a column of the queue.
 	PatrolFullHistory bool
@@ -269,12 +272,12 @@ func (s *Store) insertInputTx(ctx context.Context, tx *sql.Tx, r InputQueueRow) 
 	}
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO chat_input_queue
-		   (id, conversation_id, user_email, client_input_id, submission_id, message, attachments, mode, state, position, created_at, updated_at, accepted_seq, view_context, sender_email)
+		   (id, conversation_id, user_email, client_input_id, submission_id, message, attachments, mode, state, position, created_at, updated_at, accepted_seq, view_context, sender_email, grants_apply)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
 		         (SELECT COALESCE(MAX(position), 0) + 1 FROM chat_input_queue WHERE conversation_id = $2),
-		         $10, $10, $11, NULLIF($12, ''), $13)
+		         $10, $10, $11, NULLIF($12, ''), $13, $14)
 		 ON CONFLICT (conversation_id, client_input_id) DO NOTHING`,
-		r.ID, r.ConversationID, r.UserEmail, r.ClientInputID, r.SubmissionID, r.Message, r.Attachments, r.Mode, r.State, now, r.AcceptedSeq, r.ViewContext, r.SenderEmail,
+		r.ID, r.ConversationID, r.UserEmail, r.ClientInputID, r.SubmissionID, r.Message, r.Attachments, r.Mode, r.State, now, r.AcceptedSeq, r.ViewContext, r.SenderEmail, r.GrantsApply,
 	)
 	if err != nil {
 		return InputQueueRow{}, false, err
@@ -321,7 +324,7 @@ func (s *Store) getInputByClientID(ctx context.Context, convID, clientID string)
 const inputQueueColumns = `id, conversation_id, user_email, client_input_id,
        COALESCE(submission_id, ''), message, attachments,
        mode, state, position, COALESCE(turn_id, ''), created_at, updated_at,
-       COALESCE(accepted_seq, 0), COALESCE(view_context, ''), sender_email`
+       COALESCE(accepted_seq, 0), COALESCE(view_context, ''), sender_email, grants_apply`
 
 const inputQueueSelect = `SELECT ` + inputQueueColumns + `
   FROM chat_input_queue`
@@ -332,7 +335,7 @@ func scanInputRow(row rowScanner) (InputQueueRow, error) {
 	var r InputQueueRow
 	err := row.Scan(&r.ID, &r.ConversationID, &r.UserEmail, &r.ClientInputID, &r.SubmissionID,
 		&r.Message, &r.Attachments, &r.Mode, &r.State, &r.Position, &r.TurnID, &r.CreatedAt,
-		&r.UpdatedAt, &r.AcceptedSeq, &r.ViewContext, &r.SenderEmail)
+		&r.UpdatedAt, &r.AcceptedSeq, &r.ViewContext, &r.SenderEmail, &r.GrantsApply)
 	return r, err
 }
 

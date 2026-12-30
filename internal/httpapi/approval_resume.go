@@ -227,7 +227,8 @@ func (a *approvalStager) armApprovalResume(approval *store.Approval) {
 	if !agentcore.ResumeAfterApproval(approval.ToolName) && !a.isPatrolOrPatrolResume() {
 		return
 	}
-	ok, err := a.store.ArmApprovalResume(a.ctx, a.userEmail, approval.ID, a.inputKind == agent.InputKindApprovalResume)
+	ok, err := a.store.ArmApprovalResume(a.ctx, a.userEmail, approval.ID, a.inputKind == agent.InputKindApprovalResume,
+		a.mayUseEmailGrants != nil && a.mayUseEmailGrants())
 	if err != nil || !ok {
 		logging.From(a.ctx).Error("approval resume: arm failed", "approval_id", safe.LogSafe(approval.ID), "ok", ok, "err", err)
 		return

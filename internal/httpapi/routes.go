@@ -100,6 +100,9 @@ func (s *Server) Routes() http.Handler {
 	// The same for patrol alerts (docs/PATROL-ALERTS.md). A Viewer is sent
 	// those about the patrols they set up before, so they may turn them off.
 	mux.Handle("/patrol-alert-prefs", auth(member(http.HandlerFunc(s.handlePatrolAlertPrefs))))
+	// The recipients the caller chose not to be asked about (docs/EMAIL-GRANTS.md).
+	mux.Handle("/email-grants", auth(member(http.HandlerFunc(s.emailGrants))))
+	mux.Handle("/email-grants/", auth(member(mutate(http.HandlerFunc(s.emailGrantByID)))))
 	// Per-user remote (hosted) MCP servers + OAuth (#443). The /oauth/mcp/callback
 	// completion is POSTed here by the browser-facing web-tier callback route.
 	mux.Handle("/remote-mcp-servers", auth(member(mutate(http.HandlerFunc(s.remoteMCPServers)))))

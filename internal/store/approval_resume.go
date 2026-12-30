@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -66,12 +67,13 @@ const approvalTimedOutPrefix = "Approval timed out"
 // ArmApprovalResume marks a still-pending approval as one whose settlement
 // starts a resume turn. stagedByResume records that a resume turn staged the
 // card, so its timeout starts no further turn (timedOutResumeSkippedTx).
+// grantsApply records that the staging turn could use the chat's email grants.
 // false = no pending row matched (already resolved).
-func (s *Store) ArmApprovalResume(ctx context.Context, userEmail, approvalID string, stagedByResume bool) (bool, error) {
+func (s *Store) ArmApprovalResume(ctx context.Context, userEmail, approvalID string, stagedByResume, grantsApply bool) (bool, error) {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE approvals SET resume_state = 'armed', staged_by_resume = $3
+		`UPDATE approvals SET resume_state = 'armed', staged_by_resume = $3, grants_apply = $4
 		  WHERE id = $1 AND user_email = $2 AND status = 'pending' AND resume_state = ''`,
-		approvalID, userEmail, stagedByResume)
+		approvalID, userEmail, stagedByResume, grantsApply)
 	if err != nil {
 		return false, err
 	}
@@ -116,6 +118,16 @@ type ApprovalResumeItem struct {
 	// message the turn that staged it was carrying out, "" for the owner's
 	// or a participant's own turn.
 	AdminEmail string
+	// GrantsApply: the turn that staged the card could use the chat's email
+	// grants (docs/EMAIL-GRANTS.md).
+	GrantsApply bool
+}
+
+// resumeGrantsApply reports whether a resume of items may use the chat's email
+// grants: only when every card it carries on came from a turn that could.
+func resumeGrantsApply(items []ApprovalResumeItem) bool {
+	return len(items) > 0 && resumeAdminEmail(items) == "" &&
+		!slices.ContainsFunc(items, func(it ApprovalResumeItem) bool { return !it.GrantsApply })
 }
 
 // resumeAdminEmail is the administrator whose work a resume of items carries
@@ -233,7 +245,7 @@ func (s *Store) ClaimApprovalResume(ctx context.Context, req ApprovalResumeReque
 		  WHERE conversation_id = $1 AND resume_state = 'armed' AND status <> 'pending'
 		    AND NOT (status = 'approved' AND is_err IS NULL AND result_text = $2)
 		    AND LOWER(COALESCE(NULLIF(TRIM(user_email), ''), $3)) = LOWER($4)
-		  RETURNING id, tool_name, status, COALESCE(result_text, ''), is_err, COALESCE(resolved_at, 0), created_at, admin_email`,
+		  RETURNING id, tool_name, status, COALESCE(result_text, ''), is_err, COALESCE(resolved_at, 0), created_at, admin_email, grants_apply`,
 		req.ConversationID, ApprovalExecutingSentinel, owner, resumeUser)
 	if err != nil {
 		return out, err
@@ -250,7 +262,7 @@ func (s *Store) ClaimApprovalResume(ctx context.Context, req ApprovalResumeReque
 			status, rt string
 			isErr      sql.NullBool
 		)
-		if err := rows.Scan(&c.item.ID, &c.item.ToolName, &status, &rt, &isErr, &c.resolvedAt, &c.createdAt, &c.item.AdminEmail); err != nil {
+		if err := rows.Scan(&c.item.ID, &c.item.ToolName, &status, &rt, &isErr, &c.resolvedAt, &c.createdAt, &c.item.AdminEmail, &c.item.GrantsApply); err != nil {
 			_ = rows.Close()
 			return out, err
 		}
@@ -337,7 +349,7 @@ func (s *Store) ClaimApprovalResume(ctx context.Context, req ApprovalResumeReque
 		ClientInputID: "approval-resume:" + ids[0],
 		Message:       ApprovalResumeInputText(out.Claimed),
 		Attachments:   "[]", Mode: InputModeResume, State: InputStateQueued,
-		SenderEmail: resumeAdminEmail(out.Claimed),
+		SenderEmail: resumeAdminEmail(out.Claimed), GrantsApply: resumeGrantsApply(out.Claimed),
 	})
 	if err != nil {
 		return out, err

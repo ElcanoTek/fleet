@@ -348,6 +348,10 @@ func (s *Store) AdminSetChatSchedulePrompt(ctx context.Context, in AdminChatSche
 			convID); err != nil {
 			return before, after, err
 		}
+		// "Don't ask again" was the owner's word about their own patrol.
+		if err := dropChatEmailGrantsTx(ctx, tx, convID); err != nil {
+			return before, after, err
+		}
 	}
 	// Runs already delivered into the chat's queue are counted, not written:
 	// the drain gives each the definition as it is when it launches it

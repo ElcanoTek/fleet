@@ -3,6 +3,7 @@ import { localizeError } from "@/app/lib/i18n/errors";
 import { formatFixed, formatNumber } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
 import { type EmailEdit, type EmailEditable, parseEmailEdit } from "./emailEdit";
+import { type EmailGrantOffer, parseUsedEmailGrants, type UsedEmailGrant } from "./emailGrant";
 import { joinTextSegments } from "./textSegments";
 import { isNotRunResult, isUnwrittenRecord } from "@/app/shared/lib/notRun";
 
@@ -622,6 +623,12 @@ export type Approval = {
   emailEditable?: EmailEditable;
   /** The fields the person changed, as sent. `summary` stays the staged email. */
   emailEdit?: EmailEdit;
+  /** Who "Don't ask again" could name on this pending email card (docs/EMAIL-GRANTS.md). */
+  emailGrantOffer?: EmailGrantOffer;
+  /** This card is shown although the chat's grants cover it: the day's limit was reached. */
+  emailGrantHeld?: boolean;
+  /** On an email that went without a card: the grants that let it. */
+  emailGrants?: UsedEmailGrant[];
   /**
    * True for a tool the bundle lists in agent_policy.critical_tool_stop: once
    * approved and running, the card offers Stop (docs/APPROVAL-STOP.md).
@@ -837,6 +844,7 @@ export function hydrateResolvedApproval(p: {
   narrowed?: unknown;
   private_choice?: unknown;
   email_edit?: unknown;
+  email_grants?: unknown;
   stoppable?: boolean;
   stopping?: boolean;
   stopped?: boolean;
@@ -847,6 +855,7 @@ export function hydrateResolvedApproval(p: {
     narrowed: parseApprovalNarrowed(p.narrowed),
     privateChoice: parsePrivateChoice(p.private_choice),
     emailEdit: parseEmailEdit(p.email_edit),
+    emailGrants: parseUsedEmailGrants(p.email_grants),
     stoppable: p.stoppable === true || undefined,
     stopping: (executing && p.stopping === true) || undefined,
     stopped: (!executing && p.stopped === true) || undefined,
