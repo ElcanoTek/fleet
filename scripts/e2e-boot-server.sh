@@ -12,9 +12,9 @@
 #   1. Postgres        — local instance or $E2E_DATABASE_DSN; fresh chat+sched DBs
 #   2. sandbox image   — built locally (or pulled; see CI) → $FLEET_SANDBOX_IMAGE
 #   3. fake-llm        — cmd/fake-llm on $FAKE_LLM_ADDR (OpenRouter wire fake)
-#                        and fake-mail, the bundle's outgoing mail connector
+#                        and fake-mail, a stdio mail connector in the bundle
 #   3b. outside services — web/e2e/live/support/outside.mjs: a stand-in Slack API
-#                        and an email connector that records instead of sending
+#                        and a second email connector, over HTTP, that records
 #   4. fleet           — cmd/fleet: chat :$CHAT_PORT, orchestrator :$ORCH_PORT,
 #                        and the browser tier (the embedded SPA + /api) on
 #                        :$WEB_PORT — the web bundle is built first and compiled in
@@ -494,9 +494,10 @@ start_outside() {
 # ── 5. boot fleet (both listeners) ──
 
 # client_bundle prints the client bundle fleet runs with: the generic one,
-# plus the fake outgoing mail service (cmd/fake-mail) as its only connector.
-# What it is asked to send lands in $E2E_ENV_FILE.mail.jsonl, where a spec
-# reads it. The canary keeps the generic bundle: it checks the real provider.
+# plus two connectors that send nothing: the fake outgoing mail service
+# (cmd/fake-mail), whose emails land in $E2E_ENV_FILE.mail.jsonl, and the outbox
+# of the outside services (start_outside), whose emails a spec reads over HTTP
+# from there. The canary keeps the generic bundle: it checks the real provider.
 client_bundle() {
   if [[ "$E2E_CANARY" == "1" ]]; then
     printf '%s' "$REPO_ROOT/config/default"
@@ -508,7 +509,7 @@ client_bundle() {
   rm -rf "$bundle"
   cp -R "$REPO_ROOT/config/default" "$bundle"
   grep -qx 'mcp_servers: \[\]' "$bundle/manifest.yaml" || die "config/default/manifest.yaml has no 'mcp_servers: []' line to add the fake mail service to"
-  awk -v cmd="$BIN_DIR/fake-mail" -v outbox="$outbox" '
+  awk -v cmd="$BIN_DIR/fake-mail" -v outbox="$outbox" -v outside="http://127.0.0.1:$E2E_OUTSIDE_PORT/mail/mcp" '
     $0 == "mcp_servers: []" {
       print "mcp_servers:"
       print "  - name: fakemail"
@@ -516,6 +517,12 @@ client_bundle() {
       print "    command: \"" cmd "\""
       print "    args: [\"-outbox\", \"" outbox "\"]"
       print "    always: true"
+      print "  - name: outbox"
+      print "    type: http"
+      print "    url: \"" outside "\""
+      print "    always: true"
+      print "    display_name: Outbox"
+      print "    tools: [send_email]"
       next
     }
     { print }' "$REPO_ROOT/config/default/manifest.yaml" >"$bundle/manifest.yaml"

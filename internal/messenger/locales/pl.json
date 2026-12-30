@@ -22,6 +22,8 @@
   "needs_fleet": "Ta karta zawiera opcje, których {channel} nie może pokazać. Otwórz {app}, aby ją zatwierdzić.",
   "lockdown": "Ten czat jest w trybie blokady, więc nic z niego nie jest tu pokazane. Otwórz {app}, aby zdecydować.",
   "as_asked": "To prośba w pierwotnej postaci. Zmiany wprowadzone w {app} przed zatwierdzeniem nie są tu widoczne.",
+  "edited": "E-mail został zmieniony w {app} przed zatwierdzeniem. To zatwierdzona wersja.",
+  "edited_unshown": "E-mail został zmieniony w {app} przed zatwierdzeniem. Otwórz {app}, aby przeczytać zatwierdzoną wersję.",
   "approve": "Zatwierdź",
   "reject": "Odrzuć",
   "open": "Otwórz w {app}",

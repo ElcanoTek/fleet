@@ -22,6 +22,8 @@
   "needs_fleet": "Deze kaart heeft keuzes die {channel} niet kan tonen. Open {app} om haar goed te keuren.",
   "lockdown": "Deze chat is in lockdown, dus er wordt hier niets uit getoond. Open {app} om te beslissen.",
   "as_asked": "Dit is het verzoek zoals het is gedaan. Wijzigingen die vóór de goedkeuring in {app} zijn gemaakt, staan er niet bij.",
+  "edited": "De e-mail is vóór de goedkeuring in {app} bewerkt. Dit is de goedgekeurde versie.",
+  "edited_unshown": "De e-mail is vóór de goedkeuring in {app} bewerkt. Open {app} om de goedgekeurde versie te lezen.",
   "approve": "Goedkeuren",
   "reject": "Afwijzen",
   "open": "Openen in {app}",

@@ -147,6 +147,8 @@ while the card still has it.
 - **The Private box** of an email card is not in Slack. An email approved there
   goes out as the assistant asked: privately only if the call says so, which the
   message then shows as `private`. To choose, approve it in fleet.
+- **Editing an email** ([APPROVAL-EMAIL-EDIT.md](APPROVAL-EMAIL-EDIT.md)) is only
+  in fleet. Approve in Slack always sends the email as it is on the message.
 - **Limits.** Slack takes 50 blocks of at most 3,000 characters. fleet also
   keeps the whole message under 12,000 characters, because Slack refuses larger
   ones although it documents no total. That is about 9,000 characters of email.
@@ -184,8 +186,19 @@ message up to date.
 
 When the card is settled anywhere (in fleet, in Slack, by its deadline, by a
 newer request, or because the chat was deleted), the message loses Approve and
-Reject and says what happened and where. If somebody approved in fleet, the
-message adds that changes made there are not shown.
+Reject and says what happened and where. The result of the action is not on it,
+nor what fleet tells the assistant about it. An email that its provider refused
+reads as failed.
+
+If the person edited the email in fleet and sent that, the message changes to the
+email that was approved and says so. If fleet can no longer read the record of
+the edit, the message shows no email and only says that it was edited. For
+another card approved in fleet, the message adds that changes made there are not
+shown.
+
+If a card is answered in Slack while the person has changes to the email open in
+fleet, those changes are not sent. The card in fleet says so and keeps their text
+until they dismiss it.
 
 ## When Slack is slow or down
 

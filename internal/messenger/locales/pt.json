@@ -22,6 +22,8 @@
   "needs_fleet": "Este cartão tem opções que o {channel} não consegue mostrar. Abra {app} para aprovar.",
   "lockdown": "Este chat está isolado, então nada dele é mostrado aqui. Abra {app} para decidir.",
   "as_asked": "Esta é a solicitação como foi feita. Alterações feitas em {app} antes da aprovação não aparecem.",
+  "edited": "O e-mail foi editado em {app} antes da aprovação. Esta é a versão aprovada.",
+  "edited_unshown": "O e-mail foi editado em {app} antes da aprovação. Abra {app} para ler a versão aprovada.",
   "approve": "Aprovar",
   "reject": "Rejeitar",
   "open": "Abrir em {app}",

@@ -505,7 +505,7 @@ type Approval struct {
 	// Empty for a card the owner's, or a participant's, own turn staged.
 	AdminEmail string
 	// DecidedVia names the chat app the person decided the card in ("slack",
-	// migration 0233, docs/SLACK-APPROVALS.md), written by the claim itself
+	// migration 0231, docs/SLACK-APPROVALS.md), written by the claim itself
 	// (WithDecidedVia). Empty for a card decided in fleet, or by nobody.
 	DecidedVia string
 }

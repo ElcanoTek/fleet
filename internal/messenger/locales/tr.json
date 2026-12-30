@@ -22,6 +22,8 @@
   "needs_fleet": "Bu kartta {channel} üzerinde gösterilemeyen seçenekler var. Onaylamak için {app} uygulamasını açın.",
   "lockdown": "Bu sohbet kilitli modda, bu yüzden içeriği burada gösterilmez. Karar vermek için {app} uygulamasını açın.",
   "as_asked": "Bu, isteğin ilk hâlidir. Onaydan önce {app} içinde yapılan değişiklikler gösterilmez.",
+  "edited": "E-posta, onaylanmadan önce {app} içinde düzenlendi. Bu, onaylanan sürümdür.",
+  "edited_unshown": "E-posta, onaylanmadan önce {app} içinde düzenlendi. Onaylanan sürümü okumak için {app} uygulamasını açın.",
   "approve": "Onayla",
   "reject": "Reddet",
   "open": "{app} içinde aç",

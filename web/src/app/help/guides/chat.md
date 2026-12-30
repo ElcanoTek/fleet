@@ -1647,6 +1647,10 @@ sends you a direct message when a card waits for you, with **Approve**,
   newsletter. Open the chat to approve those.
 - The **Private** box of an email is only in the chat. Approve the email there
   if you want to change it.
+- To change an email before it goes out, use **Edit…** on the card in the chat.
+  The message in Slack then shows the email you sent. **Approve** in Slack sends
+  the email as the message shows it: changes you have open in the chat are not
+  sent, and the card there says so and keeps your text.
 - For a chat in **Lockdown** the message only says that something is waiting.
 - A press counts for that one action, never for the rest of the chat. If the
   card was already answered or has expired, the message says so and nothing runs.

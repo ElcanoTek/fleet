@@ -22,6 +22,8 @@
   "needs_fleet": "This card has choices {channel} cannot show. Open {app} to approve it.",
   "lockdown": "This chat is locked down, so nothing from it is shown here. Open {app} to decide.",
   "as_asked": "This is the request as it was asked. Changes made in {app} before approving are not shown.",
+  "edited": "The email was edited in {app} before it was approved. This is the approved version.",
+  "edited_unshown": "The email was edited in {app} before it was approved. Open {app} to read the approved version.",
   "approve": "Approve",
   "reject": "Reject",
   "open": "Open in {app}",

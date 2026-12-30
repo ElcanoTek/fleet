@@ -96,7 +96,7 @@ func (s *Server) messengerCard(ch messenger.Channel, a *store.Approval, in messe
 	finish := func(m messenger.Message, canApprove bool, notes ...string) messengerView {
 		v := messengerView{canApprove: waiting && canApprove, canReject: waiting, showsContent: len(m.Fields) > 0}
 		m.Notes = append(m.Notes, notes...)
-		if in.asAsked {
+		if in.asAsked && len(m.Fields) > 0 {
 			m.Notes = append(m.Notes, say("as_asked"))
 		}
 		if waiting && in.noteKey != "" {
@@ -126,7 +126,22 @@ func (s *Server) messengerCard(ch messenger.Channel, a *store.Approval, in messe
 		return v
 	}
 	if in.linkOnly {
+		if !waiting {
+			return finish(base, false)
+		}
 		return finish(base, false, say("partial"))
+	}
+	var notes []string
+	if !waiting && a.EmailEditJSON != "" {
+		// Approved in fleet with the person's own changes: the staged email
+		// never went out, so the message shows the one that was approved.
+		in.asAsked = false
+		approved, err := emailAsApproved(a)
+		if err != nil {
+			return finish(base, false, say("edited_unshown"))
+		}
+		a = approved
+		notes = append(notes, say("edited"))
 	}
 
 	full := base
@@ -135,7 +150,6 @@ func (s *Server) messengerCard(ch messenger.Channel, a *store.Approval, in messe
 	if in.chatTitle != "" {
 		full.Fields = append(full.Fields, messenger.Field{Label: say("chat"), Value: in.chatTitle})
 	}
-	var notes []string
 	if content.htmlBody {
 		notes = append(notes, say("html"))
 	}
@@ -167,6 +181,24 @@ func (s *Server) messengerCard(ch messenger.Channel, a *store.Approval, in messe
 		return v
 	}
 	return finish(base, false, notes...)
+}
+
+// emailAsApproved is a card whose email the person edited (docs/
+// APPROVAL-EMAIL-EDIT.md), with the arguments it ran with in place of the
+// staged ones. It reads the edit the way the run does, so it fails where the
+// run would have refused.
+func emailAsApproved(a *store.Approval) (*store.Approval, error) {
+	args, err := applyEmailEdit(a)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return nil, err
+	}
+	approved := *a
+	approved.ArgsJSON = string(raw)
+	return &approved, nil
 }
 
 func openOnly(in []messenger.Button) []messenger.Button {

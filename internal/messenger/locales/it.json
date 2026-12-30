@@ -22,6 +22,8 @@
   "needs_fleet": "Questa scheda ha scelte che {channel} non può mostrare. Apri {app} per approvarla.",
   "lockdown": "Questa chat è in lockdown, quindi qui non ne viene mostrato nulla. Apri {app} per decidere.",
   "as_asked": "Questa è la richiesta così come è stata fatta. Le modifiche fatte in {app} prima dell’approvazione non sono mostrate.",
+  "edited": "L’email è stata modificata in {app} prima dell’approvazione. Questa è la versione approvata.",
+  "edited_unshown": "L’email è stata modificata in {app} prima dell’approvazione. Apri {app} per leggere la versione approvata.",
   "approve": "Approva",
   "reject": "Rifiuta",
   "open": "Apri in {app}",

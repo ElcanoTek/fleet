@@ -22,6 +22,8 @@
   "needs_fleet": "Diese Karte enthält Optionen, die {channel} nicht anzeigen kann. Öffnen Sie {app}, um sie zu genehmigen.",
   "lockdown": "Dieser Chat ist im Lockdown, deshalb wird hier nichts daraus angezeigt. Öffnen Sie {app}, um zu entscheiden.",
   "as_asked": "Das ist die Anfrage, wie sie gestellt wurde. Änderungen, die vor der Genehmigung in {app} gemacht wurden, sind nicht zu sehen.",
+  "edited": "Die E-Mail wurde vor der Genehmigung in {app} bearbeitet. Das ist die genehmigte Fassung.",
+  "edited_unshown": "Die E-Mail wurde vor der Genehmigung in {app} bearbeitet. Öffnen Sie {app}, um die genehmigte Fassung zu lesen.",
   "approve": "Genehmigen",
   "reject": "Ablehnen",
   "open": "In {app} öffnen",

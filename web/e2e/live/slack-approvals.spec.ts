@@ -37,6 +37,9 @@ async function stageEmail(page: Page): Promise<SlackMessage> {
   await composer.fill("mail the numbers [[scenario:email-card]]");
   await composer.press("Enter");
   await expect(conversation(page)).toContainText("FAKELLM_EMAIL_STAGED", { timeout: 60_000 });
+  // The finished reply gains its action row, which moves the card: a press in
+  // that moment lands beside the button.
+  await expect(conversation(page).getByRole("button", { name: "Regenerate" })).toBeVisible();
   return nextMessage(page.request, before);
 }
 
@@ -110,6 +113,39 @@ test.describe("live: approve from Slack", () => {
     await expect.poll(async () => (await slackMessages(page.request)).find((m) => m.ts === dm.ts)!.updates).toBeGreaterThan(done.updates);
     await messageSaying(page.request, dm.ts, "Approved in Fleet. It ran.");
     expect(await sentMail(page.request)).toHaveLength(sent + 1);
+  });
+
+  test("an email edited in the browser shows in Slack as it was sent", async ({ page }) => {
+    const sent = (await sentMail(page.request)).length;
+    const dm = await stageEmail(page);
+    expect(words(dm)).toContain("alice@client.example");
+    await conversation(page).getByTestId("email-edit-open").click();
+    await conversation(page).getByRole("textbox", { name: "To:", exact: true }).fill("carol@client.example");
+    await conversation(page).getByRole("textbox", { name: "Subject:" }).fill("Q4 figures");
+    await conversation(page).getByRole("button", { name: "Send edited email" }).click();
+    const done = words(await messageSaying(page.request, dm.ts, "Approved in Fleet. It ran."));
+    expect(done).toContain("The email was edited in Fleet before it was approved. This is the approved version.");
+    expect(done).toContain("carol@client.example");
+    expect(done).toContain("Q4 figures");
+    for (const gone of ["alice@client.example", "Q4 numbers", "[fleet]"]) expect(done).not.toContain(gone);
+    const mails = await sentMail(page.request);
+    expect(mails).toHaveLength(sent + 1);
+    expect(mails[sent]).toMatchObject({ to_email: "carol@client.example", subject: "Q4 figures" });
+  });
+
+  test("Approve in Slack during an edit in the browser sends the email as asked and keeps the changes on the card", async ({ page }) => {
+    const sent = (await sentMail(page.request)).length;
+    const dm = await stageEmail(page);
+    await conversation(page).getByTestId("email-edit-open").click();
+    await conversation(page).getByRole("textbox", { name: "Subject:" }).fill("Q4 figures");
+    expect(await slackPress(page, dm, "approve")).toBe(200);
+    await settledInTab(page, "Approved in Slack.");
+    const unsent = conversation(page).getByTestId("email-edit-unsent");
+    await expect(unsent).toContainText("This card was approved without your changes, so they were not sent.");
+    await expect(unsent).toContainText("Q4 figures");
+    const mails = await sentMail(page.request);
+    expect(mails).toHaveLength(sent + 1);
+    expect(mails[sent]).toMatchObject({ to_email: "alice@client.example", subject: "Q4 numbers <!channel>" });
   });
 
   test("Unlink takes the buttons and the content off a waiting message", async ({ page }) => {

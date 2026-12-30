@@ -1,4 +1,4 @@
--- 0233_approval_messengers: approval cards answered from a chat app
+-- 0231_approval_messengers: approval cards answered from a chat app
 -- (docs/SLACK-APPROVALS.md, ADR-0137). Slack is the first; every table names
 -- the app in `channel`, so another one needs no new table.
 

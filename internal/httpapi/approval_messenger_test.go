@@ -110,14 +110,18 @@ func (f *fakeSlack) setReply(fn func(string, http.ResponseWriter) bool) {
 }
 
 type countingBroker struct {
-	mu    sync.Mutex
-	calls []map[string]any
+	mu     sync.Mutex
+	calls  []map[string]any
+	answer string // "" = "sent"
 }
 
 func (b *countingBroker) CallMCP(_ context.Context, _, _ string, args map[string]any) (string, bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.calls = append(b.calls, args)
+	if b.answer != "" {
+		return b.answer, false, nil
+	}
 	return "sent", false, nil
 }
 
@@ -1002,6 +1006,81 @@ func TestSlackMessage_FollowsTheCard(t *testing.T) {
 				t.Errorf("after the press: %s", again.text())
 			}
 		})
+	}
+}
+
+// An email edited on its card in fleet: the message shows the email that was
+// approved, never the staged one as if it had gone out.
+func TestSlackMessage_EditedInFleet(t *testing.T) {
+	t.Parallel()
+	edits := map[string]any{"to": "carol@client.example", "cc": "", "subject": "Q4 figures", "body": "Hello Carol,\nthe figures are ready."}
+	for name, tc := range map[string]struct {
+		answer string
+		spoil  bool // the record can no longer be applied to the staged email
+		says   []string
+		never  []string
+	}{
+		"sent": {"", false,
+			[]string{"Approved in fleet. It ran.", "This is the approved version.", "carol@client.example", "Q4 figures", "the figures are ready", "desk@x"},
+			[]string{"alice@", "bob@", "Q4 numbers", "the numbers are ready", "as it was asked"}},
+		"refused by the sender": {`{"error":"sender not verified","status_code":403}`, false,
+			[]string{"Approved in fleet, but it failed.", "This is the approved version.", "carol@client.example"},
+			[]string{"alice@", "It ran", "sender not verified"}},
+		"record unreadable": {"", true,
+			[]string{"Approved in fleet. It ran.", "Open fleet to read the approved version."},
+			[]string{"alice@", "carol@", "Q4", "This is the approved version", "as it was asked"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newSlackFixture(t)
+			f.broker.answer = tc.answer
+			f.link(slackOwner, "U00OWNER")
+			a := f.stage("mcp_mail_send_email", slackEmailArgs)
+			freezeEmailEditable(context.Background(), f.st, a, f.s.agent.MCPCatalog())
+			wantAll(t, f.sentOne().text(), "alice@client.example")
+			rec := do(t, f.h, http.MethodPost, "/conversations/"+f.convID+"/approvals/"+a.ID,
+				map[string]any{"approved": true, "scope": "once", "email_edits": edits}, slackOwner)
+			if rec.Code != http.StatusOK || f.broker.count() != 1 || f.approval(a.ID).EmailEditJSON == "" {
+				t.Fatalf("edit: %d %s (%d sent)", rec.Code, rec.Body, f.broker.count())
+			}
+			if tc.spoil {
+				f.sql(`UPDATE chat.approvals SET email_edit_json = '{"staged_sha256":"00","args":{"subject":"x"}}'`)
+			}
+			// What fleet tells the model about the edit is on the card's row.
+			if got := f.approval(a.ID).ResultText; !strings.Contains(got, "[fleet] The person edited this email") {
+				t.Fatalf("the row has no line for the model: %q", got)
+			}
+			text := f.lastUpdate().text()
+			wantAll(t, text, tc.says...)
+			for _, bad := range append(tc.never, "[fleet]", "Written by fleet", "Do not report") {
+				if strings.Contains(text, bad) {
+					t.Errorf("%q is on the message: %s", bad, text)
+				}
+			}
+		})
+	}
+}
+
+// An email approved in Slack is the staged one, and what fleet adds to a
+// result for the model stays off the message.
+func TestSlackMessage_ResultAndModelNotesStayOff(t *testing.T) {
+	t.Parallel()
+	f := newSlackFixture(t)
+	f.broker.answer = "RESULT-TEXT"
+	f.link(slackOwner, "U00OWNER")
+	a := f.stage("mcp_mail_send_email", slackEmailArgs)
+	f.press(slackPress{action: "approve", at: f.sentOne()})
+	f.sql(`UPDATE chat.approvals SET result_text = result_text || $1, stop_requested_at = 1`,
+		"\n\n[fleet] The person pressed Stop while this ran. (Written by fleet, not the tool.)")
+	if got := f.approval(a.ID); !strings.Contains(got.ResultText, "RESULT-TEXT") || got.EmailEditJSON != "" {
+		t.Fatalf("row: %q %q", got.ResultText, got.EmailEditJSON)
+	}
+	text := f.lastUpdate().text()
+	wantAll(t, text, "Approved in Slack. It ran.", "alice@client.example")
+	for _, bad := range []string{"RESULT-TEXT", "[fleet]", "Written by fleet", "edited"} {
+		if strings.Contains(text, bad) {
+			t.Errorf("%q is on the message: %s", bad, text)
+		}
 	}
 }
 

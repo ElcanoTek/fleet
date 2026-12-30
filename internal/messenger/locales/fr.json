@@ -22,6 +22,8 @@
   "needs_fleet": "Cette carte comporte des choix que {channel} ne peut pas afficher. Ouvrez {app} pour l’approuver.",
   "lockdown": "Cette discussion est verrouillée : rien de son contenu n’est affiché ici. Ouvrez {app} pour décider.",
   "as_asked": "Voici la demande telle qu’elle a été faite. Les modifications apportées dans {app} avant l’approbation ne sont pas affichées.",
+  "edited": "L’e-mail a été modifié dans {app} avant d’être approuvé. Voici la version approuvée.",
+  "edited_unshown": "L’e-mail a été modifié dans {app} avant d’être approuvé. Ouvrez {app} pour lire la version approuvée.",
   "approve": "Approuver",
   "reject": "Refuser",
   "open": "Ouvrir dans {app}",
