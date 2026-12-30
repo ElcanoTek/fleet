@@ -170,13 +170,14 @@ func TestReleaseSchemaOnADatabase(t *testing.T) {
 	}
 	s := releaseSchema{dsn: config.WithSchema(dsn, config.ChatSchema)}
 	vs, err := s.Applied(ctx)
-	if err != nil || len(vs) == 0 || vs[len(vs)-1] < migrations.FirstNew {
+	if err != nil || len(vs) < 2 || vs[len(vs)-1] < migrations.FirstNew {
 		t.Fatalf("Applied = %v, %v", vs, err)
 	}
-	top := vs[len(vs)-1]
-	undone, err := s.DownTo(ctx, top-1)
+	// The version before it, which need not be one less.
+	top, before := vs[len(vs)-1], vs[len(vs)-2]
+	undone, err := s.DownTo(ctx, before)
 	if err != nil || !reflect.DeepEqual(undone, []int{top}) {
-		t.Fatalf("DownTo(%d) = %v, %v", top-1, undone, err)
+		t.Fatalf("DownTo(%d) = %v, %v", before, undone, err)
 	}
 	after, err := s.Applied(ctx)
 	if err != nil || !reflect.DeepEqual(after, vs[:len(vs)-1]) {
