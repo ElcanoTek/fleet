@@ -127,6 +127,9 @@ type Layout struct {
 	// and date groups. View preferences only.
 	StatusOff bool `json:"status_off,omitempty"`
 	DatesOff  bool `json:"dates_off,omitempty"`
+	// ProjectsByEdit lists Projects by when each was last edited, the order
+	// before 2027, instead of by the person's own latest activity.
+	ProjectsByEdit bool `json:"projects_by_edit,omitempty"`
 }
 
 // Parse decodes raw JSON and normalizes it. A malformed document or one that
@@ -159,7 +162,7 @@ func Normalize(l Layout) (Layout, error) {
 	}
 	out := Layout{
 		Version: Version, Compact: l.Compact, SeparateLists: l.SeparateLists,
-		StatusOff: l.StatusOff, DatesOff: l.DatesOff,
+		StatusOff: l.StatusOff, DatesOff: l.DatesOff, ProjectsByEdit: l.ProjectsByEdit,
 		Items: make([]Item, 0, len(l.Items)+len(BuiltinIDs)),
 	}
 	seen := map[string]bool{}
