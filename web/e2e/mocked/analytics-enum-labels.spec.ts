@@ -95,6 +95,8 @@ function budget(overrides: Record<string, unknown>) {
     spend_usd: 1,
     spend_tokens: 10,
     soft_alerted: false,
+    stops: "new_tasks",
+    exhausted: false,
     created_at: "2026-06-01T00:00:00Z",
     updated_at: "2026-06-01T00:00:00Z",
     ...overrides,
@@ -106,7 +108,7 @@ function budget(overrides: Record<string, unknown>) {
 const BUDGETS = [
   budget({ id: "b-user", scope: "user", window: "day" }),
   budget({ id: "b-key", scope: "key", principal_id: "key_1", window: "week", soft_usd: 1, soft_alerted: true }),
-  budget({ id: "b-project", scope: "project", principal_id: "proj_1", window: "month", spend_usd: 50 }),
+  budget({ id: "b-project", scope: "project", principal_id: "proj_1", window: "month", spend_usd: 50, exhausted: true }),
 ];
 
 async function mockAnalytics(page: Page) {

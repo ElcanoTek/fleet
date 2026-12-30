@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -215,6 +216,32 @@ func TestCreateTask_BudgetCap(t *testing.T) {
 	// A value within the cap is accepted.
 	if resp := runCreateTask(t, tool, `{"prompt":"cheap","max_cost_usd":1.5}`); resp.IsError {
 		t.Fatalf("expected within-cap request to succeed, got: %q", resp.Content)
+	}
+}
+
+// A budget that holds new work also holds the follow-ups a run would create:
+// nothing is saved, the slot is given back, and the model is told not to try
+// again.
+func TestCreateTask_BudgetGateRefuses(t *testing.T) {
+	enq := &fakeEnqueuer{}
+	var counter atomic.Int32
+	held := true
+	tool := NewCreateTaskTool(CreateTaskConfig{
+		Enqueuer: enq, CreatingTaskID: uuid.New(), Counter: &counter,
+		BudgetGate: func(context.Context) error {
+			if held {
+				return errors.New("budget exceeded")
+			}
+			return nil
+		},
+	})
+	resp := runCreateTask(t, tool, `{"prompt":"more"}`)
+	if !resp.IsError || !strings.Contains(resp.Content, "budget exceeded") || enq.calls != 0 || counter.Load() != 0 {
+		t.Fatalf("held: error=%v calls=%d counter=%d content=%q", resp.IsError, enq.calls, counter.Load(), resp.Content)
+	}
+	held = false
+	if resp := runCreateTask(t, tool, `{"prompt":"more"}`); resp.IsError || enq.calls != 1 {
+		t.Fatalf("open: calls=%d content=%q", enq.calls, resp.Content)
 	}
 }
 

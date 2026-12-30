@@ -125,6 +125,8 @@ function budget(id: string, scope: string, principalID: string, mark: Record<str
     spend_usd: 1,
     spend_tokens: 10,
     soft_alerted: false,
+    stops: "new_tasks",
+    exhausted: false,
     created_at: "2026-06-01T00:00:00Z",
     updated_at: "2026-06-01T00:00:00Z",
     ...mark,

@@ -43,6 +43,19 @@ describe("patrolApi", () => {
     ]);
   });
 
+  it("says whose budget refused Run now, and when it opens", async () => {
+    stub(
+      new Response(
+        JSON.stringify({ code: "budget_reached", error: "server text", person: "a@x.com", opens_at: Date.UTC(2030, 0, 2, 12) / 1000 }),
+        { status: 402 },
+      ),
+    );
+    const err = await runScheduleNow(CONV, "s1").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PatrolApiError);
+    expect((err as PatrolApiError).status).toBe(402);
+    expect((err as Error).message).toMatch(/^The budget of a@x\.com has reached its limit, so this did not run\..*2030/);
+  });
+
   it("sends an edit as a PATCH carrying only the given fields", async () => {
     const fetchMock = stub(new Response("{}", { status: 200 }));
     await updateSchedule(CONV, "s1", { title: "Renamed", prompt: "Check margin." });

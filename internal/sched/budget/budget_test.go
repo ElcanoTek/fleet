@@ -32,7 +32,38 @@ type fakeStore struct {
 	taskUsage  []models.UsageBucket
 	usageCalls int
 	markers    map[uuid.UUID]time.Time
+	stopMarks  map[uuid.UUID]time.Time
+	spendErr   error
+	held       int
 }
+
+// PrincipalTaskSpend reads the one bucket of taskUsage its principal names.
+func (f *fakeStore) PrincipalTaskSpend(_ context.Context, _, _ time.Time, _, principal string) (float64, int64, error) {
+	f.usageCalls++
+	var (
+		usd    float64
+		tokens int64
+	)
+	for _, r := range f.taskUsage {
+		if r.Key == principal {
+			usd, tokens = usd+r.TaskCostUSD, tokens+r.PromptTokens+r.CompletionTokens
+		}
+	}
+	return usd, tokens, f.spendErr
+}
+
+func (f *fakeStore) MarkBudgetStopAlert(_ context.Context, id uuid.UUID, ws time.Time) (bool, error) {
+	if prev, ok := f.stopMarks[id]; ok && prev.Equal(ws) {
+		return false, nil
+	}
+	if f.stopMarks == nil {
+		f.stopMarks = map[uuid.UUID]time.Time{}
+	}
+	f.stopMarks[id] = ws
+	return true, nil
+}
+
+func (f *fakeStore) BudgetHeldTasks(_ context.Context, _, _ string) (int, error) { return f.held, nil }
 
 func (f *fakeStore) BudgetsFor(_ context.Context, user, key string) ([]models.Budget, error) {
 	var out []models.Budget

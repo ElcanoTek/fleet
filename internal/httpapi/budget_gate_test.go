@@ -1,0 +1,427 @@
+package httpapi
+
+// Budgets that stop everything, in chat (docs/BUDGETS.md): what is refused,
+// what is held, how held inputs go on, and what never asks.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ElcanoTek/fleet/internal/agent"
+	"github.com/ElcanoTek/fleet/internal/pgtext"
+	"github.com/ElcanoTek/fleet/internal/sched/budget"
+	"github.com/ElcanoTek/fleet/internal/sched/models"
+	"github.com/ElcanoTek/fleet/internal/store"
+)
+
+// switchGate is a BudgetGate a test opens and closes per person.
+type switchGate struct {
+	mu         sync.Mutex
+	closed     map[string]time.Time // person → when the budget opens
+	err        error
+	started    []string // people CheckStart was asked about
+	unattended []string
+}
+
+func newSwitchGate(closed ...string) *switchGate {
+	g := &switchGate{closed: map[string]time.Time{}}
+	for _, who := range closed {
+		g.closed[who] = time.Now().Add(time.Hour).Truncate(time.Second)
+	}
+	return g
+}
+
+func (g *switchGate) open(who string) { g.mu.Lock(); delete(g.closed, who); g.mu.Unlock() }
+func (g *switchGate) close(who string) {
+	g.closeUntil(who, time.Now().Add(time.Hour).Truncate(time.Second))
+}
+func (g *switchGate) fail(err error) { g.mu.Lock(); g.err = err; g.mu.Unlock() }
+func (g *switchGate) opensAt(who string) int64 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.closed[who].Unix()
+}
+
+func (g *switchGate) closeUntil(who string, at time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.closed[who] = at
+}
+
+func (g *switchGate) answer(who string) error {
+	if g.err != nil {
+		return g.err
+	}
+	if at, ok := g.closed[pgtext.EmailKey(who)]; ok {
+		return &budget.ExceededError{Budget: models.Budget{Scope: models.BudgetScopeUser, PrincipalID: who, Window: models.BudgetWindowDay}, WindowEnd: at}
+	}
+	return nil
+}
+
+func (g *switchGate) CheckStart(_ context.Context, p models.BudgetPrincipals) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.started = append(g.started, p.User)
+	return g.answer(p.User)
+}
+
+func (g *switchGate) CheckUnattended(_ context.Context, p models.BudgetPrincipals) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.unattended = append(g.unattended, p.User)
+	return g.answer(p.User)
+}
+
+const (
+	budgetAlice = "alice@x.com"
+	budgetBob   = "bob@x.com"
+)
+
+func budgetServer(t *testing.T, g *switchGate) (*Server, *gatedEngine) {
+	t.Helper()
+	s := serverFixture(t)
+	seedUsers(t, s, budgetAlice, budgetBob)
+	eng := &gatedEngine{started: make(chan struct{}, 8), release: make(chan struct{}, 8)}
+	s.agent, s.budgetGate = eng, g
+	return s, eng
+}
+
+func budgetChat(t *testing.T, s *Server, user string) string {
+	t.Helper()
+	conv, err := s.store.CreateConversation(t.Context(), user, "q", "victoria", "openrouter/auto", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return conv.ID
+}
+
+func queuedRows(t *testing.T, s *Server, user, convID string) []store.InputQueueRow {
+	t.Helper()
+	rows, err := s.store.ListQueuedInputs(t.Context(), user, convID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+// holdOne queues message behind a running turn of user's, closes the budget,
+// ends the turn, and waits until the queued message is held.
+func holdOne(t *testing.T, s *Server, eng *gatedEngine, g *switchGate, user, convID, message string) {
+	t.Helper()
+	go postChatJSON(t, s, user, map[string]any{"message": "running " + message, "conversation_id": convID})
+	<-eng.started
+	if w := postChatJSON(t, s, user, map[string]any{"message": message, "conversation_id": convID, "input_id": "in-" + message}); w.Code != http.StatusAccepted {
+		t.Fatalf("queue %s: %d %s", message, w.Code, w.Body.String())
+	}
+	g.close(user)
+	eng.release <- struct{}{}
+	waitFor(t, message+" to be held", func() bool {
+		rows := queuedRows(t, s, user, convID)
+		return len(rows) == 1 && rows[0].BudgetHeldUntil == g.opensAt(user)
+	})
+}
+
+// A message, a first message, Edit/Retry and Send now are refused at the limit
+// with whose budget it is and when it opens, before anything changes.
+func TestBudget_RefusesBeforeAnythingChanges(t *testing.T) {
+	t.Parallel()
+	g := newSwitchGate()
+	s, eng := budgetServer(t, g)
+	st := s.concreteStore(t)
+	conv := budgetChat(t, s, budgetAlice)
+	ids, err := st.AppendHistory(t.Context(), conv, []agent.HistoryEntry{textEntry("user", "question"), textEntry("assistant", "answer")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.close(budgetAlice)
+
+	refused := func(what string, w *httptest.ResponseRecorder) {
+		t.Helper()
+		var body struct {
+			Code, Error, Person, Window string
+			OpensAt                     int64 `json:"opens_at"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != http.StatusPaymentRequired {
+			t.Fatalf("%s = %d %s, want 402 with a JSON body", what, w.Code, w.Body.String())
+		}
+		if body.Code != "budget_reached" || body.Person != budgetAlice || body.Window != "day" || body.OpensAt != g.opensAt(budgetAlice) || body.Error == "" {
+			t.Errorf("%s body = %+v", what, body)
+		}
+		if w.Header().Get("Retry-After") == "" {
+			t.Errorf("%s has no Retry-After", what)
+		}
+	}
+	refused("message", postChatJSON(t, s, budgetAlice, map[string]any{"message": "hi", "conversation_id": conv, "input_id": "m1"}))
+	refused("first message", postChatJSON(t, s, budgetAlice, map[string]any{"message": "hi"}))
+	refused("edit", do(t, s.Routes(), http.MethodPost, fmt.Sprintf("/conversations/%s/truncate?mode=edit_last&row=%d", conv, ids[0]), nil, budgetAlice))
+
+	if h, err := st.LoadHistory(t.Context(), conv); err != nil || len(h) != 2 {
+		t.Errorf("history has %d entries (%v), want the 2 it had", len(h), err)
+	}
+	if n := len(queuedRows(t, s, budgetAlice, conv)); n != 0 {
+		t.Errorf("a refused message left %d rows in the queue", n)
+	}
+	if list, err := st.List(t.Context(), budgetAlice, false); err != nil || len(list) != 1 {
+		t.Errorf("a refused first message left %d chats (%v), want 1", len(list), err)
+	}
+	if eng.turns.Load() != 0 {
+		t.Errorf("%d turns ran", eng.turns.Load())
+	}
+
+	// Another person is not affected; and once it opens, the same message with
+	// the same id runs.
+	bobs := budgetChat(t, s, budgetBob)
+	eng.release <- struct{}{}
+	if w := postChatJSON(t, s, budgetBob, map[string]any{"message": "hi", "conversation_id": bobs}); w.Code != http.StatusOK {
+		t.Errorf("another person's message = %d %s", w.Code, w.Body.String())
+	}
+	g.open(budgetAlice)
+	eng.release <- struct{}{}
+	if w := postChatJSON(t, s, budgetAlice, map[string]any{"message": "hi", "conversation_id": conv, "input_id": "m1"}); w.Code != http.StatusOK {
+		t.Errorf("the message after opening = %d %s", w.Code, w.Body.String())
+	}
+}
+
+// A budget that cannot be read sends nothing and says so; it is not taken for
+// an open one, nor for one at its limit.
+func TestBudget_UnreadableRefusesChat(t *testing.T) {
+	t.Parallel()
+	g := newSwitchGate()
+	g.fail(errors.New("down"))
+	s, eng := budgetServer(t, g)
+	conv := budgetChat(t, s, budgetAlice)
+	w := postChatJSON(t, s, budgetAlice, map[string]any{"message": "hi", "conversation_id": conv})
+	var body struct{ Code string }
+	_ = json.Unmarshal(w.Body.Bytes(), &body)
+	if w.Code != http.StatusServiceUnavailable || body.Code != "budget_unavailable" || eng.turns.Load() != 0 {
+		t.Errorf("unreadable = %d %q, %d turns; want 503 budget_unavailable and none", w.Code, body.Code, eng.turns.Load())
+	}
+	if _, err := s.DeliverChatScheduleFire(t.Context(), models.ChatScheduleFire{UserEmail: budgetAlice, Trigger: models.ChatScheduleTriggerSchedule}); err == nil {
+		t.Error("a slot whose budget cannot be read was delivered or skipped; want it tried again")
+	}
+}
+
+// A queued message whose turn comes at the limit stays in the queue, marked
+// with when it goes on. The turn that was running is not cut off, reading and
+// stopping still work, and Send now is refused.
+func TestBudget_QueuedMessageIsHeldNotLost(t *testing.T) {
+	t.Parallel()
+	g := newSwitchGate()
+	s, eng := budgetServer(t, g)
+	conv := budgetChat(t, s, budgetAlice)
+	holdOne(t, s, eng, g, budgetAlice, conv, "later")
+	if eng.turns.Load() != 1 || eng.cancelled.Load() != 0 {
+		t.Fatalf("%d turns, %d cancelled; want the running one finished and no other", eng.turns.Load(), eng.cancelled.Load())
+	}
+	row := queuedRows(t, s, budgetAlice, conv)[0]
+	h := s.Routes()
+	var snap struct {
+		Items []struct {
+			Held int64 `json:"budget_held_until"`
+		} `json:"items"`
+	}
+	w := do(t, h, http.MethodGet, "/conversations/"+conv+"/queue", nil, budgetAlice)
+	if err := json.Unmarshal(w.Body.Bytes(), &snap); err != nil || len(snap.Items) != 1 || snap.Items[0].Held != g.opensAt(budgetAlice) {
+		t.Errorf("queue snapshot = %s", w.Body.String())
+	}
+	if w := do(t, h, http.MethodPost, "/conversations/"+conv+"/queue/"+row.ID+"/send-now", nil, budgetAlice); w.Code != http.StatusPaymentRequired {
+		t.Errorf("Send now at the limit = %d, want 402", w.Code)
+	}
+	if w := do(t, h, http.MethodGet, "/conversations/"+conv, nil, budgetAlice); w.Code != http.StatusOK {
+		t.Errorf("reading the chat at the limit = %d", w.Code)
+	}
+	if w := do(t, h, http.MethodDelete, "/conversations/"+conv+"/queue/"+row.ID, nil, budgetAlice); w.Code != http.StatusNoContent {
+		t.Errorf("removing a held message = %d", w.Code)
+	}
+}
+
+// When the budget opens, held messages go on by themselves one chat at a time
+// per person, not all at once.
+func TestBudget_HeldMessagesGoOnOneChatAtATime(t *testing.T) {
+	t.Parallel()
+	g := newSwitchGate()
+	s, eng := budgetServer(t, g)
+	first, second := budgetChat(t, s, budgetAlice), budgetChat(t, s, budgetAlice)
+	holdOne(t, s, eng, g, budgetAlice, first, "one")
+	g.open(budgetAlice)
+	// The first stays held while the second is prepared: only a pass releases.
+	holdOne(t, s, eng, g, budgetAlice, second, "two")
+	ctx := context.Background()
+
+	s.KickQueuedChatScheduleTurns(ctx)
+	if eng.turns.Load() != 2 {
+		t.Fatalf("a pass with the budget closed ran something: %d turns", eng.turns.Load())
+	}
+	// Still closed in a new window: the marks say the new time.
+	later := time.Now().Add(48 * time.Hour).Truncate(time.Second)
+	g.closeUntil(budgetAlice, later)
+	s.KickQueuedChatScheduleTurns(ctx)
+	if got := queuedRows(t, s, budgetAlice, first)[0].BudgetHeldUntil; got != later.Unix() {
+		t.Errorf("held until %d, want the new window's end %d", got, later.Unix())
+	}
+
+	g.open(budgetAlice)
+	s.KickQueuedChatScheduleTurns(ctx)
+	<-eng.started
+	s.KickQueuedChatScheduleTurns(ctx) // one of theirs is running: nothing more
+	if n := eng.turns.Load(); n != 3 {
+		t.Fatalf("%d turns, want the one longest-waiting released", n)
+	}
+	if rows := queuedRows(t, s, budgetAlice, second); len(rows) != 1 || rows[0].BudgetHeldUntil == 0 {
+		t.Fatalf("the second chat = %+v, want it still held", rows)
+	}
+	eng.release <- struct{}{}
+	waitFor(t, "the first to finish", func() bool { return !s.hasRunningTurn(budgetAlice) && len(queuedRows(t, s, budgetAlice, first)) == 0 })
+	s.KickQueuedChatScheduleTurns(ctx)
+	<-eng.started
+	eng.release <- struct{}{}
+	waitFor(t, "the second to finish", func() bool { return len(queuedRows(t, s, budgetAlice, second)) == 0 })
+}
+
+// An account disabled while its message was held starts nothing.
+func TestBudget_DisabledAccountIsNotReleased(t *testing.T) {
+	t.Parallel()
+	g := newSwitchGate()
+	s, eng := budgetServer(t, g)
+	conv := budgetChat(t, s, budgetAlice)
+	holdOne(t, s, eng, g, budgetAlice, conv, "later")
+	if _, err := s.concreteStore(t).Identity().DB().Exec(`UPDATE core.users SET enabled = FALSE WHERE email = $1`, budgetAlice); err != nil {
+		t.Fatal(err)
+	}
+	g.open(budgetAlice)
+	s.KickQueuedChatScheduleTurns(context.Background())
+	if rows := queuedRows(t, s, budgetAlice, conv); len(rows) != 1 || rows[0].BudgetHeldUntil == 0 {
+		t.Errorf("rows = %+v, want still held", rows)
+	}
+}
+
+// In a Multiplayer chat the budget asked about is the sender's. One
+// participant at their limit holds their own message and nobody else's.
+func TestBudget_MultiplayerUsesTheSendersBudget(t *testing.T) {
+	t.Parallel()
+	s, conv, eng := participantQueueFixture(t)
+	g := newSwitchGate(mpOwner)
+	s.budgetGate = g
+	if w := postChatJSON(t, s, mpOwner, map[string]any{"message": "mine", "conversation_id": conv.ID}); w.Code != http.StatusPaymentRequired {
+		t.Fatalf("the owner at the limit = %d, want 402", w.Code)
+	}
+	g.open(mpOwner)
+
+	// The participant runs a turn; the owner, then the participant, queue.
+	go postChatJSON(t, s, mpParticipant, map[string]any{"message": "theirs", "conversation_id": conv.ID})
+	<-eng.started
+	for who, id := range map[string]string{mpOwner: "o1", mpParticipant: "p1"} {
+		if w := postChatJSON(t, s, who, map[string]any{"message": "next " + id, "conversation_id": conv.ID, "input_id": id, "mode": "queue"}); w.Code != http.StatusAccepted {
+			t.Fatalf("queue %s = %d %s", id, w.Code, w.Body.String())
+		}
+	}
+	g.close(mpOwner)
+	eng.release <- struct{}{}
+	<-eng.started // the participant's queued message
+	eng.release <- struct{}{}
+	waitFor(t, "only the owner's message to be left, held", func() bool {
+		rows := queuedRows(t, s, mpOwner, conv.ID)
+		return eng.turns.Load() == 2 && len(rows) == 1 && rows[0].UserEmail == mpOwner && rows[0].BudgetHeldUntil != 0
+	})
+}
+
+// A webhook that opens a chat is on its notify_user's budget. Refused, it
+// leaves no chat, and the same delivery sent again runs once it opens.
+func TestBudget_WebhookChatIsRefusedAndRetriable(t *testing.T) {
+	// No t.Parallel: newWebhookServer sets the signing secrets with t.Setenv.
+	engine, st := &fakeEngine{}, newFakeChatStore()
+	srv := newWebhookServer(t, engine, st)
+	t.Cleanup(srv.StopBackground)
+	g := newSwitchGate(webhookOwner)
+	srv.budgetGate = g
+	body := []byte(`{"title":"Fix the widget"}`)
+	send := func() *httptest.ResponseRecorder {
+		return postWebhook(t, srv, "gh", body, map[string]string{"X-Hub-Signature-256": hmacSig("hmac-signing-secret", body)})
+	}
+	w := send()
+	if w.Code != http.StatusPaymentRequired || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("at the limit = %d %s", w.Code, w.Body.String())
+	}
+	st.mu.Lock()
+	chats := len(st.convs)
+	st.mu.Unlock()
+	if chats != 0 {
+		t.Errorf("a refused webhook left %d chats", chats)
+	}
+	g.open(webhookOwner)
+	if w := send(); w.Code != http.StatusAccepted {
+		t.Errorf("the retry after opening = %d %s, want 202", w.Code, w.Body.String())
+	}
+}
+
+// Approving at the limit still runs the approved call, which asks no model.
+// The assistant's follow-up turn waits in the queue and starts on its own when
+// the budget opens.
+func TestBudget_ApprovedCallRunsAndItsFollowUpWaits(t *testing.T) {
+	h := newResumeHarness(t, resumePolicy(0), 30*time.Millisecond)
+	conv := h.conversation()
+	a := h.stage(conv.ID, resumeToolA, "call_1")
+	g := newSwitchGate(resumeTestUser)
+	h.s.budgetGate = g
+
+	if out := h.resolve(conv.ID, a.ID, true); out["status"] != "approved" || out["is_err"] != false {
+		t.Fatalf("approve at the limit = %v", out)
+	}
+	if res := h.decision(); res.Input == nil {
+		t.Fatalf("decision = %+v, want a follow-up input", res)
+	}
+	waitFor(t, "the follow-up to be held", func() bool {
+		rows := queuedRows(t, h.s, resumeTestUser, conv.ID)
+		return len(rows) == 1 && rows[0].BudgetHeldUntil == g.opensAt(resumeTestUser)
+	})
+	if n := len(h.rec.requests()); n != 0 {
+		t.Fatalf("%d model requests at the limit", n)
+	}
+	g.open(resumeTestUser)
+	h.s.KickQueuedChatScheduleTurns(context.Background())
+	waitFor(t, "the follow-up turn", func() bool { return len(h.resumeRequests()) == 1 })
+	h.idle(conv.ID)
+}
+
+// Run now at the limit is answered on the spot, and starts nothing later.
+func TestBudget_RunNowIsRefused(t *testing.T) {
+	t.Parallel()
+	st := newScheduleFakeStore()
+	srv := newDefaultChatServer(t, &fakeEngine{}, st)
+	srv.chatSchedules = &fakeChatScheduleEngine{st: st, srv: srv}
+	t.Cleanup(srv.StopBackground)
+	g := newSwitchGate(budgetAlice)
+	srv.budgetGate = g
+	conv, err := st.CreateConversation(t.Context(), budgetAlice, "c", "victoria", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc, err := st.CreateChatSchedule(t.Context(), store.ChatScheduleInput{ConversationID: conv.ID, UserEmail: budgetAlice, Prompt: "Check.", CronExpr: "0 9 * * *"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := do(t, srv.Routes(), http.MethodPost, "/conversations/"+conv.ID+"/schedules/"+sc.ID+"/run-now", map[string]any{}, budgetAlice)
+	var body struct {
+		Code    string
+		OpensAt int64 `json:"opens_at"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &body)
+	if w.Code != http.StatusPaymentRequired || body.Code != "budget_reached" || body.OpensAt != g.opensAt(budgetAlice) {
+		t.Errorf("Run now = %d %s", w.Code, w.Body.String())
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if len(st.queue) != 0 {
+		t.Errorf("%d rows queued", len(st.queue))
+	}
+	if len(g.unattended) != 0 {
+		t.Errorf("a person who is told on the spot was checked as unwatched work: %v", g.unattended)
+	}
+}

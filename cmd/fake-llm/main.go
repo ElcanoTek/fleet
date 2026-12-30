@@ -124,6 +124,12 @@ func registerLiveScenarios(s *fakellm.Server) {
 		{Kind: fakellm.StepText, Text: "FAKELLM_STOP_TURN_SHOULD_NEVER_RENDER", Delay: 10 * time.Minute},
 	}})
 
+	// slow-reply: a turn that takes long enough for a spec to do something
+	// while it runs (queue a message, change a budget) and then ends by itself.
+	s.Scenario("slow-reply", fakellm.Scenario{Steps: []fakellm.Step{
+		{Kind: fakellm.StepText, Text: "FAKELLM_SLOW_REPLY_DONE", Delay: 10 * time.Second},
+	}})
+
 	// provider-error: the provider rejects every request with a non-retryable
 	// 400, so the turn must fail fast and say so instead of retrying or hanging.
 	s.Scenario("provider-error", fakellm.Scenario{Steps: []fakellm.Step{

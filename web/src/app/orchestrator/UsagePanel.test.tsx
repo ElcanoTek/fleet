@@ -502,6 +502,99 @@ describe("UsagePanel (#601)", () => {
     );
   });
 
+  // docs/BUDGETS.md: a new budget stops everything unless the person narrows
+  // it, and the form says which in words.
+  it("a new budget stops everything by default, and can be narrowed", async () => {
+    mockReport(report({}));
+    render(<UsagePanel />);
+    await screen.findByTestId("budget-create-form");
+    const choice = screen.getByLabelText("Hard limit stops") as HTMLSelectElement;
+    expect(choice.value).toBe("everything");
+    expect(screen.getByTestId("budget-stops-hint").textContent).toMatch(/new chat messages, patrols, scheduled runs/);
+    fireEvent.change(screen.getByLabelText("Budget principal"), { target: { value: "alice@example.com" } });
+    fireEvent.change(screen.getByLabelText("Hard credit bound"), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save budget" }));
+    await waitFor(() => expect(createBudget).toHaveBeenLastCalledWith(expect.objectContaining({ stops: "everything" })));
+    await waitFor(() => expect((screen.getByLabelText("Budget principal") as HTMLInputElement).value).toBe(""));
+
+    fireEvent.change(screen.getByLabelText("Hard limit stops"), { target: { value: "new_tasks" } });
+    expect(screen.getByTestId("budget-stops-hint").textContent).toMatch(/only the creation of new tasks/);
+    fireEvent.change(screen.getByLabelText("Budget principal"), { target: { value: "bob@example.com" } });
+    fireEvent.change(screen.getByLabelText("Hard credit bound"), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save budget" }));
+    await waitFor(() => expect(createBudget).toHaveBeenLastCalledWith(expect.objectContaining({ stops: "new_tasks" })));
+  });
+
+  // A budget from before the choice keeps what it stopped, says so in the
+  // list, and one click changes only that. At its limit the row says what is
+  // stopped now and until when.
+  it("shows what each budget stops, widens one in a click, and lists what is held", async () => {
+    mockReport(report({}));
+    const narrow: BudgetStatus = {
+      id: "b1",
+      scope: "user",
+      principal_id: "alice@example.com",
+      window: "month",
+      soft_usd: 2,
+      hard_usd: 5,
+      stops: "new_tasks",
+      window_start: "2026-08-01T00:00:00Z",
+      window_end: "2026-09-01T00:00:00Z",
+      spend_usd: 6,
+      spend_tokens: 10,
+      soft_alerted: true,
+      exhausted: true,
+      created_at: "2026-08-01T00:00:00Z",
+      updated_at: "2026-08-01T00:00:00Z",
+    };
+    const wide: BudgetStatus = {
+      ...narrow,
+      id: "b2",
+      principal_id: "bob@example.com",
+      stops: "everything",
+      holding: { queued_messages: 1, patrols: 2, scheduled_tasks: 0 },
+    };
+    budgets.mockResolvedValue({ budgets: [narrow, wide] });
+    render(<UsagePanel />);
+    await screen.findByTestId("budgets-table");
+    const [first, second] = screen.getAllByTestId("budget-stops");
+    expect(first.textContent).toContain("New tasks only");
+    expect(second.textContent).toBe("Everything");
+    const [heldFirst, heldSecond] = screen.getAllByTestId("budget-held");
+    expect(heldFirst.textContent).toMatch(/^New tasks are refused until/);
+    expect(heldSecond.textContent).toMatch(/^No new work starts until/);
+    expect(heldSecond.textContent).toContain("1 chat message waiting");
+    expect(heldSecond.textContent).toContain("2 patrols and timers skipping their runs");
+    expect(heldSecond.textContent).not.toContain("scheduled task");
+
+    fireEvent.click(screen.getByTestId("budget-stop-everything"));
+    await waitFor(() =>
+      expect(createBudget).toHaveBeenCalledWith({
+        scope: "user",
+        principal_id: "alice@example.com",
+        window: "month",
+        soft_usd: 2,
+        hard_usd: 5,
+        soft_tokens: undefined,
+        hard_tokens: undefined,
+        stops: "everything",
+      }),
+    );
+  });
+
+  // Saving a limit over a budget that exists must not widen it unasked.
+  it("the form starts from what an existing budget stops", async () => {
+    mockReport(report({}));
+    budgets.mockResolvedValue({
+      budgets: [{ id: "b1", scope: "user", principal_id: "alice@example.com", window: "day", hard_usd: 5, stops: "new_tasks", exhausted: false, spend_usd: 0, spend_tokens: 0, soft_alerted: false, window_start: "2026-08-01T00:00:00Z", window_end: "2026-08-02T00:00:00Z", created_at: "2026-08-01T00:00:00Z", updated_at: "2026-08-01T00:00:00Z" } satisfies BudgetStatus],
+    });
+    render(<UsagePanel />);
+    await screen.findByTestId("budgets-table");
+    fireEvent.change(screen.getByLabelText("Budget principal"), { target: { value: "Alice@example.com" } });
+    fireEvent.change(screen.getByLabelText("Budget window"), { target: { value: "day" } });
+    expect((screen.getByLabelText("Hard limit stops") as HTMLSelectElement).value).toBe("new_tasks");
+  });
+
   it("lists configured budgets and deletes one", async () => {
     mockReport(report({}));
     const row: BudgetStatus = {
@@ -515,6 +608,8 @@ describe("UsagePanel (#601)", () => {
       spend_usd: 10,
       spend_tokens: 1000,
       soft_alerted: false,
+      stops: "new_tasks",
+      exhausted: false,
       created_at: "2026-08-01T00:00:00Z",
       updated_at: "2026-08-01T00:00:00Z",
     };
