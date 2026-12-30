@@ -488,7 +488,11 @@ function BudgetsSection() {
                         size="sm"
                         className="btn btn-secondary mt-1"
                         data-testid="budget-stop-everything"
-                        title={tr("Also stop chat messages, patrols and scheduled runs at this limit")}
+                        title={
+                          b.scope === "key"
+                            ? tr("Also stop the key's scheduled runs and triggers at this limit")
+                            : tr("Also stop chat messages, patrols and scheduled runs at this limit")
+                        }
                         disabled={widening !== ""}
                         onClick={() => (budgetCaps(b).length > 0 ? setWidenAsk(b) : void stopEverything(b))}
                       >
@@ -642,9 +646,7 @@ function BudgetsSection() {
           </NativeSelect>
         </div>
         <p id="budgetStopsHint" className="usage-note" data-testid="budget-stops-hint">
-          {budgetStops === "everything"
-            ? tr("At the hard limit, new chat messages, patrols, scheduled runs and new tasks do not start until the window ends or you raise the limit. Work already running is not cut off.")
-            : tr("At the hard limit, only the creation of new tasks is refused. Chat, patrols and scheduled runs go on.")}
+          {stopsHint(scope, budgetStops)}
         </p>
         {formError ? (
           <div className="validation-error" role="alert" data-testid="budget-form-error">
@@ -671,6 +673,19 @@ function BudgetsSection() {
       />
     </div>
   );
+}
+
+// stopsHint says what a budget's hard limit stops. A key's budget never holds
+// chat or patrols: those run on a person's account, not on a key.
+function stopsHint(scope: BudgetStatus["scope"], stops: BudgetStops): string {
+  if (stops === "everything") {
+    return scope === "key"
+      ? tr("At the hard limit, the key's new tasks, scheduled runs and triggers do not start until the window ends or you raise the limit. Work already running is not cut off.")
+      : tr("At the hard limit, new chat messages, patrols, scheduled runs and new tasks do not start until the window ends or you raise the limit. Work already running is not cut off.");
+  }
+  return scope === "key"
+    ? tr("At the hard limit, only the creation of new tasks is refused. The key's scheduled runs and triggers go on.")
+    : tr("At the hard limit, only the creation of new tasks is refused. Chat, patrols and scheduled runs go on.");
 }
 
 type BudgetCap = { measure: "credits" | "tokens"; cap: number };

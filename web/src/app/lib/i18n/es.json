@@ -4827,7 +4827,7 @@
   "The background-tasks server didn't answer — it may be restarting. Your sign-in state is untouched; try again in a moment.": "El servidor de tareas en segundo plano no ha respondido; puede que se esté reiniciando. Tu sesión sigue intacta; vuelve a intentarlo en un momento.",
   "The budget of {0} has reached its limit, so this did not run. The budget opens again on {1}, or sooner if an administrator raises the limit.": "El presupuesto de {0} ha alcanzado su límite, así que no se ha ejecutado. El presupuesto vuelve a abrirse el {1}, o antes si un administrador sube el límite.",
   "The budget of {0} has reached its limit, so your message was not sent. It is kept here. The budget opens again on {1}, or sooner if an administrator raises the limit.": "El presupuesto de {0} ha alcanzado su límite, así que tu mensaje no se ha enviado. Se conserva aquí. El presupuesto vuelve a abrirse el {1}, o antes si un administrador sube el límite.",
-  "The budget this trigger runs on has reached its limit; send the event again later": "El presupuesto con el que se ejecuta este disparador ha alcanzado su límite; vuelve a enviar el evento más tarde",
+  "The budget this trigger runs on has reached its limit; send the event again later": "El presupuesto con el que se ejecuta este activador ha alcanzado su límite; vuelve a enviar el evento más tarde",
   "The cap is the {0} setting in Settings → Admin → Features (0 = unlimited).": "El límite se define en {0} de Configuración → Administración → Funciones (0 = sin límite).",
   "The change failed": "El cambio falló",
   "The chat and its files are deleted. {0} will lose access to this chat and its 1 shared file. Teammates who branched it keep their copies.": "Se eliminan el chat y sus archivos. {0} perderá el acceso a este chat y a su archivo compartido. Los compañeros que crearon una rama conservan sus copias.",
@@ -5543,7 +5543,6 @@
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model.": "Puedes bajar las aprobaciones de un chat a Manual, nunca subirlas: las aprobaciones automáticas son decisión del propietario. Un chat Aislado conserva su modelo.",
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model. A notice is a note in the chat that the assistant never reads.": "Puedes bajar las aprobaciones de un chat a Manual, nunca subirlas: las aprobaciones automáticas son decisión del propietario. Un chat en Lockdown conserva su modelo. Un aviso es una nota en el chat que el asistente nunca lee.",
   "You changed the plan after these instructions were written — they may not match it any more.": "Has cambiado el plan después de escribir estas instrucciones; puede que ya no coincidan.",
-  "You create a task after going over your spending alert limit.": "Creas una tarea después de superar tu límite de alerta de gasto.",
   "You have 1 temporary chat. Past {1}, the least recently active are deleted first.": "Tienes 1 chat temporal. Al superar los {1}, se eliminan primero los que llevan más tiempo sin actividad.",
   "You have unsaved changes —": "Tienes cambios sin guardar:",
   "You have unsaved changes — {0} will be lost if you close.": "Tienes cambios sin guardar: perderás {0} si cierras.",
@@ -7907,5 +7906,9 @@
   "Couldn't save your patrol alert preference.": "No se pudo guardar tu preferencia de alertas de patrullas.",
   "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "Una de tus patrullas o temporizadores falla, necesita atención o queda en pausa. Esta alerta también indica el motivo.",
   "muted is required": "muted es obligatorio",
-  "too many patrols": "demasiadas patrullas"
+  "too many patrols": "demasiadas patrullas",
+  "At the hard limit, the key's new tasks, scheduled runs and triggers do not start until the window ends or you raise the limit. Work already running is not cut off.": "Al llegar al límite estricto, las tareas nuevas, las ejecuciones programadas y los activadores de la clave no empiezan hasta que termine el período o subas el límite. El trabajo en curso no se interrumpe.",
+  "At the hard limit, only the creation of new tasks is refused. The key's scheduled runs and triggers go on.": "Al llegar al límite estricto, solo se rechaza la creación de tareas nuevas. Las ejecuciones programadas y los activadores de la clave continúan.",
+  "Also stop the key's scheduled runs and triggers at this limit": "Detener también las ejecuciones programadas y los activadores de la clave en este límite",
+  "New work of yours starts after you go over your spending alert limit.": "Empieza un trabajo nuevo tuyo después de superar tu límite de alerta de gasto."
 }

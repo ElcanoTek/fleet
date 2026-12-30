@@ -128,7 +128,11 @@ test.describe("live budget that stops everything", () => {
       expect(smtp.mails[0].data).toContain("Budget limit reached");
       expect(smtp.mails[0].data).not.toContain("Check the deals");
 
-      // What the person and the administrator see of it.
+      // What the person and the administrator see of it. Both are due once
+      // more before the day's window ends, and so miss a run.
+      const inWindow = `(date_trunc('day', now() AT TIME ZONE 'utc') + interval '1 day' - interval '1 second') AT TIME ZONE 'utc'`;
+      dbRows(`UPDATE sched.chat_schedules SET next_run_at = extract(epoch FROM ${inWindow})::bigint WHERE id = :'id';`, { id: patrol });
+      dbRows(`UPDATE sched.tasks SET scheduled_for = ${inWindow} WHERE id = :'id';`, { id: task });
       await page.goto("/patrols");
       const card = page.getByTestId("patrol-card");
       await card.getByRole("button", { expanded: false }).first().click();
@@ -202,14 +206,19 @@ test.describe("live budget that stops everything", () => {
       await page.reload();
       await expect(row).toContainText("Budget limit reached: waits until");
       await saveBudget(page, 100_000_000);
+      // A new message goes behind it, however soon it is sent.
+      await send(page, "and this last");
       await expect.poll(() => held()[0], { timeout: 45_000 }).toBe("completed");
-      await expect(conversation(page)).toContainText(REPLY, { timeout: 60_000 });
+      await expect(conversation(page).getByText(REPLY)).toHaveCount(2, { timeout: 60_000 });
       await expect(row).toHaveCount(0);
+      const said = await conversation(page).innerText();
+      expect(said.indexOf("and then this")).toBeGreaterThan(-1);
+      expect(said.indexOf("and this last")).toBeGreaterThan(said.indexOf("and then this"));
 
       // New tasks only: over the same limit, chat goes on and a task does not.
       await saveBudget(page, 1, "new_tasks");
       await send(page, "still talking");
-      await expect(conversation(page).getByText(REPLY)).toHaveCount(2, { timeout: 60_000 });
+      await expect(conversation(page).getByText(REPLY)).toHaveCount(3, { timeout: 60_000 });
       const refused = await page.request.post("/api/orchestrator/tasks", { headers: origin(page), data: { prompt: "one more" } });
       expect(refused.status()).toBe(402);
       // Saving the limit again without saying what it stops keeps that.

@@ -36,16 +36,17 @@ What an exhausted `everything` budget does, for the budget's person:
 | A patrol's slot | Skipped, reason `budget`. | Runs at its next slot. |
 | A timer | Waits (it has no next slot); looked at again every five minutes. | Runs once. |
 | **Run now** on a patrol or timer | Refused with 402. | The person presses it again. |
-| The next run of a recurring task | Skipped, with the reason on the task. | Runs at its next slot. |
+| The next run of a recurring task | Skipped, with the reason on the task. The last one before its end date ends the task as cancelled, with the same reason on it. | Runs at its next slot. |
 | A one-time scheduled task | Stays due, with the reason on the task. | Runs once. |
 | A task a running task creates (`create_task`) | Refused; the run is told not to try again. | |
-| A run a webhook or an email starts | 402 with `Retry-After`. The delivery is not recorded. | The same delivery, sent again, runs. |
+| A run a webhook or an email starts | 402 with `Retry-After`. The delivery is not recorded. A repeat of a delivery that already ran is answered `duplicate` as ever, before the budget is looked at. | The same delivery, sent again, runs. |
 | A chat a webhook opens (bundle triggers) | The same, on the budget of its `notify_user`. | The same. |
 | Creating a task | Refused with 402, as before. | |
 
 A **key** budget covers the work that carries its key: creating tasks, their
 next runs, the runs their triggers start and the tasks those runs create. Chat
-carries no key.
+and patrols carry no key, so it never stops them, and the form, the alerts and
+the limit message say so in words of their own.
 
 **What is never stopped.** Reading, pressing Stop, removing a queued message,
 approving and declining. A turn or run that is already going is not cut off,
@@ -89,6 +90,21 @@ narrows or deletes it. Nothing has to be pressed:
   and each further one is checked against what the turns before it spent;
 - an account disabled in the meantime has nothing released.
 
+**The order within a chat is kept.** Nothing of a person overtakes what they
+have held in the same chat: no drain takes a later input of theirs past it. A
+new message there, sent once the budget is open, goes to the end of the queue
+and releases that chat at once, without waiting for its turn among the others.
+Another participant's messages in a Multiplayer chat pass, as they are on a
+different budget.
+
+**A release cannot be lost.** Releasing a chat does not erase the hold; it
+marks the rows as released (`budget_held_until` = 0), and that stays until they
+have run. Whoever releases a chat also starts its queue on every way out, and
+the scheduler's pass starts any chat that still has a released row and no
+running turn, so one released by a process that stopped before it could start
+it goes on too. The mark is what tells these rows from ordinary queued ones,
+which a restart leaves waiting on purpose ([INPUT-QUEUE.md](INPUT-QUEUE.md)).
+
 A hold is on the queue row (`chat_input_queue.budget_held_until`), so held
 messages survive a restart. The follow-up after an approval is the exception:
 as before ([RESUME-AFTER-APPROVAL.md](RESUME-AFTER-APPROVAL.md)), a restart
@@ -120,9 +136,10 @@ it failed to start.
 ## What the Budgets page shows
 
 For a budget at its hard limit, the status says until when nothing starts, and
-for an `everything` budget what it holds now: chat messages waiting, active
-patrols and timers, and scheduled tasks. The API gives the same as `exhausted`
-and `holding`.
+for an `everything` budget what it holds now: chat messages waiting, and the
+active patrols and timers and the scheduled tasks that are due before the
+budget opens. One that is due later misses nothing and is not counted. The API
+gives the same as `exhausted` and `holding`.
 
 ## When the spend cannot be read
 
@@ -171,8 +188,11 @@ month took 517 ms.
   with the number that will apply and where to raise it: **Settings → Admin →
   Features → Per-run cost ceiling** or **Per-run token ceiling**. **Stop
   everything** on such a budget asks first, with the same words. `fleet sched
-  budget create` prints the warning after it saves; it reads the ceilings from
-  the admin setting, else from the server's environment. The table shows the
+  budget create` prints the warning after it saves. It names a number only when
+  it could read what the server is configured with: the admin setting, or the
+  environment of the server's own unit or env file. It says "configured",
+  because a running server may not have reloaded it yet. Run where it cannot
+  read them, it says that instead. The table shows the
   ceiling and **clamped from**, and every message that names a hard limit names
   the one that applies. `POST /admin/budgets` itself says nothing: a script
   compares with the ceilings in the list.
@@ -183,8 +203,6 @@ month took 517 ms.
   not checked.
 - A retry of a failed task run is a run too: due at the limit, a recurring
   task's is skipped with that occurrence and a one-time task's waits.
-- In the moment between a budget opening and the next scheduler pass, a new
-  message can run before one that was held.
 - There is no per-project budget, and no warning in the chat before the limit;
   the soft limit is the way to be told early.
 
@@ -196,6 +214,7 @@ the indexed sums against the usage report, slots and timers),
 `internal/sched/scheduler/budget_gate_test.go` (recurring and one-time tasks),
 `internal/sched/handlers/trigger_budget_test.go`,
 `internal/store/budget_hold_test.go`, `internal/httpapi/budget_gate_test.go`
-(refusals, holds, release, Multiplayer, approvals),
+(refusals, holds, the order within a chat, release, Multiplayer, approvals),
+`internal/admincli/budget_ceilings_test.go` (which ceilings the CLI names),
 `web/src/app/chat/ui/useTurnStream.budget.test.ts`, and end to end
 `web/e2e/live/budget-stops-everything.spec.ts`.

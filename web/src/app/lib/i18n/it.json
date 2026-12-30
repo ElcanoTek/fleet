@@ -5543,7 +5543,6 @@
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model.": "Puoi ridurre le approvazioni di una chat a Manuale, mai aumentarle: le approvazioni automatiche spettano esclusivamente al proprietario. Una chat in modalità Lockdown mantiene il proprio modello.",
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model. A notice is a note in the chat that the assistant never reads.": "Puoi ridurre le approvazioni di una chat a Manuale, mai aumentarle: le approvazioni automatiche spettano esclusivamente al proprietario. Una chat in modalità Lockdown mantiene il proprio modello. Un avviso è una nota nella chat che l'assistente non legge mai.",
   "You changed the plan after these instructions were written — they may not match it any more.": "Hai modificato il piano dopo che queste istruzioni sono state scritte — potrebbero non corrispondervi più.",
-  "You create a task after going over your spending alert limit.": "Crei un'attività dopo aver superato la soglia di avviso di spesa.",
   "You have 1 temporary chat. Past {1}, the least recently active are deleted first.": "Hai 1 chat temporanea. Oltre {1}, le meno attive di recente vengono eliminate per prime.",
   "You have unsaved changes —": "Hai modifiche non salvate —",
   "You have unsaved changes — {0} will be lost if you close.": "Hai modifiche non salvate — chiudendo perderai {0}.",
@@ -7907,5 +7906,9 @@
   "Couldn't save your patrol alert preference.": "Impossibile salvare la tua preferenza per gli avvisi delle pattuglie.",
   "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "Una delle tue pattuglie o uno dei tuoi timer fallisce, richiede attenzione o viene messo in pausa. Questo avviso indica anche il motivo.",
   "muted is required": "muted è obbligatorio",
-  "too many patrols": "troppe pattuglie"
+  "too many patrols": "troppe pattuglie",
+  "At the hard limit, the key's new tasks, scheduled runs and triggers do not start until the window ends or you raise the limit. Work already running is not cut off.": "Al limite rigido, le nuove attività, le esecuzioni pianificate e i trigger della chiave non partono finché la finestra non termina o non aumenti il limite. Il lavoro già in corso non viene interrotto.",
+  "At the hard limit, only the creation of new tasks is refused. The key's scheduled runs and triggers go on.": "Al limite rigido viene rifiutata solo la creazione di nuove attività. Le esecuzioni pianificate e i trigger della chiave continuano.",
+  "Also stop the key's scheduled runs and triggers at this limit": "Ferma anche le esecuzioni pianificate e i trigger della chiave a questo limite",
+  "New work of yours starts after you go over your spending alert limit.": "Un tuo nuovo lavoro parte dopo che hai superato la soglia di avviso di spesa."
 }

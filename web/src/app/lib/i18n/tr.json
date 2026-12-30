@@ -5543,7 +5543,6 @@
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model.": "Bir sohbetin onaylarını Manuel düzeyine düşürebilirsiniz ancak yükseltemezsiniz: otomatik onaylar yalnızca sahibinin kararıdır. Kilitli bir sohbet modelini korur.",
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model. A notice is a note in the chat that the assistant never reads.": "Bir sohbetin onaylarını Manuel düzeyine düşürebilirsiniz ancak yükseltemezsiniz: otomatik onaylar yalnızca sahibinin kararıdır. Kilitli bir sohbet modelini korur. Bildirim, sohbette asistanın asla okumadığı bir nottur.",
   "You changed the plan after these instructions were written — they may not match it any more.": "Bu talimatlar yazıldıktan sonra planı değiştirdiniz — artık planla eşleşmiyor olabilirler.",
-  "You create a task after going over your spending alert limit.": "Harcama uyarısı sınırınızı aştıktan sonra bir görev oluşturursunuz.",
   "You have 1 temporary chat. Past {1}, the least recently active are deleted first.": "1 geçici sohbetiniz var. {1} sınırını aştığında en uzun süredir etkin olmayanlar önce silinir.",
   "You have unsaved changes —": "Kaydedilmemiş değişiklikleriniz var —",
   "You have unsaved changes — {0} will be lost if you close.": "Kaydedilmemiş değişiklikleriniz var — kapatırsanız {0} kaybolacak.",
@@ -7907,5 +7906,9 @@
   "Couldn't save your patrol alert preference.": "Devriye uyarısı tercihiniz kaydedilemedi.",
   "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "Devriyelerinizden veya zamanlayıcılarınızdan biri başarısız olur, ilgi gerektirir ya da duraklatılır. Bu uyarı nedeni de belirtir.",
   "muted is required": "muted zorunludur",
-  "too many patrols": "çok fazla devriye"
+  "too many patrols": "çok fazla devriye",
+  "At the hard limit, the key's new tasks, scheduled runs and triggers do not start until the window ends or you raise the limit. Work already running is not cut off.": "Kesin sınırda, anahtarın yeni görevleri, zamanlanmış çalıştırmaları ve tetikleyicileri, zaman aralığı bitene veya siz sınırı yükseltene kadar başlamaz. Çalışmakta olan işler kesilmez.",
+  "At the hard limit, only the creation of new tasks is refused. The key's scheduled runs and triggers go on.": "Kesin sınırda yalnızca yeni görev oluşturma reddedilir. Anahtarın zamanlanmış çalıştırmaları ve tetikleyicileri devam eder.",
+  "Also stop the key's scheduled runs and triggers at this limit": "Bu sınırda anahtarın zamanlanmış çalıştırmalarını ve tetikleyicilerini de durdur",
+  "New work of yours starts after you go over your spending alert limit.": "Harcama uyarısı sınırınızı aştıktan sonra yeni bir işiniz başlar."
 }

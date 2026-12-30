@@ -5543,7 +5543,6 @@
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model.": "Vous pouvez abaisser les approbations d’une discussion vers Manuel, jamais les relever : les approbations automatiques relèvent uniquement de la décision du propriétaire. Une discussion en Verrouillage conserve son modèle.",
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model. A notice is a note in the chat that the assistant never reads.": "Vous pouvez abaisser les approbations d’une discussion vers Manuel, jamais les relever : les approbations automatiques relèvent uniquement de la décision du propriétaire. Une discussion en Verrouillage conserve son modèle. Un avis est une note dans la discussion que l’assistant ne lit jamais.",
   "You changed the plan after these instructions were written — they may not match it any more.": "Vous avez modifié le plan après la rédaction de ces instructions — elles pourraient ne plus y correspondre.",
-  "You create a task after going over your spending alert limit.": "Vous créez une tâche après avoir dépassé votre seuil d’alerte de dépenses.",
   "You have 1 temporary chat. Past {1}, the least recently active are deleted first.": "Vous avez 1 discussion temporaire. Au-delà de {1}, les moins actives récemment sont supprimées en premier.",
   "You have unsaved changes —": "Vous avez des modifications non enregistrées —",
   "You have unsaved changes — {0} will be lost if you close.": "Vous avez des modifications non enregistrées — {0} sera perdu si vous fermez.",
@@ -7907,5 +7906,9 @@
   "Couldn't save your patrol alert preference.": "Impossible d’enregistrer votre préférence d’alertes de patrouille.",
   "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "Une de vos patrouilles ou l’un de vos minuteurs échoue, demande votre attention ou est mis en pause. Cette alerte en donne aussi la raison.",
   "muted is required": "muted est obligatoire",
-  "too many patrols": "trop de patrouilles"
+  "too many patrols": "trop de patrouilles",
+  "At the hard limit, the key's new tasks, scheduled runs and triggers do not start until the window ends or you raise the limit. Work already running is not cut off.": "À la limite stricte, les nouvelles tâches, les exécutions planifiées et les déclencheurs de la clé ne démarrent pas avant la fin de la fenêtre ou le relèvement de la limite. Le travail en cours n’est pas interrompu.",
+  "At the hard limit, only the creation of new tasks is refused. The key's scheduled runs and triggers go on.": "À la limite stricte, seule la création de nouvelles tâches est refusée. Les exécutions planifiées et les déclencheurs de la clé continuent.",
+  "Also stop the key's scheduled runs and triggers at this limit": "Arrêter aussi les exécutions planifiées et les déclencheurs de la clé à cette limite",
+  "New work of yours starts after you go over your spending alert limit.": "Un nouveau travail de votre part démarre après le dépassement de votre seuil d’alerte de dépenses."
 }

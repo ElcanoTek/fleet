@@ -5543,7 +5543,6 @@
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model.": "Ви можете знизити режим підтверджень чату до «Ручного», але не підвищити: автоматичні підтвердження — це рішення лише власника. Чат у режимі «Блокування» зберігає свою модель.",
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model. A notice is a note in the chat that the assistant never reads.": "Ви можете знизити режим підтверджень чату до «Ручного», але не підвищити: автоматичні підтвердження — це рішення лише власника. Чат у режимі «Блокування» зберігає свою модель. Примітка — це нотатка в чаті, яку асистент ніколи не читає.",
   "You changed the plan after these instructions were written — they may not match it any more.": "Ви змінили план після написання цих інструкцій — вони можуть йому більше не відповідати.",
-  "You create a task after going over your spending alert limit.": "Ви створюєте завдання після перевищення порогу сповіщення про витрати.",
   "You have 1 temporary chat. Past {1}, the least recently active are deleted first.": "У вас є 1 тимчасовий чат. Після досягнення {1} найдавніші неактивні чати видаляються першими.",
   "You have unsaved changes —": "У вас є незбережені зміни —",
   "You have unsaved changes — {0} will be lost if you close.": "У вас є незбережені зміни — {0} буде втрачено після закриття.",
@@ -7907,5 +7906,9 @@
   "Couldn't save your patrol alert preference.": "Не вдалося зберегти налаштування сповіщень про патрулі.",
   "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "Один із ваших патрулів або таймерів завершується помилкою, потребує уваги чи призупиняється. Це сповіщення також називає причину.",
   "muted is required": "muted є обов’язковим",
-  "too many patrols": "забагато патрулів"
+  "too many patrols": "забагато патрулів",
+  "At the hard limit, the key's new tasks, scheduled runs and triggers do not start until the window ends or you raise the limit. Work already running is not cut off.": "За жорсткого ліміту нові завдання, заплановані запуски й тригери ключа не починаються, доки не завершиться вікно або ви не підвищите ліміт. Робота, що вже виконується, не переривається.",
+  "At the hard limit, only the creation of new tasks is refused. The key's scheduled runs and triggers go on.": "За жорсткого ліміту відхиляється лише створення нових завдань. Заплановані запуски й тригери ключа тривають.",
+  "Also stop the key's scheduled runs and triggers at this limit": "За цього ліміту зупиняти також заплановані запуски й тригери ключа",
+  "New work of yours starts after you go over your spending alert limit.": "Ваша нова робота починається після перевищення порога сповіщення про витрати."
 }

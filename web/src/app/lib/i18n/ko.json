@@ -5543,7 +5543,6 @@
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model.": "채팅의 승인 수준은 수동으로 낮출 수만 있으며 높일 수는 없습니다. 자동 승인은 소유자만 결정할 수 있습니다. 잠금 모드 채팅은 기존 모델을 유지합니다.",
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model. A notice is a note in the chat that the assistant never reads.": "채팅의 승인 수준은 수동으로 낮출 수만 있으며 높일 수는 없습니다. 자동 승인은 소유자만 결정할 수 있습니다. 잠금 모드 채팅은 기존 모델을 유지합니다. 공지는 어시스턴트가 읽지 않는 채팅 내 메모입니다.",
   "You changed the plan after these instructions were written — they may not match it any more.": "이 지침이 작성된 후에 계획을 변경했으므로 더 이상 일치하지 않을 수 있습니다.",
-  "You create a task after going over your spending alert limit.": "지출 알림 한도를 초과한 상태에서 작업을 생성했습니다.",
   "You have 1 temporary chat. Past {1}, the least recently active are deleted first.": "임시 채팅이 1개 있습니다. {1}개를 초과하면 가장 오래 활동이 없는 채팅부터 삭제됩니다.",
   "You have unsaved changes —": "저장되지 않은 변경사항이 있습니다 —",
   "You have unsaved changes — {0} will be lost if you close.": "저장되지 않은 변경사항이 있습니다 — 닫으면 {0}이(가) 손실됩니다.",
@@ -7907,5 +7906,9 @@
   "Couldn't save your patrol alert preference.": "패트롤 알림 환경설정을 저장할 수 없습니다.",
   "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "내 패트롤이나 타이머가 실패하거나, 주의가 필요하거나, 일시 중지됩니다. 이 알림에는 이유도 표시됩니다.",
   "muted is required": "muted는 필수입니다",
-  "too many patrols": "패트롤이 너무 많습니다"
+  "too many patrols": "패트롤이 너무 많습니다",
+  "At the hard limit, the key's new tasks, scheduled runs and triggers do not start until the window ends or you raise the limit. Work already running is not cut off.": "하드 한도에 도달하면 기간이 끝나거나 한도를 올릴 때까지 이 키의 새 작업, 예약 실행, 트리거가 시작되지 않습니다. 이미 실행 중인 작업은 중단되지 않습니다.",
+  "At the hard limit, only the creation of new tasks is refused. The key's scheduled runs and triggers go on.": "하드 한도에 도달하면 새 작업 생성만 거부됩니다. 이 키의 예약 실행과 트리거는 계속됩니다.",
+  "Also stop the key's scheduled runs and triggers at this limit": "이 한도에서 키의 예약 실행과 트리거도 중지",
+  "New work of yours starts after you go over your spending alert limit.": "지출 알림 한도를 초과한 후 새 작업이 시작됩니다."
 }

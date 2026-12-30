@@ -5543,7 +5543,6 @@
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model.": "תוכלו להוריד את אישורי השיחה למצב ידני, אך לעולם לא להעלות אותם: אישורים אוטומטיים הם החלטה בלעדית של הבעלים. שיחה במצב נעילה שומרת על המודל שלה.",
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model. A notice is a note in the chat that the assistant never reads.": "תוכלו להוריד את אישורי השיחה למצב ידני, אך לעולם לא להעלות אותם: אישורים אוטומטיים הם החלטה בלעדית של הבעלים. שיחה במצב נעילה שומרת על המודל שלה. התראה היא הערה בשיחה שהעוזר לעולם אינו קורא.",
   "You changed the plan after these instructions were written — they may not match it any more.": "שיניתם את התוכנית לאחר שהנחיות אלה נכתבו — ייתכן שהן כבר אינן תואמות לה.",
-  "You create a task after going over your spending alert limit.": "אתם יוצרים משימה לאחר חריגה ממגבלת התראת ההוצאה שלכם.",
   "You have 1 temporary chat. Past {1}, the least recently active are deleted first.": "יש לכם שיחה זמנית אחת. מעבר ל-{1}, השיחות הפעילות פחות לאחרונה נמחקות ראשונות.",
   "You have unsaved changes —": "יש לכם שינויים שלא נשמרו —",
   "You have unsaved changes — {0} will be lost if you close.": "יש לכם שינויים שלא נשמרו — {0} יאבדו אם תסגרו.",
@@ -7907,5 +7906,9 @@
   "Couldn't save your patrol alert preference.": "לא ניתן לשמור את העדפת התראות הסיורים שלך.",
   "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "אחד הסיורים או הטיימרים שלכם נכשל, דורש תשומת לב או מושהה. ההתראה הזאת מציינת גם את הסיבה.",
   "muted is required": "muted הוא שדה חובה",
-  "too many patrols": "יותר מדי סיורים"
+  "too many patrols": "יותר מדי סיורים",
+  "At the hard limit, the key's new tasks, scheduled runs and triggers do not start until the window ends or you raise the limit. Work already running is not cut off.": "במגבלה הקשיחה, משימות חדשות, הרצות מתוזמנות וטריגרים של המפתח לא יתחילו עד לסיום החלון או עד להעלאת המגבלה. עבודה שכבר רצה אינה נקטעת.",
+  "At the hard limit, only the creation of new tasks is refused. The key's scheduled runs and triggers go on.": "במגבלה הקשיחה נדחית רק יצירה של משימות חדשות. ההרצות המתוזמנות והטריגרים של המפתח ממשיכים.",
+  "Also stop the key's scheduled runs and triggers at this limit": "לעצור במגבלה זו גם את ההרצות המתוזמנות והטריגרים של המפתח",
+  "New work of yours starts after you go over your spending alert limit.": "עבודה חדשה שלך מתחילה אחרי חריגה ממגבלת התראת ההוצאות."
 }

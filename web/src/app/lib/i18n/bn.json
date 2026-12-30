@@ -5543,7 +5543,6 @@
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model.": "আপনি একটি চ্যাটের অনুমোদন কমিয়ে ম্যানুয়ালে আনতে পারেন, কখনো বাড়াতে পারেন না: স্বয়ংক্রিয় অনুমোদন মালিকের নিজস্ব সিদ্ধান্ত। একটি লকডাউন চ্যাট তার মডেল অপরিবর্তিত রাখে।",
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model. A notice is a note in the chat that the assistant never reads.": "আপনি একটি চ্যাটের অনুমোদন কমিয়ে ম্যানুয়ালে আনতে পারেন, কখনো বাড়াতে পারেন না: স্বয়ংক্রিয় অনুমোদন মালিকের নিজস্ব সিদ্ধান্ত। একটি লকডাউন চ্যাট তার মডেল অপরিবর্তিত রাখে। নোটিশ হলো চ্যাটের ভেতরের এমন একটি নোট যা অ্যাসিস্ট্যান্ট কখনো পড়ে না।",
   "You changed the plan after these instructions were written — they may not match it any more.": "এই নির্দেশাবলি লেখার পর আপনি প্ল্যানটি পরিবর্তন করেছেন — এগুলো হয়তো আর মিলছে না।",
-  "You create a task after going over your spending alert limit.": "আপনার খরচের সতর্কতা সীমা অতিক্রম করার পর আপনি একটি টাস্ক তৈরি করছেন।",
   "You have 1 temporary chat. Past {1}, the least recently active are deleted first.": "আপনার ১টি অস্থায়ী চ্যাট রয়েছে। {1}-এর বেশি হলে, সবচেয়ে কম ব্যবহৃত চ্যাটগুলো প্রথমে মুছে ফেলা হবে।",
   "You have unsaved changes —": "আপনার অসংরক্ষিত পরিবর্তন রয়েছে —",
   "You have unsaved changes — {0} will be lost if you close.": "আপনার অসংরক্ষিত পরিবর্তন রয়েছে — বন্ধ করলে {0} হারিয়ে যাবে।",
@@ -7907,5 +7906,9 @@
   "Couldn't save your patrol alert preference.": "আপনার প্যাট্রোল সতর্কতার পছন্দ সংরক্ষণ করা যায়নি।",
   "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "আপনার কোনো প্যাট্রোল বা টাইমার ব্যর্থ হয়, মনোযোগ প্রয়োজন হয় বা বিরতি দেওয়া হয়। এই সতর্কতায় কারণও জানানো হয়।",
   "muted is required": "muted আবশ্যক",
-  "too many patrols": "অনেক বেশি প্যাট্রোল"
+  "too many patrols": "অনেক বেশি প্যাট্রোল",
+  "At the hard limit, the key's new tasks, scheduled runs and triggers do not start until the window ends or you raise the limit. Work already running is not cut off.": "হার্ড সীমায়, উইন্ডো শেষ না হওয়া বা আপনি সীমা না বাড়ানো পর্যন্ত কী-এর নতুন টাস্ক, নির্ধারিত রান ও ট্রিগার শুরু হয় না। ইতিমধ্যে চলমান কাজ থামানো হয় না।",
+  "At the hard limit, only the creation of new tasks is refused. The key's scheduled runs and triggers go on.": "হার্ড সীমায় শুধু নতুন টাস্ক তৈরি প্রত্যাখ্যান করা হয়। কী-এর নির্ধারিত রান ও ট্রিগার চলতে থাকে।",
+  "Also stop the key's scheduled runs and triggers at this limit": "এই সীমায় কী-এর নির্ধারিত রান ও ট্রিগারও থামান",
+  "New work of yours starts after you go over your spending alert limit.": "খরচের সতর্কতা সীমা ছাড়ানোর পর আপনার নতুন কাজ শুরু হয়।"
 }

@@ -5543,7 +5543,6 @@
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model.": "Możesz obniżyć poziom zatwierdzeń czatu do Ręczny, ale nigdy go podwyższyć: automatyczne zatwierdzenia to decyzja właściciela. Czat Lockdown zachowuje swój model.",
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model. A notice is a note in the chat that the assistant never reads.": "Możesz obniżyć poziom zatwierdzeń czatu do Ręczny, ale nigdy go podwyższyć: automatyczne zatwierdzenia to decyzja właściciela. Czat Lockdown zachowuje swój model. Uwaga to notatka w czacie, której asystent nigdy nie czyta.",
   "You changed the plan after these instructions were written — they may not match it any more.": "Plan został zmieniony po napisaniu tych instrukcji — mogą już do niego nie pasować.",
-  "You create a task after going over your spending alert limit.": "Tworzysz zadanie po przekroczeniu limitu alertu wydatków.",
   "You have 1 temporary chat. Past {1}, the least recently active are deleted first.": "Masz 1 tymczasowy czat. Powyżej {1} najmniej aktywne w ostatnim czasie są usuwane jako pierwsze.",
   "You have unsaved changes —": "Masz niezapisane zmiany —",
   "You have unsaved changes — {0} will be lost if you close.": "Masz niezapisane zmiany — po zamknięciu utracisz: {0}.",
@@ -7907,5 +7906,9 @@
   "Couldn't save your patrol alert preference.": "Nie udało się zapisać Twoich preferencji alertów patroli.",
   "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "Jeden z Twoich patroli lub minutników kończy się niepowodzeniem, wymaga uwagi albo zostaje wstrzymany. Ten alert podaje też przyczynę.",
   "muted is required": "muted jest wymagane",
-  "too many patrols": "zbyt wiele patroli"
+  "too many patrols": "zbyt wiele patroli",
+  "At the hard limit, the key's new tasks, scheduled runs and triggers do not start until the window ends or you raise the limit. Work already running is not cut off.": "Po osiągnięciu twardego limitu nowe zadania, zaplanowane uruchomienia i wyzwalacze klucza nie rozpoczynają się, dopóki okno się nie skończy lub nie podniesiesz limitu. Praca w toku nie jest przerywana.",
+  "At the hard limit, only the creation of new tasks is refused. The key's scheduled runs and triggers go on.": "Po osiągnięciu twardego limitu odrzucane jest tylko tworzenie nowych zadań. Zaplanowane uruchomienia i wyzwalacze klucza działają dalej.",
+  "Also stop the key's scheduled runs and triggers at this limit": "Zatrzymaj przy tym limicie także zaplanowane uruchomienia i wyzwalacze klucza",
+  "New work of yours starts after you go over your spending alert limit.": "Twoja nowa praca rozpoczyna się po przekroczeniu limitu alertu wydatków."
 }

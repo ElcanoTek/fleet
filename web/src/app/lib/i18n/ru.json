@@ -5543,7 +5543,6 @@
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model.": "Режим одобрений в чате можно понизить до ручного, но не повысить: автоматические одобрения — решение самого владельца. Чат в режиме Lockdown сохраняет свою модель.",
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model. A notice is a note in the chat that the assistant never reads.": "Режим одобрений в чате можно понизить до ручного, но не повысить: автоматические одобрения — решение самого владельца. Чат в режиме Lockdown сохраняет свою модель. Уведомление — это заметка в чате, которую ассистент никогда не читает.",
   "You changed the plan after these instructions were written — they may not match it any more.": "Вы изменили план после написания этих инструкций — они могут больше ему не соответствовать.",
-  "You create a task after going over your spending alert limit.": "Вы создаёте задачу после превышения порога оповещения о расходах.",
   "You have 1 temporary chat. Past {1}, the least recently active are deleted first.": "У вас 1 временный чат. При превышении {1} сначала удаляются наименее активные.",
   "You have unsaved changes —": "Есть несохранённые изменения —",
   "You have unsaved changes — {0} will be lost if you close.": "Есть несохранённые изменения — {0} будет потеряно при закрытии.",
@@ -7907,5 +7906,9 @@
   "Couldn't save your patrol alert preference.": "Не удалось сохранить ваши настройки оповещений о патрулях.",
   "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "Один из ваших патрулей или таймеров завершается ошибкой, требует внимания или приостанавливается. Это оповещение также называет причину.",
   "muted is required": "muted обязателен",
-  "too many patrols": "слишком много патрулей"
+  "too many patrols": "слишком много патрулей",
+  "At the hard limit, the key's new tasks, scheduled runs and triggers do not start until the window ends or you raise the limit. Work already running is not cut off.": "При жёстком лимите новые задачи, запланированные запуски и триггеры ключа не начинаются, пока не закончится окно или вы не повысите лимит. Уже выполняющаяся работа не прерывается.",
+  "At the hard limit, only the creation of new tasks is refused. The key's scheduled runs and triggers go on.": "При жёстком лимите отклоняется только создание новых задач. Запланированные запуски и триггеры ключа продолжают работать.",
+  "Also stop the key's scheduled runs and triggers at this limit": "При этом лимите останавливать также запланированные запуски и триггеры ключа",
+  "New work of yours starts after you go over your spending alert limit.": "Ваша новая работа начинается после превышения порога оповещения о расходах."
 }

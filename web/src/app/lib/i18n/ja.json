@@ -5543,7 +5543,6 @@
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model.": "チャットの承認レベルは「手動」に下げることはできますが、上げることはできません。自動承認は所有者自身の判断となります。ロックダウンチャットはモデルを維持します。",
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model. A notice is a note in the chat that the assistant never reads.": "チャットの承認レベルは「手動」に下げることはできますが、上げることはできません。自動承認は所有者自身の判断となります。ロックダウンチャットはモデルを維持します。お知らせはチャット内のメモであり、アシスタントには読み取られません。",
   "You changed the plan after these instructions were written — they may not match it any more.": "この指示が作成された後に計画が変更されたため、内容が一致しなくなっている可能性があります。",
-  "You create a task after going over your spending alert limit.": "コストアラートの上限を超えた後にタスクを作成した場合。",
   "You have 1 temporary chat. Past {1}, the least recently active are deleted first.": "一時チャットが1件あります。{1}件を超えると、最も長く使われていないものから順に削除されます。",
   "You have unsaved changes —": "未保存の変更があります —",
   "You have unsaved changes — {0} will be lost if you close.": "未保存の変更があります — 閉じると{0}は失われます。",
@@ -7907,5 +7906,9 @@
   "Couldn't save your patrol alert preference.": "パトロールアラートの設定を保存できませんでした。",
   "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "パトロールまたはタイマーが失敗した、対応が必要になった、または一時停止された。このアラートには理由も表示されます。",
   "muted is required": "muted は必須です",
-  "too many patrols": "パトロールが多すぎます"
+  "too many patrols": "パトロールが多すぎます",
+  "At the hard limit, the key's new tasks, scheduled runs and triggers do not start until the window ends or you raise the limit. Work already running is not cut off.": "ハード上限に達すると、ウィンドウが終了するか上限を引き上げるまで、このキーの新しいタスク、スケジュール実行、トリガーは開始されません。実行中の作業は中断されません。",
+  "At the hard limit, only the creation of new tasks is refused. The key's scheduled runs and triggers go on.": "ハード上限に達すると、新しいタスクの作成のみが拒否されます。このキーのスケジュール実行とトリガーは続きます。",
+  "Also stop the key's scheduled runs and triggers at this limit": "この上限でキーのスケジュール実行とトリガーも停止します",
+  "New work of yours starts after you go over your spending alert limit.": "支出アラートの上限を超えた後に、あなたの新しい作業が開始されたとき。"
 }

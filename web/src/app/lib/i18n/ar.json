@@ -5543,7 +5543,6 @@
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model.": "يمكنك خفض موافقات المحادثة إلى الوضع اليدوي، ولكن لا يمكنك رفعها أبدًا: الموافقات التلقائية قرار يعود للمالك وحده. تحتفظ محادثة وضع الإغلاق بنموذجها.",
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model. A notice is a note in the chat that the assistant never reads.": "يمكنك خفض موافقات المحادثة إلى الوضع اليدوي، ولكن لا يمكنك رفعها أبدًا: الموافقات التلقائية قرار يعود للمالك وحده. تحتفظ محادثة وضع الإغلاق بنموذجها. الإشعار هو ملاحظة في المحادثة لا يقرؤها المساعد أبدًا.",
   "You changed the plan after these instructions were written — they may not match it any more.": "لقد غيّرت الخطة بعد كتابة هذه التعليمات — قد لا تعود متوافقة معها.",
-  "You create a task after going over your spending alert limit.": "تنشئ مهمة بعد تجاوز حد تنبيه الإنفاق لديك.",
   "You have 1 temporary chat. Past {1}, the least recently active are deleted first.": "لديك محادثة مؤقتة واحدة. بعد تجاوز {1}، تُحذف المحادثات الأقل نشاطًا مؤخرًا أولًا.",
   "You have unsaved changes —": "لديك تغييرات غير محفوظة —",
   "You have unsaved changes — {0} will be lost if you close.": "لديك تغييرات غير محفوظة — ستفقد {0} إذا أغلقت.",
@@ -7907,5 +7906,9 @@
   "Couldn't save your patrol alert preference.": "تعذّر حفظ تفضيل تنبيهات الدوريات لديك.",
   "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "تفشل إحدى دورياتك أو أحد مؤقّتاتك أو تحتاج إلى انتباه أو تتوقف مؤقتًا. يذكر هذا التنبيه السبب أيضًا.",
   "muted is required": "muted مطلوب",
-  "too many patrols": "عدد الدوريات كبير جدًا"
+  "too many patrols": "عدد الدوريات كبير جدًا",
+  "At the hard limit, the key's new tasks, scheduled runs and triggers do not start until the window ends or you raise the limit. Work already running is not cut off.": "عند الحد الصارم، لا تبدأ المهام الجديدة وعمليات التشغيل المجدولة والمشغّلات الخاصة بالمفتاح حتى تنتهي النافذة الزمنية أو ترفع الحد. لا يُقطع العمل الجاري بالفعل.",
+  "At the hard limit, only the creation of new tasks is refused. The key's scheduled runs and triggers go on.": "عند الحد الصارم، يُرفض إنشاء المهام الجديدة فقط. تستمر عمليات التشغيل المجدولة والمشغّلات الخاصة بالمفتاح.",
+  "Also stop the key's scheduled runs and triggers at this limit": "إيقاف عمليات التشغيل المجدولة والمشغّلات الخاصة بالمفتاح أيضًا عند هذا الحد",
+  "New work of yours starts after you go over your spending alert limit.": "يبدأ عمل جديد لك بعد تجاوز حد تنبيه الإنفاق."
 }

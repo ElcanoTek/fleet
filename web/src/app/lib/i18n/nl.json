@@ -5543,7 +5543,6 @@
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model.": "Je kunt de goedkeuringen van een chat wel terugzetten naar Handmatig, maar nooit verhogen: automatische goedkeuringen zijn de eigen beslissing van de eigenaar. Een Lockdown-chat behoudt zijn model.",
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model. A notice is a note in the chat that the assistant never reads.": "Je kunt de goedkeuringen van een chat wel terugzetten naar Handmatig, maar nooit verhogen: automatische goedkeuringen zijn de eigen beslissing van de eigenaar. Een Lockdown-chat behoudt zijn model. Een melding is een notitie in de chat die de assistent nooit leest.",
   "You changed the plan after these instructions were written — they may not match it any more.": "Je hebt het plan gewijzigd nadat deze instructies zijn geschreven — ze sluiten mogelijk niet meer op elkaar aan.",
-  "You create a task after going over your spending alert limit.": "Je maakt een taak aan nadat je je uitgavenwaarschuwingslimiet hebt overschreden.",
   "You have 1 temporary chat. Past {1}, the least recently active are deleted first.": "Je hebt 1 tijdelijke chat. Boven de {1} worden de minst recent actieve chats als eerste verwijderd.",
   "You have unsaved changes —": "Je hebt niet-opgeslagen wijzigingen —",
   "You have unsaved changes — {0} will be lost if you close.": "Je hebt niet-opgeslagen wijzigingen — {0} gaat verloren als je sluit.",
@@ -7907,5 +7906,9 @@
   "Couldn't save your patrol alert preference.": "Kan je voorkeur voor patrouillemeldingen niet opslaan.",
   "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "Een van je patrouilles of timers mislukt, heeft aandacht nodig of wordt gepauzeerd. Deze melding geeft ook de reden.",
   "muted is required": "muted is verplicht",
-  "too many patrols": "te veel patrouilles"
+  "too many patrols": "te veel patrouilles",
+  "At the hard limit, the key's new tasks, scheduled runs and triggers do not start until the window ends or you raise the limit. Work already running is not cut off.": "Bij de harde limiet starten nieuwe taken, geplande uitvoeringen en triggers van de sleutel pas weer als het venster eindigt of je de limiet verhoogt. Lopend werk wordt niet afgebroken.",
+  "At the hard limit, only the creation of new tasks is refused. The key's scheduled runs and triggers go on.": "Bij de harde limiet wordt alleen het aanmaken van nieuwe taken geweigerd. Geplande uitvoeringen en triggers van de sleutel gaan door.",
+  "Also stop the key's scheduled runs and triggers at this limit": "Bij deze limiet ook geplande uitvoeringen en triggers van de sleutel stoppen",
+  "New work of yours starts after you go over your spending alert limit.": "Nieuw werk van jou start nadat je je uitgavenwaarschuwingslimiet hebt overschreden."
 }

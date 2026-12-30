@@ -5543,7 +5543,6 @@
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model.": "您只能将对话的审批级别下调至手动，不能上调：自动审批由对话所有者自行决定。锁定对话会保留其所用模型。",
   "You can turn a chat’s approvals down to Manual, never up: automatic approvals are the owner’s own decision. A Lockdown chat keeps its model. A notice is a note in the chat that the assistant never reads.": "您只能将对话的审批级别下调至手动，不能上调：自动审批由对话所有者自行决定。锁定对话会保留其所用模型。提示说明是对话中的备注，助手不会读取。",
   "You changed the plan after these instructions were written — they may not match it any more.": "在这些指令编写完成后，您修改了方案——它们可能已不再匹配。",
-  "You create a task after going over your spending alert limit.": "您在超出费用告警上限后创建了任务。",
   "You have 1 temporary chat. Past {1}, the least recently active are deleted first.": "您有 1 个临时对话。超过 {1} 个后，最久未活跃的对话将被优先删除。",
   "You have unsaved changes —": "您有未保存的更改——",
   "You have unsaved changes — {0} will be lost if you close.": "您有未保存的更改——如果关闭，{0} 将会丢失。",
@@ -5570,7 +5569,7 @@
   "Your boards up top, opened as live dashboards; chat is one click away.": "您的看板位于顶部，以实时仪表板形式打开；一键即可开始对话。",
   "Your budget could not be checked, so this did not run. Try again in a moment.": "无法检查你的预算，因此未运行。请稍后重试。",
   "Your budget could not be checked, so your message was not sent. It is kept here. Try again in a moment.": "无法检查你的预算，因此消息未发送。内容已保留在此处。请稍后重试。",
-  "Your budget reaches its limit and holds a message, patrol or scheduled run.": "你的预算达到上限，并暂停了消息、巡检或定时运行。",
+  "Your budget reaches its limit and holds a message, patrol or scheduled run.": "您的预算达到上限，并暂停了消息、巡检或定时运行。",
   "Your chats": "您的对话",
   "Your chats and pins, nothing else": "仅显示您的对话和置顶项",
   "Your chats, memories, and connectors stay yours — a team never exposes them on its own.": "您的对话、记忆和连接器始终归您个人所有——加入团队绝不会自动公开它们。",
@@ -7907,5 +7906,9 @@
   "Couldn't save your patrol alert preference.": "无法保存您的巡检提醒偏好设置。",
   "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "您的某个巡检或定时器失败、需要关注或被暂停。此提醒还会说明原因。",
   "muted is required": "muted 为必填项",
-  "too many patrols": "巡检过多"
+  "too many patrols": "巡检过多",
+  "At the hard limit, the key's new tasks, scheduled runs and triggers do not start until the window ends or you raise the limit. Work already running is not cut off.": "达到硬上限后，该密钥的新任务、定时运行和触发器将不会启动，直到时间窗口结束或你提高上限。已在运行的工作不会中断。",
+  "At the hard limit, only the creation of new tasks is refused. The key's scheduled runs and triggers go on.": "达到硬上限后，仅拒绝创建新任务。该密钥的定时运行和触发器继续进行。",
+  "Also stop the key's scheduled runs and triggers at this limit": "达到此上限时，同时停止该密钥的定时运行和触发器",
+  "New work of yours starts after you go over your spending alert limit.": "您在超出费用告警上限后有新的工作开始。"
 }

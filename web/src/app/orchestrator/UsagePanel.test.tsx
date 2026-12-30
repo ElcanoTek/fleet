@@ -525,6 +525,25 @@ describe("UsagePanel (#601)", () => {
     await waitFor(() => expect(createBudget).toHaveBeenLastCalledWith(expect.objectContaining({ stops: "new_tasks" })));
   });
 
+  // A key's budget never stops chat or patrols: they run on a person's
+  // account and carry no key, so neither the form nor the button says so.
+  it("describes a key's budget by the key's own work", async () => {
+    mockReport(report({}));
+    const key: BudgetStatus = { id: "b1", scope: "key", principal_id: "key_1", window: "day", hard_usd: 5, stops: "new_tasks", exhausted: false, spend_usd: 0, spend_tokens: 0, soft_alerted: false, window_start: "2026-08-01T00:00:00Z", window_end: "2026-08-02T00:00:00Z", created_at: "2026-08-01T00:00:00Z", updated_at: "2026-08-01T00:00:00Z" };
+    budgets.mockResolvedValue({ budgets: [key, { ...key, id: "b2", scope: "user", principal_id: "alice@example.com" }] });
+    render(<UsagePanel />);
+    const [forKey, forPerson] = await screen.findAllByTestId("budget-stop-everything");
+    expect(forKey.getAttribute("title")).toBe("Also stop the key's scheduled runs and triggers at this limit");
+    expect(forPerson.getAttribute("title")).toBe("Also stop chat messages, patrols and scheduled runs at this limit");
+    const hint = screen.getByTestId("budget-stops-hint");
+    fireEvent.change(screen.getByLabelText("Budget scope"), { target: { value: "key" } });
+    expect(hint.textContent).toMatch(/the key's new tasks, scheduled runs and triggers do not start/);
+    expect(hint.textContent).not.toMatch(/chat|patrol/i);
+    fireEvent.change(screen.getByLabelText("Hard limit stops"), { target: { value: "new_tasks" } });
+    expect(hint.textContent).toMatch(/The key's scheduled runs and triggers go on/);
+    expect(hint.textContent).not.toMatch(/chat|patrol/i);
+  });
+
   // A budget from before the choice keeps what it stopped, says so in the
   // list, and one click changes only that. At its limit the row says what is
   // stopped now and until when.

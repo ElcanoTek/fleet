@@ -397,8 +397,9 @@ the same person or key and window replaces the old one and re-arms its alert.
 
 - **Soft** bound: the first time a task is created, or one is attempted, for
   that person or key after its spend has reached the bound, one alert goes
-  out for the window. It is checked then, not the moment spending crosses the
-  bound. The alert uses the deployment's notifications (email or webhook,
+  out for the window. With a budget that stops **Everything**, any other new
+  work it covers (a message, a patrol, a scheduled run) sets it off too. It is
+  checked then, not the moment spending crosses the bound. The alert uses the deployment's notifications (email or webhook,
   when your operator set them up) and, for a user budget, reaches the person
   as a browser notification if they turned those on (see the Chat guide).
 - At the **hard** bound, new work stops until the window ends or you raise the
@@ -406,12 +407,14 @@ the same person or key and window replaces the old one and re-arms its alert.
   - **Everything** (what a new budget does unless you choose otherwise): that
     person's new chat messages, patrols, timers, scheduled and recurring runs,
     runs that a webhook or email starts, and new tasks. For an API key, the
-    tasks created with it and their runs. A message is refused and stays in the
+    tasks created with it, their scheduled runs and the runs a webhook or email
+    starts from them; never chats or patrols, which run on a person's account.
+    A message is refused and stays in the
     composer; a queued one waits; a patrol or recurring task skips that run and
     goes on at its next time; a timer or one-time task waits and then runs.
   - **New tasks only**: creating a task, **Run now** on an existing task (it
-    starts a fresh copy) and scheduling one from a chat. Chat, patrols and
-    tasks that already exist go on. Budgets from before this choice existed
+    starts a fresh copy) and scheduling one from a chat. Tasks that already
+    exist go on, and so do a person's chats and patrols. Budgets from before this choice existed
     work this way; **Stop everything** beside one changes it.
 
   Work that is already running is never cut off, so spending can end a little
@@ -428,7 +431,8 @@ the same person or key and window replaces the old one and re-arms its alert.
 
 Each budget's **Status** is **ok**, **alerted** (this window's soft alert has
 gone out) or **exhausted** (hard bound reached). An exhausted budget also says
-until when, and, if it stops everything, what is waiting or skipped now.
+until when, and, if it stops everything, what is waiting now and which patrols,
+timers and scheduled tasks miss a run before then.
 **Delete** removes it at once, and what it held goes on.
 
 ## 3. What a task is made of
