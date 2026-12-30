@@ -47,6 +47,17 @@ All PyPI additions and their transitive dependencies are hash-locked in
 `--require-hashes --no-deps`, kept current by Dependabot, and verified by CI's
 Grype container vulnerability scan and `scripts/check_pins_test.go`.
 
+### Pillow is compiled, not installed from its wheel
+
+A wheel can carry its own copies of C libraries, which `microdnf upgrade` cannot
+update and Grype does not see. Pillow 13.0.0's wheel bundles Brotli 1.2.0, which
+has the decoder overflow CVE-2026-111497. The Containerfile's `pillow-build`
+stage therefore builds the hash-locked source release against Fedora's libraries
+(Brotli 1.2.1), and the final stage copies only the result. The version still
+comes from `requirements.txt`, so Dependabot moves it as before. The build fails
+if a codec the wheel had is missing, or if any package brings its own
+`libbrotli*.so`.
+
 ### Agent discoverability (single source of truth)
 
 Rather than duplicating a 40-package manifest into the system prompt, the
