@@ -168,8 +168,9 @@ What it does, in order (`scripts/update.sh`):
    releases' staging dirs are removed before a download. A release from before
    ADR-0132 carries no operator files: with `--allow-downgrade` it installs,
    and the current scripts stay. `--no-pull --tag <other release>` refuses;
-3. pull the client-config bundle (unchanged). It is its own checkout and is not
-   moved back on a downgrade;
+3. pull the client-config bundle, after the new release has said that it starts
+   with the new commit ([below](#the-client-bundle)). It is its own checkout and
+   is not moved back on a downgrade;
 4. sandbox image (below);
 5. host preparation (MCP Python deps, chromium, login banner, retired-shim and
    web-tier housekeeping — unchanged);
@@ -323,6 +324,58 @@ The pinned cosign itself runs only from a private cache (an operator-supplied
 `FLEET_COSIGN_BIN` is copied in from the bytes that were hashed), and the
 install dir must be writable by root alone.
 
+## The client bundle
+
+An update brings two things, a release and a client bundle commit, and the
+service needs both to fit ([ADR-0139](adr/0139-an-update-checks-the-client-bundle-first.md)).
+
+**Before the commit is live**, `fleet update` fetches it, lays it out in a
+private copy under the release cache, local edits included, and asks the release
+it is about to install:
+
+```sh
+fleet validate-config --boot-bundle --bundle-path <dir>   # you can ask too
+```
+
+This answers one question: would the server start with this bundle, given the
+box's env file? It reads files only: no network, no database, nothing from the
+bundle runs, and no value is printed. Exit 0 yes, 8 no (with the reasons), 9
+only the LLM providers cannot be built from the files (one configured in the
+admin UI may stand in), 1 the check could not run. It does not test connectors,
+the sandbox image or keys; that is `fleet validate-config` and `fleet mcp test`.
+
+- **The new commit fails** (or uses a removed variable): it is not taken. The
+  update prints the commit and the reason, installs the release with the bundle
+  the box already runs, and exits 3. The next update tries again.
+- **The bundle the box runs fails** with the new release: the update stops.
+  Nothing is installed and the service is not restarted.
+
+This holds for pins (`--pin`), `--no-pull`, a bundle that is not a git checkout
+and the generic bundle: whatever the service would load is checked.
+`bootstrap.sh`, re-run on a box that has a checkout, asks before moving it too.
+
+**When the release does not come up**, the bundle goes back together with the
+binary, before the previous one starts: the checkout to its earlier commit and
+branch, the sandbox image and what `update` recorded about it, the connectors'
+Python packages when `mcp/requirements.txt` had changed (best effort, three
+minutes), and the generic bundle to the previous release's. The same happens
+when the update stops between the pull and the install, and in a reinstall of
+the live release that does not come up with a new bundle commit (exit 11).
+
+`fleet release rollback`, run later, does it too, from the record kept as
+`/opt/fleet/fleet.prev.bundle`; run twice, it returns to where you were.
+
+**Local changes are never discarded.** A checkout with edited tracked files, one
+that is no longer at the commit the update left it on, or one the service no
+longer loads stays as it is. The rollback of the binary goes on, and the output
+says what stayed, why, and the command to move it by hand.
+
+Limits: the previous sandbox image stays on disk until the next update (tag
+`localhost/fleet-sandbox-held`). A rollback run by a release from before
+ADR-0139, a downgrade to a release from before ADR-0132, and an update killed
+with `SIGKILL` do not put the bundle back. Kubernetes has no `fleet update`, so
+none of this applies there.
+
 ## Roll back
 
 ```sh
@@ -334,8 +387,8 @@ sudo fleet update --tag <older> --allow-downgrade   # any release still publishe
 gates on the address the deployment listens on (`FLEET_SERVER_ADDR` /
 `FLEET_TLS_MODE` from the env file, unless `--server-addr` or `--health-url`
 says otherwise). `rollback` also puts that binary's operator files back at `/usr/local/lib/fleet`
-(a release from before ADR-0132 has none, so the current ones stay). It does not
-move the client bundle.
+(a release from before ADR-0132 has none, so the current ones stay), and the
+client bundle back to the commit it was on ([The client bundle](#the-client-bundle)).
 
 **Rolling back past a migration.** When the database holds migrations above
 the versions `fleet.prev.schema` records (the release you are leaving

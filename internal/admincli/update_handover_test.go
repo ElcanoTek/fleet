@@ -45,8 +45,26 @@ case "$1" in
         chmod 0755 "$dir/fleet-linux-@ARCH"; echo "$dir/fleet-linux-@ARCH" ;;
       install)
         [[ -n "${STUB_INSTALL_FAILS:-}" ]] && exit 5
+        while [[ $# -gt 0 ]]; do [[ "$1" == --bundle-record ]] && rec="$2"; shift; done
+        [[ -n "${STUB_INSTALL_ROLLS_BACK:-}" ]] && { "$0" release bundle restore --file "$rec"; exit 4; }
         cp "$0" "@INSTALL/fleet.new" && mv "@INSTALL/fleet.new" "@INSTALL/fleet" ;;
+      bundle)
+        [[ -n "${STUB_NO_BUNDLE_VERBS:-}" ]] && { echo "unknown command" >&2; exit 2; }
+        shift 2; ADMINCLI_RELEASE_BUNDLE=1 "@TESTBIN" "$@" || exit ;;
     esac ;;
+  validate-config)
+    # A manifest says what is wrong with it: REFUSED, PROVIDERS or RETIRED.
+    [[ -n "${STUB_NO_BUNDLE_VERBS:-}" && "$2" == --boot-bundle ]] && { echo "flag provided but not defined: -boot-bundle" >&2; exit 2; }
+    m="$(cat "$4/manifest.yaml")"
+    echo "checked $2 $4 live=$(grep -o 'REFUSED' "@CLIENT/manifest.yaml")" >> "@LOG"
+    if [[ "$2" == --retired-only ]]; then
+      [[ "$4" == "@CLIENT" && -n "${STUB_LATE_FAILURE:-}" ]] && { echo "cannot read" >&2; exit 1; }
+      [[ "$m" == *RETIRED* ]] && { echo "$4/manifest.yaml uses CHAT_X"; exit 7; }
+    else
+      [[ "$m" == *REFUSED* ]] && { echo "this release does not start with the client bundle $4:"; echo '  - unknown field "brandng"'; exit 8; }
+      [[ "$m" == *PROVIDERS* ]] && { echo "  - provider has no key"; exit 9; }
+    fi
+    exit 0 ;;
   extract-deploy)
     [[ -n "${STUB_NO_EXTRACT:-}" ]] && { echo "unknown command" >&2; exit 2; }
     [[ "$2" == --help ]] && exit 0
@@ -129,7 +147,7 @@ func newUpdateBox(t *testing.T) *updateBox {
 	git(b.clientOrigin, "commit", "-q", "-m", "B")
 
 	tmpl := filepath.Join(base, "fleet.tmpl")
-	stub := strings.NewReplacer("@LOG", b.log, "@TEMPLATE", tmpl, "@ARCH", runtime.GOARCH, "@INSTALL", b.install,
+	stub := strings.NewReplacer("@LOG", b.log, "@TESTBIN", os.Args[0], "@CLIENT", b.client, "@TEMPLATE", tmpl, "@ARCH", runtime.GOARCH, "@INSTALL", b.install,
 		"@REPO", root, "@NEWVER", strings.TrimPrefix(fixtureTag, "v")).Replace(stubFleet)
 	put(tmpl, stub, 0o644)
 	put(filepath.Join(b.install, "fleet"), strings.ReplaceAll(stub, "STUB_VERSION", "2026.11.01.1"), 0o755)

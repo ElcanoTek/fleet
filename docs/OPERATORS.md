@@ -385,7 +385,13 @@ client-config checkout, and runs the new release's own `update.sh`. In detail it
    pinned identity), the binary's checksum and own signature, `release.json`
    naming the requested tag, the binary's architecture, no host executor, a web
    bundle — and no downgrade unless `--allow-downgrade`;
-2. **sandbox image**: a bundle with no Containerfile, or the generic one, runs
+2. **checks the client bundle commit it is about to take**, before the
+   checkout moves: the new release is asked whether it starts with it (`fleet validate-config --boot-bundle`). If
+   not, the box keeps the bundle it runs and the update exits 3; if it does not
+   start with the bundle the box runs either, nothing is installed. A rollback
+   puts the bundle back with the binary
+   ([RELEASE-ARTIFACTS.md](RELEASE-ARTIFACTS.md#the-client-bundle));
+3. **sandbox image**: a bundle with no Containerfile, or the generic one, runs
    the release's signed image (verified, pulled by digest, tagged as the
    bundle's `sandbox.tag`); a bundle with its own `sandbox/Containerfile` is
    rebuilt on the box when the Containerfile or resolved tag changed, the tag is
@@ -395,7 +401,7 @@ client-config checkout, and runs the new release's own `update.sh`. In detail it
    disables) — the max-age backstop rebuilds with `--no-cache` so an unchanged
    Containerfile cannot freeze its packages; a bundle that pins
    `sandbox.image` skips this step;
-3. **installs** (`fleet release install`): the running binary is kept as
+4. **installs** (`fleet release install`): the running binary is kept as
    `fleet.prev`, the new one renamed over `fleet` atomically, `systemctl
    restart` (the service migrates on start — `update` itself migrates nothing
    up; the only schema change of the install is the rollback's undo below), then

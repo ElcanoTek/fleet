@@ -250,9 +250,9 @@ leftover is reported rather than silently ignored:
 - **`fleet config set-env CHAT_<X>`** refuses, naming `FLEET_<X>`;
 - **a client bundle using `${CHAT_<X>}`** (or naming `CHAT_<X>` in an
   env-name field) treats it as unset: `:-` gives the default, a required use
-  fails the load with `rename it to FLEET_<X>`. `fleet update` refuses such a
-  bundle before installing (the new binary's read-only
-  `fleet validate-config --retired-only`), and `fleet doctor` /
+  fails the load with `rename it to FLEET_<X>`. `fleet update` does not take
+  such a bundle commit, and refuses to install when the bundle the box runs is
+  one (the new binary's read-only `fleet validate-config --retired-only`), and `fleet doctor` /
   `fleet validate-config` report it as a blocking failure.
 
 None of them prints a value. The canonical `CHAT_`/`CUTLASS_` settings

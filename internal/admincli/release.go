@@ -494,6 +494,14 @@ func releaseInstall(ctx context.Context, argv []string) int {
 	if rc != 0 {
 		return rc
 	}
+	// A refusal before release.Install takes the record over leaves the old
+	// process running, so the bundle goes back under it here.
+	handedOver := false
+	defer func() {
+		if *bundleRecord != "" && !handedOver {
+			_ = releaseBundle(ctx, []string{"restore", "--file", *bundleRecord, "--install-dir", inf.installDir})
+		}
+	}()
 	v, err := newVerifier(ctx, releaseCacheDir(f.cacheDir))
 	if err != nil {
 		return errf(releaseExitNothingChanged, "verifier: %v — nothing was changed", err)
@@ -517,6 +525,7 @@ func releaseInstall(ctx context.Context, argv []string) int {
 	o.Binary = got.Binary
 	o.Source = got.BinaryFile
 	o.SHA256 = got.BinarySHA256
+	handedOver = true
 	res, err := release.Install(ctx, o)
 	if err != nil {
 		switch {
