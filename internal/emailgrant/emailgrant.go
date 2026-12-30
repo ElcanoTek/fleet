@@ -137,6 +137,7 @@ func plainValue(k kind, v any) bool {
 	case kindFiles:
 		list, isList := v.([]any)
 		return v == nil || isList && !slices.ContainsFunc(list, func(item any) bool { return !plainFile(item) })
+	case kindTo, kindCopy, kindReplyTo, kindPrivate, kindTemplate: // Parse reads all but the last itself
 	}
 	return false // a template, or a name this package does not know
 }

@@ -669,6 +669,7 @@ func grantDecision(t *testing.T, p principal.Principal, args, body string) (code
 	if err != nil {
 		t.Fatal(err)
 	}
+	freezeEmailEditable(ctx, st, a, grantCatalog()) // as staging does
 	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
 	w := httptest.NewRecorder()
 	s.handleApproval(w, r.WithContext(principal.With(r.Context(), p)), conv.ID, a.ID)

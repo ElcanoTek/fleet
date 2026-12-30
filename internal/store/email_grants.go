@@ -315,3 +315,16 @@ func dropChatEmailGrantsTx(ctx context.Context, tx *sql.Tx, convID string) (bool
 	n, err := res.RowsAffected()
 	return n > 0, err
 }
+
+// endEmailGrantsByAdminTx ends a chat's grants after an administrator rewrote
+// a patrol in it, and tells the owner in the chat. The notice does not depend
+// on whether the administrator announced the edit: the owner has to learn why
+// their emails ask again.
+func (s *Store) endEmailGrantsByAdminTx(ctx context.Context, tx *sql.Tx, convID string) error {
+	ended, err := dropChatEmailGrantsTx(ctx, tx, convID)
+	if err != nil || !ended {
+		return err
+	}
+	return s.appendNoticeTx(ctx, tx, convID, NoticeEmailGrantsEnded,
+		"Emails in this chat ask again before they are sent. An administrator changed the instructions of a patrol here, and that ended the choices you made not to be asked.")
+}
