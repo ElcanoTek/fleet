@@ -41,7 +41,7 @@ export function readyReplies(): ReadyReplies {
 }
 
 function publish(next: ReadyReplies): void {
-  if (next.size === ready.size && [...next].every(([id, r]) => ready.get(id)?.at === r.at)) return;
+  if (next.size === ready.size && [...next].every(([id, r]) => ready.get(id)?.at === r.at && ready.get(id)?.lastId === r.lastId)) return;
   ready = next;
   for (const l of listeners) l();
 }

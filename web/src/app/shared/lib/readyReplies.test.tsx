@@ -11,6 +11,7 @@ import {
   useSeeOpenReply,
 } from "./readyReplies";
 
+let lastIds: Record<string, number> = {};
 let server: Record<string, number>;
 let seen: unknown[];
 let status: number;
@@ -22,6 +23,7 @@ let visibility: DocumentVisibilityState;
 
 beforeEach(() => {
   server = {};
+  lastIds = {};
   seen = [];
   status = 200;
   seenStatus = 200;
@@ -38,7 +40,7 @@ beforeEach(() => {
       }
       reads++;
       const body = JSON.stringify({
-        ready: Object.fromEntries(Object.entries(server).map(([id, at]) => [id, { finished_at: at, last_message_id: at / 10 }])),
+        ready: Object.fromEntries(Object.entries(server).map(([id, at]) => [id, { finished_at: at, last_message_id: lastIds[id] ?? at / 10 }])),
       });
       const wait = hold;
       hold = null;
@@ -151,6 +153,17 @@ describe("useSeeOpenReply", () => {
     server = { a: 100, b: 200 };
     await act(() => refreshReadyReplies());
     expect(marks()).toEqual({ b: 200 });
+  });
+
+  it("takes the row the server names once the reply was deleted elsewhere", async () => {
+    server = { a: 100 };
+    noteReplyShown("a", 8);
+    render(<Open id="a" />);
+    await act(() => refreshReadyReplies());
+    expect(marks()).toEqual({ a: 100 });
+    lastIds = { a: 8 }; // same finish time, the newest row left
+    await act(() => refreshReadyReplies());
+    expect(marks()).toEqual({});
   });
 
   it("leaves it while something covers the chat", async () => {
