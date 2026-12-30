@@ -21,7 +21,7 @@ func TestEmailHTMLText(t *testing.T) {
 		}
 	}
 	if strings.Contains(text, "color:red") || strings.Contains(text, "note") {
-		t.Errorf("markup leaked into the text:\n%s", text)
+		t.Errorf("markup reached the text:\n%s", text)
 	}
 }
 

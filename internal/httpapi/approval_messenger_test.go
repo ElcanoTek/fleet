@@ -598,6 +598,11 @@ func TestSlackClick_OnlyByThePersonItWasSentTo(t *testing.T) {
 	if got := f.approval(a.ID); got.Status != "pending" || f.broker.count() != 0 {
 		t.Fatalf("status %s, %d calls", got.Status, f.broker.count())
 	}
+	// Not even a redraw: such a press is nobody's.
+	f.round()
+	if n := len(f.slack.all("chat.update")); n != 0 {
+		t.Errorf("%d updates after presses by others", n)
+	}
 }
 
 func TestSlackClick_BadSignatureDoesNothing(t *testing.T) {
