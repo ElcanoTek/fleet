@@ -707,6 +707,9 @@ type UserPatrol struct {
 	// (Multiplayer) or its read-only team view.
 	Multiplayer bool `json:"multiplayer,omitempty"`
 	TeamVisible bool `json:"team_visible,omitempty"`
+	// RunPending: a run is waiting in the chat's queue or running, so its
+	// result is still to come.
+	RunPending bool `json:"run_pending,omitempty"`
 	// PatrolHealth is how the patrol is doing. A teammate's patrol comes
 	// without the connectors' names and without the owner's unseen mark.
 	PatrolHealth
@@ -726,7 +729,10 @@ const userPatrolCols = `cs.id, cs.conversation_id, cs.title, c.title, cs.cron_ex
 	     WHEN c.auto_approve THEN 'auto' ELSE 'manual' END,
 	cs.user_email, c.user_email, c.multiplayer, c.team_visible,
 	cs.last_result, cs.last_cause, cs.last_detail, cs.last_result_at,
-	cs.failure_streak, cs.pause_reason, cs.pause_cause, cs.alert_unseen`
+	cs.failure_streak, cs.pause_reason, cs.pause_cause, cs.alert_unseen,
+	EXISTS (SELECT 1 FROM chat_input_queue q
+	         WHERE q.conversation_id = cs.conversation_id AND q.state IN ('queued', 'running')
+	           AND starts_with(q.client_input_id, '` + ChatPatrolInputKeyPrefix + `' || cs.id || ':'))`
 
 func scanUserPatrol(row rowScanner, caller string) (UserPatrol, error) {
 	var (
@@ -739,7 +745,7 @@ func scanUserPatrol(row rowScanner, caller string) (UserPatrol, error) {
 		&p.Timezone, &p.Status, &p.NextRunAt, &lastRun, &p.RunCount, &p.ApprovalMode,
 		&creator, &p.ConversationOwner, &p.Multiplayer, &p.TeamVisible,
 		&p.LastResult, &p.LastCause, &p.LastDetail, &lastResultAt,
-		&p.FailedRuns, &p.PauseReason, &p.PauseCause, &p.AlertUnseen); err != nil {
+		&p.FailedRuns, &p.PauseReason, &p.PauseCause, &p.AlertUnseen, &p.RunPending); err != nil {
 		return UserPatrol{}, err
 	}
 	if lastRun.Valid {
@@ -914,7 +920,8 @@ type PatrolRun struct {
 	Reason    string `json:"reason,omitempty"`
 	RunNumber int    `json:"run_number,omitempty"`
 	// Result is how a queued run's turn ended (models.PatrolResult), "" for
-	// a run from before results were recorded or one not yet started. Cause
+	// a run from before results were recorded or one not yet started, still
+	// waiting for a slot or for another try included. Cause
 	// is one of models.PatrolCause*; Detail names the connectors a problem
 	// is about.
 	Result string `json:"result,omitempty"`
@@ -938,7 +945,7 @@ func (s *Store) ListPatrolRuns(ctx context.Context, scheduleID string, limit int
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT floor(EXTRACT(EPOCH FROM r.fired_at))::bigint, COALESCE(r.due_at, 0), r.trigger_kind, r.outcome,
 		        r.reason, COALESCE(r.run_number, 0),
-		        COALESCE(res.result, ''), COALESCE(res.cause, ''), COALESCE(res.detail, '')
+		        COALESCE(NULLIF(res.result, 'waiting'), ''), COALESCE(res.cause, ''), COALESCE(res.detail, '')
 		   FROM `+chatScheduleRunsTable+` r
 		   LEFT JOIN `+patrolResultsTable+` res ON r.outcome = 'queued' AND res.input_id = r.input_id
 		  WHERE r.schedule_id = $1
@@ -1014,6 +1021,7 @@ func (s *Store) UpdateChatSchedule(ctx context.Context, userEmail, convID, sched
 // the same way, and revoke a fire in flight on a pause or cancel.
 func updateLockedChatScheduleTx(ctx context.Context, tx *sql.Tx, cur ChatSchedule, patch ChatSchedulePatch, now time.Time) (ChatSchedule, error) {
 	nowUnix := now.Unix()
+	before := cur
 	wasActive := cur.Status == ChatScheduleStatusActive
 	clearStreak := ""
 	if err := applyChatSchedulePatch(&cur, patch, now); err != nil {
@@ -1030,6 +1038,10 @@ func updateLockedChatScheduleTx(ctx context.Context, tx *sql.Tx, cur ChatSchedul
 		// Resume starts afresh: the failures before it neither count towards
 		// the next pause nor keep the next failure quiet.
 		clearStreak = ", " + clearPatrolStreakSQL
+	} else if cur.Prompt != before.Prompt || cur.CronExpr != before.CronExpr || cur.Timezone != before.Timezone ||
+		cur.DurationSeconds != before.DurationSeconds || cur.FullHistory != before.FullHistory {
+		// Another task or schedule: the failures were the old one's.
+		clearStreak = ", " + clearPatrolCountSQL
 	}
 
 	updated, err := scanChatSchedule(tx.QueryRowContext(ctx,

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ElcanoTek/fleet/internal/config"
+	"github.com/ElcanoTek/fleet/internal/pgtext"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 )
 
@@ -28,10 +29,13 @@ const (
 	// when temporary ones (the provider did not answer) are needed to make up
 	// that number: a short outage does not switch off a frequent patrol.
 	PatrolTemporaryFailureWindow = 6 * time.Hour
-	// PatrolStartRetryWindow is how long a run whose turn could not start
-	// (the box is at capacity, its sandbox is not there) goes back to the
-	// queue to try again, before it counts as failed.
+	// PatrolStartRetryWindow is how long a run may go on failing to start (its
+	// sandbox is not there), going back to the queue to try again, before it
+	// counts as failed. Waiting for a free agent slot is not failing.
 	PatrolStartRetryWindow = 15 * time.Minute
+	// patrolStartRetryGap is the longest time between two tries that is still
+	// the retry's own delay (three seconds) and not a wait for something else.
+	patrolStartRetryGap = 10 * time.Second
 	// maxPatrolDetail bounds the stored connector names.
 	maxPatrolDetail = 200
 )
@@ -66,15 +70,33 @@ type PatrolHealth struct {
 const patrolHealthCols = `last_result, last_cause, last_detail, last_result_at,
 	failure_streak, pause_reason, pause_cause, alert_unseen`
 
-// clearPatrolStreakSQL forgets the streak and the pause it led to.
-const clearPatrolStreakSQL = `failure_streak = 0, failure_streak_lasting = 0, failure_streak_since = NULL,
-	alert_level = 0, alert_unseen = FALSE, pause_reason = '', pause_cause = ''`
+// clearPatrolCountSQL starts the count of failures afresh: something about the
+// patrol was changed, so what failed before says nothing about it now. A pause
+// stays, with its reason, and so does a mark its person has not seen.
+const clearPatrolCountSQL = `failure_streak = 0, failure_streak_lasting = 0, failure_streak_since = NULL,
+	alert_level = 0`
+
+// clearPatrolStreakSQL also forgets the pause the streak led to, and the mark.
+const clearPatrolStreakSQL = clearPatrolCountSQL + `, alert_unseen = FALSE, pause_reason = '', pause_cause = ''`
+
+// clearPatrolCountsForModelTx is clearPatrolCountSQL for the patrols of chats
+// that moved to another model.
+func clearPatrolCountsForModelTx(ctx context.Context, tx *sql.Tx, convIDs ...string) error {
+	_, err := tx.ExecContext(ctx,
+		`UPDATE `+chatSchedulesTable+` SET `+clearPatrolCountSQL+`
+		  WHERE conversation_id = ANY($1::text[]) AND status IN ('active', 'paused')
+		    AND (failure_streak <> 0 OR alert_level <> 0)`, convIDs)
+	return err
+}
 
 // PatrolRunRef names the run a turn carries: its input-queue row and that
 // row's idempotency key (ChatScheduleInputKey).
 type PatrolRunRef struct {
 	InputID  string
 	InputKey string
+	// UserEmail is whom the turn runs as. A run whose patrol has been given to
+	// someone else since says nothing to them.
+	UserEmail string
 }
 
 // PatrolTurnEnd is how a run's turn ended, as the chat server read it.
@@ -87,7 +109,9 @@ type PatrolTurnEnd struct {
 	// Temporary: the failure is one that passes on its own.
 	Temporary bool
 	// RetryStart: when nothing of the turn was stored, it may go back to the
-	// queue and try again for PatrolStartRetryWindow.
+	// queue and try again for PatrolStartRetryWindow. A Result of
+	// models.PatrolWaiting goes back without an end: every agent slot was
+	// taken, which says nothing about the patrol.
 	RetryStart bool
 }
 
@@ -104,13 +128,18 @@ type PatrolAlert struct {
 	Timer bool
 	// FailedRuns is the failed scheduled runs in a row, for a pause.
 	FailedRuns int
+	// Paused: its person has it paused. Ended: this was its last run. With
+	// neither, it goes on with its schedule.
+	Paused bool
+	Ended  bool
 }
 
-// parseChatScheduleFire reads the trigger and fire id out of an input key.
-func parseChatScheduleFire(key string) (scheduleID string, trigger models.ChatScheduleTrigger, fireID string, ok bool) {
-	scheduleID, _, ok = parseChatScheduleInputKey(key)
+// parseChatScheduleFire reads the run number, trigger and fire id out of an
+// input key.
+func parseChatScheduleFire(key string) (scheduleID string, run int, trigger models.ChatScheduleTrigger, fireID string, ok bool) {
+	scheduleID, run, ok = parseChatScheduleInputKey(key)
 	if !ok {
-		return "", "", "", false
+		return "", 0, "", "", false
 	}
 	parts := strings.SplitN(strings.TrimPrefix(key, ChatPatrolInputKeyPrefix), ":", 3)
 	trigger = models.ChatScheduleTriggerSchedule
@@ -121,15 +150,18 @@ func parseChatScheduleFire(key string) (scheduleID string, trigger models.ChatSc
 			trigger = models.ChatScheduleTriggerManual
 		}
 	}
-	return scheduleID, trigger, fireID, true
+	return scheduleID, run, trigger, fireID, true
 }
 
 // StartPatrolRun records that a run's turn is running. A run that goes round
 // again (its turn could not start, or a restart cut it off before anything of
-// it was stored) takes its row back. One that could not start keeps the start
-// its retry window is measured from; one a restart cut off starts afresh.
+// it was stored) takes its row back. The time since a failed start is added to
+// what the run has spent failing to start, unless it is longer than a retry
+// takes: the run was then waiting for something else, a free slot or another
+// turn in its chat, and that is not a failure. A try a restart cut off starts
+// the count afresh.
 func (s *Store) StartPatrolRun(ctx context.Context, ref PatrolRunRef, turnID string, now time.Time) error {
-	schedID, trigger, _, ok := parseChatScheduleFire(ref.InputKey)
+	schedID, _, trigger, _, ok := parseChatScheduleFire(ref.InputKey)
 	if !ok || ref.InputID == "" {
 		return nil
 	}
@@ -137,10 +169,14 @@ func (s *Store) StartPatrolRun(ctx context.Context, ref PatrolRunRef, turnID str
 		`INSERT INTO `+patrolResultsTable+` AS res (input_id, schedule_id, trigger_kind, turn_id, result, started_at)
 		 SELECT $1, id, $3, $4, 'running', $5 FROM `+chatSchedulesTable+` WHERE id = $2
 		 ON CONFLICT (input_id) DO UPDATE
-		    SET turn_id = EXCLUDED.turn_id, result = 'running', cause = '', detail = '', finished_at = NULL,
-		        started_at = CASE WHEN res.result = 'interrupted' AND res.cause <> ''
-		                          THEN res.started_at ELSE EXCLUDED.started_at END`,
-		ref.InputID, schedID, string(trigger), turnID, now.Unix())
+		    SET turn_id = EXCLUDED.turn_id, result = 'running', cause = '', detail = '',
+		        started_at = EXCLUDED.started_at, finished_at = NULL,
+		        start_failed_seconds = CASE
+		          WHEN res.result <> 'waiting' THEN 0
+		          WHEN EXCLUDED.started_at - res.finished_at BETWEEN 0 AND $6
+		            THEN res.start_failed_seconds + EXCLUDED.started_at - res.finished_at
+		          ELSE res.start_failed_seconds END`,
+		ref.InputID, schedID, string(trigger), turnID, now.Unix(), int64(patrolStartRetryGap/time.Second))
 	return err
 }
 
@@ -170,12 +206,16 @@ func (s *Store) FinishPatrolTurn(ctx context.Context, ref PatrolRunRef, turnID s
 type patrolScheduleState struct {
 	convID, userEmail, title, cronExpr, status, pauseReason, fireID string
 
-	streak, lasting, alertLevel int
-	since                       sql.NullInt64
+	streak, lasting, alertLevel, maxRuns int
+
+	since sql.NullInt64
+	// ended: the run that finished is the schedule's last one, whether or not
+	// the scheduler has settled its fire yet.
+	ended bool
 }
 
 func (s *Store) finishPatrolRunTx(ctx context.Context, tx *sql.Tx, ref PatrolRunRef, turnID string, finishedAt int64, end PatrolTurnEnd) (*PatrolAlert, error) {
-	schedID, trigger, fireID, ok := parseChatScheduleFire(ref.InputKey)
+	schedID, run, trigger, fireID, ok := parseChatScheduleFire(ref.InputKey)
 	if !ok || ref.InputID == "" {
 		return nil, nil
 	}
@@ -184,20 +224,40 @@ func (s *Store) finishPatrolRunTx(ctx context.Context, tx *sql.Tx, ref PatrolRun
 	var st patrolScheduleState
 	err := tx.QueryRowContext(ctx,
 		`SELECT conversation_id, user_email, title, cron_expr, status, pause_reason, COALESCE(fire_id, ''),
-		        failure_streak, failure_streak_lasting, alert_level, failure_streak_since
+		        failure_streak, failure_streak_lasting, alert_level, max_runs, failure_streak_since
 		   FROM `+chatSchedulesTable+` WHERE id = $1 FOR UPDATE`, schedID,
 	).Scan(&st.convID, &st.userEmail, &st.title, &st.cronExpr, &st.status, &st.pauseReason, &st.fireID,
-		&st.streak, &st.lasting, &st.alertLevel, &st.since)
+		&st.streak, &st.lasting, &st.alertLevel, &st.maxRuns, &st.since)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil // removed with its history
 	}
 	if err != nil {
 		return nil, err
 	}
+	st.ended = st.status == ChatScheduleStatusCompleted || (st.maxRuns > 0 && run >= st.maxRuns)
 
-	if end.Result == models.PatrolFailed {
-		retrying, err := settleUnstartedPatrolRunTx(ctx, tx, ref, turnID, finishedAt, end)
-		if err != nil || retrying {
+	var row patrolResultRow
+	err = tx.QueryRowContext(ctx,
+		`SELECT turn_id, result, started_at, start_failed_seconds FROM `+patrolResultsTable+` WHERE input_id = $1`, ref.InputID,
+	).Scan(&row.turnID, &row.result, &row.startedAt, &row.startFailed)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if row.settled(turnID) {
+		return nil, nil
+	}
+
+	if row.turnID != turnID {
+		row.startedAt = finishedAt // this turn's start was not recorded
+	}
+
+	handedOver := ref.UserEmail != "" && !pgtext.SameEmail(ref.UserEmail, st.userEmail)
+	if handedOver {
+		end.Detail = "" // the names of someone else's connectors
+	}
+	if end.Result == models.PatrolWaiting || end.Result == models.PatrolFailed {
+		waiting, err := settleUnstartedPatrolRunTx(ctx, tx, ref, turnID, row, finishedAt, end)
+		if err != nil || waiting {
 			return nil, err
 		}
 	}
@@ -205,20 +265,18 @@ func (s *Store) finishPatrolRunTx(ctx context.Context, tx *sql.Tx, ref PatrolRun
 	if r := []rune(end.Detail); len(r) > maxPatrolDetail {
 		end.Detail = string(r[:maxPatrolDetail])
 	}
-	res, err := tx.ExecContext(ctx,
-		`INSERT INTO `+patrolResultsTable+` AS res
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO `+patrolResultsTable+`
 		        (input_id, schedule_id, trigger_kind, turn_id, result, cause, detail, started_at, finished_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
 		 ON CONFLICT (input_id) DO UPDATE
 		    SET turn_id = EXCLUDED.turn_id, result = EXCLUDED.result, cause = EXCLUDED.cause,
-		        detail = EXCLUDED.detail, finished_at = EXCLUDED.finished_at
-		  WHERE res.result IN ('running', 'interrupted')`,
-		ref.InputID, schedID, string(trigger), turnID, string(end.Result), end.Cause, end.Detail, finishedAt)
-	if err != nil {
+		        detail = EXCLUDED.detail, finished_at = EXCLUDED.finished_at`,
+		ref.InputID, schedID, string(trigger), turnID, string(end.Result), end.Cause, end.Detail, finishedAt); err != nil {
 		return nil, err
 	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 {
-		return nil, err // it has its result
+	if handedOver {
+		return nil, nil
 	}
 
 	next := nextPatrolState(st, trigger, end, finishedAt)
@@ -239,32 +297,54 @@ func (s *Store) finishPatrolRunTx(ctx context.Context, tx *sql.Tx, ref PatrolRun
 		Kind: next.alert, Cause: end.Cause, Detail: end.Detail,
 		ScheduleID: schedID, ConversationID: st.convID, UserEmail: st.userEmail, Title: st.title,
 		Timer: st.cronExpr == "", FailedRuns: next.streak,
+		Paused: st.status == ChatScheduleStatusPaused, Ended: st.ended,
 	}, nil
 }
 
-// settleUnstartedPatrolRunTx handles a failed turn that stored nothing. While
-// it may try again it is only interrupted (with its cause, which marks the
-// retry), and the settlement that follows puts its input back in the queue;
+// patrolResultRow is what a run's end reads of its result row.
+type patrolResultRow struct {
+	turnID, result         string
+	startedAt, startFailed int64
+}
+
+// settled: this turn's end is already recorded, or no longer the run's to
+// record. A write tried again in the background can come after the run went
+// round again under another turn.
+func (r patrolResultRow) settled(turnID string) bool {
+	switch models.PatrolResult(r.result) {
+	case models.PatrolSucceeded, models.PatrolProblem, models.PatrolFailed, models.PatrolStopped:
+		return true
+	case models.PatrolRunning:
+		return r.turnID != turnID
+	case models.PatrolWaiting:
+		return r.turnID == turnID
+	default:
+		return false
+	}
+}
+
+// settleUnstartedPatrolRunTx handles a turn that stored nothing, and reports
+// whether the run is waiting to go round again: the settlement that follows
+// puts its input back in the queue. One that waits for a slot may do so for as
+// long as it takes. One that could not start may for PatrolStartRetryWindow;
 // after that its input is cancelled, so it does not go round for ever.
-func settleUnstartedPatrolRunTx(ctx context.Context, tx *sql.Tx, ref PatrolRunRef, turnID string, finishedAt int64, end PatrolTurnEnd) (retrying bool, err error) {
+func settleUnstartedPatrolRunTx(ctx context.Context, tx *sql.Tx, ref PatrolRunRef, turnID string, row patrolResultRow, finishedAt int64, end PatrolTurnEnd) (waiting bool, err error) {
+	if end.Result == models.PatrolWaiting {
+		// No finished_at: the time to the next try is not a failed start's.
+		_, err := tx.ExecContext(ctx,
+			`UPDATE `+patrolResultsTable+` SET result = 'waiting', finished_at = NULL WHERE input_id = $1`, ref.InputID)
+		return true, err
+	}
 	var stored bool
 	if err := tx.QueryRowContext(ctx,
 		`SELECT EXISTS (SELECT 1 FROM messages WHERE turn_id = $1 AND turn_seq = 1)`, turnID).Scan(&stored); err != nil || stored {
 		return false, err
 	}
-	if end.RetryStart {
-		startedAt := finishedAt
-		err := tx.QueryRowContext(ctx,
-			`SELECT started_at FROM `+patrolResultsTable+` WHERE input_id = $1`, ref.InputID).Scan(&startedAt)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return false, err
-		}
-		if finishedAt-startedAt < int64(PatrolStartRetryWindow/time.Second) {
-			_, err := tx.ExecContext(ctx,
-				`UPDATE `+patrolResultsTable+` SET result = 'interrupted', cause = $2, finished_at = $3
-				  WHERE input_id = $1 AND result = 'running'`, ref.InputID, end.Cause, finishedAt)
-			return true, err
-		}
+	if failed := row.startFailed + max(0, finishedAt-row.startedAt); end.RetryStart && failed < int64(PatrolStartRetryWindow/time.Second) {
+		_, err := tx.ExecContext(ctx,
+			`UPDATE `+patrolResultsTable+` SET result = 'waiting', start_failed_seconds = $2, finished_at = $3 WHERE input_id = $1`,
+			ref.InputID, failed, finishedAt)
+		return true, err
 	}
 	_, err = tx.ExecContext(ctx,
 		`UPDATE chat_input_queue SET state = 'cancelled', updated_at = $2 WHERE id = $1 AND state = 'running'`,
@@ -310,7 +390,7 @@ func nextPatrolState(st patrolScheduleState, trigger models.ChatScheduleTrigger,
 			if !next.since.Valid {
 				next.since = sql.NullInt64{Int64: finishedAt, Valid: true}
 			}
-			next.pause = st.cronExpr != "" && st.status == ChatScheduleStatusActive &&
+			next.pause = st.cronExpr != "" && st.status == ChatScheduleStatusActive && !st.ended &&
 				failuresPausePatrol(next.streak, next.lasting, finishedAt-next.since.Int64)
 		}
 		switch {

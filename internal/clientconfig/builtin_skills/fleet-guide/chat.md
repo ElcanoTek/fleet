@@ -418,7 +418,9 @@ patrols in **Settings → Personas** (see
 A run **fails** when it ends in an error, reaches its time or cost limit, or
 cannot start. It finishes **with a problem** when it had to go without a
 connector you need to sign in to again. Skipping a run, pressing **Stop**, a
-waiting approval card and a server restart are not failures.
+waiting approval card and a server restart are not failures. Neither is waiting
+for a free slot when Fleet is busy: the run stays in the queue and starts later.
+A run that keeps failing to start is dropped after 15 minutes and has failed.
 
 You are told once, on the first bad run after a good one, not on every run:
 
@@ -439,7 +441,8 @@ back for this). When the runs fail for a reason that usually passes, such as
 the AI model not answering, Fleet waits until they have failed for 6 hours, so
 a short outage does not pause a patrol that runs every few minutes. A failed
 **Run now** tells you but does not count towards the pause. Fix the cause,
-press **Resume**, and the count starts again. A timer runs once, so it can tell
+press **Resume**, and the count starts again. Changing the patrol's task or
+schedule, or the chat's model, starts it again too. A timer runs once, so it can tell
 you that it failed, but there is nothing to pause.
 
 A run that finishes counts as a good one even when the assistant's answer says

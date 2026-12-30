@@ -41,19 +41,20 @@ type patrolTurn struct {
 	timedOut bool
 }
 
-// patrolRun is the run a drained row carries; ok is false for any other input.
-func patrolRun(queued *queuedLaunch, inputKind string) (ref store.PatrolRunRef, ok bool) {
+// patrolRun is the run a drained row carries for user; ok is false for any
+// other input.
+func patrolRun(queued *queuedLaunch, user, inputKind string) (ref store.PatrolRunRef, ok bool) {
 	if queued == nil || inputKind != agent.InputKindChatPatrol || !strings.HasPrefix(queued.inputKey, store.ChatPatrolInputKeyPrefix) {
 		return ref, false
 	}
-	return store.PatrolRunRef{InputID: queued.rowID, InputKey: queued.inputKey}, true
+	return store.PatrolRunRef{InputID: queued.rowID, InputKey: queued.inputKey, UserEmail: user}, true
 }
 
 // patrolLaunchFailed counts a run whose turn did not even launch. Its caller
 // puts the row back in the queue, unless this has ended the run by then: one
 // that cannot start for the whole retry window has failed.
-func (s *Server) patrolLaunchFailed(ctx context.Context, queued *queuedLaunch, inputKind string) {
-	ref, ok := patrolRun(queued, inputKind)
+func (s *Server) patrolLaunchFailed(ctx context.Context, queued *queuedLaunch, user, inputKind string) {
+	ref, ok := patrolRun(queued, user, inputKind)
 	if !ok || s.notTakingTurns() != nil {
 		return // a shutdown is not the patrol's fault
 	}
@@ -73,8 +74,8 @@ func couldNotStart() store.PatrolTurnEnd {
 // startPatrolTurn marks a drained patrol row's turn as running. From here its
 // end is recorded whatever happens to it: startTurn calls it once the turn is
 // certain to launch.
-func (s *Server) startPatrolTurn(ctx context.Context, buf *turnBuffer, queued *queuedLaunch, inputKind, turnID string) {
-	ref, ok := patrolRun(queued, inputKind)
+func (s *Server) startPatrolTurn(ctx context.Context, buf *turnBuffer, queued *queuedLaunch, user, inputKind, turnID string) {
+	ref, ok := patrolRun(queued, user, inputKind)
 	if !ok {
 		return
 	}
@@ -170,10 +171,13 @@ func (p *patrolTurn) end() store.PatrolTurnEnd {
 		return failed(models.PatrolCauseModelNotAvailable, false)
 	case errors.Is(p.err, agentcore.ErrGuardrailBlocked):
 		return failed(models.PatrolCauseBlocked, false)
+	case !stored && errors.Is(p.err, agent.ErrAtCapacity):
+		// Every agent slot is taken: the run waits for one in the queue, for
+		// as long as that takes.
+		return store.PatrolTurnEnd{Result: models.PatrolWaiting}
 	case !stored && p.err != nil:
-		// The box was at capacity, or the sandbox or the database was not
-		// there: nothing about the patrol itself, and it may work in a
-		// moment.
+		// The sandbox or the database was not there: nothing about the patrol
+		// itself, and it may work in a moment.
 		return couldNotStart()
 	default:
 		// The reply could not be saved: the database again.
@@ -184,7 +188,12 @@ func (p *patrolTurn) end() store.PatrolTurnEnd {
 const (
 	patrolFinishTries   = 3
 	patrolFinishTimeout = 5 * time.Second
+	// patrolFinishRetries bounds the background retries after those, with
+	// delays doubling from patrolFinishBackoff (about a minute in total).
+	patrolFinishRetries = 6
 )
+
+var patrolFinishBackoff = time.Second // a var so tests can shorten it
 
 // finish records the turn's terminal state and the run's result together, and
 // sends the alert the run raises, if any.
@@ -192,33 +201,48 @@ func (p *patrolTurn) finish(ctx context.Context, status store.TurnStatus, finish
 	p.record(ctx, status, finishedAt, lossy, p.end())
 }
 
+// record writes the end, trying a few times in place. One that still fails is
+// tried again in the background: without it the streak and the alert would be
+// lost and the run would say it is running until the next boot.
 func (p *patrolTurn) record(ctx context.Context, status store.TurnStatus, finishedAt int64, lossy bool, end store.PatrolTurnEnd) {
-	var (
-		alert *store.PatrolAlert
-		err   error
-	)
-	for try := range patrolFinishTries {
-		if try > 0 {
-			time.Sleep(200 * time.Millisecond)
-		}
-		fctx, cancel := context.WithTimeout(ctx, patrolFinishTimeout)
-		alert, err = p.s.store.FinishPatrolTurn(fctx, p.ref, p.turnID, status, finishedAt, lossy, end)
-		cancel()
-		if err == nil {
-			break
-		}
-	}
-	if err != nil {
-		logging.From(ctx).Error("patrol run: recording its result failed", "result", string(end.Result), "err", safe.LogSafe(err.Error()))
-		// The turn itself must not stay running because of that.
+	try := func(ctx context.Context) bool {
 		fctx, cancel := context.WithTimeout(ctx, patrolFinishTimeout)
 		defer cancel()
-		if err := p.s.store.FinishTurn(fctx, p.turnID, status, finishedAt, lossy); err != nil {
-			logging.From(ctx).Error("persist FinishTurn failed", "err", err)
+		alert, err := p.s.store.FinishPatrolTurn(fctx, p.ref, p.turnID, status, finishedAt, lossy, end)
+		if err != nil {
+			logging.From(ctx).Error("patrol run: recording its result failed", "result", string(end.Result), "err", safe.LogSafe(err.Error()))
+			return false
 		}
+		if alert != nil {
+			p.s.dispatchPatrolAlert(*alert)
+		}
+		return true
+	}
+	for i := range patrolFinishTries {
+		if i > 0 {
+			time.Sleep(200 * time.Millisecond)
+		}
+		if try(ctx) {
+			return
+		}
+	}
+	// The turn itself must not stay running until then.
+	fctx, cancel := context.WithTimeout(ctx, patrolFinishTimeout)
+	defer cancel()
+	if err := p.s.store.FinishTurn(fctx, p.turnID, status, finishedAt, lossy); err != nil {
+		logging.From(ctx).Error("persist FinishTurn failed", "err", err)
+	}
+	p.retryRecord(context.WithoutCancel(ctx), 1, patrolFinishBackoff, try)
+}
+
+func (p *patrolTurn) retryRecord(ctx context.Context, attempt int, delay time.Duration, try func(context.Context) bool) {
+	if attempt > patrolFinishRetries {
+		logging.From(ctx).Error("patrol run: giving up on recording its result; the next boot closes it", "retries", patrolFinishRetries)
 		return
 	}
-	if alert != nil {
-		p.s.dispatchPatrolAlert(*alert)
-	}
+	p.s.background.After("httpapi.patrol_result_retry", delay, func() {
+		if !try(ctx) {
+			p.retryRecord(ctx, attempt+1, 2*delay, try)
+		}
+	})
 }

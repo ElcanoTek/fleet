@@ -111,9 +111,13 @@ func (s *Server) patrolAlertEmail(a store.PatrolAlert, reason string) (subject, 
 		lines = append(lines, "", "Its scheduled runs kept failing, so "+app+" paused it. Once the cause is fixed, open the chat and choose Resume.")
 	case a.Timer:
 	case a.Kind == models.PatrolAlertProblem:
-		lines = append(lines, "", "The run finished without that connector. The patrol goes on with its schedule.")
+		lines = append(lines, "", "The run finished without that connector. "+patrolWhatNext(a))
 	default:
-		lines = append(lines, "", "The patrol goes on with its schedule. You will not be told again unless it is paused or fails again after a good run.")
+		next := patrolWhatNext(a)
+		if !a.Paused && !a.Ended {
+			next += " You will not be told again unless it is paused or fails again after a good run."
+		}
+		lines = append(lines, "", next)
 	}
 	// A link only when it is one an email can open.
 	if link := s.approvalAlertChatURL(a.ConversationID); strings.HasPrefix(link, "http") {
@@ -121,6 +125,19 @@ func (s *Server) patrolAlertEmail(a store.PatrolAlert, reason string) (subject, 
 	}
 	lines = append(lines, "", "To stop these emails, turn off Patrol alerts in "+app+" under Settings, General.")
 	return "[" + app + "] " + subject, strings.Join(lines, "\r\n")
+}
+
+// patrolWhatNext says what becomes of a patrol whose run went wrong, when
+// fleet did not pause it.
+func patrolWhatNext(a store.PatrolAlert) string {
+	switch {
+	case a.Ended:
+		return "This was the patrol's last run."
+	case a.Paused:
+		return "The patrol is paused, so it does not run on its schedule."
+	default:
+		return "The patrol goes on with its schedule."
+	}
 }
 
 type patrolsSeenBody struct {

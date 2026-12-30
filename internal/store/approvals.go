@@ -1343,6 +1343,9 @@ func (s *Store) ClaimApprovalAndSetModel(ctx context.Context, userEmail, approva
 	if n, _ := res.RowsAffected(); n == 0 {
 		return false, ErrConversationNotFound
 	}
+	if err := clearPatrolCountsForModelTx(ctx, tx, convID); err != nil {
+		return false, err
+	}
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}

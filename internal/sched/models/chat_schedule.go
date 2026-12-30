@@ -110,6 +110,9 @@ type PatrolResult string
 const (
 	// PatrolRunning: the turn is running.
 	PatrolRunning PatrolResult = "running"
+	// PatrolWaiting: the turn could not start and its input is back in the
+	// queue. The run history shows it as one that has not started yet.
+	PatrolWaiting PatrolResult = "waiting"
 	// PatrolSucceeded: the turn finished. A turn that ends with an approval
 	// card waiting has finished too.
 	PatrolSucceeded PatrolResult = "succeeded"

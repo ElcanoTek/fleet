@@ -1050,8 +1050,35 @@ func (s *Store) SetConversationMCPAccounts(ctx context.Context, userEmail, convI
 // stored value; the frontend will supply its DEFAULT_MODEL on the next turn.
 // deleted_at IS NULL matches SetShareToken: a soft-deleted conversation is
 // not mutable (#596) — the guard is applied uniformly across the setters.
+//
+// A chat that moves to another model starts the count of its patrols' failed
+// runs afresh (docs/PATROL-ALERTS.md), as editing the patrol does.
 func (s *Store) SetModel(ctx context.Context, userEmail, convID, model string) error {
-	return s.updateOwnedConversation(ctx, userEmail, convID, "model = $1", model)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var before string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(model, '') FROM conversations
+		  WHERE id = $1 AND user_email = $2 AND deleted_at IS NULL FOR UPDATE`, convID, userEmail,
+	).Scan(&before); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrConversationNotFound
+		}
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE conversations SET model = $1, updated_at = $2 WHERE id = $3`, model, time.Now().Unix(), convID); err != nil {
+		return err
+	}
+	if model != before {
+		if err := clearPatrolCountsForModelTx(ctx, tx, convID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // ConversationModelEntry is a lightweight summary returned by
@@ -1109,19 +1136,24 @@ func (s *Store) ListConversationsForModelUpdate(ctx context.Context, fromModel s
 // untouched so bulk model migrations do not reorder users' sidebar conversation
 // lists or reset retention TTL timestamps.
 func (s *Store) BulkUpdateConversationModel(ctx context.Context, model, fromModel string, includeLockdown bool) (int, error) {
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE conversations
-		 SET model = $1
-		 WHERE deleted_at IS NULL
-		   AND ($2 = '' OR model = $2)
-		   AND ($3 OR NOT COALESCE(lockdown, FALSE))`,
+	var n int
+	err := s.db.QueryRowContext(ctx,
+		`WITH moved AS (
+		   UPDATE conversations
+		      SET model = $1
+		    WHERE deleted_at IS NULL
+		      AND ($2 = '' OR model = $2)
+		      AND ($3 OR NOT COALESCE(lockdown, FALSE))
+		   RETURNING id
+		 ), cleared AS ( -- as SetModel does
+		   UPDATE `+chatSchedulesTable+` SET `+clearPatrolCountSQL+`
+		    WHERE conversation_id IN (SELECT id FROM moved) AND status IN ('active', 'paused')
+		      AND (failure_streak <> 0 OR alert_level <> 0)
+		 )
+		 SELECT count(*) FROM moved`,
 		strings.TrimSpace(model), strings.TrimSpace(fromModel), includeLockdown,
-	)
-	if err != nil {
-		return 0, err
-	}
-	n, err := res.RowsAffected()
-	return int(n), err
+	).Scan(&n)
+	return n, err
 }
 
 const modelRolloutAdvisoryLockKey int64 = 0x464c545f4d524f4c // "FLT_MROL"
@@ -1272,6 +1304,9 @@ func (s *Store) RolloutConversationModel(ctx context.Context, model, fromModel s
 		`UPDATE conversations SET model = $1 WHERE id = ANY($2::text[])`,
 		target, ids,
 	); err != nil {
+		return ConversationModelRolloutResult{}, err
+	}
+	if err := clearPatrolCountsForModelTx(ctx, tx, ids...); err != nil {
 		return ConversationModelRolloutResult{}, err
 	}
 

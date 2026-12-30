@@ -264,36 +264,127 @@ func TestPatrolResult_StopAndShutdownAreNeutral(t *testing.T) {
 	}
 }
 
+var (
+	runNoStart = PatrolTurnEnd{Result: models.PatrolFailed, Cause: models.PatrolCauseCouldNotStart, Temporary: true, RetryStart: true}
+	runNoSlot  = PatrolTurnEnd{Result: models.PatrolWaiting}
+)
+
+// failStarts fails the run's start again and again, as the retry does, for d,
+// and returns the alert of the last try.
+func (f *patrolFixture) failStarts(ref PatrolRunRef, turnID string, d time.Duration) *PatrolAlert {
+	f.t.Helper()
+	a := f.finish(ref, turnID, runNoStart)
+	for spent := time.Duration(0); spent < d && a == nil; spent += 9 * time.Second {
+		f.at = f.at.Add(9 * time.Second)
+		a = f.finish(ref, f.start(false), runNoStart)
+	}
+	return a
+}
+
+func (f *patrolFixture) inputState(ref PatrolRunRef) string {
+	f.t.Helper()
+	return inputByID(f.t, f.s, f.conv, ref.InputID).State
+}
+
 // Rule 2: a turn that cannot start is tried again for a while, then is a
 // failed run whose input does not go round for ever.
 func TestPatrolResult_CouldNotStart(t *testing.T) {
 	t.Parallel()
 	f := newRecurringPatrol(t)
-	noStart := PatrolTurnEnd{Result: models.PatrolFailed, Cause: models.PatrolCauseCouldNotStart, Temporary: true, RetryStart: true}
 	ref, turnID := f.begin(models.ChatScheduleTriggerSchedule, false)
-	if a := f.finish(ref, turnID, noStart); a != nil {
-		t.Fatalf("the first try alerted: %+v", a)
+	if a := f.failStarts(ref, turnID, PatrolStartRetryWindow-time.Minute); a != nil || f.inputState(ref) != InputStateQueued {
+		t.Fatalf("inside the window: alert %+v, input %s, want it queued again", a, f.inputState(ref))
 	}
-	if row := inputByID(t, f.s, f.conv, ref.InputID); row.State != InputStateQueued {
-		t.Fatalf("input after the first try = %s, want it queued again", row.State)
-	}
-	f.at = f.at.Add(PatrolStartRetryWindow / 2)
-	if a := f.finish(ref, f.start(false), noStart); a != nil {
-		t.Fatalf("a try inside the window alerted: %+v", a)
-	}
-	f.at = f.at.Add(PatrolStartRetryWindow / 2)
-	if a := f.finish(ref, f.start(false), noStart); alertKind(a) != models.PatrolAlertFailure {
-		t.Fatalf("the try after the window = %+v, want a failure", a)
-	}
-	if row := inputByID(t, f.s, f.conv, ref.InputID); row.State != InputStateCancelled {
-		t.Fatalf("input after the last try = %s, want it cancelled", row.State)
+	if a := f.failStarts(ref, f.start(false), 2*time.Minute); alertKind(a) != models.PatrolAlertFailure || f.inputState(ref) != InputStateCancelled {
+		t.Fatalf("after the window: alert %+v, input %s, want a failure and it cancelled", a, f.inputState(ref))
 	}
 	// A refusal that will not change is not tried again.
 	ref, turnID = f.begin(models.ChatScheduleTriggerSchedule, false)
 	f.finish(ref, turnID, PatrolTurnEnd{Result: models.PatrolFailed, Cause: models.PatrolCauseModelNotAvailable})
-	if row := inputByID(t, f.s, f.conv, ref.InputID); row.State != InputStateCancelled {
-		t.Fatalf("input after a refusal = %s, want it cancelled", row.State)
+	if state := f.inputState(ref); state != InputStateCancelled {
+		t.Fatalf("input after a refusal = %s, want it cancelled", state)
 	}
+}
+
+// Rule 2: a run that waits for a free agent slot waits as long as that takes.
+// It never fails, alerts or counts, and shows as not started.
+func TestPatrolResult_WaitingForASlotNeverFails(t *testing.T) {
+	t.Parallel()
+	f := newRecurringPatrol(t)
+	ref, turnID := f.begin(models.ChatScheduleTriggerSchedule, false)
+	for range 400 {
+		if a := f.finish(ref, turnID, runNoSlot); a != nil {
+			t.Fatalf("waiting alerted: %+v", a)
+		}
+		f.at = f.at.Add(5 * time.Second)
+		turnID = f.start(false)
+	}
+	f.finish(ref, turnID, runNoSlot)
+	if sc := f.schedule(); f.inputState(ref) != InputStateQueued || sc.LastResult != "" || sc.FailedRuns != 0 || sc.AlertUnseen {
+		t.Fatalf("after waiting half an hour: input %s, schedule %+v", f.inputState(ref), sc)
+	}
+	// Nor does the wait count towards a real failure to start afterwards.
+	if a := f.finish(ref, f.start(false), runNoStart); a != nil || f.inputState(ref) != InputStateQueued {
+		t.Fatalf("the first failed start: alert %+v, input %s", a, f.inputState(ref))
+	}
+	f.at = f.at.Add(3 * time.Second)
+	if a := f.finish(ref, f.start(true), runGood); a != nil || f.result(ref.InputID) != "succeeded" {
+		t.Fatalf("the run in the end = %s, alert %+v", f.result(ref.InputID), a)
+	}
+}
+
+// Rule 2: only repeated failed starts count, not the time between two of them
+// that a long turn in the chat took.
+func TestPatrolResult_TimeBehindAnotherTurnIsNotAFailedStart(t *testing.T) {
+	t.Parallel()
+	f := newRecurringPatrol(t)
+	ref, turnID := f.begin(models.ChatScheduleTriggerSchedule, false)
+	f.finish(ref, turnID, runNoStart)
+	for range 3 {
+		f.at = f.at.Add(PatrolStartRetryWindow + time.Minute)
+		if a := f.finish(ref, f.start(false), runNoStart); a != nil || f.inputState(ref) != InputStateQueued {
+			t.Fatalf("a try after a long turn: alert %+v, input %s", a, f.inputState(ref))
+		}
+	}
+}
+
+// Rule 1: a restart starts the count of failed starts afresh.
+func TestPatrolResult_RestartForgetsFailedStarts(t *testing.T) {
+	t.Parallel()
+	f := newRecurringPatrol(t)
+	ref, turnID := f.begin(models.ChatScheduleTriggerSchedule, false)
+	f.failStarts(ref, turnID, PatrolStartRetryWindow-time.Minute)
+	f.at = f.at.Add(3 * time.Second)
+	f.start(false)
+	if n, err := f.s.InterruptRunningPatrolRuns(f.ctx); err != nil || n != 1 {
+		t.Fatalf("interrupted = %d, %v", n, err)
+	}
+	if _, _, _, err := f.s.RecoverInputQueue(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if a := f.failStarts(ref, f.start(false), 2*time.Minute); a != nil || f.inputState(ref) != InputStateQueued {
+		t.Fatalf("two minutes after the restart: alert %+v, input %s", a, f.inputState(ref))
+	}
+}
+
+// An end written late (it failed and was tried again) does not touch the run
+// once it went round again under another turn.
+func TestPatrolResult_LateEndOfAnEarlierTurn(t *testing.T) {
+	t.Parallel()
+	f := newRecurringPatrol(t)
+	ref, first := f.begin(models.ChatScheduleTriggerSchedule, false)
+	if _, _, err := f.s.SettleTurnInputs(f.ctx, first, ref.InputID); err != nil {
+		t.Fatal(err)
+	}
+	second := f.start(false)
+	refused := PatrolTurnEnd{Result: models.PatrolFailed, Cause: models.PatrolCauseModelNotAvailable}
+	if a, err := f.s.FinishPatrolTurn(f.ctx, ref, first, TurnStatusError, f.at.Unix(), false, refused); a != nil || err != nil {
+		t.Fatalf("the late end = %+v, %v", a, err)
+	}
+	if res, state := f.result(ref.InputID), f.inputState(ref); res != "running" || state != InputStateRunning {
+		t.Fatalf("the running turn's run = %s, input %s", res, state)
+	}
+	f.finish(ref, second, runCutOff)
 }
 
 // Rule 3: a problem alerts and never pauses, however often it happens.
@@ -359,6 +450,12 @@ func TestPatrolPause_AfterThreeFailuresAndResume(t *testing.T) {
 	// A run already waiting when the pause comes does not start.
 	f.at = f.at.Add(5 * time.Minute)
 	ref, turnID := f.begin(models.ChatScheduleTriggerSchedule, true)
+	// So does another fire of it in flight: a Run now the scheduler has claimed
+	// but not delivered.
+	if _, err := f.s.db.ExecContext(f.ctx, `UPDATE `+chatSchedulesTable+`
+		SET lease_owner = 'x', lease_expires_at = now() + interval '1 minute', fire_id = 'another', fire_trigger = 'manual', fire_run_number = 9`); err != nil {
+		t.Fatal(err)
+	}
 	waiting, _, err := f.s.EnqueueInput(f.ctx, InputQueueRow{
 		ID: uuid.NewString(), ConversationID: f.conv, UserEmail: patrolOwner, Message: "run", Attachments: "[]", Mode: InputModePatrol,
 		ClientInputID: ChatScheduleInputKey(models.ChatScheduleFire{ScheduleID: f.id, RunNumber: 9, FireID: "waiting"}),
@@ -375,6 +472,10 @@ func TestPatrolPause_AfterThreeFailuresAndResume(t *testing.T) {
 	}
 	if row := inputByID(t, f.s, f.conv, waiting.ID); row.State != InputStateCancelled {
 		t.Fatalf("the waiting run = %s, want it cancelled", row.State)
+	}
+	var inFlight bool
+	if err := f.s.db.QueryRowContext(f.ctx, `SELECT lease_owner IS NOT NULL OR fire_id IS NOT NULL FROM `+chatSchedulesTable).Scan(&inFlight); err != nil || inFlight {
+		t.Fatalf("the fire in flight was not revoked: %v, %v", inFlight, err)
 	}
 
 	f.setStatus("active")
@@ -563,4 +664,165 @@ func TestPatrolAlertsMuted(t *testing.T) {
 	if _, err := s.SetUserApprovalAlertPrefs(ctx, patrolOwner, false, nil); err != nil || !muted() {
 		t.Fatalf("saving the approval prefs unmuted patrols: %v", err)
 	}
+}
+
+// Rule 5: another task, schedule or model starts the count afresh, whoever
+// changed it, and the next failure is news again. A new name does not.
+func TestPatrolPause_ChangesStartTheCountAfresh(t *testing.T) {
+	t.Parallel()
+	str := func(v string) *string { return &v }
+	patch := func(p ChatSchedulePatch) func(*patrolFixture) error {
+		return func(f *patrolFixture) error {
+			_, err := f.s.UpdateChatSchedule(f.ctx, patrolOwner, f.conv, f.id, p)
+			return err
+		}
+	}
+	for _, c := range []struct {
+		name   string
+		change func(*patrolFixture) error
+		clears bool
+	}{
+		{"set up again", func(f *patrolFixture) error {
+			_, err := f.s.CreateChatSchedule(f.ctx, ChatScheduleInput{ConversationID: f.conv, UserEmail: patrolOwner, Title: "Deal sweep", Prompt: "check", CronExpr: "*/5 * * * *"})
+			return err
+		}, true},
+		{"task", patch(ChatSchedulePatch{Prompt: str("look at something else")}), true},
+		{"schedule", patch(ChatSchedulePatch{CronExpr: str("0 9 * * *")}), true},
+		{"model", func(f *patrolFixture) error { return f.s.SetModel(f.ctx, patrolOwner, f.conv, "vendor/other") }, true},
+		{"model for every chat", func(f *patrolFixture) error {
+			_, err := f.s.BulkUpdateConversationModel(f.ctx, "vendor/other", "", false)
+			return err
+		}, true},
+		{"task by an administrator", func(f *patrolFixture) error {
+			_, _, err := f.s.AdminSetChatSchedulePrompt(f.ctx, AdminChatSchedulePromptEdit{ID: f.id, Prompt: "another", ExpectSHA256: PromptSHA256("check the deals")})
+			return err
+		}, true},
+		{"name", patch(ChatSchedulePatch{Title: str("Deals, daily"), Prompt: str("check the deals"), CronExpr: str("*/5 * * * *")}), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := newRecurringPatrol(t)
+			f.run(runBroken, 0)
+			f.run(runBroken, time.Hour)
+			if err := c.change(f); err != nil {
+				t.Fatal(err)
+			}
+			want, failed, status := models.PatrolAlertFailure, 1, "active"
+			if !c.clears {
+				want, failed, status = models.PatrolAlertPaused, 3, "paused"
+			}
+			if a := f.run(runBroken, time.Hour); alertKind(a) != want {
+				t.Errorf("the next failure = %+v, want %q", a, want)
+			}
+			if sc := f.schedule(); sc.FailedRuns != failed || sc.Status != status {
+				t.Errorf("schedule = %+v", sc)
+			}
+		})
+	}
+	t.Run("a paused patrol keeps its reason", func(t *testing.T) {
+		t.Parallel()
+		f := newRecurringPatrol(t)
+		for range 3 {
+			f.run(runBroken, time.Hour)
+		}
+		if err := patch(ChatSchedulePatch{Prompt: str("look at something else")})(f); err != nil {
+			t.Fatal(err)
+		}
+		if sc := f.schedule(); sc.Status != "paused" || sc.PauseReason != models.PatrolPauseFailures || sc.FailedRuns != 0 {
+			t.Fatalf("schedule = %+v", sc)
+		}
+	})
+}
+
+// What the alert can say about the patrol's next run.
+func TestPatrolAlert_SaysWhetherItGoesOn(t *testing.T) {
+	t.Parallel()
+	f := newRecurringPatrol(t)
+	if a := f.run(runBroken, 0); a == nil || a.Paused || a.Ended {
+		t.Fatalf("a patrol that goes on = %+v", a)
+	}
+	f = newRecurringPatrol(t)
+	f.setStatus("paused")
+	if a := f.runBy(models.ChatScheduleTriggerManual, runBroken, 0); a == nil || !a.Paused || a.Ended {
+		t.Fatalf("Run now on a paused patrol = %+v", a)
+	}
+	// The last of three runs, before and after the scheduler has settled it.
+	// It ends the patrol, so there is nothing to pause.
+	for _, status := range []string{"active", "completed"} {
+		f = newPatrolFixture(t, ChatScheduleInput{Title: "Three times", CronExpr: "*/5 * * * *", MaxRuns: 3})
+		f.runs = 2
+		if _, err := f.s.db.ExecContext(f.ctx, `UPDATE `+chatSchedulesTable+` SET status = $1`, status); err != nil {
+			t.Fatal(err)
+		}
+		if a := f.run(runBroken, 0); alertKind(a) != models.PatrolAlertFailure || !a.Ended {
+			t.Fatalf("the last run (%s) = %+v", status, a)
+		}
+	}
+	f = newPatrolFixture(t, ChatScheduleInput{Title: "Three times", CronExpr: "*/5 * * * *", MaxRuns: 3})
+	f.run(runBroken, 0)
+	f.run(runBroken, time.Hour)
+	if a := f.run(runBroken, time.Hour); a != nil || f.schedule().PauseReason != "" {
+		t.Fatalf("the last run paused the patrol: %+v", a)
+	}
+}
+
+// The Patrols page asks again only while a run is waiting or running; one a
+// person stopped is over like any other.
+func TestUserPatrolRunPending(t *testing.T) {
+	t.Parallel()
+	f := newRecurringPatrol(t)
+	pending := func() bool {
+		t.Helper()
+		p, err := f.s.GetUserPatrol(f.ctx, patrolOwner, f.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.RunPending
+	}
+	if pending() {
+		t.Fatal("pending before any run")
+	}
+	ref, turnID := f.begin(models.ChatScheduleTriggerSchedule, true)
+	if !pending() {
+		t.Fatal("a running run is not pending")
+	}
+	if f.finish(ref, turnID, runStopped); pending() {
+		t.Fatal("a stopped run is still pending")
+	}
+}
+
+// A chat given to someone else says nothing to them about how its patrols went
+// for the person before: not the streak, not the mark, and not the names of
+// that person's connectors, in a run that ends after the transfer either.
+func TestPatrolHealth_NotHandedOverWithTheChat(t *testing.T) {
+	t.Parallel()
+	const next = "next@elcanotek.com"
+	f := newRecurringPatrol(t)
+	seedAccount(t, f.s, next)
+	f.run(runBroken, 0)
+	f.at = f.at.Add(time.Hour)
+	done, turnID := f.begin(models.ChatScheduleTriggerSchedule, true)
+	f.finish(done, turnID, runSignIn)
+	late, lateTurn := f.begin(models.ChatScheduleTriggerSchedule, true)
+	late.UserEmail = patrolOwner
+
+	if _, err := f.s.TransferConversation(f.ctx, patrolOwner, f.conv, next); err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string) {
+		t.Helper()
+		p, err := f.s.GetUserPatrol(f.ctx, next, f.id)
+		if err != nil || p.LastDetail != "" || p.LastResult != "" || p.LastCause != "" || p.AlertUnseen || p.FailedRuns != 0 || p.PauseReason != "" {
+			t.Fatalf("%s, the new owner's patrol = %+v, %v", when, p, err)
+		}
+		var names, level int
+		if err := f.s.db.QueryRowContext(f.ctx, `SELECT (SELECT count(*) FROM `+patrolResultsTable+` WHERE detail <> ''), alert_level FROM `+chatSchedulesTable).Scan(&names, &level); err != nil || names != 0 || level != 0 {
+			t.Fatalf("%s, %d runs name connectors, alert level %d, %v", when, names, level, err)
+		}
+	}
+	check("after the transfer")
+	if a := f.finish(late, lateTurn, runSignIn); a != nil {
+		t.Fatalf("the previous owner's run alerted the new one: %+v", a)
+	}
+	check("after the late end")
 }

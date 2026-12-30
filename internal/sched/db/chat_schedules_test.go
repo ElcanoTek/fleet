@@ -325,6 +325,10 @@ func TestCleanupOldChatScheduleRunsTakesTheirResults(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// One whose end was never written goes the same way.
+	if _, err := db.conn.Exec(`UPDATE chat_schedule_run_results SET result = 'running', finished_at = NULL WHERE input_id = 'in-400'`); err != nil {
+		t.Fatal(err)
+	}
 	// The 200-day-old row is past the limit too, but among the two kept.
 	if n, err := db.CleanupOldChatScheduleRuns(ctx, 90, 2); err != nil || n != 1 {
 		t.Fatalf("pruned %d, %v; want 1", n, err)

@@ -11,13 +11,16 @@ import (
 	"fmt"
 	"net/http"
 	"net/textproto"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/agentcore"
+	"github.com/ElcanoTek/fleet/internal/ratelimit"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 	"github.com/ElcanoTek/fleet/internal/store"
 	"github.com/ElcanoTek/fleet/internal/testdb/fleetdb"
@@ -65,7 +68,8 @@ func TestPatrolTurnEnd(t *testing.T) {
 		{name: "refused by the model", frame: "turn.model_required", payload: modelRequired(agentcore.ReasonFatal), stored: true, want: failed, cause: models.PatrolCauseModelError},
 		{name: "model gone", frame: "turn.error", err: &agent.TurnRefusalError{}, want: failed, cause: models.PatrolCauseModelNotAvailable},
 		{name: "safety check", frame: "turn.error", err: fmt.Errorf("x: %w", agentcore.ErrGuardrailBlocked), stored: true, want: failed, cause: models.PatrolCauseBlocked},
-		{name: "at capacity", frame: "turn.error", err: agent.ErrAtCapacity, want: failed, cause: models.PatrolCauseCouldNotStart, temporary: true, retry: true},
+		{name: "at capacity", frame: "turn.error", err: fmt.Errorf("x: %w", agent.ErrAtCapacity), want: models.PatrolWaiting},
+		{name: "no sandbox", frame: "turn.error", err: errors.New("x"), want: failed, cause: models.PatrolCauseCouldNotStart, temporary: true, retry: true},
 		{name: "reply not saved", frame: "turn.error", err: agent.ErrHistoryCommitFailed, stored: true, want: failed, cause: models.PatrolCauseInternal, temporary: true},
 		{name: "broke", frame: "turn.error", err: errors.New("x"), stored: true, want: failed, cause: models.PatrolCauseInternal},
 		{name: "ended with nothing", stored: true, want: failed, cause: models.PatrolCauseInternal},
@@ -317,6 +321,26 @@ func TestPatrolsSeenRoute(t *testing.T) {
 	}
 }
 
+// The names of the connectors a run went without are its person's: someone the
+// chat is shared with sees how the run ended, not those.
+func TestPatrolRuns_DetailIsItsPersons(t *testing.T) {
+	const mate = "bob@x.com"
+	h := newPatrolAlertHarness(t, "Report pacing.")
+	h.slot()
+	h.exec(`UPDATE sched.chat_schedule_run_results SET result = 'problem', cause = 'connector_sign_in', detail = 'Google Ads'`)
+	h.exec(`UPDATE sched.chat_schedules SET last_result = 'problem', last_cause = 'connector_sign_in', last_detail = 'Google Ads'`)
+	seedUsers(t, h.s, mate)
+	if _, err := h.s.store.SetConversationMultiplayer(context.Background(), resumeTestUser, h.sched.ConversationID, true, []string{mate}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for user, sees := range map[string]int{resumeTestUser: 2, mate: 0} {
+		w := do(t, h.s.Routes(), http.MethodGet, "/patrols/"+h.sched.ID, nil, user)
+		if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, `"result":"problem"`) || strings.Count(body, "Google Ads") != sees {
+			t.Errorf("%s reads %d %s", user, w.Code, body)
+		}
+	}
+}
+
 // Rule 2: a turn that does not even launch is tried again, and counted as
 // failed once that has gone on for the whole window.
 func TestPatrolLaunchFailed(t *testing.T) {
@@ -345,16 +369,16 @@ func TestPatrolLaunchFailed(t *testing.T) {
 	}
 
 	h.s.shuttingDown.Store(true)
-	h.s.patrolLaunchFailed(ctx, q, agent.InputKindChatPatrol)
+	h.s.patrolLaunchFailed(ctx, q, resumeTestUser, agent.InputKindChatPatrol)
 	h.s.shuttingDown.Store(false)
-	h.s.patrolLaunchFailed(ctx, q, "")
-	h.s.patrolLaunchFailed(ctx, q, agent.InputKindChatPatrol)
+	h.s.patrolLaunchFailed(ctx, q, resumeTestUser, "")
+	h.s.patrolLaunchFailed(ctx, q, resumeTestUser, agent.InputKindChatPatrol)
 	if state() != store.InputStateRunning || len(h.mail.all()) != 0 {
 		t.Fatalf("after the first try: input %s, %d emails", state(), len(h.mail.all()))
 	}
-	h.exec(`UPDATE sched.chat_schedule_run_results SET started_at = started_at - $1 WHERE input_id = $2`,
+	h.exec(`UPDATE sched.chat_schedule_run_results SET start_failed_seconds = $1 WHERE input_id = $2`,
 		int64(store.PatrolStartRetryWindow/time.Second), row.ID)
-	h.s.patrolLaunchFailed(ctx, q, agent.InputKindChatPatrol)
+	h.s.patrolLaunchFailed(ctx, q, resumeTestUser, agent.InputKindChatPatrol)
 	if mails := h.emails(1); state() != store.InputStateCancelled || len(mails) != 1 || !strings.Contains(mails[0].body, "The run could not start.") {
 		t.Fatalf("after the window: input %s, emails %+v", state(), mails)
 	}
@@ -369,5 +393,120 @@ func TestPatrolAlertMailErrorKeepsTheRecipientOut(t *testing.T) {
 	}
 	if got := mailErrorForLog(errors.New("dial tcp: connection\nrefused")); got != "dial tcp: connectionrefused" {
 		t.Errorf("dial error logged as %q", got)
+	}
+}
+
+// fullBox is an engine with no free agent slot for the first turns.
+type fullBox struct {
+	turnEngine
+	left atomic.Int32
+}
+
+func (e *fullBox) RunTurn(ctx context.Context, in TurnInput, sink agent.EventSink) (*TurnResult, error) {
+	if e.left.Add(-1) >= 0 {
+		return nil, agent.ErrAtCapacity
+	}
+	return e.turnEngine.RunTurn(ctx, in, sink)
+}
+
+// Rule 2: a run that waits for a free slot, the box's or its person's own,
+// stays in the queue and then runs. Nobody is told anything.
+func TestPatrolRun_WaitsForASlot(t *testing.T) {
+	t.Run("the box is full", func(t *testing.T) {
+		h := newPatrolAlertHarness(t, "Report pacing.")
+		box := &fullBox{turnEngine: h.s.agent}
+		box.left.Store(1)
+		h.s.agent = box
+		if sc := h.slot(); sc.LastResult != "succeeded" || sc.AlertUnseen || box.left.Load() >= 0 || len(h.allEmails()) != 0 {
+			t.Fatalf("schedule = %+v, emails = %d", sc, len(h.mail.all()))
+		}
+	})
+	t.Run("its person has too many turns going", func(t *testing.T) {
+		h := newPatrolAlertHarness(t, "Report pacing.")
+		h.s.concurrent = ratelimit.NewConcurrencyLimiter(1)
+		if !h.s.concurrent.Acquire(resumeTestUser) {
+			t.Fatal("no slot to take")
+		}
+		time.AfterFunc(time.Second, func() { h.s.concurrent.Release(resumeTestUser) })
+		if sc := h.slot(); sc.LastResult != "succeeded" || sc.AlertUnseen || len(h.allEmails()) != 0 {
+			t.Fatalf("schedule = %+v, emails = %d", sc, len(h.mail.all()))
+		}
+	})
+}
+
+// lateFinishStore cannot write a run's end the first times.
+type lateFinishStore struct {
+	chatStore
+	left atomic.Int32
+}
+
+func (s *lateFinishStore) FinishPatrolTurn(ctx context.Context, ref store.PatrolRunRef, turnID string, status store.TurnStatus, finishedAt int64, lossy bool, end store.PatrolTurnEnd) (*store.PatrolAlert, error) {
+	if s.left.Add(-1) >= 0 {
+		return nil, errors.New("the database is not there")
+	}
+	return s.chatStore.FinishPatrolTurn(ctx, ref, turnID, status, finishedAt, lossy, end)
+}
+
+// Rule 1: an end that cannot be written is tried again in the background, so
+// the result, the streak and the alert still come.
+func TestPatrolResult_WrittenLater(t *testing.T) {
+	prev := patrolFinishBackoff
+	patrolFinishBackoff = 20 * time.Millisecond
+	t.Cleanup(func() { patrolFinishBackoff = prev })
+	h := newPatrolAlertHarness(t, "[[scenario:broken]] Report pacing.")
+	st := &lateFinishStore{chatStore: h.s.store}
+	st.left.Store(patrolFinishTries + 2)
+	h.s.store = st
+	if sc := h.slot(); sc.LastResult != "failed" || sc.FailedRuns != 1 || !sc.AlertUnseen || len(h.emails(1)) != 1 {
+		t.Fatalf("schedule = %+v, emails = %d", sc, len(h.mail.all()))
+	}
+}
+
+// What an email says about the patrol's next run is so.
+func TestPatrolAlertEmail_SaysWhatComesNext(t *testing.T) {
+	t.Parallel()
+	const (
+		goesOn = "The patrol goes on with its schedule."
+		paused = "The patrol is paused, so it does not run on its schedule."
+		last   = "This was the patrol's last run."
+		again  = "You will not be told again"
+	)
+	for _, c := range []struct {
+		name  string
+		alert store.PatrolAlert
+		want  []string
+	}{
+		{"goes on", store.PatrolAlert{}, []string{goesOn, again}},
+		{"paused by its person", store.PatrolAlert{Paused: true}, []string{paused}},
+		{"last run", store.PatrolAlert{Ended: true}, []string{last}},
+		{"paused by fleet", store.PatrolAlert{Kind: models.PatrolAlertPaused}, []string{"choose Resume"}},
+		{"timer", store.PatrolAlert{Timer: true, Ended: true}, nil},
+	} {
+		for _, kind := range []models.PatrolAlertKind{models.PatrolAlertFailure, models.PatrolAlertProblem} {
+			a, want := c.alert, c.want
+			if a.Kind == "" {
+				a.Kind = kind
+			}
+			if a.Kind == models.PatrolAlertProblem && len(want) == 2 {
+				want = want[:1]
+			}
+			_, body := (&Server{}).patrolAlertEmail(a, "Reason.")
+			for _, text := range []string{goesOn, paused, last, again, "choose Resume"} {
+				if strings.Contains(body, text) != slices.Contains(want, text) {
+					t.Errorf("%s, %s: %q is wrong in\n%s", c.name, a.Kind, text, body)
+				}
+			}
+		}
+	}
+}
+
+// Rule 6: a Viewer is sent the alerts of the patrols they set up before, so
+// they can turn them off.
+func TestPatrolAlertPrefs_Viewer(t *testing.T) {
+	h := newPatrolAlertHarness(t, "Report pacing.")
+	setRole(t, h.s, resumeTestUser, "viewer", "")
+	w := do(t, h.s.Routes(), http.MethodPut, "/patrol-alert-prefs", map[string]any{"muted": true}, resumeTestUser)
+	if muted, err := h.s.store.PatrolAlertsMuted(context.Background(), resumeTestUser); w.Code != http.StatusOK || err != nil || !muted {
+		t.Fatalf("mute = %d %s (muted %v, %v)", w.Code, w.Body.String(), muted, err)
 	}
 }

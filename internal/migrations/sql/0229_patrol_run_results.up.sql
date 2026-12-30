@@ -8,13 +8,16 @@
 -- chat side may already be running, or have finished, the turn. A run with no
 -- row here is one from before this migration, or one that never started.
 --
---   result  running while the turn runs; then succeeded, problem (the turn
+--   result  running while the turn runs; waiting while it is back in the queue
+--           because it could not start; then succeeded, problem (the turn
 --           finished, but a connector it uses was left out), failed, stopped
 --           (a person pressed Stop) or interrupted (the server restarted)
 --   cause   why, one of models.PatrolCause*; '' when there is nothing to say
 --   detail  the names of the connectors a problem is about, never the
 --           provider's own text
 --   alert   the alert this run raised: '' for none
+--   start_failed_seconds  how long the run has been failing to start, without
+--           the time it waited for an agent slot or behind another turn
 CREATE TABLE IF NOT EXISTS sched.chat_schedule_run_results (
     input_id     TEXT PRIMARY KEY,
     schedule_id  TEXT NOT NULL REFERENCES sched.chat_schedules(id) ON DELETE CASCADE,
@@ -24,12 +27,13 @@ CREATE TABLE IF NOT EXISTS sched.chat_schedule_run_results (
     turn_id      TEXT NOT NULL DEFAULT '',
     result       TEXT NOT NULL
         CONSTRAINT chat_schedule_run_results_result_check
-        CHECK (result IN ('running', 'succeeded', 'problem', 'failed', 'stopped', 'interrupted')),
+        CHECK (result IN ('running', 'waiting', 'succeeded', 'problem', 'failed', 'stopped', 'interrupted')),
     cause        TEXT NOT NULL DEFAULT '',
     detail       TEXT NOT NULL DEFAULT '',
     alert        TEXT NOT NULL DEFAULT ''
         CONSTRAINT chat_schedule_run_results_alert_check
         CHECK (alert IN ('', 'problem', 'failure', 'paused')),
+    start_failed_seconds BIGINT NOT NULL DEFAULT 0,
     started_at   BIGINT NOT NULL,
     finished_at  BIGINT
 );
