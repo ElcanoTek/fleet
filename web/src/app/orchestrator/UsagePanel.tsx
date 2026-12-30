@@ -330,7 +330,7 @@ function BudgetsSection() {
   );
   const budgetStops: BudgetStops = stops || existing?.stops || "everything";
   // A budget above a per-run ceiling whose "Stop everything" waits for a yes.
-  const [confirming, setConfirming] = useState<BudgetStatus | null>(null);
+  const [widenAsk, setWidenAsk] = useState<BudgetStatus | null>(null);
 
   const submit = async () => {
     if (saving) return;
@@ -490,7 +490,7 @@ function BudgetsSection() {
                         data-testid="budget-stop-everything"
                         title={tr("Also stop chat messages, patrols and scheduled runs at this limit")}
                         disabled={widening !== ""}
-                        onClick={() => (budgetCaps(b).length > 0 ? setConfirming(b) : void stopEverything(b))}
+                        onClick={() => (budgetCaps(b).length > 0 ? setWidenAsk(b) : void stopEverything(b))}
                       >
                         {widening === b.id ? tr("Saving…") : tr("Stop everything")}
                       </Button>
@@ -659,14 +659,14 @@ function BudgetsSection() {
         {tr("A soft bound fires one alert per window; a hard bound stops new work until the window rolls over. Hard bounds never exceed the live global ceilings. Credit bounds cover only priced runs (see the note above) — zero-rated / included models (free: true or a zero pricing override) accrue 0 credits toward credit bounds while counting 100% of tokens toward token bounds.")}
       </p>
       <ConfirmDialog
-        open={confirming !== null}
+        open={widenAsk !== null}
         title={tr("Stop everything")}
-        message={confirming ? budgetCaps(confirming).map((c) => capSentence(c, confirming.scope, "everything")).join(" ") : ""}
+        message={widenAsk ? budgetCaps(widenAsk).map((c) => capSentence(c, widenAsk.scope, "everything")).join(" ") : ""}
         confirmLabel={tr("Stop everything")}
-        onCancel={() => setConfirming(null)}
+        onCancel={() => setWidenAsk(null)}
         onConfirm={() => {
-          if (confirming) void stopEverything(confirming);
-          setConfirming(null);
+          if (widenAsk) void stopEverything(widenAsk);
+          setWidenAsk(null);
         }}
       />
     </div>
