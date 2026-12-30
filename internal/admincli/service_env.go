@@ -1,16 +1,47 @@
 package admincli
 
-import "strings"
+import (
+	"context"
+	"path/filepath"
+	"strings"
 
-// ServiceEnvironment is what the fleet unit adds to the server's environment:
-// its Environment= assignments (drop-ins included) and the paths of its
-// EnvironmentFile=s, in the order systemd applies them (a file overrides
-// Environment=, a later file an earlier one). Both are empty when the unit or
-// systemd is not there.
-func ServiceEnvironment() (env map[string]string, files []string) {
+	"github.com/ElcanoTek/fleet/internal/systemd"
+)
+
+// ServiceEnv is where the server's environment comes from on this box.
+type ServiceEnv struct {
+	// Env is the service manager's environment with the fleet unit's
+	// Environment= assignments (drop-ins included) over it.
+	Env map[string]string
+	// Files are the unit's EnvironmentFile=s, in the order systemd applies them:
+	// a file overrides Env, a later file an earlier one.
+	Files []string
+	// Known: Env and Files are all of it, so a variable they lack is one the
+	// server lacks. False without a systemd unit (another supervisor or a shell
+	// starts fleet), and when the unit takes variables from somewhere else.
+	Known bool
+}
+
+// ServiceEnvironment reads the fleet unit's environment.
+func ServiceEnvironment() ServiceEnv {
 	service := serviceName("")
-	return parseUnitEnvironment(unitProperty(service, "Environment")),
-		parseUnitEnvironmentFiles(unitProperty(service, "EnvironmentFiles"))
+	start := unitProperty(service, "ExecStart")
+	if start == "" {
+		return ServiceEnv{}
+	}
+	e := ServiceEnv{
+		Env:   parseUnitEnvironment(systemd.ManagerEnvironment(context.Background())),
+		Files: parseUnitEnvironmentFiles(unitProperty(service, "EnvironmentFiles")),
+	}
+	for k, v := range parseUnitEnvironment(unitProperty(service, "Environment")) {
+		e.Env[k] = v
+	}
+	// A wrapper as ExecStart=, PassEnvironment= or a file pattern can add more.
+	_, program, _ := strings.Cut(start, "path=")
+	program, _, _ = strings.Cut(program, " ;")
+	e.Known = filepath.Base(strings.TrimSpace(program)) == "fleet" && unitProperty(service, "PassEnvironment") == "" &&
+		!strings.ContainsAny(strings.Join(e.Files, ""), "*?[")
+	return e
 }
 
 // parseUnitEnvironmentFiles reads `systemctl show -p EnvironmentFiles --value`:

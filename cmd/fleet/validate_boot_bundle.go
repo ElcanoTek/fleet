@@ -23,8 +23,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,11 +56,16 @@ const (
 	// this check does not read the database, so the answer is "not known":
 	// `fleet update` compares it with the bundle the box already runs.
 	exitBundleProviders = 9
+	// exitBundleUnknown is its exit code when what is wrong may be right in the
+	// server's environment, which this process does not know (admincli.
+	// ServiceEnv.Known).
+	exitBundleUnknown = 10
 )
 
 // bundleVerdict is what bootBundleProblems found.
 type bundleVerdict struct {
 	refused   []error // the server would not start
+	unsure    []error // it would not with the variables known here, and there may be others
 	providers error   // it would not, unless an admin-managed provider fills in
 	notes     []string
 }
@@ -68,11 +77,11 @@ func runBootBundle(w io.Writer, bundlePath string) int {
 	if dir == "" {
 		dir = clientconfig.DirFromEnvFile(envFile)
 	}
-	env, unitFiles := admincli.ServiceEnvironment()
+	service := admincli.ServiceEnvironment()
 	// The runtime probe runs podman as the service user, as validate-config's
 	// sandbox check does; asked before the environment is replaced.
 	svcUser, svcHome := admincli.ServiceUserAndHome()
-	redactor, err := adoptServiceEnv(env, unitFiles, envFile, svcHome)
+	redactor, err := adoptServiceEnv(service, envFile, svcHome)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "validate-config: read the server's environment: %v\n", err)
 		return 1
@@ -85,7 +94,7 @@ func runBootBundle(w io.Writer, bundlePath string) int {
 		podman.Binary = "podman"
 		return bundleRuntimeProblem(ctx, podman, runtime)
 	}
-	v, err := bootBundleProblems(dir, probe)
+	v, err := bootBundleProblems(dir, probe, service.Known)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "validate-config: %s\n", redactor.Redact(err.Error()))
 		return 1
@@ -93,7 +102,7 @@ func runBootBundle(w io.Writer, bundlePath string) int {
 	for _, n := range v.notes {
 		fmt.Fprintf(w, "note: %s\n", redactor.Redact(n))
 	}
-	problems := v.refused
+	problems := slices.Concat(v.refused, v.unsure)
 	if v.providers != nil {
 		problems = append(problems, v.providers)
 	}
@@ -101,23 +110,32 @@ func runBootBundle(w io.Writer, bundlePath string) int {
 		fmt.Fprintf(w, "ok: this release starts with the client bundle %s\n", dir)
 		return 0
 	}
-	fmt.Fprintf(w, "this release does not start with the client bundle %s:\n", dir)
+	rc := exitBundleRefused
+	switch {
+	case len(v.refused) > 0:
+		fmt.Fprintf(w, "this release does not start with the client bundle %s:\n", dir)
+	case len(v.unsure) > 0:
+		rc = exitBundleUnknown
+		fmt.Fprintf(w, "not known whether this release starts with the client bundle %s: fleet is not started by a systemd unit that says where all its variables come from, and with the ones known here:\n", dir)
+	default:
+		rc = exitBundleProviders
+		fmt.Fprintf(w, "this release starts with the client bundle %s only with an LLM provider configured in the admin UI:\n", dir)
+	}
 	for _, p := range problems {
 		fmt.Fprintf(w, "  - %s\n", redactor.Redact(bundleErrorText(p)))
 	}
-	if len(v.refused) == 0 {
-		return exitBundleProviders
-	}
-	return exitBundleRefused
+	return rc
 }
 
 // adoptServiceEnv replaces this process's environment with the one the server
 // gets: the unit's Environment= and EnvironmentFile=s, then envFile for what
 // they leave unset (a development box without a unit has only that). A manifest
 // reads ${VAR}s, so an operator's shell must neither add one nor hide one. The
-// returned redactor knows every value taken from an env file, except plain
-// paths: a problem report names variables, never what they hold.
-func adoptServiceEnv(unitEnv map[string]string, unitFiles []string, envFile, home string) (*redact.Redactor, error) {
+// returned redactor knows every value taken from there, except plain paths: a
+// problem report names variables, never what they hold. Where the server's
+// environment is not known, whoever calls may be what starts it, so its
+// variables count for what nothing else sets.
+func adoptServiceEnv(service admincli.ServiceEnv, envFile, home string) (*redact.Redactor, error) {
 	next := map[string]string{"PATH": envreg.Get("PATH"), "HOME": envreg.Get("HOME")}
 	if home != "" {
 		next["HOME"] = home
@@ -130,12 +148,14 @@ func adoptServiceEnv(unitEnv map[string]string, unitFiles []string, envFile, hom
 			}
 		}
 	}
-	for k, v := range unitEnv {
-		next[k] = v
+	if !service.Known {
+		secret(processEnv())
+		maps.Copy(next, processEnv())
 	}
-	secret(unitEnv)
+	maps.Copy(next, service.Env)
+	secret(service.Env)
 	seen := map[string]bool{}
-	for _, f := range unitFiles {
+	for _, f := range service.Files {
 		values, err := creds.ReadEnvValues(f)
 		if err != nil {
 			return nil, err
@@ -152,7 +172,7 @@ func adoptServiceEnv(unitEnv map[string]string, unitFiles []string, envFile, hom
 			return nil, err
 		}
 		for k, v := range values {
-			if _, set := next[k]; !set {
+			if _, set := next[k]; !set || !service.Known {
 				next[k] = v
 			}
 		}
@@ -170,22 +190,46 @@ func adoptServiceEnv(unitEnv map[string]string, unitFiles []string, envFile, hom
 	return red, nil
 }
 
+// processEnv is this process's environment without the names that would point
+// the loader at another box's files.
+func processEnv() map[string]string {
+	env := map[string]string{}
+	for _, kv := range os.Environ() {
+		if k, v, ok := strings.Cut(kv, "="); ok && k != "FLEET_CLIENT_CONFIG_DIR" {
+			env[k] = v
+		}
+	}
+	return env
+}
+
 // bootBundleProblems runs the parts of run() (main.go) that a bundle can make
 // fail, in boot order, against the process environment. probeRuntime is asked
-// about an OCI runtime the bundle names. The returned error means the check
-// itself could not run.
-func bootBundleProblems(dir string, probeRuntime func(context.Context, string) error) (bundleVerdict, error) {
+// about an OCI runtime the bundle names. With envKnown false, a problem that
+// another variable could make go away is not a refusal. The returned error means
+// the check itself could not run.
+func bootBundleProblems(dir string, probeRuntime func(context.Context, string) error, envKnown bool) (bundleVerdict, error) {
 	var v bundleVerdict
+	problem := func(err error, certain bool) {
+		if certain || envKnown {
+			v.refused = append(v.refused, err)
+		} else {
+			v.unsure = append(v.unsure, err)
+		}
+	}
 	bundle, loadErr, asideErr := loadBundleAside(dir)
 	if asideErr != nil {
 		return v, asideErr
 	}
 	if loadErr != nil {
-		v.refused = append(v.refused, loadErr)
+		certain := envKnown
+		if !certain {
+			loadErr, certain = certainFault(dir, loadErr)
+		}
+		problem(loadErr, certain)
 		return v, nil // nothing further can be asked of a bundle that does not load
 	}
 	if err := validateConnectorParentEnvSeparation(bundle); err != nil {
-		v.refused = append(v.refused, err)
+		problem(err, true) // compares names
 	}
 	config.RegisterAllowedEnvVars(bundle.EnvVarNames()...)
 	cfg, err := config.Load("")
@@ -196,15 +240,41 @@ func bootBundleProblems(dir string, probeRuntime func(context.Context, string) e
 		return v, nil //nolint:nilerr // said in the notes
 	}
 	if err := bundleSandboxProblem(cfg, bundle, probeRuntime); err != nil {
-		v.refused = append(v.refused, err)
+		problem(err, false)
 	}
 	if cfg.A2AEnabled {
 		if _, err := buildA2AConfig(cfg, bundle, false); err != nil {
-			v.refused = append(v.refused, fmt.Errorf("a2a: %w", err))
+			problem(fmt.Errorf("a2a: %w", err), false)
 		}
 	}
 	v.providers = bundleProvidersProblem(cfg, bundle)
 	return v, nil
+}
+
+// manifestVar is a ${VAR} reference of a manifest.
+var manifestVar = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)`)
+
+// certainFault tells whether the bundle at dir fails to load whatever the
+// environment holds, and why: its manifest uses no variable, or has a key this
+// release does not know. The loader asks for the variables first, so the unset
+// ones get a value for a second look; nothing else runs in this process.
+func certainFault(dir string, loadErr error) (error, bool) {
+	manifest, err := os.ReadFile(filepath.Join(dir, "manifest.yaml")) //nolint:gosec // G304: the bundle the operator names.
+	if err != nil {
+		return loadErr, true
+	}
+	vars := manifestVar.FindAllStringSubmatch(string(manifest), -1)
+	for _, m := range vars {
+		if strings.TrimSpace(envreg.Unregistered(m[1])) == "" {
+			_ = os.Setenv(m[1], "placeholder")
+		}
+	}
+	var unknown *yaml.UnknownFieldError
+	_, second, err := loadBundleAside(dir)
+	if err == nil && errors.As(second, &unknown) {
+		return second, true
+	}
+	return loadErr, len(vars) == 0
 }
 
 // loadBundleAside is clientconfig.Load with its writes sent to a temp

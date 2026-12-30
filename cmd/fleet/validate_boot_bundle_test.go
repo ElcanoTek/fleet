@@ -22,9 +22,22 @@ func TestBootBundleProcess(t *testing.T) {
 	os.Exit(runValidateConfig([]string{"--boot-bundle", "--bundle-path", os.Getenv("BOOT_BUNDLE_DIR")}))
 }
 
+// noUnit is a systemctl for a box where systemd does not run fleet.
+const noUnit = "exit 1\n"
+
+// unitSystemctl is one for a box whose fleet unit takes its environment from the
+// env file, as the shipped one does. Lines added to it come first.
+const unitSystemctl = `case "$*" in
+  "show -p ExecStart "*) echo "{ path=/opt/fleet/fleet ; argv[]=/opt/fleet/fleet serve ; ignore_errors=no }" ;;
+  "show -p EnvironmentFiles "*) echo "$BOOT_BUNDLE_ENV (ignore_errors=no)" ;;
+esac
+exit 0
+`
+
 // runBootBundleProcess checks a bundle with this manifest on a box whose
 // server env file holds envFile, called from a shell that also has shell.
-func runBootBundleProcess(t *testing.T, manifest, envFile string, shell ...string) (int, string, string) {
+// systemctl is that program's script.
+func runBootBundleProcess(t *testing.T, manifest, envFile, systemctl string, shell ...string) (int, string, string) {
 	t.Helper()
 	bundle, dataDir := t.TempDir(), t.TempDir()
 	if err := os.WriteFile(filepath.Join(bundle, "manifest.yaml"), []byte(manifest), 0o600); err != nil {
@@ -34,8 +47,8 @@ func runBootBundleProcess(t *testing.T, manifest, envFile string, shell ...strin
 	if err := os.WriteFile(env, []byte("FLEET_DATA_DIR="+dataDir+"\n"+envFile), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	stubs := t.TempDir() // no systemd unit: the box is the env file alone
-	if err := os.WriteFile(filepath.Join(stubs, "systemctl"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+	stubs := t.TempDir()
+	if err := os.WriteFile(filepath.Join(stubs, "systemctl"), []byte("#!/bin/sh\n"+systemctl), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestBootBundleProcess$")
@@ -60,6 +73,7 @@ func TestBootBundleVerdicts(t *testing.T) {
 `
 	for _, tc := range []struct {
 		name, manifest, env string
+		systemctl           string // unitSystemctl by default
 		shell               []string
 		want                int
 		says                string
@@ -70,6 +84,17 @@ func TestBootBundleVerdicts(t *testing.T) {
 		{name: "variable set in the env file", manifest: "sandbox:\n  image: \"${SANDBOX_REF}\"\n", env: bootBundleKey + "SANDBOX_REF=localhost/x:1\n", want: 0},
 		{name: "variable set nowhere", manifest: "sandbox:\n  image: \"${SANDBOX_REF}\"\n", env: bootBundleKey, want: 8, says: "SANDBOX_REF"},
 		{name: "variable set only in the caller's shell", manifest: "sandbox:\n  image: \"${SANDBOX_REF}\"\n", env: bootBundleKey, shell: []string{"SANDBOX_REF=localhost/x:1"}, want: 8, says: "SANDBOX_REF"},
+		{name: "variable set in the unit", manifest: "sandbox:\n  image: \"${SANDBOX_REF}\"\n", env: bootBundleKey, systemctl: `[ "$3" = Environment ] && echo SANDBOX_REF=localhost/x:1` + "\n" + unitSystemctl, want: 0},
+		{name: "variable set in the service manager", manifest: "sandbox:\n  image: \"${SANDBOX_REF}\"\n", env: bootBundleKey, systemctl: `[ "$1" = show-environment ] && echo SANDBOX_REF=localhost/x:1` + "\n" + unitSystemctl, want: 0},
+		// Where the server's variables are not known, only what no variable can
+		// repair is a refusal.
+		{name: "no unit: variable set nowhere", manifest: "sandbox:\n  image: \"${SANDBOX_REF}\"\n", env: bootBundleKey, systemctl: noUnit, want: 10, says: "SANDBOX_REF"},
+		{name: "no unit: variable set in the caller's shell", manifest: "sandbox:\n  image: \"${SANDBOX_REF}\"\n", env: bootBundleKey, systemctl: noUnit, shell: []string{"SANDBOX_REF=localhost/x:1"}, want: 0},
+		{name: "no unit: unknown key", manifest: "brandng:\n  app_name: \"${ACME}\"\n", env: bootBundleKey, systemctl: noUnit, want: 8, says: `unknown field "brandng"`},
+		{name: "no unit: not yaml", manifest: "branding: [\n", env: bootBundleKey, systemctl: noUnit, want: 8, says: "manifest"},
+		{name: "no unit: provider without its key", manifest: "providers:\n  - name: main\n    type: anthropic\n    api_key_env: ACME_LLM_KEY\n", env: bootBundleKey, systemctl: noUnit, want: 9, says: `provider "main"`},
+		{name: "a wrapper starts fleet: variable set nowhere", manifest: "sandbox:\n  image: \"${SANDBOX_REF}\"\n", env: bootBundleKey, systemctl: `[ "$3" = ExecStart ] && { echo "{ path=/usr/local/bin/start-fleet ; argv[]=start-fleet }"; exit 0; }` + "\n" + unitSystemctl, want: 10, says: "SANDBOX_REF"},
+		{name: "the unit passes variables on: variable set nowhere", manifest: "sandbox:\n  image: \"${SANDBOX_REF}\"\n", env: bootBundleKey, systemctl: `[ "$3" = PassEnvironment ] && echo SANDBOX_REF` + "\n" + unitSystemctl, want: 10, says: "SANDBOX_REF"},
 		{name: "unknown sandbox backend", manifest: "sandbox:\n  backend: docker\n", env: bootBundleKey, want: 8, says: "docker"},
 		{name: "connector takes a server variable", manifest: connector + "      KEY: \"${DATABASE_URL}\"\n", env: bootBundleKey, want: 8, says: "overlaps parent-owned configuration"},
 		{name: "kubernetes with a podman runtime", manifest: "sandbox:\n  backend: kubernetes\n  image: r.example/x:1\n  runtime: kata\n", env: bootBundleKey, want: 8, says: "no effect under the kubernetes backend"},
@@ -81,7 +106,11 @@ func TestBootBundleVerdicts(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			rc, out, dataDir := runBootBundleProcess(t, tc.manifest, tc.env, tc.shell...)
+			systemctl := tc.systemctl
+			if systemctl == "" {
+				systemctl = unitSystemctl
+			}
+			rc, out, dataDir := runBootBundleProcess(t, tc.manifest, tc.env, systemctl, tc.shell...)
 			if rc != tc.want || !strings.Contains(out, tc.says) {
 				t.Fatalf("exit %d, want %d with %q; output:\n%s", rc, tc.want, tc.says, out)
 			}
@@ -103,7 +132,7 @@ func TestBootBundlePrintsNoValue(t *testing.T) {
 	t.Parallel()
 	const value = "hunter2-hunter2-hunter2"
 	rc, out, _ := runBootBundleProcess(t,
-		"branding:\n  app_name: \"${ACME_WORD}\"\n  colour: \"${ACME_WORD}\"\n", bootBundleKey+"ACME_WORD="+value+"\n")
+		"branding:\n  app_name: \"${ACME_WORD}\"\n  colour: \"${ACME_WORD}\"\n", bootBundleKey+"ACME_WORD="+value+"\n", unitSystemctl)
 	if rc != exitBundleRefused || !strings.Contains(out, "colour") {
 		t.Fatalf("exit %d, output:\n%s", rc, out)
 	}
@@ -127,13 +156,13 @@ func TestBootBundleAsksAboutTheBundlesRuntime(t *testing.T) {
 		asked = runtime
 		return errors.New("no /dev/kvm")
 	}
-	v, err := bootBundleProblems(bundle, probe)
+	v, err := bootBundleProblems(bundle, probe, true)
 	if err != nil || len(v.refused) != 1 || asked != "kata" {
 		t.Fatalf("asked %q, verdict %+v, err %v", asked, v, err)
 	}
 	asked = ""
 	t.Setenv("FLEET_SANDBOX_RUNTIME", "crun")
-	if v, err = bootBundleProblems(bundle, probe); err != nil || len(v.refused) != 0 || asked != "" {
+	if v, err = bootBundleProblems(bundle, probe, true); err != nil || len(v.refused) != 0 || asked != "" {
 		t.Fatalf("asked %q, verdict %+v, err %v", asked, v, err)
 	}
 }

@@ -56,3 +56,16 @@ func ShowProp(ctx context.Context, unit, prop string) (string, error) {
 	out, err := command(ctx, "show", "-p", prop, "--value", unit).Output()
 	return strings.TrimSpace(string(out)), err
 }
+
+// ManagerEnvironment is `systemctl show-environment`: what the service manager
+// gives every unit before the unit's own settings, one NAME=VALUE a line, the
+// value quoted as a shell word where it needs it. "" when it cannot be read.
+func ManagerEnvironment(ctx context.Context) string {
+	ctx, cancel := context.WithTimeout(ctx, ProbeTimeout)
+	defer cancel()
+	out, err := command(ctx, "show-environment").Output()
+	if err != nil {
+		return ""
+	}
+	return string(out)
+}
