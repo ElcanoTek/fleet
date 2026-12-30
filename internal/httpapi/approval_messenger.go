@@ -29,7 +29,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/messenger"
 	"github.com/ElcanoTek/fleet/internal/principal"
@@ -461,9 +460,7 @@ func messengerOutcome(a *store.Approval, flags map[string]any) (key, state strin
 			return "running", store.ApprovalMessageRunning
 		case flags["execution_unknown"] == true:
 			return "unknown", store.ApprovalMessageClosed
-		case flags["is_err"] == true, agentcore.IsOutboundEmailTool(a.ToolName) && emailSendRejected(a.PersonResultText()):
-			// The second is a sender that answered, to say the email did not
-			// go out.
+		case flags["is_err"] == true:
 			return "failed", store.ApprovalMessageClosed
 		default:
 			return "done", store.ApprovalMessageClosed

@@ -641,6 +641,15 @@ func (a *approvalStager) RecordActionResult(toolName, toolCallID, rawInput, resu
 	running := a.recordText(approvalID)
 	ctx, cancel := a.recordWriteContext()
 	defer cancel()
+	if outcome == agentcore.ActionSucceeded && emailSendRefused(toolName, resultText) {
+		// An answer the policy does not account as a failure (a status written
+		// as text, say) but that says the email did not go out: the record says
+		// what the result in the transcript does.
+		outcome = agentcore.ActionFailed
+		if emailRefusalOpen(resultText) {
+			outcome = agentcore.ActionOutcomeUnknown
+		}
+	}
 	switch outcome {
 	case agentcore.ActionFailed:
 		text, stored, err := a.store.SetApprovalRecordFailed(ctx, a.userEmail, approvalID)
