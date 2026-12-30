@@ -72,6 +72,32 @@ func TestFakeLLM_TextTurn(t *testing.T) {
 	}
 }
 
+// "[[quote:TEXT]]" answers with the earlier line that holds TEXT, as the model
+// was sent it, so a live spec can read the model's own context.
+func TestFakeLLM_Quote(t *testing.T) {
+	ts := httptest.NewServer(fakellm.New().Handler())
+	defer ts.Close()
+	model, err := newProvider(t, ts.URL).LanguageModel(context.Background(), "anthropic/claude-opus-4.8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for prompt, want := range map[string]string{
+		"what was sent? [[quote:sent to]]": "FAKELLM_QUOTE: It was sent to bob.",
+		"what was sent? [[quote:no such]]": "FAKELLM_QUOTE: nothing in this conversation says that.",
+	} {
+		res, err := fantasy.NewAgent(model).Generate(context.Background(), fantasy.AgentCall{
+			Messages: []fantasy.Message{fantasy.NewUserMessage("Queued.\nIt was sent to bob.\nDone.")},
+			Prompt:   prompt,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.TrimSpace(res.Response.Content.Text()); got != want {
+			t.Errorf("%s: got %q, want %q", prompt, got, want)
+		}
+	}
+}
+
 func TestFakeLLM_Echo(t *testing.T) {
 	// An "[[echo:TEXT]]" marker streams back exactly TEXT, turn-independently and
 	// without a registered scenario — the deterministic, distinct-reply seam the

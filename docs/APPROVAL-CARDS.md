@@ -413,6 +413,14 @@ told the staged list in `_meta["fleet/narrowed"]`, and the settled card says
 **Approved 2 of 3 · 1 left out**. See
 [APPROVAL-NARROWING.md](APPROVAL-NARROWING.md) and ADR-0089.
 
+## Edit an email before sending it
+
+An outbound email card has **Edit…**: the person changes To, Cc, Bcc, Subject or
+the body in place and presses **Send edited email**. Their version is checked as
+a staged email is, sent once, and shown on the settled card as **Edited** with
+the original kept. Nothing else about the email can change. See
+[APPROVAL-EMAIL-EDIT.md](APPROVAL-EMAIL-EDIT.md) and ADR-0135.
+
 ## Keep an email out of the team Outbox
 
 The bundle's email sender copies every email it sends to the team Outbox,

@@ -271,6 +271,9 @@ type chatStore interface {
 	// SetApprovalNarrowableArg freezes, at staging, the argument a person may
 	// narrow on a still-pending card (docs/APPROVAL-NARROWING.md).
 	SetApprovalNarrowableArg(ctx context.Context, userEmail, approvalID, arg string) (bool, error)
+	// SetApprovalEmailEditable freezes, at staging, what a person may edit on
+	// an email card (docs/APPROVAL-EMAIL-EDIT.md).
+	SetApprovalEmailEditable(ctx context.Context, userEmail, approvalID, editableJSON string) (bool, error)
 	// SetApprovalGroup records the approval group a still-pending card joined
 	// at staging (docs/GROUPED-APPROVALS.md); false when the row is no longer
 	// pending.
@@ -313,6 +316,10 @@ type chatStore interface {
 	// ClaimApprovalPrivate approves a pending outbound email card, writing
 	// the person's Private choice in the same claim.
 	ClaimApprovalPrivate(ctx context.Context, userEmail, approvalID, resultText string, private bool) (bool, error)
+	// ClaimApprovalEmailEdited approves a pending outbound email card the
+	// person edited, writing the edits and their Private choice (nil = none
+	// made) in the same claim (docs/APPROVAL-EMAIL-EDIT.md).
+	ClaimApprovalEmailEdited(ctx context.Context, userEmail, approvalID, resultText, emailEditJSON string, private *bool) (bool, error)
 	// MarkApprovalStopRequested records, once, that the person pressed Stop
 	// on a still-executing call (docs/APPROVAL-STOP.md).
 	MarkApprovalStopRequested(ctx context.Context, userEmail, approvalID string) (bool, error)

@@ -1,6 +1,7 @@
 import { localizeError } from "@/app/lib/i18n/errors";
 import { formatFixed, formatNumber } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
+import { type EmailEdit, type EmailEditable, parseEmailEdit } from "./emailEdit";
 import { joinTextSegments } from "./textSegments";
 import { isNotRunResult, isUnwrittenRecord } from "@/app/shared/lib/notRun";
 
@@ -414,6 +415,8 @@ export type Approval = {
     attachments?: unknown;
     /** Inline cid attachments (`{path, cid}`); listed on the card tagged "inline". */
     inline_attachments?: unknown;
+    /** Recipients or text the call carries a second time: `{name, text}[]`. */
+    copies?: unknown;
     /** true when the model asked to keep the email out of the team Outbox. */
     private?: boolean;
 
@@ -614,6 +617,10 @@ export type Approval = {
   privateOption?: boolean;
   /** The Private box as the person approved it, on a settled email card. */
   privateChoice?: boolean;
+  /** What a person may change on this pending email card (docs/APPROVAL-EMAIL-EDIT.md). */
+  emailEditable?: EmailEditable;
+  /** The fields the person changed, as sent. `summary` stays the staged email. */
+  emailEdit?: EmailEdit;
   /**
    * True for a tool the bundle lists in agent_policy.critical_tool_stop: once
    * approved and running, the card offers Stop (docs/APPROVAL-STOP.md).
@@ -742,6 +749,8 @@ export type ApprovalOutcomePayload = {
   narrowed?: unknown;
   /** An email card's Private box as the person approved it. */
   private_choice?: unknown;
+  /** The fields of an email the person edited, as sent (docs/APPROVAL-EMAIL-EDIT.md). */
+  email_edit?: unknown;
   /** Stop fields (docs/APPROVAL-STOP.md). */
   stoppable?: boolean;
   stopping?: boolean;
@@ -826,6 +835,7 @@ export function hydrateResolvedApproval(p: {
   progress?: unknown;
   narrowed?: unknown;
   private_choice?: unknown;
+  email_edit?: unknown;
   stoppable?: boolean;
   stopping?: boolean;
   stopped?: boolean;
@@ -835,6 +845,7 @@ export function hydrateResolvedApproval(p: {
   return {
     narrowed: parseApprovalNarrowed(p.narrowed),
     privateChoice: parsePrivateChoice(p.private_choice),
+    emailEdit: parseEmailEdit(p.email_edit),
     stoppable: p.stoppable === true || undefined,
     stopping: (executing && p.stopping === true) || undefined,
     stopped: (!executing && p.stopped === true) || undefined,

@@ -65,6 +65,10 @@ func (s *supersedeBatchStore) GetApproval(_ context.Context, _, id string) (*sto
 	return &store.Approval{ID: id, ToolName: s.tool[id], Status: st}, nil
 }
 
+func (s *supersedeBatchStore) SetApprovalEmailEditable(context.Context, string, string, string) (bool, error) {
+	return true, nil
+}
+
 func batchPolicy(t *testing.T) {
 	t.Helper()
 	t.Cleanup(func() { agentcore.ConfigureAgentPolicy(agentcore.AgentPolicy{}) })

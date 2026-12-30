@@ -231,8 +231,11 @@ func settledApprovalLines(settled []store.Approval) []string {
 	lines := make([]string, 0, len(cards))
 	for _, a := range cards {
 		line := dashboardText(a.ToolName, maxWaitingApprovalToolRunes)
-		if summary := waitingApprovalSummary(a); summary != "" {
+		if summary := waitingApprovalSummary(ledgerApproval(a)); summary != "" {
 			line += fmt.Sprintf(": %q", summary)
+		}
+		if a.EmailEditJSON != "" {
+			line += " as the person edited it before approving"
 		}
 		lines = append(lines, fmt.Sprintf("%s (approval_id %s; %s)", line, dashboardText(a.ID, maxDashboardCardIDLen), settledApprovalOutcome(a)))
 	}

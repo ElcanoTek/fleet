@@ -8,6 +8,8 @@
   (result cards), the approval-card lifecycle in
   [`APPROVAL-CARDS.md`](../APPROVAL-CARDS.md), the "Governance is one core"
   invariant in `AGENTS.md`.
+- **Widened by:** [ADR-0135](0135-an-email-may-be-edited-on-its-approval-card.md)
+  (an outbound email may also be edited on its card)
 - **Design note:** [`APPROVAL-NARROWING.md`](../APPROVAL-NARROWING.md)
 
 ## Context

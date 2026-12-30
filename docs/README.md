@@ -288,6 +288,7 @@ above fails otherwise.
 - [`APPROVAL-PROGRESS.md`](APPROVAL-PROGRESS.md) — Approval progress: a running approved call shows its MCP progress, and a push says when it ends or the chat waits
 - [`APPROVAL-STOP.md`](APPROVAL-STOP.md) — Stopping a running approved call: Stop sends the MCP cancellation and waits for the server's answer after its current item (ADR-0090)
 - [`APPROVAL-NARROWING.md`](APPROVAL-NARROWING.md) — Approval narrowing: untick records on a readable card and approve the rest of one call in one click (ADR-0089)
+- [`APPROVAL-EMAIL-EDIT.md`](APPROVAL-EMAIL-EDIT.md) — Editing an email on its approval card: change To, Cc, Bcc, the subject or the body, and send that version (ADR-0135)
 - [`APPROVED-CALL-BUDGET.md`](APPROVED-CALL-BUDGET.md) — Approved-call budget: how long an approved card's MCP call may run, and the early "executing" reply
 - [`ATTACHMENT-SCOPING.md`](ATTACHMENT-SCOPING.md) — Attachment scoping, and where a turn's injected context lives
 - [`AUX-MODEL-CALL-METERING.md`](AUX-MODEL-CALL-METERING.md) — Auxiliary model-call metering (#1118)

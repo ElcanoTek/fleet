@@ -32,7 +32,7 @@ const APP_DIR = join(import.meta.dirname ?? __dirname);
 // path (relative to src/app) → how many `.text()` reads it may contain, and why.
 const ALLOWED: Record<string, { count: number; why: string }> = {
   "lib/responseError.ts": { count: 1, why: "the helper itself: trims, filters HTML, translates" },
-  "chat/ui/ApprovalCards.tsx": { count: 1, why: "the refusal goes inside a sentence, through localizeError" },
+  "chat/ui/ApprovalCards.tsx": { count: 2, why: "a refused decision and a refused email edit go inside a sentence, through localizeError" },
   "chat/ui/teamSharing.ts": { count: 1, why: "a refusal is thrown through localizeError; a bare one is marked" },
   "chat/ui/useTurnStream.ts": { count: 1, why: "JSON refusals are read first; the rest is shown with errorMessage" },
   "settings/admin/users/page.tsx": {

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
+	"github.com/ElcanoTek/fleet/internal/store"
 )
 
 // TestWorkflowTranscript_CarriesTheMethod is the difference between saving a
@@ -152,5 +153,32 @@ func TestWorkflowTranscript_Degrades(t *testing.T) {
 	}
 	if got := workflowTranscriptFromHistory(nil); got != "" {
 		t.Errorf("empty history should render empty, got %q", got)
+	}
+}
+
+// TestWorkflowTranscript_LeavesOutAnEditedEmail: the stored call is the email as
+// the assistant wrote it, which the person replaced, so a template must take
+// neither its address nor its text from it.
+func TestWorkflowTranscript_LeavesOutAnEditedEmail(t *testing.T) {
+	t.Parallel()
+
+	const tool, input = "mcp_ses_outbound_send_email", `{"to_email":"alcie@client.example"}`
+	note := store.EmailEditNote([]string{"To"}, `It is addressed to "alice@client.example"`)
+	history := []agent.HistoryEntry{
+		entry(t, "assistant", "tool_call", agent.ToolCallContent{ID: "k1", Name: tool, Input: input}),
+		entry(t, "tool", "tool_result", agent.ToolResultContent{ID: "k1", Name: tool, Text: "APPROVAL_REQUIRED", IsErr: true}),
+		entry(t, "tool", "tool_result", agent.ToolResultContent{ID: "k1", Name: tool, Text: "Send failed: refused\n\n" + note, IsErr: true, FleetNotes: true}),
+	}
+	got := workflowTranscriptFromHistory(history)
+	if strings.Contains(got, "client.example") || strings.Contains(got, "[fleet]") {
+		t.Errorf("the template source names a recipient or fleet's note:\n%s", got)
+	}
+	if !strings.Contains(got, "[input left out: the person edited this email before approving it]") || !strings.Contains(got, "[tool error: Send failed: refused]") {
+		t.Errorf("want the marked placeholder and the tool's error:\n%s", got)
+	}
+	// The same id reused by an earlier call that was not edited keeps its input.
+	earlier := append([]agent.HistoryEntry{entry(t, "assistant", "tool_call", agent.ToolCallContent{ID: "k1", Name: "bash", Input: "ls"})}, history...)
+	if got := workflowTranscriptFromHistory(earlier); !strings.Contains(got, "[tool: bash] ls") {
+		t.Errorf("another call lost its input:\n%s", got)
 	}
 }

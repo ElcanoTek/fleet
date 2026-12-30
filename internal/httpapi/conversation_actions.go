@@ -180,6 +180,8 @@ func (s *Server) formatPendingApprovalCards(pending []store.Approval, id string,
 		withApprovalGroup(card, &a)
 		// The argument frozen at staging that the person may narrow.
 		withApprovalNarrowable(card, &a)
+		// What the person may edit on an outbound email.
+		withApprovalEmailEditable(card, &a)
 		approvals = append(approvals, card)
 	}
 	return approvals
@@ -393,7 +395,7 @@ func (s *Server) formatResolvedApprovalCards(resolved []store.Approval, id strin
 			"tool":         a.ToolName,
 			"summary":      summarizeApprovalInput(a.ToolName, a.ArgsJSON, id, ownPrivate, s.emailLogoPath()),
 			"status":       a.Status,
-			"result_text":  a.ResultText,
+			"result_text":  a.PersonResultText(),
 			"mcp_server":   a.MCPServer,
 			"mcp_account":  a.MCPAccount,
 			"tool_call_id": a.ToolCallID,
@@ -452,6 +454,7 @@ func (s *Server) handleConversationApprovalGetWithMode(w http.ResponseWriter, r 
 			card = approvalRequiredEvent(a, a.ArgsJSON, convID, false, s.emailLogoPath())
 		}
 		applyCallNoSessionFlag(card, a.ToolName, a.ArgsJSON, isAutonomousConv)
+		withApprovalEmailEditable(card, a)
 		pending = append(pending, card)
 	} else {
 		card := s.approvalClientState(a)

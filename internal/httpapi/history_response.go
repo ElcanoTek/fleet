@@ -6,6 +6,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/pgtext"
+	"github.com/ElcanoTek/fleet/internal/store"
 	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
@@ -288,6 +289,25 @@ func redactTurnSummaryForOtherParticipant(raw json.RawMessage) (json.RawMessage,
 	return b, true
 }
 
+// withoutFleetNotes is e's content for a person's screen: a tool result
+// without the lines fleet appended for the model (store.SplitFleetNotes).
+// Every other entry is returned as it is.
+func withoutFleetNotes(e agent.HistoryEntry) json.RawMessage {
+	if e.Type != "tool_result" {
+		return e.Content
+	}
+	var c agent.ToolResultContent
+	if json.Unmarshal(e.Content, &c) != nil || !c.FleetNotes {
+		return e.Content
+	}
+	c.Text, c.FleetNotes = store.PersonToolResultText(c), false
+	b, err := json.Marshal(c)
+	if err != nil {
+		return e.Content
+	}
+	return b
+}
+
 // historyForParticipant projects loaded history into the wire shape above for
 // viewerEmail, retaining each entry's InjectedContext only when viewerEmail is
 // the sender of that entry (or the conversation owner for unattributed
@@ -316,7 +336,7 @@ func historyForParticipant(entries []agent.HistoryEntry, viewerEmail, convOwnerE
 			continue
 		}
 		injected := e.InjectedContext
-		content := e.Content
+		content := withoutFleetNotes(e)
 		if viewerEmail != "" {
 			sender := currentTurnSender
 			var (
@@ -342,7 +362,7 @@ func historyForParticipant(entries []agent.HistoryEntry, viewerEmail, convOwnerE
 				}
 			case e.Type == "tool_result":
 				var trc agent.ToolResultContent
-				if json.Unmarshal(e.Content, &trc) == nil {
+				if json.Unmarshal(content, &trc) == nil {
 					if strings.TrimSpace(trc.SenderEmail) != "" {
 						sender = strings.TrimSpace(trc.SenderEmail)
 					} else if tcSender := toolCallSenders[strings.TrimSpace(trc.ID)]; tcSender != "" {

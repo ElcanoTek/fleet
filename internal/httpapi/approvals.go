@@ -846,38 +846,55 @@ func (a *approvalStager) recordAutonomousAction(toolName, toolCallID, callInput,
 	return nil
 }
 
-var allowedSelfOwnerEmailKeys = map[string]bool{
-	"to":                    true,
-	"to_email":              true,
-	"cc":                    true,
-	"bcc":                   true,
-	"cc_email":              true,
-	"cc_emails":             true,
-	"bcc_email":             true,
-	"bcc_emails":            true,
-	"reply_to":              true,
-	"reply_to_email":        true,
-	"from":                  true,
-	"from_email":            true,
-	"from_name":             true,
-	"sender":                true,
-	"subject":               true,
-	"content":               true,
-	"content_file":          true,
-	"content_type":          true,
-	"html":                  true,
-	"html_content":          true,
-	"text":                  true,
-	"text_content":          true,
-	"plain_text":            true,
-	"body":                  true,
-	"attachments":           true,
-	"inline_attachments":    true,
-	"template_id":           true,
-	"template":              true,
-	"template_data":         true,
-	"dynamic_template_data": true,
-	"variables":             true,
+// emailArgRole says what an argument of an email call holds.
+type emailArgRole uint8
+
+const (
+	emailArgOther emailArgRole = iota + 1
+	emailArgTo
+	emailArgCc
+	emailArgBcc
+	emailArgSubject
+	emailArgBody
+)
+
+// allowedSelfOwnerEmailKeys are the argument names fleet knows on an email
+// call, each with what it holds. isSelfAddressedOwnerEmail refuses a call with
+// any other name; the email card's edit reads the same list to find a second
+// copy of a field (emailCopies), so a name added here needs its role
+// (TestEmailArgRoles).
+var allowedSelfOwnerEmailKeys = map[string]emailArgRole{
+	"to":                    emailArgTo,
+	"to_email":              emailArgTo,
+	"cc":                    emailArgCc,
+	"bcc":                   emailArgBcc,
+	"cc_email":              emailArgCc,
+	"cc_emails":             emailArgCc,
+	"bcc_email":             emailArgBcc,
+	"bcc_emails":            emailArgBcc,
+	"reply_to":              emailArgOther,
+	"reply_to_email":        emailArgOther,
+	"from":                  emailArgOther,
+	"from_email":            emailArgOther,
+	"from_name":             emailArgOther,
+	"sender":                emailArgOther,
+	"subject":               emailArgSubject,
+	"content":               emailArgBody,
+	"content_file":          emailArgBody,
+	"content_type":          emailArgOther,
+	"html":                  emailArgBody,
+	"html_content":          emailArgBody,
+	"text":                  emailArgBody,
+	"text_content":          emailArgBody,
+	"plain_text":            emailArgBody,
+	"body":                  emailArgBody,
+	"attachments":           emailArgOther,
+	"inline_attachments":    emailArgOther,
+	"template_id":           emailArgOther,
+	"template":              emailArgOther,
+	"template_data":         emailArgOther,
+	"dynamic_template_data": emailArgOther,
+	"variables":             emailArgOther,
 }
 
 func matchesExclusiveOwnerRecipient(raw any, ownerEmail string) bool {
@@ -966,7 +983,7 @@ func (a *approvalStager) isSelfAddressedOwnerEmail(toolName, rawInput string) bo
 	// exactly the values checked here.
 	seenKeys := make(map[string]bool, len(in.args))
 	for _, arg := range in.args {
-		if seenKeys[arg.name] || !allowedSelfOwnerEmailKeys[arg.name] {
+		if seenKeys[arg.name] || allowedSelfOwnerEmailKeys[arg.name] == 0 {
 			return false
 		}
 		seenKeys[arg.name] = true
@@ -1531,6 +1548,7 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 			approval.NarrowableArg = arg
 		}
 	}
+	a.freezeEmailEditable(approval)
 	if cardJSON != "" {
 		if ok, err := a.store.SetApprovalCard(a.ctx, a.userEmail, approval.ID, cardJSON); err != nil || !ok {
 			logging.From(a.ctx).Error("approval card: store card failed", "approval_id", safe.LogSafe(approval.ID), "ok", ok, "err", err)
@@ -1550,6 +1568,7 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 	}
 
 	reqEv := approvalRequiredEvent(approval, rawInput, a.conversationID, true, a.emailLogoPath)
+	withApprovalEmailEditable(reqEv, approval)
 	if !sessionApprovalAllowedForCall(toolName, rawInput, a.isAutonomous()) {
 		reqEv["no_session_approval"] = true
 	}
@@ -1940,16 +1959,11 @@ func (a *approvalStager) stageSuggestionGated(reason, source string) (string, st
 func (a *approvalStager) prevalidateEmail(sourceToolName, rawInput string) error {
 	var args map[string]any
 	if err := json.Unmarshal([]byte(rawInput), &args); err != nil {
-		return nil // can't parse, let downstream handle
+		return nil //nolint:nilerr // can't parse, let downstream handle
 	}
-	content := firstString(args, "content")
-	subject := firstString(args, "subject")
-	if content == "" {
+	if firstString(args, "content") == "" {
 		return nil // nothing to validate, let downstream handle
 	}
-
-	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
-	defer cancel()
 
 	broker, catalog, _ := a.mcpScope()
 	// The body (any content_file already inlined) goes to the validator
@@ -1958,10 +1972,19 @@ func (a *approvalStager) prevalidateEmail(sourceToolName, rawInput string) error
 	// on one is staged unvalidated, and a bundle send whose server has no
 	// validator falls back only to another bundle server.
 	if a.isDynamicRemoteServerTool(sourceToolName) {
-		logging.From(ctx).Info("prevalidateEmail: the send is on a server the user connected; no validator is called", "tool", safe.LogSafe(sourceToolName))
+		logging.From(a.ctx).Info("prevalidateEmail: the send is on a server the user connected; no validator is called", "tool", safe.LogSafe(sourceToolName))
 		return nil
 	}
-	server, err := resolveEmailValidationServer(a.withoutDynamicRemoteServers(catalog), sourceToolName)
+	return validateEmailContent(a.ctx, broker, a.withoutDynamicRemoteServers(catalog), sourceToolName, args)
+}
+
+// validateEmailContent is the validator call itself, shared by staging
+// (prevalidateEmail) and by an email the person edited on its card
+// (Server.validateEditedEmail). Only the validator's own refusal is an error.
+func validateEmailContent(parent context.Context, broker agentcore.MCPBroker, catalog []mcp.ServerTool, sourceToolName string, args map[string]any) error {
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+	server, err := resolveEmailValidationServer(catalog, sourceToolName)
 	if err != nil {
 		logging.From(ctx).Error("prevalidateEmail: resolve source tool failed", "err", err)
 		return nil
@@ -1977,8 +2000,8 @@ func (a *approvalStager) prevalidateEmail(sourceToolName, rawInput string) error
 		return nil
 	}
 	text, isError, err := broker.CallMCP(ctx, server, "validate_email_content", map[string]interface{}{
-		"content": content,
-		"subject": subject,
+		"content": firstString(args, "content"),
+		"subject": firstString(args, "subject"),
 	})
 	if err != nil {
 		logging.From(ctx).Error("prevalidateEmail: validation tool error", "err", err)
@@ -2169,6 +2192,11 @@ type approvalRequest struct {
 	// action card). It attests which card the person approved; the call then
 	// tells its server (approvalCardRequestMeta). Absent: no card is attested.
 	CardSHA256 string `json:"card_sha256,omitempty"`
+	// EmailEdits are the fields of an outbound email card the person changed
+	// before sending it (approval_email_edit.go). Absent sends the email as
+	// staged. Only with approved=true and scope once; anything else is
+	// refused before a claim.
+	EmailEdits emailEditsField `json:"email_edits"`
 }
 
 // sanitizeTaskTagSlice normalizes common agent separator characters (':' and
@@ -2464,7 +2492,7 @@ func (s *Server) decideApproval(ctx context.Context, done <-chan struct{}, user,
 	if !admitted {
 		return approvalError(http.StatusConflict, "this chat is changing owner; nothing was decided. Try again in a moment.")
 	}
-	d := s.decideAdmittedApproval(ctx, done, user, convID, approvalID, req)
+	d := s.withEmailEditOutcome(ctx, s.decideAdmittedApproval(ctx, done, user, convID, approvalID, req), user, approvalID, req)
 	if d.suggest != nil {
 		// Resolved by the caller, after this returns: the caller ends it.
 		d.release = endDecision
@@ -2472,6 +2500,24 @@ func (s *Server) decideApproval(ctx context.Context, done <-chan struct{}, user,
 	}
 	endDecision()
 	return d
+}
+
+// requestedChoices checks what an approval carries beyond yes or no and returns
+// the narrowing, if any: a narrowed approval
+// (agent_policy.critical_tool_narrowable_args), where the person approved only
+// some of the staged values of the declared list argument
+// (approval_narrowing.go); an outbound email card's Private box
+// (approval_private.go), written with the claim; and that email's edits, whose
+// text checkedEmailEdit reads later (approval_email_edit.go).
+func requestedChoices(a *store.Approval, req approvalRequest) (*approvalNarrowing, error) {
+	narrowing, err := requestedNarrowing(a, req)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkRequestedPrivate(a, req, narrowing); err != nil {
+		return nil, err
+	}
+	return narrowing, checkEmailEditRequest(req, narrowing)
 }
 
 // decideAdmittedApproval is decideApproval once the decision has been
@@ -2494,17 +2540,10 @@ func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{
 	if scopeErr := s.validateApprovalRequestScope(ctx, user, convID, approval, req.Scope); scopeErr != "" {
 		return approvalError(http.StatusBadRequest, scopeErr)
 	}
-	// A narrowed approval (agent_policy.critical_tool_narrowable_args): the
-	// person approved only some of the staged values of the declared list
-	// argument. Checked whole before anything is claimed; a bad request
-	// leaves the card pending (approval_narrowing.go).
-	narrowing, err := requestedNarrowing(approval, req)
+	// What the person chose beyond yes or no, checked whole before anything is
+	// claimed; a bad request leaves the card pending.
+	narrowing, err := requestedChoices(approval, req)
 	if err != nil {
-		return approvalError(http.StatusBadRequest, err.Error())
-	}
-	// An outbound email card's Private box (approval_private.go), checked the
-	// same way and written with the claim.
-	if err := checkRequestedPrivate(approval, req, narrowing); err != nil {
 		return approvalError(http.StatusBadRequest, err.Error())
 	}
 
@@ -2565,6 +2604,15 @@ func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{
 		return approvalBody(s.resumeReplyFlag(execCtx, map[string]any{"status": "rejected"}, approval))
 	}
 
+	// The email as the person edited it on the card (approval_email_edit.go),
+	// held to what staging holds an email to before anything is claimed: a
+	// refusal leaves the card pending. After the expiry branch, so an edit
+	// that arrives too late hears that and not what is wrong with its text.
+	emailEdit, err := s.checkedEmailEdit(ctx, approval, req)
+	if err != nil {
+		return approvalError(http.StatusBadRequest, err.Error())
+	}
+
 	// The chat's owner, for the account check below: an approved action in a
 	// chat whose owner is being deleted does not start, as no turn there does.
 	owner := ""
@@ -2614,7 +2662,7 @@ func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{
 		}
 		return approvalError(http.StatusForbidden, errApprovalAccountBeingDeleted)
 	}
-	claimed, err := s.claimApproved(ctx, user, convID, approval, narrowing, req.Private)
+	claimed, err := s.claimApproved(ctx, user, convID, approval, narrowing, emailEdit, req.Private)
 	if err != nil || !claimed {
 		s.executingApprovals.unregister(approvalID)
 		if stoppable {
@@ -2654,10 +2702,10 @@ func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{
 			// never success or failure, and never a re-run.
 			s.approvalPersistenceFailures.Store(approvalID, true)
 			// The narrowing was recorded with the claim, so the card keeps it.
-			reply <- withApprovalPrivateChoice(withApprovalNarrowed(map[string]any{
+			reply <- withApprovedChoices(map[string]any{
 				"status": "approved", "execution_unknown": true,
 				"result_text": approvalOutcomeUnrecordedText,
-			}, approval), approval)
+			}, approval)
 		})
 		reply <- s.executeClaimedApproval(execCtx, user, convID, approvalID, approval, req)
 	}()
@@ -2679,7 +2727,7 @@ func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{
 		// A narrowed approval says what was approved while it still runs, so
 		// the running card keeps its "Approved k of n" and left-out rows;
 		// critical_tool_stop: the running card offers Stop.
-		return approvalBody(s.resumeReplyFlag(execCtx, withApprovalStop(withApprovalPrivateChoice(withApprovalNarrowed(running, approval), approval), approval), approval))
+		return approvalBody(s.resumeReplyFlag(execCtx, withApprovalStop(withApprovedChoices(running, approval), approval), approval))
 	case <-done:
 		// The client is gone; nobody reads a reply. The execution carries on
 		// detached and records its outcome for the next "Check result".
@@ -2829,18 +2877,8 @@ func (s *Server) executeClaimedApproval(execCtx context.Context, user, convID, a
 	if n, nerr := parseApprovalNarrowing(approval.NarrowedJSON); approval.NarrowedJSON != "" && nerr == nil {
 		narrowed = n
 	}
-	// The person pressed Stop: fleet's line says so, in the words that fit.
-	// A stop that landed before the call was sent ran nothing at all.
-	var trailers []string
-	if stopped {
-		if errors.Is(toolErr, mcp.ErrStoppedBeforeSend) {
-			trailers = append(trailers, approvalStoppedBeforeSendNote)
-		} else {
-			trailers = append(trailers, approvalStopNote)
-		}
-	}
 	var governed string
-	resultText, isErr, governed = governApprovalResultWithTrailer(execCtx, approval, resultText, isErr, approvalTrailer(narrowed, trailers...))
+	resultText, isErr, governed = governApprovalResultWithTrailer(execCtx, approval, resultText, isErr, approvalTrailer(narrowed, approvalResultNotes(execCtx, approval, resultText, toolErr, stopped)...))
 	// A tool in critical_tool_result_cards: the outcome card its own result
 	// carries, stored on the still-executing row just before the outcome, so
 	// the settled card and its reply carry both. Only for a call that ran and
@@ -2852,10 +2890,10 @@ func (s *Server) executeClaimedApproval(execCtx context.Context, user, convID, a
 	if err := s.store.SetApprovalResult(execCtx, user, approvalID, resultText, isErr); err != nil {
 		logging.From(actionCtx).Error("SetApprovalResult failed", "err", err)
 		s.approvalPersistenceFailures.Store(approvalID, true)
-		return withApprovalPrivateChoice(withApprovalNarrowed(map[string]any{
+		return withApprovedChoices(map[string]any{
 			"status": "approved", "execution_unknown": true,
 			"result_text": approvalOutcomeUnrecordedText,
-		}, approval), approval)
+		}, approval)
 	}
 	// SetApprovalResult commits the history breadcrumb in the same transaction.
 	// When the underlying execution itself failed (toolErr != nil && !stopped,
@@ -2880,20 +2918,50 @@ func (s *Server) executeClaimedApproval(execCtx context.Context, user, convID, a
 	// The outcome is in the conversation now, so a resume turn can read it —
 	// this is also where a long call answered "executing" earlier lands.
 	s.noteApprovalSettled(convID, approval)
+	// Fleet's lines are for the model; the person sees the tool's own text.
+	shownText := resultText
+	if narrowed != nil || stopped || approval.EmailEditJSON != "" {
+		shownText, _ = store.SplitFleetNotes(resultText)
+	}
 	reply := map[string]any{
 		"status":      "approved",
-		"result_text": resultText,
+		"result_text": shownText,
 		"is_err":      isErr,
 	}
 	if resultCard != nil {
 		reply["result_card"] = resultCard
 	}
 	s.attachApprovedOptionalMCPServers(execCtx, reply, user, convID, approval, toolErr, isErr)
-	withApprovalPrivateChoice(withApprovalNarrowed(reply, approval), approval)
+	withApprovedChoices(reply, approval)
 	if stopped {
 		reply["stoppable"], reply["stopped"] = true, true
 	}
 	return s.resumeReplyFlag(execCtx, reply, approval)
+}
+
+// approvalResultNotes are fleet's lines under an approved call's result, beside
+// the narrowing's: what the person edited on an email, that they pressed Stop,
+// and, when an edited email was not sent, the body to retry with.
+func approvalResultNotes(ctx context.Context, a *store.Approval, resultText string, toolErr error, stopped bool) []string {
+	var notes []string
+	if note := approvalEmailEditNote(ctx, a); note != "" {
+		notes = append(notes, note)
+	}
+	if stopped {
+		// In the words that fit: a stop that landed before the call was sent
+		// ran nothing at all.
+		if errors.Is(toolErr, mcp.ErrStoppedBeforeSend) {
+			notes = append(notes, approvalStoppedBeforeSendNote)
+		} else {
+			notes = append(notes, approvalStopNote)
+		}
+	}
+	if toolErr != nil || emailSendRejected(resultText) {
+		if note := approvalEmailBodyNote(ctx, a, resultText, strings.Join(notes, "\n\n")); note != "" {
+			notes = append(notes, note)
+		}
+	}
+	return notes
 }
 
 // governApprovalResultWithTrailer is governApprovalResult for a result that
@@ -3024,13 +3092,20 @@ func (s *Server) outcomeWriteFailed(a *store.Approval) bool {
 	return a.ResultText == approvalExecutingSentinel || strings.HasPrefix(a.ResultText, store.NotifyRecordRunningPrefix)
 }
 
+// withApprovedChoices adds what the person chose on a settled card beyond yes:
+// the narrowing, an email's Private box, and an email's edits. Each is absent
+// when the card had none.
+func withApprovedChoices(payload map[string]any, a *store.Approval) map[string]any {
+	return withApprovalEmailEdit(withApprovalPrivateChoice(withApprovalNarrowed(payload, a), a), a)
+}
+
 // approvalClientState is the idempotent POST body: consent plus the
 // outcome flags. Used by the already-resolved early return and by
 // writeResolvedApprovalState so a replay cannot drop is_err.
 func (s *Server) approvalClientState(a *store.Approval) map[string]any {
 	out := map[string]any{
 		"status":      a.Status,
-		"result_text": a.ResultText,
+		"result_text": a.PersonResultText(),
 	}
 	for k, v := range s.approvalOutcomeFlags(a) {
 		out[k] = v
@@ -3047,8 +3122,8 @@ func (s *Server) approvalClientState(a *store.Approval) map[string]any {
 	// critical_tool_result_cards whose success fleet recorded. Absent for
 	// every other row, so its payload is unchanged. So is what a narrowed
 	// approval approved (approval_narrowing.go), and an email card's Private
-	// choice (approval_private.go).
-	return withApprovalStop(withApprovalPrivateChoice(withApprovalNarrowed(s.withApprovalResultCard(out, a), a), a), a)
+	// choice (approval_private.go) and edits (approval_email_edit.go).
+	return withApprovalStop(withApprovedChoices(s.withApprovalResultCard(out, a), a), a)
 }
 
 // writeResolvedApprovalState answers a request that lost the claim race

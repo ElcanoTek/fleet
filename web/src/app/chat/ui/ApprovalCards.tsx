@@ -45,6 +45,23 @@ import { Icon } from "./Icon";
 import { useApprovalProgressPoll } from "./useApprovalProgressPoll";
 import { EmailSendResult, parseEmailSendPayload } from "./ToolChips";
 import {
+  beginEmailDraft,
+  emailDraftTakesFocus,
+  emailDraftTookFocus,
+  parseEmailCopies,
+  EMAIL_EDIT_FIELDS,
+  type EmailDraft,
+  emailDraftChanges,
+  emailDraftWasSent,
+  type EmailEdit,
+  type EmailEditField,
+  parseEmailEdit,
+  setEmailDraft,
+  useEmailDraft,
+} from "./emailEdit";
+import { useDisabledKeepsFocus } from "@/hooks/use-disabled-keeps-focus";
+import { EmailCopies, EmailEditActions, EmailEditFields, EmailEditUnsent, EmailFieldList } from "./EmailEditForm";
+import {
   ApprovalCardDetails,
   ApprovalCardItems,
   ApprovalReadableBody,
@@ -600,6 +617,14 @@ export function ApprovalCard({
   // Outbox. Starts ticked when the model passed `private` (the person asked
   // in chat); the person's choice is sent with Send and wins either way.
   const [privateSend, setPrivateSend] = useState(approval.summary?.private === true);
+  // The email as the person is editing it (docs/APPROVAL-EMAIL-EDIT.md).
+  // editError is why the server refused the edited email: the person's to fix,
+  // so it reads as what to change and not as a failed click.
+  const [editError, setEditError] = useState<string | null>(null);
+  const editing = useEmailEditing(approval, () => {
+    setEditError(null);
+    setSubmitError(null);
+  });
 
   // Approval timeout countdown (#225). Called unconditionally before the
   // bash/suggest early-returns to satisfy the rules of hooks; the bash card
@@ -631,11 +656,17 @@ export function ApprovalCard({
     // fleet can tell the server which card the person approved. Only the
     // generic action card renders that card, so only it passes one.
     renderedCardSha256?: string,
+    // An email the person edited: the draft on the card. Its changes go with
+    // this one approval; a draft that changes nothing sends the staged email.
+    draft?: EmailDraft,
   ) => {
     if (submitting || approval.status !== "pending" || !conversationId) return;
     if (executing && !approved) return;
     setSubmitting(approved ? "send" : "cancel");
     setSubmitError(null);
+    setEditError(null);
+    const emailEdits = draft ? emailDraftChanges(draft) : {};
+    const edited = approved && !executing && Object.keys(emailEdits).length > 0;
     // The argument the card showed goes with the values: the server refuses a
     // narrowing of any other argument (a policy that changed after a restart).
     const narrowedArg = approval.narrowable?.arg;
@@ -657,12 +688,13 @@ export function ApprovalCard({
           // A no-session tool never sends a wider scope, whatever state the
           // (hidden) checkbox is in: the server would refuse it with a 400.
           // A narrowed approval covers this call only (the server refuses a
-          // wider scope with approved_values).
-          scope: executing || approval.noSessionApproval || narrowing ? "once" : applyAll ? "session" : "once",
+          // wider scope with approved_values), and so does an edited email.
+          scope: executing || approval.noSessionApproval || narrowing || draft ? "once" : applyAll ? "session" : "once",
           ...(!executing && edits && Object.keys(edits).length > 0 ? { edits } : {}),
           ...(narrowing ? { approved_values: approvedValues, narrowed_arg: narrowedArg } : {}),
           ...(approved && !executing && renderedCardSha256 ? { card_sha256: renderedCardSha256 } : {}),
           ...(approved && !executing && approval.privateOption ? { private: privateSend } : {}),
+          ...(edited ? { email_edits: emailEdits } : {}),
         }),
       });
       if (!response.ok) {
@@ -670,7 +702,9 @@ export function ApprovalCard({
         // pending there — keep the card pending here too and let the user
         // retry, rather than stamping a terminal "failed" the server never
         // reported.
-        setSubmitError(await describeSubmitFailure(response));
+        const refusal = edited && response.status === 400 ? await editRefusal(response) : null;
+        if (refusal) setEditError(refusal);
+        else setSubmitError(await describeSubmitFailure(response));
         return;
       }
       const data = (await response.json()) as {
@@ -683,13 +717,19 @@ export function ApprovalCard({
         result_card?: unknown;
         narrowed?: unknown;
         private_choice?: unknown;
+        email_edit?: unknown;
+        email_edit_applied?: boolean;
         stoppable?: boolean;
         stopped?: boolean;
         enabled_optional?: string[];
       };
+      // False when the card was decided elsewhere, or timed out, before this
+      // Send: the draft stays, and the closed card says it was not sent.
+      if (draft && data.email_edit_applied !== false) setEmailDraft(approval.id, undefined);
       const nextStatus = approvalStatusFromOutcome(data);
       const narrowed = parseApprovalNarrowed(data.narrowed) ?? approval.narrowed;
       const privateChoice = parsePrivateChoice(data.private_choice) ?? approval.privateChoice;
+      const emailEdit = parseEmailEdit(data.email_edit) ?? approval.emailEdit;
       if (Array.isArray(data.enabled_optional)) {
         onMcpServersUpdated?.(data.enabled_optional);
       }
@@ -704,6 +744,7 @@ export function ApprovalCard({
           decisionError: undefined,
           narrowed,
           privateChoice,
+          emailEdit,
           stoppable: data.stoppable === true || approval.stoppable,
         });
         return;
@@ -718,6 +759,7 @@ export function ApprovalCard({
         decisionError: undefined,
         narrowed,
         privateChoice,
+        emailEdit,
         stopped: data.stopped === true || undefined,
       });
     } catch (err) {
@@ -865,6 +907,9 @@ export function ApprovalCard({
         onResolve={(approved, approvedValues) =>
           void resolve(approved, undefined, approvedValues, card.card ? card.cardSha256 : undefined)
         }
+        editing={editing}
+        editError={editError}
+        onSendEdited={(draft) => void resolve(true, undefined, undefined, undefined, draft)}
         onStop={() => void stop()}
         applyAll={applyAll}
         onApplyAllChange={setApplyAll}
@@ -878,27 +923,31 @@ export function ApprovalCard({
   // a new kind fails to compile here until it does too.
   const _emailCard: "email" = kind;
 
+  // A sent email reads as it was sent; the staged one is under Original email.
+  const summary = asEdited(approval.summary, approval.emailEdit);
+  const draft = executing ? undefined : editing.draft;
+  const inForm = (field: EmailEditField) => draft?.base.fields[field] !== undefined;
   // To, Cc and Bcc each get their own line: folding them into one "To:" list
   // hid who was only copied (or blind-copied) — exactly what a reviewer checks
   // before letting a client-facing email go.
-  const toLine = toRecipientList(approval.summary.to);
-  const ccLine = toRecipientList(approval.summary.cc);
-  const bccLine = toRecipientList(approval.summary.bcc);
+  const toLine = toRecipientList(summary.to);
+  const ccLine = toRecipientList(summary.cc);
+  const bccLine = toRecipientList(summary.bcc);
   // Both arrays go out with the email (execution replays the frozen args), so
   // both are listed: an inline file whose cid the body never references is
   // still sent, and would otherwise appear nowhere on the card.
   const attachments = [
-    ...emailAttachmentNames(approval.summary.attachments),
-    ...emailAttachmentNames(approval.summary.inline_attachments).map((a) => ({ ...a, inline: true })),
+    ...emailAttachmentNames(summary.attachments),
+    ...emailAttachmentNames(summary.inline_attachments).map((a) => ({ ...a, inline: true })),
   ];
-  const subject = approval.summary.subject ?? tr("(no subject)");
-  const from = approval.summary.from ?? "";
-  const preview = approval.summary.preview ?? "";
+  const subject = summary.subject ?? tr("(no subject)");
+  const from = summary.from ?? "";
+  const preview = summary.preview ?? "";
   // Full body comes through on the new summary.content field; older
   // sessions that pre-date it will fall back to the truncated preview.
-  const fullContent = approval.summary.content ?? preview;
-  const isHtml = (approval.summary.content_type ?? "").toLowerCase().startsWith("text/html");
-  const contentOverflow = approval.summary.content_overflow ?? false;
+  const fullContent = summary.content ?? preview;
+  const isHtml = (summary.content_type ?? "").toLowerCase().startsWith("text/html");
+  const contentOverflow = summary.content_overflow ?? false;
   const hasBody = fullContent.length > 0;
 
   // preview_email uses the same card chrome but means "look, don't
@@ -1015,8 +1064,9 @@ export function ApprovalCard({
         <div className="flex items-center gap-2">
           <span aria-hidden>{record ? record.icon : isPreviewOnly ? "👁" : "📤"}</span>
           <span className="font-medium">{title}</span>
+          {approval.emailEdit ? <EditedChip /> : null}
         </div>
-        {hasBody ? (
+        {hasBody && !inForm("body") ? (
           <button
             type="button"
             className="text-[0.72rem] underline text-[var(--color-card-text-muted)] hover:text-[var(--color-text-primary)]"
@@ -1037,12 +1087,15 @@ export function ApprovalCard({
       </div>
 
       <div className="grid gap-0.5 break-words text-[0.78rem] text-[var(--color-text-secondary)]">
-        {toLine ? <div data-testid="email-to"><span className="text-[var(--color-card-text-muted)]">{tr("To:")}{" "}</span>{toLine}</div> : null}
-        {ccLine ? <div data-testid="email-cc"><span className="text-[var(--color-card-text-muted)]">{tr("Cc:")}{" "}</span>{ccLine}</div> : null}
-        {bccLine ? <div data-testid="email-bcc"><span className="text-[var(--color-card-text-muted)]">{tr("Bcc:")}{" "}</span>{bccLine}</div> : null}
-        <div><span className="text-[var(--color-card-text-muted)]">{tr("Subject:")}{" "}</span>{subject}</div>
+        {draft ? <EmailEditFields approvalId={approval.id} draft={draft} readOnly={submitting !== null} focusFirst={editing.focusFirst} /> : null}
+        {toLine && !inForm("to") ? <div data-testid="email-to"><span className="text-[var(--color-card-text-muted)]">{tr("To:")}{" "}</span>{toLine}</div> : null}
+        {ccLine && !inForm("cc") ? <div data-testid="email-cc"><span className="text-[var(--color-card-text-muted)]">{tr("Cc:")}{" "}</span>{ccLine}</div> : null}
+        {bccLine && !inForm("bcc") ? <div data-testid="email-bcc"><span className="text-[var(--color-card-text-muted)]">{tr("Bcc:")}{" "}</span>{bccLine}</div> : null}
+        {inForm("subject") ? null : <div><span className="text-[var(--color-card-text-muted)]">{tr("Subject:")}{" "}</span>{subject}</div>}
         {from ? <div><span className="text-[var(--color-card-text-muted)]">{tr("From:")}{" "}</span>{from}</div> : null}
       </div>
+      <EmailCopies copies={parseEmailCopies(summary.copies)} />
+      {approval.stopped && approval.status !== "pending" ? <StoppedLine /> : null}
 
       {/* Attachments sit OUTSIDE the collapsible body so a collapsed send card
           still says which files go out with it — a report sent without its
@@ -1080,7 +1133,22 @@ export function ApprovalCard({
         </div>
       ) : null}
 
-      {effectiveExpanded && hasBody ? (
+      {/* While its text is edited, an HTML email is previewed as it is typed;
+          plain text is the text box itself. */}
+      {inForm("body") ? (
+        draft?.base.bodyFormat === "html" ? (
+          <EmailPreview
+            html={draft.values.body ?? ""}
+            isHtml
+            viewport={viewport}
+            inbox={inbox}
+            showRaw={false}
+            contentOverflow={false}
+            onViewportChange={setViewport}
+            onInboxChange={setInbox}
+          />
+        ) : null
+      ) : effectiveExpanded && hasBody ? (
         <EmailPreview
           html={fullContent}
           isHtml={isHtml}
@@ -1132,24 +1200,35 @@ export function ApprovalCard({
                 {tr("Private: don't save to the Outbox")}
               </label>
             ) : null}
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                className="rounded-[var(--radius-md)] bg-[var(--color-primary-fill)] px-3 py-1.5 text-[0.75rem] font-medium text-[var(--color-on-primary-fill)] transition enabled:hover:bg-[var(--color-primary-fill-hover)] disabled:opacity-50"
-                disabled={submitting !== null || countdown.expired}
-                onClick={() => void resolve(true)}
-              >
-                {submitting === "send" ? tr("Sending…") : applyAll ? tr("Send + allow all") : tr("Send")}
-              </button>
-              <button
-                type="button"
-                className="rounded-[var(--radius-md)] border border-[var(--color-border-strong)] px-3 py-1.5 text-[0.75rem] text-[var(--color-text-secondary)] transition hover:text-[var(--color-text-primary)] disabled:opacity-50"
-                disabled={submitting !== null || countdown.expired}
-                onClick={() => void resolve(false)}
-              >
-                {submitting === "cancel" ? tr("Cancelling…") : applyAll ? tr("Deny + block all") : tr("Cancel")}
-              </button>
-            </div>
+            {draft ? (
+              <EmailEditActions
+                submitting={submitting}
+                expired={countdown.expired}
+                error={editError}
+                onSend={() => void resolve(true, undefined, undefined, undefined, draft)}
+                onCancelEdit={editing.cancel}
+              />
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="rounded-[var(--radius-md)] bg-[var(--color-primary-fill)] px-3 py-1.5 text-[0.75rem] font-medium text-[var(--color-on-primary-fill)] transition enabled:hover:bg-[var(--color-primary-fill-hover)] disabled:opacity-50"
+                  disabled={submitting !== null || countdown.expired}
+                  onClick={() => void resolve(true)}
+                >
+                  {submitting === "send" ? tr("Sending…") : applyAll ? tr("Send + allow all") : tr("Send")}
+                </button>
+                <button
+                  type="button"
+                  className="rounded-[var(--radius-md)] border border-[var(--color-border-strong)] px-3 py-1.5 text-[0.75rem] text-[var(--color-text-secondary)] transition hover:text-[var(--color-text-primary)] disabled:opacity-50"
+                  disabled={submitting !== null || countdown.expired}
+                  onClick={() => void resolve(false)}
+                >
+                  {submitting === "cancel" ? tr("Cancelling…") : applyAll ? tr("Deny + block all") : tr("Cancel")}
+                </button>
+                {editing.canEdit ? <EditEmailButton editing={editing} disabled={submitting !== null || countdown.expired} /> : null}
+              </div>
+            )}
             <ApprovalSeatBadge server={approval.mcpServer} account={approval.mcpAccount} />
             <ApprovalCountdown remaining={countdown.remaining} expired={countdown.expired} />
             <ApprovalSubmitError message={submitError} />
@@ -1157,7 +1236,7 @@ export function ApprovalCard({
             {/* Batch approval (#300): pre-approve/deny the rest of this tool's
                 calls for the conversation so the agent isn't gated per call.
                 Withheld when the bundle requires a decision per call. */}
-            {approval.noSessionApproval ? null : (
+            {approval.noSessionApproval || draft ? null : (
               <label className="flex items-center gap-1.5 text-[0.72rem] text-[var(--color-card-text-muted)]">
                 <input
                   type="checkbox"
@@ -1191,6 +1270,8 @@ export function ApprovalCard({
               />
             )
           ) : null}
+          {approval.emailEdit ? <OriginalEmail approval={approval} edit={approval.emailEdit} /> : null}
+          {editing.unsent ? <EmailEditUnsent approvalId={approval.id} draft={editing.unsent} status={approval.status} /> : null}
           {isTimedOutApproval(approval) ? (
             <AskAgainButton approval={approval} onAskAgain={onAskAgain} />
           ) : null}
@@ -1198,6 +1279,144 @@ export function ApprovalCard({
       )}
     </div>
   );
+}
+
+// useEmailEditing is an email card's edit mode: the open draft while the card
+// waits, or, once it closed another way, the draft that was never sent.
+type EmailEditing = {
+  canEdit: boolean;
+  draft: EmailDraft | undefined;
+  unsent: EmailDraft | undefined;
+  // True right after Edit or Cancel edit is pressed here, so the focus
+  // follows the control that went away and is never taken otherwise.
+  focusFirst: boolean;
+  focusEdit: boolean;
+  begin: () => void;
+  cancel: () => void;
+};
+
+function useEmailEditing(approval: Approval, onCancel: () => void): EmailEditing {
+  const { id, status, emailEdit, emailEditable } = approval;
+  const draft = useEmailDraft(id);
+  const [pressed, setPressed] = useState<"edit" | "cancel" | null>(() => (emailDraftTakesFocus(id) ? "edit" : null));
+  useEffect(() => emailDraftTookFocus(id), [id]);
+  const unsent =
+    draft && status !== "pending" && Object.keys(emailDraftChanges(draft)).length > 0 && !emailDraftWasSent(draft, emailEdit)
+      ? draft
+      : undefined;
+  const finished = draft !== undefined && status !== "pending" && unsent === undefined;
+  useEffect(() => {
+    if (finished) setEmailDraft(id, undefined);
+  }, [finished, id]);
+  return {
+    canEdit: status === "pending" && emailEditable !== undefined,
+    draft: status === "pending" ? draft : undefined,
+    unsent,
+    focusFirst: pressed === "edit",
+    focusEdit: pressed === "cancel",
+    begin: () => {
+      setPressed("edit");
+      if (emailEditable) beginEmailDraft(id, emailEditable);
+    },
+    cancel: () => {
+      setPressed("cancel");
+      setEmailDraft(id, undefined);
+      onCancel();
+    },
+  };
+}
+
+function EditEmailButton({ editing, disabled }: { editing: EmailEditing; disabled: boolean }) {
+  const ref = useRef<HTMLButtonElement | null>(null);
+  const { focusEdit } = editing;
+  useEffect(() => {
+    if (focusEdit) ref.current?.focus();
+  }, [focusEdit]);
+  const button = useDisabledKeepsFocus({ disabled, onClick: editing.begin });
+  return (
+    <button
+      ref={ref}
+      type="button"
+      data-testid="email-edit-open"
+      className="rounded-[var(--radius-md)] border border-[var(--color-border-strong)] px-3 py-1.5 text-[0.75rem] text-[var(--color-text-secondary)] transition hover:text-[var(--color-text-primary)] disabled:opacity-50 aria-disabled:opacity-50"
+      {...button}
+    >
+      {tr("Edit…")}
+    </button>
+  );
+}
+
+// The person pressed Stop on a running call, which its result may not say.
+function StoppedLine() {
+  return (
+    <p data-testid="approval-stopped" className="mt-0.5 min-w-0 text-[0.75rem] text-[var(--color-warning-text)]">
+      {tr("You pressed Stop while this ran, so it may have run only in part. The result says what ran.")}
+    </p>
+  );
+}
+
+function EditedChip() {
+  return (
+    <StatusChip tone="neutral" testId="email-edited">
+      {tr("Edited\u0004email")}
+    </StatusChip>
+  );
+}
+
+// asEdited lays an edited email's fields over the staged summary.
+function asEdited(summary: Approval["summary"], edit: EmailEdit | undefined): Approval["summary"] {
+  if (!edit) return summary;
+  const { body, ...rest } = edit;
+  return { ...summary, ...rest, ...(body !== undefined ? { content: body, preview: body, content_overflow: false } : {}) };
+}
+
+// An edited email's fields as text: what was sent, and what they replaced.
+function sentFields(edit: EmailEdit): Partial<Record<EmailEditField, string>> {
+  return Object.fromEntries(
+    EMAIL_EDIT_FIELDS.filter((f) => edit[f] !== undefined).map((f) => {
+      const v = edit[f];
+      return [f, Array.isArray(v) ? v.join(", ") : v];
+    }),
+  );
+}
+
+// OriginalEmail is the staged version of the fields the person changed, closed
+// to start with: the card itself shows the email as it was sent.
+function OriginalEmail({ approval, edit }: { approval: Approval; edit: EmailEdit }) {
+  const { summary } = approval;
+  const staged: Partial<Record<EmailEditField, string>> = {
+    to: toRecipientList(summary.to),
+    cc: toRecipientList(summary.cc),
+    bcc: toRecipientList(summary.bcc),
+    subject: summary.subject ?? "",
+    body: summary.content ?? summary.preview ?? "",
+  };
+  const values = Object.fromEntries(EMAIL_EDIT_FIELDS.filter((f) => edit[f] !== undefined).map((f) => [f, staged[f]]));
+  return (
+    <details data-testid="email-original" className="mt-2 min-w-0">
+      <summary className="cursor-pointer text-[0.72rem] text-[var(--color-card-text-muted)] hover:text-[var(--color-text-secondary)]">
+        {tr("Original email")}
+      </summary>
+      <div className="mt-1 min-w-0">
+        <EmailFieldList values={values} />
+      </div>
+    </details>
+  );
+}
+
+// editRefusal is why the server did not accept an edited email, in full: the
+// reason can name an address or quote the connector's own check, which the
+// one-line failure message would cut.
+async function editRefusal(response: Response): Promise<string | null> {
+  let body = "";
+  try {
+    body = (await response.clone().text()).trim();
+  } catch {
+    return null;
+  }
+  if (!body || body.startsWith("<")) return null;
+  const text = Array.from(localizeError(body));
+  return text.length > 1000 ? `${text.slice(0, 1000).join("")}…` : text.join("");
 }
 
 // readableTitle is a readable card's header line: the describer's plain-words
@@ -1256,6 +1475,9 @@ function GenericActionCard({
   body,
   submitting,
   submitError,
+  editing,
+  editError,
+  onSendEdited,
   onResolve,
   onStop,
   applyAll,
@@ -1270,6 +1492,11 @@ function GenericActionCard({
   body?: ReactNode;
   submitting: "send" | "cancel" | null;
   submitError: string | null;
+  // A template email lands here; its fields are edited as the email card's are
+  // (docs/APPROVAL-EMAIL-EDIT.md).
+  editing: EmailEditing;
+  editError: string | null;
+  onSendEdited: (draft: EmailDraft) => void;
   // approvedValues narrows the approval (docs/APPROVAL-NARROWING.md).
   onResolve: (approved: boolean, approvedValues?: string[]) => void;
   // Stop a running call of a tool in critical_tool_stop (docs/APPROVAL-STOP.md).
@@ -1282,6 +1509,7 @@ function GenericActionCard({
   const [detailsOpen, setDetailsOpen] = useState(false);
   const detailsId = useId();
   const executing = approvalIsExecuting(approval);
+  const draft = executing ? undefined : editing.draft;
   const countdown = useApprovalCountdown(approval.expiresAt, approval.status, executing);
   // A narrowable card (critical_tool_narrowable_args): rows the person may
   // untick before approving. Inactive for every other card.
@@ -1550,15 +1778,12 @@ function GenericActionCard({
       <div className="mb-2 flex min-w-0 items-center gap-2">
         <span aria-hidden>{record ? record.icon : "🛠️"}</span>
         <span data-testid="generic-action-title" className="min-w-0 break-words font-medium">{title}</span>
+        {approval.emailEdit ? <EditedChip /> : null}
       </div>
       {/* A narrowed approval says so on every settled or running card, with
           or without a readable card (docs/APPROVAL-NARROWING.md). */}
       {narrowedLine}
-      {stopped ? (
-        <p data-testid="approval-stopped" className="mt-0.5 min-w-0 text-[0.75rem] text-[var(--color-warning-text)]">
-          {tr("You pressed Stop while this ran, so it may have run only in part. The result says what ran.")}
-        </p>
-      ) : null}
+      {stopped ? <StoppedLine /> : null}
 
       {readable ? (
         <>
@@ -1580,8 +1805,25 @@ function GenericActionCard({
       ) : (
         <>
           {toolHeader}
-          {argsBlock}
+          {approval.emailEdit ? (
+            <>
+              <EmailFieldList values={sentFields(approval.emailEdit)} />
+              <details data-testid="email-original" className="mt-2 min-w-0">
+                <summary className="cursor-pointer text-[0.72rem] text-[var(--color-card-text-muted)] hover:text-[var(--color-text-secondary)]">
+                  {tr("Original email")}
+                </summary>
+                <div className="mt-1 min-w-0">{argsBlock}</div>
+              </details>
+            </>
+          ) : (
+            argsBlock
+          )}
           {rawCallBlock}
+          {draft ? (
+            <div className="mt-3">
+              <EmailEditFields approvalId={approval.id} draft={draft} readOnly={submitting !== null} focusFirst={editing.focusFirst} />
+            </div>
+          ) : null}
         </>
       )}
 
@@ -1597,31 +1839,42 @@ function GenericActionCard({
           />
         ) : (
         <div className="mt-3 flex flex-col gap-2">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              className="rounded-[var(--radius-md)] bg-[var(--color-primary-fill)] px-3 py-1.5 text-[0.75rem] font-medium text-[var(--color-on-primary-fill)] transition enabled:hover:bg-[var(--color-primary-fill-hover)] disabled:opacity-50"
-              disabled={submitting !== null || countdown.expired}
-              onClick={() => onResolve(true)}
-            >
-              {submitting === "send" ? tr("Running…") : applyAll ? tr("Approve + allow all") : tr("Approve & run")}
-            </button>
-            <button
-              type="button"
-              className="rounded-[var(--radius-md)] border border-[var(--color-border-strong)] px-3 py-1.5 text-[0.75rem] text-[var(--color-text-secondary)] transition hover:text-[var(--color-text-primary)] disabled:opacity-50"
-              disabled={submitting !== null || countdown.expired}
-              onClick={() => onResolve(false)}
-            >
-              {submitting === "cancel" ? tr("Cancelling…") : applyAll ? tr("Deny + block all") : tr("Cancel")}
-            </button>
-          </div>
+          {draft ? (
+            <EmailEditActions
+              submitting={submitting}
+              expired={countdown.expired}
+              error={editError}
+              onSend={() => onSendEdited(draft)}
+              onCancelEdit={editing.cancel}
+            />
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className="rounded-[var(--radius-md)] bg-[var(--color-primary-fill)] px-3 py-1.5 text-[0.75rem] font-medium text-[var(--color-on-primary-fill)] transition enabled:hover:bg-[var(--color-primary-fill-hover)] disabled:opacity-50"
+                disabled={submitting !== null || countdown.expired}
+                onClick={() => onResolve(true)}
+              >
+                {submitting === "send" ? tr("Running…") : applyAll ? tr("Approve + allow all") : tr("Approve & run")}
+              </button>
+              <button
+                type="button"
+                className="rounded-[var(--radius-md)] border border-[var(--color-border-strong)] px-3 py-1.5 text-[0.75rem] text-[var(--color-text-secondary)] transition hover:text-[var(--color-text-primary)] disabled:opacity-50"
+                disabled={submitting !== null || countdown.expired}
+                onClick={() => onResolve(false)}
+              >
+                {submitting === "cancel" ? tr("Cancelling…") : applyAll ? tr("Deny + block all") : tr("Cancel")}
+              </button>
+              {editing.canEdit ? <EditEmailButton editing={editing} disabled={submitting !== null || countdown.expired} /> : null}
+            </div>
+          )}
           <ApprovalSeatBadge server={approval.mcpServer} account={approval.mcpAccount} action="run" />
           <ApprovalCountdown remaining={countdown.remaining} expired={countdown.expired} />
           <ApprovalSubmitError message={submitError} />
           {countdown.expired ? <AskAgainButton approval={approval} onAskAgain={onAskAgain} /> : null}
           {/* Batch approval (#300), same contract as the email card —
               withheld when the bundle requires a decision per call. */}
-          {approval.noSessionApproval ? null : (
+          {approval.noSessionApproval || draft ? null : (
             <label className="flex items-center gap-1.5 text-[0.72rem] text-[var(--color-card-text-muted)]">
               <input
                 type="checkbox"
@@ -1639,6 +1892,7 @@ function GenericActionCard({
       ) : (
         <>
           {approval.resultText ? <ApprovalResult text={approval.resultText} /> : null}
+          {editing.unsent ? <EmailEditUnsent approvalId={approval.id} draft={editing.unsent} status={approval.status} /> : null}
           {timedOut ? <AskAgainButton approval={approval} onAskAgain={onAskAgain} /> : null}
         </>
       )}
@@ -2680,7 +2934,8 @@ function EmailPreview({
   contentOverflow: boolean;
   onViewportChange: (v: PreviewViewport) => void;
   onInboxChange: (i: PreviewInbox) => void;
-  onShowRawChange: (v: boolean) => void;
+  // Absent hides the source toggle: the source is already on screen.
+  onShowRawChange?: (v: boolean) => void;
 }) {
   const viewportPx = PREVIEW_WIDTHS[viewport];
   // The stage is chrome AROUND the iframe, not part of the email, so it tracks
@@ -2823,13 +3078,15 @@ function EmailPreview({
             </SegGroup>
           ) : null}
         </div>
-        <button
-          type="button"
-          className="underline text-[var(--color-card-text-muted)] hover:text-[var(--color-text-primary)]"
-          onClick={() => onShowRawChange(!showRaw)}
-        >
-          {showRaw ? tr("Hide source") : tr("Show source")}
-        </button>
+        {onShowRawChange ? (
+          <button
+            type="button"
+            className="underline text-[var(--color-card-text-muted)] hover:text-[var(--color-text-primary)]"
+            onClick={() => onShowRawChange(!showRaw)}
+          >
+            {showRaw ? tr("Hide source") : tr("Show source")}
+          </button>
+        ) : null}
       </div>
 
       {overflowNotice ? (

@@ -108,6 +108,11 @@ func (s *stageStore) CreateApproval(_ context.Context, conv, user, tool, call, a
 	return s.created, nil
 }
 
+func (s *stageStore) SetApprovalEmailEditable(_ context.Context, _, _, offer string) (bool, error) {
+	s.created.EmailEditableJSON = offer
+	return true, nil
+}
+
 // ListChatSchedules: the chat has no patrol, so a resume turn is not a
 // patrol's (approvalStager.isPatrolOrPatrolResume).
 func (s *stageStore) ListChatSchedules(context.Context, string, string, bool) ([]store.ChatSchedule, error) {

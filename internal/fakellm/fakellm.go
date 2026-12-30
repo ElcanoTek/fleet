@@ -42,6 +42,9 @@
 // seeded with different echoes get different first-assistant replies — and so
 // different sidebar titles — which the live conversation-management specs rely
 // on to tell conversations apart.
+//
+// An "[[quote:TEXT]]" marker answers with the earlier line of the conversation
+// that holds TEXT, so a spec can check what the model was sent.
 package fakellm
 
 import (
@@ -146,6 +149,13 @@ var scenarioMarker = regexp.MustCompile(`\[\[scenario:([^\]]+)\]\]`)
 // The last marker in the message list wins, so an edited/resent turn echoes its
 // new text. An echo marker takes precedence over any scenario marker.
 var echoMarker = regexp.MustCompile(`\[\[echo:([^\]]+)\]\]`)
+
+// quoteMarker matches "[[quote:TEXT]]" in a prompt: the reply is the earlier
+// line of the conversation that holds TEXT, as the model was sent it. A live
+// spec uses it to check what the model reads in its next turn (a card's
+// outcome, say). The reply starts with FAKELLM_QUOTE, so it cannot be mistaken
+// for the same text elsewhere on the page.
+var quoteMarker = regexp.MustCompile(`\[\[quote:([^\]]+)\]\]`)
 
 // Server is the configured fake. It is safe for concurrent use.
 type Server struct {
@@ -297,6 +307,15 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if text, ok := quoteText(req.Messages); ok {
+		if !req.Stream {
+			s.jsonText(w, req.Model, text, defaultPromptTokens)
+			return
+		}
+		s.streamText(w, r, req.Model, text, 0, defaultPromptTokens)
+		return
+	}
+
 	name, sc := s.selectScenario(req.Messages)
 	s.mu.Lock()
 	s.hits[name]++
@@ -394,6 +413,28 @@ func echoText(msgs []chatMessage) (string, bool) {
 		}
 	}
 	return found, ok
+}
+
+// quoteText answers the newest "[[quote:TEXT]]" marker: the last line before the
+// message that carries it which holds TEXT, or a fixed sentence when there is
+// none.
+func quoteText(msgs []chatMessage) (string, bool) {
+	for asked := len(msgs) - 1; asked >= 0; asked-- {
+		mt := quoteMarker.FindStringSubmatch(contentText(msgs[asked].Content))
+		if mt == nil {
+			continue
+		}
+		found := "FAKELLM_QUOTE: nothing in this conversation says that."
+		for _, m := range msgs[:asked] {
+			for line := range strings.Lines(contentText(m.Content)) {
+				if strings.Contains(line, mt[1]) {
+					found = "FAKELLM_QUOTE: " + strings.TrimSpace(line)
+				}
+			}
+		}
+		return found, true
+	}
+	return "", false
 }
 
 func (s *Server) defaultScenario() Scenario {

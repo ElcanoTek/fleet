@@ -650,6 +650,20 @@ func summarizeSendEmailInput(toolName, rawInput, convID string, ownPrivate bool,
 		// Private box starts ticked (approval_private.go).
 		out["private"] = true
 	}
+	if copies := emailCopies(parseCallInput(rawInput)); len(copies) > 0 {
+		// Recipients or text the call carries a second time, under another
+		// name: the connector decides which it sends, so the card shows both.
+		shown := make([]map[string]string, 0, len(copies))
+		for _, c := range copies {
+			text, isText := c.value.(string)
+			if !isText {
+				b, _ := json.Marshal(c.value)
+				text = string(b)
+			}
+			shown = append(shown, map[string]string{"name": c.name, "text": capBytes(text, maxContentBytes)})
+		}
+		out["copies"] = shown
+	}
 	return out
 }
 

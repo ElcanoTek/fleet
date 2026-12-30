@@ -69,6 +69,7 @@ web/playwright-report/
 .e2e-bin/
 .e2e-run/
 web/.e2e-live.env
+web/.e2e-live.env.mail.jsonl
 .e2e-verify-live.lock
 # Stray local fleet runtime files
 /fake-llm

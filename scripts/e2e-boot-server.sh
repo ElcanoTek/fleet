@@ -12,6 +12,7 @@
 #   1. Postgres        — local instance or $E2E_DATABASE_DSN; fresh chat+sched DBs
 #   2. sandbox image   — built locally (or pulled; see CI) → $FLEET_SANDBOX_IMAGE
 #   3. fake-llm        — cmd/fake-llm on $FAKE_LLM_ADDR (OpenRouter wire fake)
+#                        and fake-mail, the bundle's outgoing mail connector
 #   4. fleet           — cmd/fleet: chat :$CHAT_PORT, orchestrator :$ORCH_PORT,
 #                        and the browser tier (the embedded SPA + /api) on
 #                        :$WEB_PORT — the web bundle is built first and compiled in
@@ -360,6 +361,7 @@ build_binaries() {
   # is the operator CLI (user provisioning below). No separate admin binary needed.
   go_build_retry "$BIN_DIR/fleet"    ./cmd/fleet    fleet    || die "go build fleet failed (see $LOG_DIR/build.log)"
   go_build_retry "$BIN_DIR/fake-llm" ./cmd/fake-llm fake-llm || die "go build fake-llm failed (see $LOG_DIR/build.log)"
+  go_build_retry "$BIN_DIR/fake-mail" ./cmd/fake-mail fake-mail || die "go build fake-mail failed (see $LOG_DIR/build.log)"
 }
 
 # ── 3. ensure the sandbox image, then probe it ──
@@ -465,6 +467,36 @@ start_fake_llm() {
 }
 
 # ── 5. boot fleet (both listeners) ──
+
+# client_bundle prints the client bundle fleet runs with: the generic one,
+# plus the fake outgoing mail service (cmd/fake-mail) as its only connector.
+# What it is asked to send lands in $E2E_ENV_FILE.mail.jsonl, where a spec
+# reads it. The canary keeps the generic bundle: it checks the real provider.
+client_bundle() {
+  if [[ "$E2E_CANARY" == "1" ]]; then
+    printf '%s' "$REPO_ROOT/config/default"
+    return
+  fi
+  local bundle="$WORKSPACE_BASE/bundle" outbox
+  outbox="$(cd "$(dirname "$E2E_ENV_FILE")" && pwd)/$(basename "$E2E_ENV_FILE").mail.jsonl"
+  : >"$outbox"
+  rm -rf "$bundle"
+  cp -R "$REPO_ROOT/config/default" "$bundle"
+  grep -qx 'mcp_servers: \[\]' "$bundle/manifest.yaml" || die "config/default/manifest.yaml has no 'mcp_servers: []' line to add the fake mail service to"
+  awk -v cmd="$BIN_DIR/fake-mail" -v outbox="$outbox" '
+    $0 == "mcp_servers: []" {
+      print "mcp_servers:"
+      print "  - name: fakemail"
+      print "    type: stdio"
+      print "    command: \"" cmd "\""
+      print "    args: [\"-outbox\", \"" outbox "\"]"
+      print "    always: true"
+      next
+    }
+    { print }' "$REPO_ROOT/config/default/manifest.yaml" >"$bundle/manifest.yaml"
+  printf '%s' "$bundle"
+}
+
 start_fleet() {
   mkdir -p "$DATA_DIR" "$WORKSPACE_DIR"
   local web_addr="127.0.0.1:$WEB_PORT"
@@ -485,6 +517,8 @@ start_fleet() {
     default_model="anthropic/claude-opus-4.8"
     log "fleet: booting chat :$CHAT_PORT + orchestrator :$ORCH_PORT (LLM → fake)"
   fi
+  local bundle
+  bundle="$(client_bundle)"
   # The agent loop runs in-process on the host (the only runtime); tool calls run
   # in the real podman sandbox. The host-local fake LLM is reachable directly.
   #
@@ -495,7 +529,7 @@ start_fleet() {
   # run's empty database. The attachment directory is also set outright. exec
   # keeps the background job's pid fleet's own.
   ( cd "$DATA_DIR" && \
-  FLEET_CLIENT_CONFIG_DIR="$REPO_ROOT/config/default" \
+  FLEET_CLIENT_CONFIG_DIR="$bundle" \
   FLEET_SERVER_ADDR="127.0.0.1:$CHAT_PORT" \
   FLEET_ORCHESTRATOR_ADDR="127.0.0.1:$ORCH_PORT" \
   FLEET_WEB_ADDR="$web_addr" \

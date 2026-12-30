@@ -29,6 +29,7 @@ var directOutputAllowed = map[string]string{
 	"cmd/fleet/mcp_probe.go":          "`fleet mcp test` CLI report",
 	"cmd/fleet/validate_config.go":    "`fleet validate-config` CLI report",
 	"cmd/fleet-bench/":                "benchmark harness binary, prints its results",
+	"cmd/fake-mail/":                  "test-only MCP server: its protocol frames ride its own stdin/stdout",
 	"cmd/sandbox-probe/":              "sandbox probe harness binary, prints its results",
 }
 

@@ -1488,7 +1488,7 @@ rules below are about the first kind.
 
 | Card | When it appears | Your choices |
 | --- | --- | --- |
-| Send this email? | The assistant has drafted a message and wants to send it. The card shows the sender, the subject, and the To, Cc, and Bcc recipients each on their own line, lists every file that goes out with it by name, inline images included (visible even with the body collapsed), and shows the body (for HTML emails that exceed the preview height — or on a phone, where the collapsed preview lets vertical scrolling pass through — press **Expand full email** / **Collapse email preview** to view or interact with the full message). If the email's header logo (`cid:brand-logo`) has no attached file, the card, like an **Email preview** card, shows your workspace's own logo in its place when it has one. That is for the preview only: a logo you see in the body but not in the list of files is not attached and will not be sent, and the email service may refuse the email until the assistant attaches it. When your workspace keeps a team Outbox, every email sent is saved there; tick **Private: don't save to the Outbox** before **Send** to keep this one out (it starts ticked when you asked the assistant to keep the email private). | **Send** · **Cancel** |
+| Send this email? | The assistant has drafted a message and wants to send it. The card shows the sender, the subject, and the To, Cc, and Bcc recipients each on their own line, lists every file that goes out with it by name, inline images included (visible even with the body collapsed), and shows the body (for HTML emails that exceed the preview height — or on a phone, where the collapsed preview lets vertical scrolling pass through — press **Expand full email** / **Collapse email preview** to view or interact with the full message). If the email's header logo (`cid:brand-logo`) has no attached file, the card, like an **Email preview** card, shows your workspace's own logo in its place when it has one. That is for the preview only: a logo you see in the body but not in the list of files is not attached and will not be sent, and the email service may refuse the email until the assistant attaches it. When your workspace keeps a team Outbox, every email sent is saved there; tick **Private: don't save to the Outbox** before **Send** to keep this one out (it starts ticked when you asked the assistant to keep the email private). To correct the email yourself, press **Edit…** (see [Edit an email before it is sent](#edit-an-email-before-it-is-sent)). | **Send** · **Edit…** · **Cancel** |
 | Email preview | The assistant wants to show you a draft without sending it. It is never counted as waiting for your approval, and once settled it reads **Draft dismissed**, or **Replaced by a newer draft** when the assistant showed a newer one (with the same **Light** / **Dark** inbox toggle, **Mobile** / **Desktop** size toggle on wide screens, **Show source**, and **Expand full email** / **Collapse email preview** controls). | **Dismiss** — display-only by design |
 | Run this shell command? | A command the platform treats as risky. | **Approve & run** · **Cancel** |
 | Run "Connector studio"? · Run "Playwright browser"? | The assistant wants its built-in browser to type, click, press a key or choose an option on a page, usually while building a connection. The card lists each step in words, names where a password comes from (the form field you filled in) instead of showing it, and when the steps run in a live browser session shows the site the session started on and the site its page is on now, with a note when they differ. The call's own arguments, with the same values hidden, are under **Details**. | **Approve & run** · **Cancel** |
@@ -1595,6 +1595,8 @@ approve**, one row per action, each with a checkbox, its own plain-words card
 or arguments, and the account it runs as. **Approve all (k)** runs the k checked
 actions and declines the unchecked ones in one decision; **Cancel all**
 declines them all; **One at a time** shows the usual separate cards instead.
+An email in the group has its own **Edit…**, which opens it as a separate card;
+**Approve all** is off while a checked email has changes you have not sent.
 The countdown shows the earliest deadline among them; if it expires, the banner
 offers **Review one at a time** so you can switch to the individual cards,
 retry any expired actions, and decide any that are still pending. Once decided, each action
@@ -1685,6 +1687,35 @@ went out, or the service reported an error of its own), the card says its
 outcome is unknown instead: check the other system before running it again.
 The same goes for an action that was still running when Fleet restarted: after
 the restart its card says its outcome is unknown, not that it ran.
+
+### Edit an email before it is sent
+
+When a **Send this email?** card has a typo or the wrong recipient, press
+**Edit…** and correct it there, instead of asking the assistant to write it
+again. You can change **To**, **Cc**, **Bcc**, **Subject** and the body, then
+press **Send edited email**. **Cancel edit** goes back to the email as it was.
+The sender and the attachments stay the same.
+
+- If something is wrong (an address that is not one, an empty subject, a rule
+  of the email service), nothing is sent: the card says what to change and
+  keeps your text.
+- The body keeps its format. A plain-text body stays plain text. A simple HTML
+  body is edited as HTML, with a preview below as you type. An email with a
+  designed layout can have its recipients and subject changed, but not its
+  text: press **Cancel** and ask the assistant for that. The text of a template
+  email that is not on the card cannot be edited either. Nor can recipients or
+  text that the email carries a second time in another field: the card shows
+  that copy and says so.
+- Your changes stay on the card when you scroll away or open another chat, but
+  not when you reload or close the page. If the card times out, or is decided
+  in another window first, your changes are not sent; the card says so and keeps
+  your text there to copy.
+- An edit is for that one email. It does not change later ones.
+
+The card then shows the email as it was sent, marked **Edited**, with the
+replaced parts under **Original email**. The assistant is told what you
+changed. An email without **Edit…** cannot be edited on its card in your
+workspace.
 
 ### Two gentler cards
 

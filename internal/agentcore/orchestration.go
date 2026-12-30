@@ -1179,7 +1179,7 @@ func (o *orchestrationState) checkEmailSafety(toolName, toolCallID, rawInput str
 	if !isEmailSendTool(toolName) {
 		return false, ""
 	}
-	if hasUnresolvedToolPlaceholder(rawInput) {
+	if HasUnresolvedToolPlaceholder(rawInput) {
 		return true, "send_email argument contains an unresolved ${tool:…} placeholder. The agent runtime does NOT substitute that syntax; paste the actual value into the tool arguments instead."
 	}
 	o.mu.Lock()
@@ -1763,9 +1763,9 @@ func (o *orchestrationState) checkSkillProposal(toolName, toolCallID, rawInput s
 		})
 }
 
-// hasUnresolvedToolPlaceholder detects ${tool:…} binding tokens the model
+// HasUnresolvedToolPlaceholder detects ${tool:…} binding tokens the model
 // occasionally invents; never intentional content.
-func hasUnresolvedToolPlaceholder(rawInput string) bool {
+func HasUnresolvedToolPlaceholder(rawInput string) bool {
 	return strings.Contains(rawInput, "${tool:") || strings.Contains(rawInput, "${TOOL:")
 }
 

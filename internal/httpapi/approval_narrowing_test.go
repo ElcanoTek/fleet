@@ -118,7 +118,7 @@ func (c *narrowChild) CallMCP(ctx context.Context, _, tool string, args map[stri
 
 // narrowServer wires a Server whose approved calls cross the real broker
 // protocol to child.
-func narrowServer(t *testing.T, st chatStore, child *narrowChild) *Server {
+func narrowServer(t *testing.T, st chatStore, child mcpbroker.Backend) *Server {
 	t.Helper()
 	clientConn, serverConn := net.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -936,7 +936,7 @@ func TestApprovalRecoveryText_FitsTheMinimumOutputLimit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		text := store.ApprovalRecoveryText(string(record), stoppable)
+		text := store.ApprovalRecoveryText(string(record), "", stoppable)
 		want := store.ApprovalRecoveryOutcome + "\n\n" + narrowingNote(n)
 		if stoppable {
 			want += "\n\n" + store.ApprovalStopRecoveredNote

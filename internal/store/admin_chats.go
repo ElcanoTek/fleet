@@ -609,7 +609,7 @@ func decodeTranscriptContent(e *AdminTranscriptEntry, content []byte) {
 	case "tool_result":
 		var c agent.ToolResultContent
 		if json.Unmarshal(content, &c) == nil {
-			e.Tool, e.Text, e.IsErr, e.NotRun = c.Name, c.Text, c.IsErr, c.NotRun
+			e.Tool, e.Text, e.IsErr, e.NotRun = c.Name, PersonToolResultText(c), c.IsErr, c.NotRun
 		}
 	}
 }

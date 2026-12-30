@@ -41,6 +41,7 @@ import {
   type ToolCallState,
   type TurnOutcome,
 } from "./history";
+import { parseEmailEditable } from "./emailEdit";
 import {
   answersPrompt,
   askingAfterSends,
@@ -3014,6 +3015,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         narrowable?: unknown;
         stoppable?: boolean;
         private_option?: boolean;
+        email_editable?: unknown;
+        frozen_args?: unknown;
       };
       // send_email cards can land below an expanded preview iframe — queue
       // a scroll-into-view so the user sees the action card without
@@ -3042,6 +3045,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           narrowable: parseApprovalNarrowable(p.narrowable),
           stoppable: p.stoppable === true || undefined,
           privateOption: p.private_option === true || undefined,
+          emailEditable: parseEmailEditable(p.email_editable, p.frozen_args),
         }),
       );
       return;

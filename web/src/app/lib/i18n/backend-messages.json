@@ -146,6 +146,7 @@
     "an archive request's payload is \"archive\" or \"unarchive\"",
     "an archived chat can't be shared with your team; unarchive it first",
     "an archived or Lockdown chat can't be transferred",
+    "an edited email is approved for this send only; use scope once",
     "answer carries a secret-like value; refused",
     "answer has no \"groups\" list",
     "answering a task is limited to its creator or an admin credential",
@@ -233,6 +234,9 @@
     "email has a character an address may not hold: a control or format character, or a look-alike of an ASCII letter",
     "email required",
     "email template not found",
+    "email_edits cannot be combined with a narrowed approval",
+    "email_edits goes with an approval; to decline, send approved false without it",
+    "email_edits is null: send the edited fields, or leave it out to send the email as staged",
     "empty approval id",
     "empty card",
     "empty memory patch",
@@ -566,16 +570,25 @@
     "the assistant could not draft this patrol; try again or edit the draft yourself",
     "the assistant could not review your memories; try again",
     "the authorization server no longer recognizes this client — reconnect required",
+    "the body can only use simple HTML tags such as \u003cp\u003e, \u003cbr\u003e, \u003cstrong\u003e, \u003cul\u003e and \u003ca href\u003e, without styles: remove the others",
+    "the body contains a character that changes the direction of the text: type that part again without it",
+    "the body contains a control character: type that part again without it",
+    "the body is empty: write the email's text",
+    "the body is longer than 1 MiB: shorten it",
+    "the body is plain text and cannot contain HTML tags: remove them",
     "the browser session has ended",
     "the chat is archived or Lockdown",
     "the chat made with this client_request_id was deleted; retry with a new one",
     "the chat no longer exists",
     "the chat rollout failed after 1 scheduled task was updated; run the rollout again",
     "the chat was moved since",
+    "the connector does not accept one of the edited values",
     "the connectors in mcp_servers could not be checked; try again",
     "the conversation's input queue is full; try again once it drains",
     "the deletion did not complete and the account could not be read back; its files are held until that is confirmed, and the next maintenance pass puts them back or removes them",
     "the deletion was interrupted before it started; nothing was deleted",
+    "the email has no recipient: add at least one address in To",
+    "the email still holds a \"${tool:\" placeholder that nothing will fill in: replace it with the actual text",
     "the input could not be withdrawn from the queue",
     "the login expired and the authorization server issued no refresh token — reconnect to use",
     "the logo is larger than 1 MB",
@@ -599,6 +612,8 @@
     "the server is reconnecting to its database; try again",
     "the sign-in tagline is too long (240 characters at most)",
     "the sign-in title is too long (120 characters at most)",
+    "the subject contains a line break or a hidden character: type it again without it",
+    "the subject is empty: write one",
     "the summary could not be saved; try again",
     "the turn ended before its input was saved",
     "the turn ended unexpectedly due to an internal error",
@@ -608,10 +623,12 @@
     "this API key was minted for an earlier account under this email, or before the account existed; mint a new key for the account (fleet sched apikey create \u003cname\u003e --type user --user \u003cemail\u003e)",
     "this SVG has scripts, embedded pages or links to other sites; export it as a plain SVG or use a PNG",
     "this account no longer exists",
+    "this action cannot be edited here: approve or decline it as it is",
     "this action cannot be narrowed: approve or decline it whole",
     "this action cannot be stopped once it runs",
     "this action is not running: decline it instead",
     "this authorization server requires a client secret (it accepts no public clients) — add the OAuth client's secret along with its client ID",
+    "this card does not offer editing one of the changed fields: reload it and try again",
     "this chat is archived; unarchive it before running a patrol or timer",
     "this chat is archived; unarchive it before starting a patrol or timer",
     "this chat is being deleted",
@@ -669,7 +686,8 @@
     "workspace zip exceeds size cap",
     "you are not in a team yet — create one in Settings → Team (or ask an admin to add you to an existing team), then share this project",
     "you are not in a team yet, so there is nobody to share this chat with",
-    "you are not in a team, so there are no team chats to use this memory in"
+    "you are not in a team, so there are no team chats to use this memory in",
+    "you chose to decline emails like this one in this chat, so the edited email cannot be sent"
   ],
   "formatted": [
     {
@@ -703,6 +721,12 @@
     },
     {
       "message": "{0} is not a model slug",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "{0} is not an email address: correct it or remove it",
       "fields": [
         "%q"
       ]
@@ -1206,6 +1230,13 @@
       ]
     },
     {
+      "message": "a field has {0} recipients and at most {1} can be sent from a card: remove some",
+      "fields": [
+        "%d",
+        "%d"
+      ]
+    },
+    {
       "message": "a provider named {0} already exists",
       "fields": [
         "%q"
@@ -1687,6 +1718,18 @@
     },
     {
       "message": "email validation failed:\n  - {0}",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
+      "message": "email_edits cannot change {0}: only to, cc, bcc, subject and body can be edited",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "email_edits.{0} must be text",
       "fields": [
         "%s"
       ]
@@ -3291,6 +3334,12 @@
       ]
     },
     {
+      "message": "remove the comma or semicolon from the name in {0}",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
       "message": "removing the account's private workspace files failed: {0}; the server's hourly maintenance pass tries again",
       "fields": [
         "%s"
@@ -3719,6 +3768,12 @@
       ]
     },
     {
+      "message": "the email was edited on its card, but the record of the edit {0}; nothing was sent",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
       "message": "the message is {0} bytes; the limit is {1}",
       "fields": [
         "%d",
@@ -3745,6 +3800,12 @@
     },
     {
       "message": "the server rejected the stored credential (HTTP {0}) — reconnect, or update the key, to use",
+      "fields": [
+        "%d"
+      ]
+    },
+    {
+      "message": "the subject is longer than {0} characters: shorten it",
       "fields": [
         "%d"
       ]

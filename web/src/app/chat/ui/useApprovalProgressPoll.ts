@@ -19,6 +19,7 @@ import {
   parseApprovalNarrowed,
   parseApprovalProgress,
 } from "./history";
+import { parseEmailEdit } from "./emailEdit";
 import { conversationApprovalApiUrl } from "@/app/lib/conversationApiUrl";
 
 export const APPROVAL_PROGRESS_POLL_MS = 2000;
@@ -70,6 +71,8 @@ export function approvalFromPoll(current: Approval, data: PollAnswer): Approval 
     progress: undefined,
     // A narrowed approval's record rides the row (docs/APPROVAL-NARROWING.md).
     narrowed: parseApprovalNarrowed(row.narrowed) ?? current.narrowed,
+    // So does an edited email's (docs/APPROVAL-EMAIL-EDIT.md).
+    emailEdit: parseEmailEdit(row.email_edit) ?? current.emailEdit,
     stopping: undefined,
     // Only a stop the server recorded (docs/APPROVAL-STOP.md).
     stopped: row.stopped === true || undefined,
