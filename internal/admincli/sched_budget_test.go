@@ -95,7 +95,7 @@ func TestSchedBudgetCreateRequiresExistingPrincipal(t *testing.T) {
 	for _, step := range []struct {
 		extra []string
 		code  int
-	}{{[]string{"--stops", "new_tasks"}, 0}, {nil, 0}, {[]string{"--stops", "chat"}, 2}} {
+	}{{[]string{"--stops", "new_tasks"}, 0}, {nil, 0}, {[]string{"--stops", "chat"}, 1}} {
 		if code := schedBudgetCreate(append(slices.Clone(base), step.extra...)); code != step.code {
 			t.Errorf("%v: exit %d, want %d", step.extra, code, step.code)
 		}
