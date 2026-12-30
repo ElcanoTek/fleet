@@ -65,6 +65,7 @@ import { type EmailGrantChoice, emailGrantChoices, refreshEmailGrants } from "./
 import {
   EmailGrantGiven,
   EmailGrantHeld,
+  EmailGrantNotWithPrivate,
   type EmailGrantPick,
   EmailGrantPicker,
   EmailGrantReceipt,
@@ -639,14 +640,19 @@ export function ApprovalCard({
   // "allow all" exclude each other: one decision, one scope.
   const [grantPick, setGrantPick] = useState<EmailGrantPick>("off");
   const [grantGiven, setGrantGiven] = useState<EmailGrantChoice | undefined>(undefined);
-  const grantChoices = approval.status === "pending" && !executing && !applyAll ? emailGrantChoices(approval.emailGrantOffer, editing.draft) : null;
+  const grantPossible = approval.status === "pending" && !executing && !applyAll ? emailGrantChoices(approval.emailGrantOffer, editing.draft) : null;
+  // The assistant's next email comes as Private as this one was staged.
+  const privateChanged = privateSend !== (approval.summary?.private === true);
+  const grantChoices = privateChanged ? null : grantPossible;
   const emailGrant = pickedEmailGrant(grantChoices, grantPick);
   const emailGrantControls =
-    approval.emailGrantHeld || grantChoices ? (
+    approval.emailGrantHeld || grantPossible ? (
       <>
         {approval.emailGrantHeld ? <EmailGrantHeld /> : null}
         {grantChoices ? (
           <EmailGrantPicker choices={grantChoices} pick={grantPick} onPick={setGrantPick} disabled={submitting !== null} />
+        ) : grantPossible ? (
+          <EmailGrantNotWithPrivate />
         ) : null}
       </>
     ) : null;
@@ -950,9 +956,6 @@ export function ApprovalCard({
         onStop={() => void stop()}
         applyAll={applyAll}
         onApplyAllChange={setApplyAll}
-        grantControls={emailGrantControls}
-        grantPicked={emailGrant !== undefined}
-        grantSettled={emailGrantSettled}
         onAskAgain={onAskAgain}
         onRetryFailed={onRetryFailed}
       />
@@ -1525,9 +1528,6 @@ function GenericActionCard({
   onStop,
   applyAll,
   onApplyAllChange,
-  grantControls,
-  grantPicked,
-  grantSettled,
   onAskAgain,
   onRetryFailed,
 }: {
@@ -1549,11 +1549,6 @@ function GenericActionCard({
   onStop?: () => void;
   applyAll: boolean;
   onApplyAllChange: (v: boolean) => void;
-  // "Don't ask again" on a template email (docs/EMAIL-GRANTS.md): the choice
-  // while it waits, whether one is picked, and what it says once settled.
-  grantControls?: ReactNode;
-  grantPicked?: boolean;
-  grantSettled?: ReactNode;
   onAskAgain?: (approval: Approval) => void;
   onRetryFailed?: (approval: Approval, keys: string[]) => void | Promise<void | boolean>;
 }) {
@@ -1890,7 +1885,6 @@ function GenericActionCard({
           />
         ) : (
         <div className="mt-3 flex flex-col gap-2">
-          {grantControls}
           {draft ? (
             <EmailEditActions
               submitting={submitting}
@@ -1926,7 +1920,7 @@ function GenericActionCard({
           {countdown.expired ? <AskAgainButton approval={approval} onAskAgain={onAskAgain} /> : null}
           {/* Batch approval (#300), same contract as the email card —
               withheld when the bundle requires a decision per call. */}
-          {approval.noSessionApproval || draft || grantPicked ? null : (
+          {approval.noSessionApproval || draft ? null : (
             <label className="flex items-center gap-1.5 text-[0.72rem] text-[var(--color-card-text-muted)]">
               <input
                 type="checkbox"
@@ -1943,8 +1937,7 @@ function GenericActionCard({
         )
       ) : (
         <>
-          {grantSettled}
-          {approval.resultText && !(approval.emailGrants && (record?.outcome === "ran" || record?.outcome === "running")) ? (
+          {approval.resultText ? (
             <ApprovalResult text={approval.resultText} />
           ) : null}
           {editing.unsent ? <EmailEditUnsent approvalId={approval.id} draft={editing.unsent} status={approval.status} /> : null}

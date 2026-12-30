@@ -1,17 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { useState } from "react";
 import { ApprovalCard } from "./ApprovalCards";
-import { emailGrantChoices, parseEmailGrantOffer, parseUsedEmailGrants, resetEmailGrants } from "./emailGrant";
+import { emailGrantChoices, parseEmailGrantOffer, parseUsedEmailGrants, plainAddress, resetEmailGrants } from "./emailGrant";
 import { AllEmailGrants, ChatEmailGrants } from "./EmailGrants";
 import { parseEmailEditable, setEmailDraft } from "./emailEdit";
+import { FleetNotices } from "./FleetNotices";
 import type { Approval } from "./history";
+import { isPublicMailDomain } from "./publicMailDomains";
 
 // "Don't ask again" for an email's recipients (docs/EMAIL-GRANTS.md). The card
 // must ask for exactly what it showed, never for more, and say a choice was
 // taken only when the server says so.
 
-const offer = { owner: "me@example.com", addresses: ["ann@client.example", "bo@gmail.com"], replyTo: [] };
+const offer = { owner: "me@example.com", addresses: ["ann@client.example", "bo@gmail.com"], domains: ["client.example"], replyTo: [] };
 const editable = parseEmailEditable(
   { fields: ["to", "cc", "subject"], to: ["ann@client.example"], cc: ["bo@gmail.com"], subject: "Numbers", body_format: "plain" },
   { args: { content: "Hi" }, complete: true },
@@ -109,6 +113,26 @@ describe("what a card may offer", () => {
     }
   });
 
+  // The Go rule (emailgrant.Canonical) is tested on the same file.
+  it("reads an address as the server does", () => {
+    const cases = JSON.parse(readFileSync(path.join(process.cwd(), "../internal/emailgrant/testdata/addresses.json"), "utf8")) as {
+      text: string;
+      address: string;
+    }[];
+    expect(cases.length).toBeGreaterThan(40);
+    for (const c of cases) expect(plainAddress(c.text) ?? "", JSON.stringify(c.text)).toBe(c.address);
+  });
+
+  it("offers no whole domain that belongs to a provider or to many owners", () => {
+    for (const d of ["yahoo.co.id", "hotmail.co.jp", "gmx.us", "yandex.ua", "docomo.ne.jp", "vip.qq.com", "co.uk", "com.br"]) {
+      expect(isPublicMailDomain(d), d).toBe(true);
+    }
+    for (const d of ["client.example", "client.co.uk", "yahoo.client.com", "livenation.com"]) expect(isPublicMailDomain(d), d).toBe(false);
+    // The server knows more shared endings than this list does.
+    const shared = { ...offer, addresses: ["ann@shared.example"], domains: [] };
+    expect(emailGrantChoices(shared, undefined)).toEqual({ exact: { addresses: ["ann@shared.example"], domains: [] } });
+  });
+
   it("offers only what covers the reply address too", () => {
     const away = { ...offer, addresses: ["ann@client.example"], replyTo: ["desk@client.example"] };
     expect(emailGrantChoices(away, undefined)).toEqual({ domains: { addresses: [], domains: ["client.example"] } });
@@ -116,8 +140,9 @@ describe("what a card may offer", () => {
   });
 
   it("reads nothing from a malformed frame", () => {
-    expect(parseEmailGrantOffer({ owner: "me@example.com", addresses: ["a", 1], reply_to: [] })).toBeUndefined();
-    expect(parseEmailGrantOffer({ addresses: [], reply_to: [] })).toBeUndefined();
+    expect(parseEmailGrantOffer({ owner: "me@example.com", addresses: ["a", 1], domains: [], reply_to: [] })).toBeUndefined();
+    expect(parseEmailGrantOffer({ addresses: [], domains: [], reply_to: [] })).toBeUndefined();
+    expect(parseEmailGrantOffer({ owner: "me@example.com", addresses: [], reply_to: [] })).toBeUndefined();
     expect(parseUsedEmailGrants([{ id: "g1", kind: "everyone", value: "x" }])).toBeUndefined();
   });
 });
@@ -162,6 +187,22 @@ describe("the card", () => {
     expect(calls[0].body?.email_grant).toEqual({ addresses: ["bo@gmail.com"], domains: ["client.example"] });
   });
 
+  // A choice given with Private changed would be about emails the assistant
+  // does not write, so the card would ask again next time.
+  it.each([false, true])("withholds the choice while Private is changed (staged %s), and says why", async (staged) => {
+    const calls = server();
+    const { onResolved } = renderCard({ privateOption: true, summary: { ...card().summary, private: staged } });
+    tick();
+    expect(screen.queryByTestId("email-grant-not-private")).toBeNull();
+    fireEvent.click(screen.getByTestId("approval-private"));
+    expect(screen.queryByTestId("email-grant")).toBeNull();
+    expect(screen.getByTestId("email-grant-not-private").textContent).toContain("You changed Private");
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(onResolved).toHaveBeenCalled());
+    expect(calls[0].body).toMatchObject({ private: !staged });
+    expect(calls[0].body).not.toHaveProperty("email_grant");
+  });
+
   it("declines without the choice, and claims nothing the server did not confirm", async () => {
     let calls = server();
     const { onResolved, unmount } = renderCard();
@@ -202,6 +243,23 @@ describe("the receipt and the lists", () => {
     expect(calls.find((c) => c.method === "DELETE")?.url).toBe("/api/email-grants/g1");
   });
 
+  it("reads the list once for receipts that appear together, and again after a removal", async () => {
+    const calls = server({ grants: [listed()] });
+    const reads = () => calls.filter((c) => c.url === "/api/email-grants").length;
+    for (const id of ["ap_1", "ap_2", "ap_3"]) renderCard({ ...receipt, id });
+    await waitFor(() => expect(reads()).toBe(1));
+    fireEvent.click(screen.getAllByTestId("email-grant-remove")[0]);
+    await waitFor(() => expect(screen.getAllByTestId("email-grant-removed")).toHaveLength(3));
+    expect(reads()).toBe(2);
+    renderCard({ ...receipt, id: "ap_4" });
+    await waitFor(() => expect(reads()).toBe(3));
+  });
+
+  it("says why the choices are gone after an administrator's edit", () => {
+    render(<FleetNotices notices={undefined} items={[{ kind: "email_grants_ended", text: "server text" }]} />);
+    expect(screen.getByTestId("fleet-notices").textContent).toContain("An administrator changed the instructions of a patrol here");
+  });
+
   it("keeps Remove when the server did not confirm it", async () => {
     server({ grants: [listed()], remove: 500 });
     renderCard(receipt);
@@ -230,7 +288,7 @@ describe("the receipt and the lists", () => {
     const rows = await screen.findAllByTestId("email-grant-row");
     expect(rows[0].textContent).toContain("ses · north");
     expect(rows[1].textContent).toContain("ses · south");
-    expect(rows[2].textContent).toContain("Anyone at other.example");
+    expect(rows[2].textContent).toContain("Anyone with an address at other.example");
     expect(screen.getByRole("link", { name: "Client numbers" }).getAttribute("href")).toBe("/chat?c=conv_1");
   });
 

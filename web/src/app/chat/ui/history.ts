@@ -1126,6 +1126,8 @@ export function contextCompactedFromRecords(records: unknown): ContextCompactedN
 
 /** NoticeContent.kind when an operator rolls out a model upgrade to existing chats. */
 export const MODEL_UPGRADED_NOTICE_KIND = "model_upgraded";
+/** NoticeContent.kind when an administrator's edit ended the chat's email grants (store.NoticeEmailGrantsEnded). */
+export const EMAIL_GRANTS_ENDED_NOTICE_KIND = "email_grants_ended";
 
 /** Structured form of an agent.EntryTypeNotice entry attached to a message. */
 export type NoticeItem = {

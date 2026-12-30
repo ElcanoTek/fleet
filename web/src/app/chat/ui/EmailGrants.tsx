@@ -20,9 +20,9 @@ import {
   useEmailGrants,
 } from "./emailGrant";
 
-/** What a grant allows, in words: the address, or everyone at the domain. */
+/** What a grant allows, in words: the address, or anyone at the domain. */
 export function emailGrantName(grant: EmailGrantEntry): string {
-  return grant.kind === "domain" ? tr("Anyone at {0}", [grant.value]) : grant.value;
+  return grant.kind === "domain" ? tr("Anyone with an address at {0}", [grant.value]) : grant.value;
 }
 
 /** Addresses read left to right in every language. */
@@ -35,7 +35,7 @@ function GrantValue({ children }: { children: string }) {
 }
 
 function GrantName({ grant }: { grant: EmailGrantEntry }) {
-  return grant.kind === "domain" ? rich("Anyone at {0}", <GrantValue>{grant.value}</GrantValue>) : <GrantValue>{grant.value}</GrantValue>;
+  return grant.kind === "domain" ? rich("Anyone with an address at {0}", <GrantValue>{grant.value}</GrantValue>) : <GrantValue>{grant.value}</GrantValue>;
 }
 
 export type EmailGrantPick = "off" | "exact" | "domains";
@@ -115,6 +115,16 @@ export function EmailGrantPicker({
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** Why the choice is not there: a grant is for emails as Private as the
+ * assistant's own, so one given with Private changed would never apply. */
+export function EmailGrantNotWithPrivate() {
+  return (
+    <p data-testid="email-grant-not-private" className={`m-0 ${HINT}`}>
+      {tr("You changed Private for this email, so you can't also choose not to be asked again: the next email wouldn't have that change.")}
+    </p>
   );
 }
 

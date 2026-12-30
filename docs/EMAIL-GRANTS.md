@@ -15,18 +15,22 @@ this chat for these recipients**, off by default. Ticked, it offers:
 
 - **Only `ann@client.example`**: every other person on the email, by exact
   address. This is what it starts from.
-- **Anyone at `client.example`**: their domains. A recipient at a public mail
-  provider (`gmail.com`, `outlook.com`, … in
-  `internal/emailgrant/public_domains.go`) stays an exact address, and when all
+- **Anyone with an address at `client.example`**: their domains. A recipient at a
+  domain that cannot be allowed whole (below) stays an exact address, and when all
   are, this option is not there.
 
 It is about the email as it will be sent: when the person edits the recipients on
-the card, the choice follows. Nothing is stored until **Send**; one transaction
+the card, the choice follows. The rest of the email is read as the assistant wrote
+it, since that is what its next one starts from. When the person changes
+**Private** on the card, the choice is withheld and the card says why: a grant
+holds for emails as private as the one it was given on, and the next email would
+come without the change. Nothing is stored until **Send**; one transaction
 approves the card and stores the grants, so neither exists without the other. It
 cannot be combined with "apply to every later call".
 
 The card offers nothing when no grant could let such an email go: a custom sender,
-a recipient with a display name, a reply-to outside the choice, a tool the bundle
+a recipient with a display name, a reply-to outside the choice, a template email,
+an argument that is not plain (below), a tool the bundle
 keeps to a decision per call (`critical_tool_no_session_approval`) or out of
 Autonomous mode (`critical_tool_autonomous_blocked`), a tool on a server the
 person connected themselves, or the inline HTTP and A2A tools.
@@ -48,11 +52,39 @@ the email has passed everything a card would have needed: argument checks, a
 | The email | is read with certainty (`emailgrant.Parse`), both as the model wrote it and as the card would show it |
 | The count | fewer than 20 emails went this way in the chat in the last 24 hours |
 
-`emailgrant` compares addresses in one form: ASCII, lower case, `local@domain`. An
-address that has no such form (a display name, a quoted local part, another
-script, a punycode label, an IP address) is never covered. A domain matches
-exactly; a subdomain is another domain. An argument it does not know, or a name
-written twice, means the email is not read, and the card comes back.
+`emailgrant` compares addresses in one form: ASCII, lower case, `local@domain`,
+the local part with letters, digits and `. _ + - '` only. An address that has no
+such form (a display name, a quoted local part, `%` or `=` in it, another script,
+a punycode label, an IP address) is never covered. A domain matches exactly; a
+subdomain is another domain.
+
+**The whole email is read, not only its recipients.** Each argument has to be one
+of the names in `emailgrant.arguments`, once, and its value exactly the shape that
+name has:
+
+| | |
+| --- | --- |
+| Recipients, reply-to | text, or a list of text |
+| Subject, content type, body file | one line of text: no line break, control, direction or invisible character |
+| Bodies | text, line breaks included |
+| Attachments | paths, or objects with the known keys, each one line of text |
+| Private | true or false |
+| Custom sender | empty |
+| Template arguments | never: the person allowed emails whose text a card shows |
+
+Anything else (an object where text belongs, a number, a nested recipient) brings
+the card back.
+
+**Domains that cannot be allowed whole.** At a mail provider, "anyone at the
+domain" is anyone. `PublicDomain` refuses a provider's name under any ending
+(`yahoo.*`, `outlook.*`, `yandex.*`, `mail.*`), about 700 national providers,
+telecoms with customer mailboxes and privacy services by name, and any ending
+that many owners share, such as `co.uk` or `github.io` (the public suffix list in
+`golang.org/x/net`). **No such list is complete.** A provider it does not know is
+offered as a domain, which is why the option on the card says "anyone with an
+address at". The web has the same names, without the public suffix list, for the
+recipients a person types; for the email as staged the server says which domains
+may be offered.
 
 The approval mode does not matter: this works in Manual, Auto-approve and
 Autonomous.
@@ -95,7 +127,9 @@ email relies on the grant, also in a turn that is running.
 
 The chat changes owner; the account is disabled or deleted; the chat goes to the
 recycle bin (it stops there and is not brought back by a restore); an administrator
-changes what a patrol in the chat does. A branch or a copy of the chat has none.
+changes what a patrol in the chat does. That last one the owner did not ask for, so
+the chat says it, also when the administrator chose not to announce the edit. A
+branch or a copy of the chat has none.
 
 ## Data and API
 
@@ -110,7 +144,8 @@ changes what a patrol in the chat does. A branch or a copy of the chat has none.
   scope `once`, from a browser session only. The entries must be this email's own
   recipients or their domains, and cover all of it. The answer carries
   `email_grant_given` when they were stored.
-- A pending card carries `email_grant_offer` and `email_grant_held`; a receipt
+- A pending card carries `email_grant_offer` (the people on the email, and which of
+  their domains may be allowed) and `email_grant_held`; a receipt
   carries `email_grants`.
 - `GET /email-grants` lists the caller's; `DELETE /email-grants/{id}` removes one
   (204 also when it is already gone).
@@ -120,7 +155,8 @@ and no address.
 
 ## Limits
 
-- The limit counts emails fleet handed to the connector, sent or not.
+- The limit counts emails fleet handed to the connector, sent or not. One that was
+  refused before that does not count.
 - A person who allows an address answers for later emails they have not read. In a
   Multiplayer chat, what others wrote is part of what the owner's own turn or
   patrol works from.

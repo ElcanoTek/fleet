@@ -102,7 +102,7 @@ test.describe("live: emails that go without asking", () => {
     await conversation.getByTestId("email-grant-on").click();
     await expect(conversation.getByTestId("email-grant-exact")).toBeChecked();
     await expect(conversation.getByTestId("email-grant")).toContainText("Only ann@client.example");
-    await expect(conversation.getByTestId("email-grant")).toContainText("Anyone at client.example");
+    await expect(conversation.getByTestId("email-grant")).toContainText("Anyone with an address at client.example");
     await conversation.getByRole("button", { name: "Send", exact: true }).click();
     await expect(conversation.getByTestId("email-grant-given")).toContainText("ann@client.example", { timeout: 60_000 });
     await expect.poll(() => outbox().length).toBe(start + 1);
@@ -126,6 +126,8 @@ test.describe("live: emails that go without asking", () => {
     await asks(page, chat, "a second recipient [[mail:ann@client.example,bea@client.example]]", "email-to", "bea@client.example");
     await asks(page, chat, "a copy outside [[mail:ann@client.example cc:ann@else.example]]", "email-cc", "ann@else.example");
     await asks(page, chat, "a look-alike [[mail:ann@c1ient.example]]", "email-to", "ann@c1ient.example");
+    // The same person, and a subject that is not one line of text.
+    await asks(page, chat, "an odd subject [[mail:ann@client.example odd]]", "email-to", "ann@client.example");
     // And the owner's own message to the same address goes.
     await idle(page, chat);
     await say(page, "the same person [[mail:ann@client.example]]");
@@ -157,6 +159,12 @@ test.describe("live: emails that go without asking", () => {
     await expect(conversation.getByTestId("email-grant")).toContainText("Only bob@gmail.com");
     await expect(conversation.getByTestId("email-grant-domains")).toHaveCount(0);
 
+    // Nor can it go with Private changed: the next email would not be.
+    await conversation.getByTestId("approval-private").click();
+    await expect(conversation.getByTestId("email-grant")).toHaveCount(0);
+    await expect(conversation.getByTestId("email-grant-not-private")).toBeVisible();
+    await conversation.getByTestId("approval-private").click();
+
     // The choice follows the recipients as they are edited.
     await conversation.getByTestId("email-edit-open").click();
     await conversation.getByRole("textbox", { name: "To:", exact: true }).fill("ann@client.example");
@@ -165,7 +173,7 @@ test.describe("live: emails that go without asking", () => {
     await conversation.getByTestId("email-grant").scrollIntoViewIfNeeded();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
     await conversation.getByRole("button", { name: "Send edited email" }).click();
-    await expect(conversation.getByTestId("email-grant-given")).toContainText("Anyone at client.example", { timeout: 60_000 });
+    await expect(conversation.getByTestId("email-grant-given")).toContainText("Anyone with an address at client.example", { timeout: 60_000 });
     await expect.poll(() => outbox().map((m) => m.to_email).slice(start)).toEqual(["ann@client.example"]);
     await idle(page, chat);
 
@@ -177,7 +185,7 @@ test.describe("live: emails that go without asking", () => {
 
     await page.goto("/settings");
     const settings = page.getByTestId("settings-email-grants");
-    await expect(settings.getByTestId("email-grant-row")).toContainText("Anyone at client.example");
+    await expect(settings.getByTestId("email-grant-row")).toContainText("Anyone with an address at client.example");
     await settings.scrollIntoViewIfNeeded();
 
     await openChat(page, chat);

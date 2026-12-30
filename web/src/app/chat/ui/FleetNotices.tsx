@@ -15,7 +15,7 @@ import { labelForModel } from "@/app/lib/modelAliases";
 // hourly cap), or one dropped by a restart.
 
 import { useId, useState } from "react";
-import { MODEL_UPGRADED_NOTICE_KIND, adminMessageBody, type NoticeItem } from "./history";
+import { EMAIL_GRANTS_ENDED_NOTICE_KIND, MODEL_UPGRADED_NOTICE_KIND, adminMessageBody, type NoticeItem } from "./history";
 import { Icon } from "./Icon";
 
 export function AutoContinueNotice({ text }: { text: string }) {
@@ -175,7 +175,11 @@ export function FleetNotices({
             className="flex items-start gap-1.5 text-[0.78rem] leading-[1.5] text-[var(--color-text-muted)]"
           >
             <Icon name="info" className="mt-0.5 size-3 shrink-0" />
-            <span className="min-w-0">{item.text}</span>
+            <span className="min-w-0">
+              {item.kind === EMAIL_GRANTS_ENDED_NOTICE_KIND
+                ? tr("Emails in this chat ask again before they are sent. An administrator changed the instructions of a patrol here, and that ended the choices you made not to be asked.")
+                : item.text}
+            </span>
           </p>
         );
       })}
