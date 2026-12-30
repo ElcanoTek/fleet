@@ -16,11 +16,8 @@ const (
 	// maxUnits is fleet's own bound on a whole message. Teams takes about
 	// 100 KB counted in UTF-16 and says to stay within 80 KB; this is 60 KB.
 	maxUnits = 30_000
-	// breakEvery is how long a piece without a space may get before Teams may
-	// break the line inside it.
-	breakEvery = 20
-	nbsp       = '\u00a0'
-	zwsp       = '\u200b'
+	nbsp     = '\u00a0'
+	zwsp     = '\u200b'
 )
 
 type outgoing struct {
@@ -60,6 +57,9 @@ type element struct {
 	Inlines []textRun `json:"inlines,omitempty"`
 	Items   []element `json:"items,omitempty"`
 	Actions []button  `json:"actions,omitempty"`
+
+	// tooWide: part of the text would run off the card (literal). Not sent.
+	tooWide bool
 }
 
 type textRun struct {
@@ -90,58 +90,10 @@ type buttonData struct {
 // FactSet, and in a run it does not. One line is one block, so nothing depends
 // on how an app draws a line break.
 func line(s, spacing string, style textRun) element {
-	style.Type, style.Text = "TextRun", literal(s)
-	return element{Type: "RichTextBlock", Spacing: spacing, Inlines: []textRun{style}}
+	text, wraps := literal(s)
+	style.Type, style.Text = "TextRun", text
+	return element{Type: "RichTextBlock", Spacing: spacing, Inlines: []textRun{style}, tooWide: !wraps}
 }
-
-// literal makes a line show every character it has:
-//
-//   - {{DATE(…)}} and {{TIME(…)}} are replaced even in a run (the public
-//     renderer does it), so two braces, and ${ of the card templates, are kept
-//     apart;
-//   - spaces at the ends and next to each other collapse, so they become
-//     no-break spaces, and a tab four of them;
-//   - a long piece without a space may run out of sight, so the line may break
-//     inside it.
-//
-// What keeps characters apart is a zero-width space. One that is in the request
-// is spelled out by messenger.Visible, so the two cannot be mistaken.
-func literal(s string) string {
-	if s == "" {
-		return string(nbsp) // an empty block has no height
-	}
-	runes := []rune(strings.ReplaceAll(s, "\t", "    "))
-	var b strings.Builder
-	piece := 0
-	for i, r := range runes {
-		prev := rune(' ')
-		if i > 0 {
-			prev = runes[i-1]
-		}
-		if r == ' ' {
-			piece = 0
-			if prev == ' ' || i == len(runes)-1 {
-				r = nbsp
-			}
-			b.WriteRune(r)
-			continue
-		}
-		piece++
-		if r == '{' && (prev == '{' || prev == '$') {
-			b.WriteRune(zwsp)
-		} else if piece > breakEvery && breakable(prev) && breakable(r) && !unicode.Is(unicode.M, r) {
-			b.WriteRune(zwsp)
-			piece = 1
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
-
-// breakable reports whether a line may break next to r without changing how the
-// text is written: Latin, Greek, Cyrillic and Armenian. Other scripts join
-// their letters, or break by themselves.
-func breakable(r rune) bool { return r < 0x0590 && !unicode.Is(unicode.Cf, r) }
 
 func oneLine(s string) string {
 	return strings.Join(strings.Fields(s), " ")
@@ -173,7 +125,8 @@ func value(s string) element {
 		box.RTL = &rtl
 	}
 	for l := range strings.SplitSeq(strings.TrimRight(s, "\n"), "\n") {
-		box.Items = append(box.Items, line(l, "None", textRun{}))
+		item := line(l, "None", textRun{})
+		box.Items, box.tooWide = append(box.Items, item), box.tooWide || item.tooWide
 	}
 	return box
 }
@@ -239,9 +192,15 @@ func textActivity(s string) outgoing {
 	return outgoing{Type: "message", TextFormat: "plain", Text: messenger.Visible(s)}
 }
 
-// Fits implements messenger.Channel. Teams wraps and cuts nothing, so size is
-// all there is to it.
+// Fits implements messenger.Channel: the message is within the size Teams takes,
+// and no part of it runs out of sight at the side of the card.
 func (a *App) Fits(m messenger.Message) bool {
-	raw, err := json.Marshal(cardActivity(m))
+	out := cardActivity(m)
+	for _, e := range out.Attachments[0].Content.Body {
+		if e.tooWide {
+			return false
+		}
+	}
+	raw, err := json.Marshal(out)
 	return err == nil && len(utf16.Encode([]rune(string(raw)))) <= maxUnits
 }

@@ -12,6 +12,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -94,7 +96,8 @@ func (f *fakeTeams) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		f.calls = append(f.calls, teamsCall{r.Method, r.URL.Path, string(raw)})
+		// Read as a person does: without the marks that let a long word wrap.
+		f.calls = append(f.calls, teamsCall{r.Method, r.URL.Path, strings.ReplaceAll(string(raw), "\u200b", "")})
 		_, _ = fmt.Fprintf(w, `{"id":"%d"}`, len(f.calls))
 	}
 }
@@ -414,6 +417,99 @@ func TestTeamsMessage_LongEmail(t *testing.T) {
 		t.Errorf("buttons %v", verbs)
 	}
 	wantAll(t, card.body, "cannot be shown in full")
+}
+
+// An email edited on its card in fleet: the card in Teams shows the email that
+// was approved, not the one that was asked for.
+func TestTeamsMessage_EditedInFleet(t *testing.T) {
+	t.Parallel()
+	f := newTeamsFixture(t)
+	f.linkTeams(slackOwner, teamsOwnerID)
+	a := f.stage("mcp_mail_send_email", slackEmailArgs)
+	freezeEmailEditable(context.Background(), f.st, a, f.s.agent.MCPCatalog())
+	card, _ := f.sentCard()
+	wantAll(t, card.body, "alice@client.example", "Q4 numbers")
+	rec := do(t, f.h, http.MethodPost, "/conversations/"+f.convID+"/approvals/"+a.ID, map[string]any{"approved": true, "scope": "once",
+		"email_edits": map[string]any{"to": "carol@client.example", "cc": "", "subject": "Q4 figures", "body": "Hello Carol,\nthe figures are ready."}}, slackOwner)
+	if rec.Code != http.StatusOK || f.broker.count() != 1 {
+		t.Fatalf("edit: %d %s (%d sent)", rec.Code, rec.Body, f.broker.count())
+	}
+	last := f.lastCard()
+	wantAll(t, last.body, "Approved in Fleet. It ran.", "This is the approved version.", "carol@client.example", "Q4 figures", "the figures are ready")
+	for _, gone := range []string{"alice@", "bob@", "Q4 numbers", "the numbers are ready", "[fleet]"} {
+		if strings.Contains(last.body, gone) {
+			t.Errorf("%q is still on the card: %s", gone, last.body)
+		}
+	}
+}
+
+// What the card can show whole has Approve: a plain letter in HTML, a file with
+// its size. A designed letter, and a word that would run off the card, do not.
+func TestTeamsMessage_ApproveOnlyWhenItIsAllThere(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("FLEET_WORKSPACE_ROOT", root)
+	for name, tc := range map[string]struct {
+		args, buttons string
+		shows         []string
+	}{
+		"a plain letter": {`{"to_email":"a@x","subject":"s","content":"<p>Hello <b>Alice</b>,</p><p>see you *soon*</p>","content_type":"text/html"}`,
+			"[approve reject open]", []string{"Hello Alice,", "see you *soon*", "Formatting and images are not shown here."}},
+		"a designed letter": {`{"to_email":"a@x","subject":"s","content":"<table bgcolor='#ddd'><tr><td>Hello</td></tr></table>","content_type":"text/html"}`,
+			"[reject open]", []string{"cannot be shown in full"}},
+		"a file": {`{"to_email":"a@x","subject":"s","content":"a","attachments":["report.pdf"]}`,
+			"[approve reject open]", []string{"report.pdf (2.0 KB)"}},
+		"an endless word": {`{"to_email":"a@x","subject":"` + strings.Repeat("ب", 300) + `","content":"a"}`,
+			"[reject open]", []string{"cannot be shown in full"}},
+	} {
+		f := newTeamsFixture(t)
+		f.linkTeams(slackOwner, teamsOwnerID)
+		if err := os.MkdirAll(filepath.Join(root, f.convID), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, f.convID, "report.pdf"), make([]byte, 2048), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		a := f.stage("mcp_mail_send_email", tc.args)
+		card, id := f.sentCard()
+		if verbs, _ := card.buttons(); fmt.Sprint(verbs) != tc.buttons {
+			t.Errorf("%s: buttons %v, want %s", name, verbs, tc.buttons)
+		}
+		wantAll(t, card.body, tc.shows...)
+		if strings.HasPrefix(tc.buttons, "[approve") {
+			continue
+		}
+		// A hand-made Approve on it does nothing either.
+		f.pressCard(teamsOwnerID, id, card)
+		if got := f.approval(a.ID); got.Status != "pending" || f.broker.count() != 0 {
+			t.Errorf("%s: %s, ran %d", name, got.Status, f.broker.count())
+		}
+	}
+}
+
+// A decided message that does not hold all of the request says so.
+func TestTeamsMessage_SaysWhenItIsShortened(t *testing.T) {
+	t.Parallel()
+	const says = "Not all of it is shown here."
+	for name, tc := range map[string]struct {
+		content string
+		want    bool
+	}{"whole": {"Hello", false}, "long": {strings.Repeat("A long line. ", 4000), true}} {
+		f := newTeamsFixture(t)
+		f.linkTeams(slackOwner, teamsOwnerID)
+		a := f.stage("mcp_mail_send_email", `{"to_email":"alice@client.example","subject":"s","content":"`+tc.content+`"}`)
+		card, _ := f.sentCard()
+		if strings.Contains(card.body, says) {
+			t.Errorf("%s: a waiting card says it", name)
+		}
+		if rec := do(t, f.h, http.MethodPost, "/conversations/"+f.convID+"/approvals/"+a.ID, map[string]any{"approved": true, "scope": "once"}, slackOwner); rec.Code != http.StatusOK {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		last := f.lastCard()
+		wantAll(t, last.body, "Approved in Fleet. It ran.", "alice@client.example")
+		if got := strings.Contains(last.body, says); got != tc.want {
+			t.Errorf("%s: says it %v, want %v", name, got, tc.want)
+		}
+	}
 }
 
 // Nothing of the message, the person or the credentials is logged.

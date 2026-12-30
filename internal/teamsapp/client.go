@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -39,6 +40,11 @@ const (
 	// serviceHost is where Teams takes messages in the public cloud. An activity
 	// says where to answer it, and fleet sends its token there, so any other
 	// host is refused.
+	//
+	// Microsoft's SDK for Python listed smba.onyx.prod.teams.trafficmanager.net
+	// beside it for a week (microsoft/teams.py, pull requests 370 and 415). That
+	// name does not resolve (December 2026), and one that is not in use could
+	// become somebody else's, so it is not accepted.
 	serviceHost = "smba.trafficmanager.net"
 	tokenScope  = "https://api.botframework.com/.default" //nolint:gosec // G101: a public scope name, not a credential.
 
@@ -88,8 +94,11 @@ type App struct {
 	keys    *keyring
 	now     func() time.Time
 
-	mu          sync.Mutex
-	pausedUntil time.Time
+	mu sync.Mutex
+	// paused says until when Teams asked fleet to leave a chat alone.
+	paused map[string]time.Time
+	// refusals is when each reason for a 401 was last logged.
+	refusals map[string]time.Time
 
 	// signIn is held by the one caller that is getting a token.
 	signIn       chan struct{}
@@ -118,6 +127,7 @@ func New(cfg Config) (*App, error) {
 	a := &App{
 		appID: cfg.AppID, tenantID: cfg.TenantID, secret: cfg.ClientSecret,
 		now:    time.Now,
+		paused: map[string]time.Time{}, refusals: map[string]time.Time{},
 		signIn: make(chan struct{}, 1),
 		client: &http.Client{
 			Timeout: callTimeout,
@@ -196,7 +206,7 @@ func (a *App) Update(ctx context.Context, ref messenger.Ref, m messenger.Message
 	if !ok || !activityID.MatchString(ref.MessageID) {
 		return &messenger.Error{Kind: messenger.Gone, Code: "not_a_personal_chat"}
 	}
-	return a.call(ctx, http.MethodPut, chat.activities()+"/"+url.PathEscape(ref.MessageID), cardActivity(m), nil)
+	return a.call(ctx, chat, http.MethodPut, chat.activities()+"/"+url.PathEscape(ref.MessageID), cardActivity(m), nil)
 }
 
 // post adds an activity to a chat and returns its id.
@@ -204,7 +214,7 @@ func (a *App) post(ctx context.Context, chat address, activity outgoing) (string
 	var out struct {
 		ID string `json:"id"`
 	}
-	if err := a.call(ctx, http.MethodPost, chat.activities(), activity, &out); err != nil {
+	if err := a.call(ctx, chat, http.MethodPost, chat.activities(), activity, &out); err != nil {
 		return "", err
 	}
 	if !activityID.MatchString(out.ID) {
@@ -265,8 +275,8 @@ func (a *App) ownService(raw string) bool {
 
 // call makes one request to the service that holds a chat. Every failure is a
 // *messenger.Error whose text is safe to log.
-func (a *App) call(ctx context.Context, method, target string, in, out any) error {
-	if wait := a.pause(); wait > 0 {
+func (a *App) call(ctx context.Context, chat address, method, target string, in, out any) error {
+	if wait := a.pause(chat); wait > 0 {
 		return &messenger.Error{Kind: messenger.Limited, Code: "ratelimited", RetryAfter: wait}
 	}
 	token, err := a.accessToken(ctx)
@@ -291,8 +301,10 @@ func (a *App) call(ctx context.Context, method, target string, in, out any) erro
 	case http.StatusUnauthorized:
 		a.forgetToken(token) // revoked, perhaps: the next call signs in again
 	case http.StatusTooManyRequests:
+		// Teams limits a bot in each chat, and does not say when it means the
+		// bot as a whole. So one busy chat does not silence the others.
 		wait := a.retryAfter(header.Get("Retry-After"))
-		a.setPause(wait)
+		a.setPause(chat, wait)
 		return &messenger.Error{Kind: messenger.Limited, Code: "ratelimited", RetryAfter: wait}
 	}
 	if status < 200 || status > 299 {
@@ -339,7 +351,7 @@ func (a *App) accessToken(ctx context.Context) (string, error) {
 	now := a.now()
 	if err != nil {
 		if ctx.Err() == nil {
-			a.loginErr, a.loginErrTill = err, now.Add(loginRetry)
+			a.loginErr, a.loginErrTill = err, now.Add(max(loginRetry, messenger.AsError(err).RetryAfter))
 		}
 		if a.token != "" && now.Before(a.tokenEndsAt) {
 			return a.token, nil
@@ -383,9 +395,12 @@ func (a *App) login(ctx context.Context) (string, time.Duration, error) {
 		return "", 0, &messenger.Error{Kind: messenger.Setup, Code: "request"}
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	status, _, raw, err := a.do(req)
+	status, header, raw, err := a.do(req)
 	if err != nil {
 		return "", 0, err
+	}
+	if status == http.StatusTooManyRequests { // this one is about the whole bot
+		return "", 0, &messenger.Error{Kind: messenger.Limited, Code: "login_ratelimited", RetryAfter: a.retryAfter(header.Get("Retry-After"))}
 	}
 	var out struct {
 		Token   string `json:"access_token"`
@@ -403,17 +418,19 @@ func (a *App) login(ctx context.Context) (string, time.Duration, error) {
 	return "", 0, &messenger.Error{Kind: messenger.Temporary, Code: fmt.Sprintf("login_http_%d", status)}
 }
 
-func (a *App) pause() time.Duration {
+func (a *App) pause(chat address) time.Duration {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.pausedUntil.Sub(a.now())
+	return a.paused[chat.String()].Sub(a.now())
 }
 
-func (a *App) setPause(d time.Duration) {
+func (a *App) setPause(chat address, d time.Duration) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if until := a.now().Add(d); until.After(a.pausedUntil) {
-		a.pausedUntil = until
+	now := a.now()
+	maps.DeleteFunc(a.paused, func(_ string, until time.Time) bool { return !until.After(now) })
+	if until := now.Add(d); until.After(a.paused[chat.String()]) {
+		a.paused[chat.String()] = until
 	}
 }
 

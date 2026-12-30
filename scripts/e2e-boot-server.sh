@@ -14,7 +14,8 @@
 #   3. fake-llm        — cmd/fake-llm on $FAKE_LLM_ADDR (OpenRouter wire fake)
 #                        and fake-mail, a stdio mail connector in the bundle
 #   3b. outside services — web/e2e/live/support/outside.mjs: stand-ins for Slack
-#                        and Microsoft Teams, and a second email connector, over HTTP, that records
+#                        and Microsoft Teams, and a second email connector,
+#                        over HTTP, that records
 #   4. fleet           — cmd/fleet: chat :$CHAT_PORT, orchestrator :$ORCH_PORT,
 #                        and the browser tier (the embedded SPA + /api) on
 #                        :$WEB_PORT — the web bundle is built first and compiled in

@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ElcanoTek/fleet/internal/safe"
 )
 
 // Teams signs every request to the bot with a bearer token of its own
@@ -47,17 +49,17 @@ const (
 )
 
 // verify checks an Authorization header and returns the service address the
-// token was issued for. It reads the cheap claims first and looks for a key
-// only for a token that could be good.
-func (a *App) verify(ctx context.Context, header http.Header) (serviceURL string, ok bool) {
+// token was issued for, or one word on what is wrong with it. It reads the
+// cheap claims first and looks for a key only for a token that could be good.
+func (a *App) verify(ctx context.Context, header http.Header) (serviceURL, wrong string) {
 	values := header.Values("Authorization")
 	if len(values) != 1 || len(values[0]) > maxToken {
-		return "", false
+		return "", "no_token"
 	}
 	scheme, token, _ := strings.Cut(values[0], " ")
 	parts := strings.Split(token, ".")
 	if !strings.EqualFold(scheme, "Bearer") || len(parts) != 3 {
-		return "", false
+		return "", "no_token"
 	}
 	var head struct {
 		Alg  string          `json:"alg"`
@@ -75,23 +77,35 @@ func (a *App) verify(ctx context.Context, header http.Header) (serviceURL string
 	}
 	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
 	if err != nil || !decodePart(parts[0], &head) || !decodePart(parts[1], &claims) {
-		return "", false
+		return "", "unreadable_token"
 	}
 	now, skew := float64(a.now().Unix()), clockSkew.Seconds()
-	if head.Alg != "RS256" || head.Kid == "" || head.Crit != nil ||
-		claims.Issuer != tokenIssuer || !strings.EqualFold(claims.Audience, a.appID) || claims.ServiceURL == "" ||
-		claims.Expires == nil || now >= *claims.Expires+skew || (claims.NotBefore != nil && now < *claims.NotBefore-skew) {
-		return "", false
+	switch {
+	case head.Alg != "RS256" || head.Kid == "" || head.Crit != nil:
+		return "", "token_type"
+	case claims.Issuer != tokenIssuer:
+		return "", "issuer"
+	case !strings.EqualFold(claims.Audience, a.appID):
+		return "", "audience"
+	case claims.Expires == nil || now >= *claims.Expires+skew:
+		return "", "expired"
+	case claims.NotBefore != nil && now < *claims.NotBefore-skew:
+		return "", "not_yet_valid"
+	case claims.ServiceURL == "":
+		return "", "no_service_address"
 	}
-	key := a.keys.find(ctx, head.Kid)
-	if key == nil {
-		return "", false
+	key, listed := a.keys.find(ctx, head.Kid)
+	switch {
+	case !listed:
+		return "", "no_signing_keys"
+	case key == nil:
+		return "", "unknown_key"
 	}
 	sum := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
 	if rsa.VerifyPKCS1v15(key, crypto.SHA256, sum[:], sig) != nil {
-		return "", false
+		return "", "signature"
 	}
-	return claims.ServiceURL, true
+	return claims.ServiceURL, ""
 }
 
 func decodePart(part string, into any) bool {
@@ -109,20 +123,20 @@ type keyring struct {
 	keys    map[string]*rsa.PublicKey
 	fetched time.Time
 	tried   time.Time
-	// loading is closed when the read that is under way ends.
+	// loading is closed when the reading that is under way ends.
 	loading chan struct{}
 }
 
 // find returns the key named kid, reading the list again when it does not have
-// it or is due.
-func (k *keyring) find(ctx context.Context, kid string) *rsa.PublicKey {
+// it or is due. listed is false when there is no usable list at all.
+func (k *keyring) find(ctx context.Context, kid string) (key *rsa.PublicKey, listed bool) {
 	k.refresh(ctx, kid)
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if !k.usable() {
-		return nil
+		return nil, false
 	}
-	return k.keys[kid]
+	return k.keys[kid], true
 }
 
 // ready reports whether there is a usable list, reading it when it is due.
@@ -135,40 +149,41 @@ func (k *keyring) ready(ctx context.Context) bool {
 
 func (k *keyring) usable() bool { return k.keys != nil && k.now().Sub(k.fetched) < keysMaxAge }
 
-// refresh reads the list if it is due or lacks kid. One caller reads and the
-// others wait for it, except those that have what they need.
+// refresh has the list read if it is due or lacks kid, and waits for that only
+// when the caller needs it. The reading is nobody's own: tries are rationed, so
+// one caller giving up must not cost the others theirs. The client's timeout
+// bounds it.
 func (k *keyring) refresh(ctx context.Context, kid string) {
 	k.mu.Lock()
 	have := k.usable() && (kid == "" || k.keys[kid] != nil)
-	if have && k.now().Sub(k.fetched) < keysRefresh {
-		k.mu.Unlock()
-		return
+	due := !have || k.now().Sub(k.fetched) >= keysRefresh
+	if due && k.loading == nil && (k.tried.IsZero() || k.now().Sub(k.tried) >= keysMinRetry) {
+		done := make(chan struct{})
+		k.tried, k.loading = k.now(), done
+		from := context.WithoutCancel(ctx)
+		safe.Go("teamsapp.signing_keys", func() {
+			var keys map[string]*rsa.PublicKey
+			defer func() {
+				k.mu.Lock()
+				defer k.mu.Unlock()
+				if keys != nil { // a failed read keeps what there was
+					k.keys, k.fetched = keys, k.now()
+				}
+				k.loading = nil
+				close(done)
+			}()
+			keys = k.fetch(from)
+		})
 	}
-	if loading := k.loading; loading != nil {
-		k.mu.Unlock()
-		if !have {
-			select {
-			case <-loading:
-			case <-ctx.Done():
-			}
-		}
-		return
-	}
-	if !k.tried.IsZero() && k.now().Sub(k.tried) < keysMinRetry {
-		k.mu.Unlock()
-		return
-	}
-	k.tried, k.loading = k.now(), make(chan struct{})
+	loading := k.loading
 	k.mu.Unlock()
-
-	keys := k.fetch(ctx)
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if keys != nil { // a failed read keeps what there was
-		k.keys, k.fetched = keys, k.now()
+	if have || loading == nil {
+		return
 	}
-	close(k.loading)
-	k.loading = nil
+	select {
+	case <-loading:
+	case <-ctx.Done():
+	}
 }
 
 // fetch reads the metadata document and the key list it names, which must be

@@ -4,6 +4,7 @@
 package teamsapp
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -13,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"maps"
 	"math/big"
 	"net/http"
@@ -60,6 +62,7 @@ type microsoft struct {
 	mu       sync.Mutex
 	keys     []map[string]any
 	keyReads int
+	holdKeys chan struct{} // when set, the key list is answered once it is closed
 	logins   []string
 	lifetime int
 	loginBad int // a status to answer sign-ins with
@@ -78,7 +81,20 @@ func newMicrosoft(t *testing.T) *microsoft {
 	return ms
 }
 
+func (ms *microsoft) reads() int { ms.mu.Lock(); defer ms.mu.Unlock(); return ms.keyReads }
+
+// fakeClock stops a's clock and returns what moves it on.
+func (a *App) fakeClock() (pass func(time.Duration)) {
+	var mu sync.Mutex
+	now := time.Now()
+	a.now = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	return func(d time.Duration) { mu.Lock(); defer mu.Unlock(); now = now.Add(d) }
+}
+
 func (ms *microsoft) serve(w http.ResponseWriter, r *http.Request) {
+	if ms.holdKeys != nil && r.URL.Path == "/botframework/keys" {
+		<-ms.holdKeys
+	}
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
 	raw, _ := io.ReadAll(r.Body)
@@ -91,6 +107,7 @@ func (ms *microsoft) serve(w http.ResponseWriter, r *http.Request) {
 	case "/login/" + testTenant + "/oauth2/v2.0/token":
 		ms.logins = append(ms.logins, string(raw))
 		if ms.loginBad != 0 {
+			w.Header().Set("Retry-After", "90")
 			w.WriteHeader(ms.loginBad)
 			_, _ = io.WriteString(w, `{"error":"invalid_client","error_description":"placeholder-client-secret is wrong"}`)
 			return
@@ -171,6 +188,7 @@ func TestOwnService(t *testing.T) {
 		"https://example.com/smba.trafficmanager.net/", "https://smba.trafficmanager.net@example.com/", "https://u:p@smba.trafficmanager.net/teams/",
 		"https://smba.trafficmanager.net:8443/teams/", "https://SMBA.trafficmanager.net:443/teams/", "https://smba.trafficmanager.net/teams/?to=x", "https://smba.trafficmanager.net/teams/#x",
 		"https://smba.trafficmanager.net/teams/../x", "https://smba.trafficmanager.net/%2e%2e/", "https://smba.trafficmanager.net\\@example.com/", "https://127.0.0.1/teams/", "//smba.trafficmanager.net/teams/",
+		"https://smba.onyx.prod.teams.trafficmanager.net/teams/", // see serviceHost
 	} {
 		if a.ownService(bad) {
 			t.Errorf("%s was accepted", bad)
@@ -232,10 +250,7 @@ func TestTokenIsKept(t *testing.T) {
 	t.Parallel()
 	ms := newMicrosoft(t)
 	a := ms.app(t)
-	now := time.Now()
-	var clock sync.Mutex
-	a.now = func() time.Time { clock.Lock(); defer clock.Unlock(); return now }
-	pass := func(d time.Duration) { clock.Lock(); defer clock.Unlock(); now = now.Add(d) }
+	pass := a.fakeClock()
 	get := func() string {
 		token, err := a.accessToken(t.Context())
 		if err != nil {
@@ -369,6 +384,41 @@ func TestCallHonoursRetryAfter(t *testing.T) {
 	if len(ms.calls) != 1 {
 		t.Fatalf("%d calls while limited, want 1", len(ms.calls))
 	}
+	// The limit is that chat's: everybody else still gets their messages.
+	ms.reply = nil
+	other := ms.person()
+	other.Address += "-of-somebody-else"
+	if _, err := a.Send(t.Context(), other, messenger.Message{}); err != nil {
+		t.Fatalf("one busy chat held back another: %v", err)
+	}
+	now = now.Add(7 * time.Second)
+	if _, err := a.Send(t.Context(), ms.person(), messenger.Message{}); err != nil {
+		t.Fatalf("after the wait: %v", err)
+	}
+}
+
+// Microsoft's sign-in limits the bot as a whole: nobody asks again before the
+// time it named.
+func TestSignInHonoursRetryAfter(t *testing.T) {
+	t.Parallel()
+	ms := newMicrosoft(t)
+	ms.loginBad = 429
+	a := ms.app(t)
+	pass := a.fakeClock()
+	for range 2 {
+		if _, err := a.Send(t.Context(), ms.person(), messenger.Message{}); messenger.AsError(err).Kind != messenger.Limited || messenger.AsError(err).RetryAfter != 90*time.Second {
+			t.Fatal(err)
+		}
+		pass(89 * time.Second / 2)
+	}
+	if len(ms.logins) != 1 {
+		t.Fatalf("%d sign-ins, want 1", len(ms.logins))
+	}
+	ms.loginBad = 0
+	pass(2 * time.Second)
+	if _, err := a.Send(t.Context(), ms.person(), messenger.Message{}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // ── Rendering ──
@@ -452,24 +502,80 @@ func TestRenderKeepsValuesPlain(t *testing.T) {
 
 func TestLiteral(t *testing.T) {
 	t.Parallel()
-	for in, want := range map[string]string{
-		"":                                   "\u00a0",
-		"a b":                                "a b",
-		"  a   b ":                           "\u00a0\u00a0a \u00a0\u00a0b\u00a0",
-		"\tx":                                "\u00a0\u00a0\u00a0\u00a0x",
-		"{{TIME(2017-02-14T06:00:00Z)}}":     "{\u200b{TIME(2017-02-14T06\u200b:00:00Z)}}",
-		"${x} {a}":                           "$\u200b{x} {a}",
-		strings.Repeat("x", 45):              strings.Repeat("x", 20) + "\u200b" + strings.Repeat("x", 20) + "\u200b" + strings.Repeat("x", 5),
-		strings.Repeat("ب", 45):              strings.Repeat("ب", 45),
-		strings.Repeat("e\u0301", 12) + "xx": strings.Repeat("e\u0301", 10) + "\u200b" + strings.Repeat("e\u0301", 2) + "xx",
+	of := strings.Repeat
+	// broken is unit n times, with a place to break after every k of them.
+	broken := func(unit string, n, k int) string {
+		return strings.TrimSuffix(of(of(unit, k)+"\u200b", n/k)+of(unit, n%k), "\u200b")
+	}
+	for name, c := range map[string]struct {
+		in, want string
+		cut      bool // some of it could run out of sight
+	}{
+		"nothing":               {in: "", want: "\u00a0"},
+		"words":                 {in: "a b", want: "a b"},
+		"spaces":                {in: "  a   b ", want: "\u00a0\u00a0a \u00a0\u00a0b\u00a0"},
+		"a tab":                 {in: "\tx", want: "\u00a0\u00a0\u00a0\u00a0x"},
+		"a word pushed away":    {in: "a" + of(" ", 41) + "b", want: "a " + broken("\u00a0", 40, 20) + "\u200bb"},
+		"a date function":       {in: "{{TIME(2017-02-14T06:00:00Z)}}", want: "{\u200b{TIME(2017-02-14\u200bT06:00:00Z)}}"},
+		"a template":            {in: "${x} {a}", want: "$\u200b{x} {a}"},
+		"a long word":           {in: of("x", 45), want: broken("x", 45, 20)},
+		"capitals":              {in: of("W", 45), want: broken("W", 45, 10)},
+		"accents":               {in: of("e\u0301", 45), want: broken("e\u0301", 45, 20)},
+		"digits and symbols":    {in: of("1€", 300), want: broken("1€", 300, 4)},
+		"letters and dots":      {in: of("a•", 150), want: broken("a•", 150, 4)},
+		"a drawn line":          {in: of("─", 300), want: broken("─", 300, 5)},
+		"dots":                  {in: of("…", 300), want: broken("…", 300, 5)},
+		"no-break spaces":       {in: of("\u00a0", 40), want: broken("\u00a0", 40, 20)},
+		"Hebrew":                {in: of("ש", 300), want: broken("ש", 300, 10)},
+		"Hebrew with points":    {in: of("שׁ", 30), want: broken("שׁ", 30, 6)},
+		"Chinese":               {in: of("字", 300), want: broken("字", 300, 10)},
+		"a Japanese long vowel": {in: of("ー", 300), want: broken("ー", 300, 10)},
+		"Korean letters apart":  {in: of("\u1112\u1161\u11ab", 9), want: broken("\u1112\u1161\u11ab", 9, 3)},
+		"Thai":                  {in: of("ก", 300), want: broken("ก", 300, 20)},
+		"Thai with marks":       {in: of("ที่", 30), want: broken("ที่", 30, 6)},
+		"Devanagari":            {in: of("क", 300), want: broken("क", 300, 10)},
+		"Devanagari syllables":  {in: of("कि", 300), want: broken("कि", 300, 6)},
+		"Devanagari conjuncts":  {in: of("क्ष", 30), want: broken("क्ष", 30, 4)},
+		"piled marks":           {in: "क" + of("\u0947", 40), want: "क" + of("\u0947", 40), cut: true},
+		"an endless conjunct":   {in: of("क्", 60), want: of("क्", 60), cut: true},
+		"emoji":                 {in: of("😀", 300), want: broken("😀", 300, 5)},
+		"families":              {in: of("👨\u200d👩\u200d👧", 30), want: broken("👨\u200d👩\u200d👧", 30, 1)},
+		"skin tones":            {in: of("👍🏽", 30), want: broken("👍🏽", 30, 5)},
+		"flags":                 {in: of("🇺🇦", 30), want: broken("🇺🇦", 30, 2)},
+		"an endless emoji":      {in: of("👨\u200d", 40) + "👧", want: of("👨\u200d", 40) + "👧", cut: true},
+		"wide signs":            {in: of("\ufdfd", 5) + of("𒐫", 5), want: broken("\ufdfd", 5, 1) + "\u200b" + broken("𒐫", 5, 1)},
+		"an Arabic word":        {in: "فاستسقيناكموها abc", want: "فاستسقيناكموها abc"},
+		"Arabic with vowels":    {in: "بِسْمِ اللَّهِ", want: "بِسْمِ اللَّهِ"},
+		"Arabic after Latin":    {in: of("x", 15) + "كتاب", want: of("x", 15) + "\u200bكتاب"},
+		"Arabic digits":         {in: of("٣", 45), want: broken("٣", 45, 10)},
+		"endless Arabic":        {in: of("ب", 300), want: of("ب", 300), cut: true},
+		"with vowels, endless":  {in: of("بِ", 60), want: of("بِ", 60), cut: true},
+		"a stretched word":      {in: "ب" + of("ـ", 300) + "ب", want: "ب" + of("ـ", 300) + "ب", cut: true},
+		"endless Adlam":         {in: of("𞤀", 40), want: of("𞤀", 40), cut: true},
+		"an Adlam word":         {in: of("𞤀", 8), want: of("𞤀", 8)},
 	} {
-		got := literal(in)
-		if got != want {
-			t.Errorf("literal(%+q) = %+q, want %+q", in, got, want)
+		got, wraps := literal(c.in)
+		if got != c.want || wraps == c.cut {
+			t.Errorf("%s: literal(%+q) = %+q, %v; want %+q", name, c.in, got, wraps, c.want)
 		}
-		back := strings.NewReplacer("\u200b", "", "\u00a0", " ").Replace(got)
-		if in != "" && back != strings.ReplaceAll(in, "\t", "    ") {
-			t.Errorf("%+q lost something: %+q", in, back)
+		plain := strings.NewReplacer("\u200b", "", "\u00a0", " ")
+		if in := strings.ReplaceAll(plain.Replace(c.in), "\t", "    "); in != "" && plain.Replace(got) != in {
+			t.Errorf("%s lost something: %+q", name, got)
+		}
+	}
+}
+
+// Text is laid out before its size is known, so the time must grow with its
+// length and no faster.
+func TestLiteralIsQuickOnLongText(t *testing.T) {
+	t.Parallel()
+	for _, unit := range []string{"🇺🇦", "x", "ب", "\u0947", "👨\u200d", " ", "{"} {
+		done := make(chan struct{})
+		go func() { literal(strings.Repeat(unit, 200_000)); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(20 * time.Second):
+			t.Fatalf("a long run of %+q takes too long", unit)
 		}
 	}
 }
@@ -513,6 +619,17 @@ func TestFits(t *testing.T) {
 	}
 	if a.Fits(long(30_000, "x")) || a.Fits(long(15_000, "😀")) {
 		t.Error("a message over 60 KB in UTF-16 must not fit")
+	}
+	// Text that would run off the side of the card, wherever it is.
+	endless := strings.Repeat("ب", 300)
+	for name, m := range map[string]messenger.Message{
+		"title": {Title: endless}, "outcome": {Title: "t", Outcome: endless}, "note": {Title: "t", Notes: []string{endless}},
+		"label": {Title: "t", Fields: []messenger.Field{{Label: endless, Value: "v"}}},
+		"value": {Title: "t", Fields: []messenger.Field{{Label: "l", Value: "a\n" + endless + "\nb"}, {Label: "l", Value: "v"}}},
+	} {
+		if a.Fits(m) {
+			t.Errorf("an endless word in the %s was taken to fit", name)
+		}
 	}
 }
 
@@ -691,32 +808,55 @@ func TestSigningKeysAreReadSparingly(t *testing.T) {
 	t.Parallel()
 	ms := newMicrosoft(t)
 	a := ms.app(t)
-	now := time.Now()
-	a.now = func() time.Time { return now }
-	find := func(kid string) bool { return a.keys.find(t.Context(), kid) != nil }
+	pass := a.fakeClock()
+	find := func(kid string) bool {
+		key, _ := a.keys.find(t.Context(), kid)
+		return key != nil
+	}
 	if !find("teams-key") || find("other-channel") {
 		t.Fatal("the endorsed key only")
 	}
 	for range 50 {
 		find("made-up")
 	}
-	if ms.keyReads != 1 {
-		t.Fatalf("%d reads of the key list, want 1", ms.keyReads)
+	if n := ms.reads(); n != 1 {
+		t.Fatalf("%d reads of the key list, want 1", n)
 	}
+	ms.mu.Lock()
 	ms.keys = append(ms.keys, jwk("new-key", testKeys()[2], "msteams"))
-	now = now.Add(keysMinRetry)
-	if !find("new-key") || ms.keyReads != 2 {
-		t.Fatalf("a new key was not found after %d reads", ms.keyReads)
+	ms.mu.Unlock()
+	pass(keysMinRetry)
+	if !find("new-key") || ms.reads() != 2 {
+		t.Fatalf("a new key was not found after %d reads", ms.reads())
 	}
 	// The list cannot be read any more: the copy serves for a day, not longer.
 	ms.Close()
-	now = now.Add(keysMaxAge - time.Second)
+	pass(keysMaxAge - time.Second)
 	if !find("teams-key") || !a.keys.ready(t.Context()) {
 		t.Error("a copy younger than a day was dropped")
 	}
-	now = now.Add(time.Second)
+	pass(time.Second)
 	if find("teams-key") || a.keys.ready(t.Context()) {
 		t.Error("a copy older than a day was trusted")
+	}
+}
+
+// Whoever is the one to have the key list read may give up, as Settings does
+// after three seconds. The reading goes on, and the next request has its keys.
+func TestGivingUpDoesNotCostOthersTheKeys(t *testing.T) {
+	t.Parallel()
+	ms := newMicrosoft(t)
+	ms.holdKeys = make(chan struct{})
+	a, hub := ms.app(t), &recordingHub{}
+	a.fakeClock() // the same minute throughout
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := a.Workspace(ctx); err == nil {
+		t.Fatal("ready without keys")
+	}
+	time.AfterFunc(50*time.Millisecond, func() { close(ms.holdKeys) })
+	if rec := ms.request().press("fleet_approve").do(t, a, hub); rec.Code != 200 || len(hub.clicks) != 1 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 }
 
@@ -732,6 +872,96 @@ func TestSigningKeysComeFromTheFixedHost(t *testing.T) {
 	a.keys.metadataURL = front.URL
 	if a.keys.ready(t.Context()) || ms.keyReads != 0 {
 		t.Error("keys were read from a host the document named")
+	}
+}
+
+// What is refused or ignored says why in the log, in a fixed word and with
+// nothing of the request. What anybody can send says it once a minute.
+func TestRefusalsAreLogged(t *testing.T) {
+	ms := newMicrosoft(t)
+	a, hub := ms.app(t), &recordingHub{}
+	pass := a.fakeClock()
+	var out bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	reasons := func() (got []string) {
+		for _, m := range regexp.MustCompile(`reason=(\S+)`).FindAllStringSubmatch(out.String(), -1) {
+			got = append(got, m[1])
+		}
+		for _, secret := range []string{testMember, strings.ToUpper(testMember), testApp, testTenant, testChat, "Avery", "ABCDE", "msg-1.abc", "Bearer", "made-up"} {
+			if strings.Contains(out.String(), secret) {
+				t.Errorf("the log has %q: %s", secret, out.String())
+			}
+		}
+		out.Reset()
+		return got
+	}
+	now := time.Now().Unix()
+	for reason, change := range map[string]func(*request){
+		"no_token":                func(r *request) { r.token = "none" },
+		"unreadable_token":        func(r *request) { r.token = "Bearer a.b.c" },
+		"token_type":              func(r *request) { r.head["alg"] = "HS256" },
+		"issuer":                  func(r *request) { r.claims["iss"] = "x" },
+		"audience":                func(r *request) { r.claims["aud"] = testTenant },
+		"expired":                 func(r *request) { r.claims["exp"] = now - 3600 },
+		"not_yet_valid":           func(r *request) { r.claims["nbf"] = now + 3600 },
+		"no_service_address":      func(r *request) { delete(r.claims, "serviceurl") },
+		"unknown_key":             func(r *request) { r.head["kid"] = "made-up" },
+		"signature":               func(r *request) { r.key = testKeys()[2] },
+		"another_channel":         func(r *request) { r.activity["channelId"] = "webchat" },
+		"another_service_address": func(r *request) { r.activity["serviceUrl"] = ms.URL + "/x/" },
+	} {
+		for range 3 {
+			r := ms.request()
+			change(&r)
+			if rec := r.do(t, a, hub); rec.Code != 401 {
+				t.Errorf("%s: %d", reason, rec.Code)
+			}
+		}
+		if got := reasons(); !slices.Equal(got, []string{reason}) {
+			t.Errorf("logged %v, want %s once", got, reason)
+		}
+	}
+	pass(refusalEvery)
+	bad := ms.request()
+	bad.token = "none"
+	bad.do(t, a, hub)
+	if got := reasons(); !slices.Equal(got, []string{"no_token"}) {
+		t.Errorf("a minute later: %v", got)
+	}
+
+	conv := func(kind, id string) map[string]any {
+		return map[string]any{"conversationType": kind, "tenantId": testTenant, "id": id}
+	}
+	for _, c := range []struct {
+		reason string
+		press  bool
+		change func(map[string]any)
+	}{
+		{"another_tenant", false, func(v map[string]any) { v["channelData"] = map[string]any{"tenant": map[string]any{"id": testApp}} }},
+		{"not_a_personal_chat", false, func(v map[string]any) { v["conversation"] = conv("channel", "19:x@thread.tacv2") }},
+		{"not_a_personal_chat", true, func(v map[string]any) { v["conversation"] = conv("groupChat", "19:x@thread.v2") }},
+		{"no_person", false, func(v map[string]any) { v["from"] = map[string]any{"id": "29:x"} }},
+		{"no_person", true, func(v map[string]any) { v["from"] = map[string]any{"id": "29:x"} }},
+		{"nothing_to_do", false, func(v map[string]any) { v["type"] = "messageReaction" }},
+		{"another_invoke", true, func(v map[string]any) { v["name"] = "task/fetch" }},
+		{"nobody_pressed", true, func(v map[string]any) { v["value"].(map[string]any)["trigger"] = "automatic" }},
+		{"another_button", true, func(v map[string]any) { v["value"].(map[string]any)["action"].(map[string]any)["verb"] = "x" }},
+		{"reply_to_id", true, func(v map[string]any) { v["replyToId"] = strings.Repeat("1", 257) }},
+	} {
+		r := ms.request()
+		if c.press {
+			r = r.press("fleet_approve")
+		}
+		c.change(r.activity)
+		r.do(t, a, hub)
+		if got := reasons(); !slices.Equal(got, []string{c.reason}) {
+			t.Errorf("logged %v, want %s", got, c.reason)
+		}
+	}
+	if !hub.untouched() {
+		t.Errorf("%+v", hub)
 	}
 }
 

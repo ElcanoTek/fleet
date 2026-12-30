@@ -127,10 +127,14 @@ answered.
   link, a mention, a list or bold text.
 - **Marks fleet adds.** `{{DATE(…)}}` and `{{TIME(…)}}` would be replaced by a
   date even there, so fleet puts a zero-width space between two braces. It puts
-  one in long unbroken text, about every 20 characters, so that a long address
-  wraps instead of running out of sight. Text copied from the card carries these
-  marks. One that is in the request itself is spelled out as `\u200b`, as in
-  Slack.
+  more in long unbroken text, at most every 20 characters and sooner for wide
+  signs, so that a long address or a row of dashes wraps instead of running out
+  of sight. Text copied from the card carries these marks. One that is in the
+  request itself is spelled out as `\u200b`, as in Slack.
+- **Text that cannot wrap.** Arabic and a few other scripts join their letters,
+  and a break would change the writing. A word of more than 20 joined letters, or
+  a sequence of signs drawn as one that is as wide, may run off the card. Such a
+  request comes without Approve and says that it is not shown in full.
 - **Limits.** Teams takes about 100 KB a message, counted in UTF-16, and asks
   bots to stay within 80 KB. fleet stays within 60 KB, with everything around
   the text counted. That is about 12,000 characters of ordinary email, and fewer
@@ -150,16 +154,32 @@ with its own token, to that address.
 The key list is read from a fixed address, kept for up to a day, and read again
 at most once a minute when a token names an unknown key.
 
-A press counts only on the message fleet sent, in that person's own chat, by
-that person. A forwarded or copied card decides nothing.
+A press counts only when it comes from the person the message was for, in their
+own chat with the app, and the button carries the request as it is now. If Teams
+took a message but its answer was lost, the message is there twice: either copy
+works, and the action still runs once. The same card pressed by somebody else, or
+in another kind of chat, decides nothing.
+
+**Nothing arrives?** The log says why, in one word, and nothing about the request
+or the person:
+
+- `teams: refused a request whose token does not check out`, with a reason such as
+  `audience` (another app id), `issuer`, `expired`, `unknown_key` or
+  `no_signing_keys` (fleet cannot read Microsoft's key list). Each reason is
+  logged at most once a minute, since anybody can send such a request.
+- `teams: refused a request that names an unknown service address`, with the host.
+- `teams: ignored a request`, with `another_tenant`, `not_a_personal_chat`,
+  `no_person` (no Entra object id), `another_button`, `reply_to_id`,
+  `nothing_to_do` (an edit, a reaction, a removal) and the like.
 
 ## When Teams is slow or down
 
 As for Slack: nothing in a chat waits, `Retry-After` is honoured, and failed
-messages are tried again for about two hours.
+messages are tried again for about two hours. A limit holds back the one chat it
+came from; a limit on the bot's sign-in holds back everybody.
 
-A press is answered at once, because Teams gives up after five seconds, and is
-decided afterwards.
+A press is answered at once and decided afterwards, because Teams waits for the
+answer and an approved action may run for minutes.
 
 ## Where things are
 
@@ -199,8 +219,17 @@ one:
   `{{DATE(2017-02-14T06:00:00Z)}}` in a subject appear as typed;
 - how long lines, long addresses and right-to-left text look;
 - that the service address begins with `https://smba.trafficmanager.net/`. If it
-  does not, the log says which host was refused;
-- what a press on a forwarded card does (it should do nothing).
+  does not, the log says which host was refused. Look for
+  `smba.onyx.prod.teams.trafficmanager.net`: Microsoft's SDK for Python listed it
+  for the public cloud for a week in April 2026
+  ([added](https://github.com/microsoft/teams.py/pull/370),
+  [reverted](https://github.com/microsoft/teams.py/pull/415)). The name did not
+  resolve in December 2026, so fleet does not accept it;
+- that the `replyToId` of a press is the id Teams returned when the message was
+  sent. fleet treats another id as a second copy of the message: the press still
+  counts, and the copy is updated too. An id of more than 256 characters is
+  refused, and the log says `reply_to_id`;
+- what a press on a forwarded card does (nothing, by anybody else).
 
 ## Not in this change
 
@@ -223,7 +252,6 @@ Microsoft Learn, read 30 December 2026:
 - [Message size](https://learn.microsoft.com/en-us/microsoftteams/platform/bots/how-to/format-your-bot-messages),
   [text in cards](https://learn.microsoft.com/en-us/microsoftteams/platform/task-modules-and-cards/cards/cards-format)
   and [text features](https://learn.microsoft.com/en-us/adaptive-cards/authoring-cards/text-features)
-- [Universal actions](https://learn.microsoft.com/en-us/adaptive-cards/authoring-cards/universal-action-model),
-  [card actions](https://learn.microsoft.com/en-us/microsoftteams/platform/task-modules-and-cards/cards/cards-actions)
-  and [the five-second limit](https://learn.microsoft.com/en-us/microsoftteams/platform/messaging-extensions/how-to/action-commands/respond-to-task-module-submit)
+- [Universal actions](https://learn.microsoft.com/en-us/adaptive-cards/authoring-cards/universal-action-model)
+  and [card actions](https://learn.microsoft.com/en-us/microsoftteams/platform/task-modules-and-cards/cards/cards-actions)
 - [Upload a custom app](https://learn.microsoft.com/en-us/microsoftteams/platform/concepts/deploy-and-publish/apps-upload)

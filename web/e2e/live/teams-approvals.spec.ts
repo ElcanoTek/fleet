@@ -40,6 +40,9 @@ async function askForEmail(page: Page) {
   await composer.fill("mail the numbers [[scenario:email-card]]");
   await composer.press("Enter");
   await expect(conversation(page)).toContainText("FAKELLM_EMAIL_STAGED", { timeout: 60_000 });
+  // The finished reply gains its action row, which moves the card: a press in
+  // that moment lands beside the button.
+  await expect(conversation(page).getByRole("button", { name: "Regenerate" })).toBeVisible();
 }
 
 async function stageEmail(page: Page): Promise<TeamsMessage> {
@@ -133,6 +136,23 @@ test.describe("live: approve from Microsoft Teams", () => {
     await expect.poll(async () => (await cardNow(page.request, card.id)).updates).toBeGreaterThan(done.updates);
     await cardSaying(page.request, card.id, "Approved in Fleet. It ran.");
     expect(await sentMail(page.request)).toHaveLength(sent + 1);
+  });
+
+  test("an email edited in the browser shows in Teams as it was sent", async ({ page }) => {
+    const sent = (await sentMail(page.request)).length;
+    const card = await stageEmail(page);
+    await conversation(page).getByTestId("email-edit-open").click();
+    await conversation(page).getByRole("textbox", { name: "To:", exact: true }).fill("carol@client.example");
+    await conversation(page).getByRole("textbox", { name: "Subject:" }).fill("Q4 figures");
+    await conversation(page).getByRole("button", { name: "Send edited email" }).click();
+    const done = cardWords(await cardSaying(page.request, card.id, "Approved in Fleet. It ran."));
+    expect(done).toContain("This is the approved version.");
+    expect(done).toContain("carol@client.example");
+    expect(done).toContain("Q4 figures");
+    for (const gone of ["alice@client.example", "Q4 numbers"]) expect(done).not.toContain(gone);
+    const mails = await sentMail(page.request);
+    expect(mails).toHaveLength(sent + 1);
+    expect(mails[sent]).toMatchObject({ to_email: "carol@client.example", subject: "Q4 figures" });
   });
 
   test("with Slack linked too, both get a message and the first answer settles both", async ({ page }) => {

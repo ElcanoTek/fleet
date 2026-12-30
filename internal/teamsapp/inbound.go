@@ -26,6 +26,7 @@ const (
 	// answerWithin bounds what a message to the bot sets off. Teams has its
 	// answer by then.
 	answerWithin = 20 * time.Second
+	refusalEvery = time.Minute
 )
 
 // Routes implements messenger.Channel: the bot's one messaging endpoint.
@@ -74,30 +75,35 @@ func (a *App) verified(next func(http.ResponseWriter, *http.Request, activity)) 
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		// Not cut short with the caller: reading the key list is rationed, and
-		// a caller that hangs up must not waste the turn.
-		service, ok := a.verify(context.WithoutCancel(r.Context()), r.Header)
-		if !ok {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		service, wrong := a.verify(r.Context(), r.Header)
+		if wrong != "" {
+			a.refuse(w, r, wrong)
 			return
 		}
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxInbound))
 		if err != nil {
 			var tooBig *http.MaxBytesError
 			if errors.As(err, &tooBig) {
+				ignored(r.Context(), "too_large")
 				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 				return
 			}
+			ignored(r.Context(), "unreadable_body")
 			http.Error(w, "could not read request body", http.StatusBadRequest)
 			return
 		}
 		var act activity
 		if err := json.Unmarshal(body, &act); err != nil {
+			ignored(r.Context(), "unreadable_body")
 			http.Error(w, "invalid JSON body", http.StatusBadRequest)
 			return
 		}
-		if act.ChannelID != endorsement || act.ServiceURL != service {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		if act.ChannelID != endorsement {
+			a.refuse(w, r, "another_channel")
+			return
+		}
+		if act.ServiceURL != service {
+			a.refuse(w, r, "another_service_address")
 			return
 		}
 		if !a.ownService(service) {
@@ -110,11 +116,34 @@ func (a *App) verified(next func(http.ResponseWriter, *http.Request, activity)) 
 			return
 		}
 		if !a.ownTenant(act) {
+			ignored(r.Context(), "another_tenant")
 			http.Error(w, "this request is from another tenant", http.StatusForbidden)
 			return
 		}
 		next(w, r, act)
 	})
+}
+
+// refuse answers 401 and logs why, each reason at most once a minute: anybody
+// can send a request with no good token. The reasons are fixed words.
+func (a *App) refuse(w http.ResponseWriter, r *http.Request, reason string) {
+	a.mu.Lock()
+	now := a.now()
+	quiet := now.Sub(a.refusals[reason]) < refusalEvery
+	if !quiet {
+		a.refusals[reason] = now
+	}
+	a.mu.Unlock()
+	if !quiet {
+		logging.From(r.Context()).Warn("teams: refused a request whose token does not check out", "reason", reason)
+	}
+	http.Error(w, "unauthorized", http.StatusUnauthorized)
+}
+
+// ignored logs that a request Teams signed was not acted on. reason is a fixed
+// word, and nothing of the request is logged.
+func ignored(ctx context.Context, reason string) {
+	logging.From(ctx).Info("teams: ignored a request", "reason", reason)
 }
 
 // ownTenant reports whether the activity names the configured tenant, and no
@@ -140,23 +169,36 @@ func (a *App) receive(w http.ResponseWriter, r *http.Request, act activity, hub 
 	who := messenger.Member{
 		WorkspaceID: a.tenantID, MemberID: strings.ToLower(act.From.AADObjectID), Name: act.From.Name, Address: chat.String(),
 	}
-	personal := ok && act.Conversation.Type == "personal" && !act.Conversation.IsGroup && guid.MatchString(who.MemberID)
+	wrong := ""
+	switch {
+	case !ok || act.Conversation.Type != "personal" || act.Conversation.IsGroup:
+		wrong = "not_a_personal_chat"
+	case !guid.MatchString(who.MemberID):
+		wrong = "no_person"
+	}
+	personal := wrong == ""
 	switch {
 	case act.Type == "invoke":
-		a.press(w, act, who, chat, personal, hub)
+		a.press(w, r, act, who, chat, wrong, hub)
 	case personal && act.Type == "message" && strings.TrimSpace(act.Text) != "":
 		a.answer(w, r, chat, func(ctx context.Context) string { return command(ctx, hub, who, act.Text) })
 	case personal && act.Type == "installationUpdate" && act.Action == "add" && !act.ChannelData.Settings.BackgroundInstall:
 		a.answer(w, r, chat, func(context.Context) string { return hub.Help() })
 	default:
+		if personal {
+			wrong = "nothing_to_do" // an edit, a reaction, a removal, …
+		}
+		ignored(r.Context(), wrong)
 		w.WriteHeader(http.StatusOK)
 	}
 }
 
-// press answers a button. Teams gives up after five seconds, so the press is
-// handed over and decided afterwards; the message shows the result.
-func (a *App) press(w http.ResponseWriter, act activity, who messenger.Member, chat address, personal bool, hub messenger.Hub) {
+// press answers a button. Teams waits for the answer and what was approved may
+// run for minutes, so the press is handed over and decided afterwards; the
+// message shows the result. wrong is why the sender may not press, if so.
+func (a *App) press(w http.ResponseWriter, r *http.Request, act activity, who messenger.Member, chat address, wrong string, hub messenger.Hub) {
 	if act.Name != "adaptiveCard/action" {
+		ignored(r.Context(), "another_invoke")
 		http.Error(w, "not implemented", http.StatusNotImplemented)
 		return
 	}
@@ -172,8 +214,17 @@ func (a *App) press(w http.ResponseWriter, act activity, who messenger.Member, c
 	err := json.Unmarshal(act.Value, &v)
 	name, ours := strings.CutPrefix(v.Action.Verb, verbPrefix)
 	action := messenger.Action(name)
-	if err != nil || !personal || v.Trigger == "automatic" || !ours || (action != messenger.Approve && action != messenger.Reject) ||
-		!activityID.MatchString(act.ReplyToID) {
+	switch {
+	case wrong != "":
+	case v.Trigger == "automatic":
+		wrong = "nobody_pressed"
+	case err != nil || !ours || (action != messenger.Approve && action != messenger.Reject):
+		wrong = "another_button"
+	case !activityID.MatchString(act.ReplyToID):
+		wrong = "reply_to_id"
+	}
+	if wrong != "" {
+		ignored(r.Context(), wrong)
 		writeInvoke(w, http.StatusBadRequest, "application/vnd.microsoft.error", map[string]string{"code": "BadRequest", "message": "This button does nothing here."})
 		return
 	}
