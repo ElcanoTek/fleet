@@ -338,10 +338,12 @@ fleet validate-config --boot-bundle --bundle-path <dir>   # you can ask too
 ```
 
 This answers one question: would the server start with this bundle, given the
-box's env file? It reads files only: no network, no database, nothing from the
-bundle runs, and no value is printed. Exit 0 yes, 8 no (with the reasons), 9
-only the LLM providers cannot be built from the files (one configured in the
-admin UI may stand in), 1 the check could not run. It does not test connectors,
+environment of the fleet unit (its env file included)? It reads files only: no
+network, no database, nothing from the bundle runs, and no value is printed.
+Exit 0 yes, 8 no (with the reasons), 9 only the LLM providers cannot be built
+from the files (one configured in the admin UI may stand in), 10 not known: a
+variable seems to be missing, and fleet is not started by a systemd unit that
+says where all its variables come from, 1 the check could not run. It does not test connectors,
 the sandbox image or keys; that is `fleet validate-config` and `fleet mcp test`.
 
 - **The new commit fails** (or uses a removed variable): it is not taken. The
@@ -349,6 +351,15 @@ the sandbox image or keys; that is `fleet validate-config` and `fleet mcp test`.
   the box already runs, and exits 3. The next update tries again.
 - **The bundle the box runs fails** with the new release: the update stops.
   Nothing is installed and the service is not restarted.
+- **The check cannot tell** (9, 10 and 1): the update says so and goes on, as it
+  does without the check. For providers left to the admin UI it says so only on
+  the commit that does it.
+
+The checkout then moves as `git pull --ff-only` moves it: hooks, tags,
+`merge.autoStash` and, with `submodule.recurse=true`, submodules included. Two
+things differ. A commit that brings a file git ignores in the checkout is
+refused by git, by name, instead of replacing the file (exit 3), and
+`rebase.autoStash` is not used: an edit in the way of the commit is a refusal.
 
 This holds for pins (`--pin`), `--no-pull`, a bundle that is not a git checkout
 and the generic bundle: whatever the service would load is checked.
@@ -356,7 +367,7 @@ and the generic bundle: whatever the service would load is checked.
 
 **When the release does not come up**, the bundle goes back together with the
 binary, before the previous one starts: the checkout to its earlier commit and
-branch, the sandbox image and what `update` recorded about it, the connectors'
+branch, its submodules to theirs, the sandbox image and what `update` recorded about it, the connectors'
 Python packages when `mcp/requirements.txt` had changed (best effort, three
 minutes), and the generic bundle to the previous release's. The same happens
 when the update stops between the pull and the install, and in a reinstall of
@@ -365,15 +376,30 @@ the live release that does not come up with a new bundle commit (exit 11).
 `fleet release rollback`, run later, does it too, from the record kept as
 `/opt/fleet/fleet.prev.bundle`; run twice, it returns to where you were.
 
-**Local changes are never discarded.** A checkout with edited tracked files, one
-that is no longer at the commit the update left it on, or one the service no
-longer loads stays as it is. The rollback of the binary goes on, and the output
-says what stayed, why, and the command to move it by hand.
+**Stopping it.** After Ctrl-C (or `SIGTERM`), `fleet update` says that it is
+putting the bundle back and waits for it, 20 minutes at most; pressing it again
+does not cut that short. After a kill or a power loss nothing goes back by
+itself: the new bundle commit may already be in place under the previous
+release. Run `fleet update` again: it goes on from the record of the first run,
+so its own rollback goes to the bundle from before both. A `fleet release
+rollback` that was cut off is finished by running it again
+(`/opt/fleet/fleet.rollback.pending` says what it was doing).
+
+**What a person changed is left alone.** The checkout stays where it is when
+
+- a tracked file is edited in it, or in a submodule that would have to move,
+- going back would overwrite a file git does not track there, ignored or not,
+- it, or a submodule, is at a commit the update did not put there, or
+- the service no longer loads it.
+
+The rollback of the binary goes on, and the output says what stayed, why, and the
+command to move it by hand. What an update does write over is its own stamp files
+and a staged or built-in copy of the generic bundle, which come from the release.
 
 Limits: the previous sandbox image stays on disk until the next update (tag
 `localhost/fleet-sandbox-held`). A rollback run by a release from before
-ADR-0139, a downgrade to a release from before ADR-0132, and an update killed
-with `SIGKILL` do not put the bundle back. Kubernetes has no `fleet update`, so
+ADR-0139 and a downgrade to a release from before ADR-0132 do not put the bundle
+back. The files of a submodule the bundle gained stay behind, untracked. Kubernetes has no `fleet update`, so
 none of this applies there.
 
 ## Roll back

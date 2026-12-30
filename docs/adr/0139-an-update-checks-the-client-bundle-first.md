@@ -20,14 +20,19 @@ until someone moved the checkout by hand.
 ## Decision
 
 1. **The new release is asked before the commit is live.** The commit is
-   fetched, laid out in a private copy of the checkout (local edits and
-   untracked files included) and given to `fleet validate-config --boot-bundle`
+   fetched, laid out in a private copy of the checkout (local edits, untracked
+   files and, where git moves them with it, submodules included) and given to `fleet validate-config --boot-bundle`
    of the release being installed. That verb covers every step between process
    start and serving that a bundle can make fail, with the service's own
    environment, and nothing else: no database, image or API key check, which
    no other bundle commit would repair. It is read-only, runs nothing from the
    bundle and prints no value.
-2. **A refused commit is not taken.** The update names the commit and the
+2. **A refused commit is not taken, and only a certain no refuses.** What can
+   depend on something the check does not know is a warning, and the update goes
+   on: a problem another environment variable could repair on a box where
+   systemd does not run fleet from a unit that says where its variables come
+   from, LLM providers that cannot be built from the files (the admin UI may
+   have one), a check that did not run. On a certain no the update names the commit and the
    reason, keeps the bundle the box runs, installs the release and exits 3, as
    for a failed pull.
 3. **The bundle in place is asked about too**, however it got there. When the
@@ -35,24 +40,40 @@ until someone moved the checkout by hand.
 4. **A rollback puts the bundle back before the previous binary starts.**
    `fleet update` records the bundle before touching it: the commit and branch
    of a checkout, the content of a generic copy, the sandbox image and its
-   stamps, the connector requirements stamp. The install keeps the record
+   stamps, the connector requirements stamp, and the commit of every submodule. The install
+   keeps the record
    beside `fleet.prev` as `fleet.prev.bundle`. The automatic rollback uses it,
    and so does `fleet release rollback`, which records what it leaves, so a
    second one returns to it. A run that stops between the pull and the install
    puts the bundle back as well, and so does a reinstall of the live release
    that does not come up with a new commit (exit 11).
-5. **What a person did is left alone.** A checkout with local edits, a checkout
-   that is not where the update left it, and a bundle the service no longer
-   loads stay, with the reason and the command to do it by hand. The rollback
-   of the binary goes on.
+   An interrupt (Ctrl-C, SIGTERM) does not stop it: it runs in process groups
+   of its own, and `fleet update` waits for it.
+5. **Each step can be the last.** The record is in the update's state directory
+   until the install has taken it over, so after a kill or a power loss the next
+   update goes on with it: its rollback goes to the bundle from before both. A
+   rollback writes what it is about to swap to `fleet.rollback.pending`, and
+   running it again finishes it from there. A record names, by digest, the
+   binary it belongs to, and is not used for another one.
+6. **What a person did is left alone.** The checkout stays as it is, with the
+   reason and the command to do it by hand, when a tracked file is edited in it
+   or in a submodule that would move, when the move would overwrite a file git
+   does not track (ignored ones too), when it is at a commit the update did not
+   put there, or when the service no longer loads it. The rollback of the binary
+   goes on. On the way forward git refuses a commit for the same files
+   (`--no-overwrite-ignore`), which `git pull` does not do for ignored ones.
 
 ## Consequences
 
 - The sandbox image of the previous bundle stays on disk until the next
   update, under an extra tag (`localhost/fleet-sandbox-held`).
-- LLM providers that cannot be built from the files may be configured in the
-  admin UI, which the check does not read. It says so, and refuses a new
-  commit over it only when the bundle in place does not have the same gap.
+- A commit the check cannot judge goes live as before this ADR, and what
+  remains is the readiness gate and the rollback, which takes it back. A box
+  without a systemd unit has no such gate.
+- LLM providers left to the admin UI are a warning on the commit that does it
+  and not on later ones.
+- Between a kill or power loss and the next update the previous release can be
+  started on the new bundle.
 - A rollback run by a release from before this ADR does not move the bundle.
 - An env file the update repointed at the staged generic copy (#1655) is not
   repointed back.
@@ -67,3 +88,6 @@ until someone moved the checkout by hand.
   `.git`; both leave out local edits and untracked files, which the service
   loads.
 - **Plain `validate-config`.** Its blocking list holds faults of the box.
+- **Hold every commit the check does not approve.** A box whose variables come
+  from its supervisor, or whose providers are in the admin UI, would stop
+  getting bundle commits, for a fault that is not there.
