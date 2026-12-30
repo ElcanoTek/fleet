@@ -247,7 +247,7 @@ func TestSteerMailbox_StopAcceptingRefusesInjection(t *testing.T) {
 
 	// No store: a stopping mailbox must refuse before it ever writes.
 	m := newSteerMailbox(nil, "a@x.com", "c1", "t1", nil)
-	m.offer("row-1", "use 13", true)
+	m.offer(context.Background(), "row-1", "use 13", true)
 	m.stopAccepting()
 	if _, ok := m.Poll(); ok {
 		t.Fatal("a pending offer is dropped once the turn stops taking steers")
@@ -294,7 +294,7 @@ func TestSendNow_DoesNotStopATurnThatAlreadyTookTheRow(t *testing.T) {
 		t.Fatal("the turn that took the row in was stopped")
 	}
 	// The turn keeps running, so it takes steers again.
-	entry.steer.offer("later", "one more thing", true)
+	entry.steer.offer(context.Background(), "later", "one more thing", true)
 	if _, ok := entry.steer.Poll(); !ok {
 		t.Fatal("a turn Send now left running takes steers again")
 	}
@@ -342,7 +342,7 @@ func TestSteerMailbox_ResumesWhenNoSendNowHoldsTheTurn(t *testing.T) {
 	m.stopAccepting() // Send now A
 	m.stopAccepting() // Send now B
 	m.resumeAccepting()
-	m.offer("row-2", "fix the date", true)
+	m.offer(context.Background(), "row-2", "fix the date", true)
 	if _, ok := m.Poll(); ok {
 		t.Fatal("B still holds the turn: no steer is taken")
 	}

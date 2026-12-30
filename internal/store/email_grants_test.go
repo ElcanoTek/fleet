@@ -449,3 +449,64 @@ func TestResumeCarriesWhetherGrantsApply(t *testing.T) {
 		})
 	}
 }
+
+// EndGrantsOfWaitingCards reaches a card that still waits and one already
+// claimed into a queued resume, and nobody else's and no other chat's.
+func TestEndGrantsOfWaitingCards(t *testing.T) {
+	t.Parallel()
+	s, convID := grantStore(t)
+	ctx := context.Background()
+	other, err := s.CreateConversation(ctx, grantOwner, "other", "victoria", "m", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	armed := func(conv, call string) string {
+		t.Helper()
+		a, err := s.CreateApproval(ctx, conv, grantOwner, grantTool, call, `{}`, 0, grantSeat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := s.ArmApprovalResume(ctx, grantOwner, a.ID, false, true); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		return a.ID
+	}
+	settle := func(conv, id string) *InputQueueRow {
+		t.Helper()
+		if ok, err := s.ClaimApproval(ctx, grantOwner, id, "rejected", "User declined this action."); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		out, err := s.ClaimApprovalResume(ctx, ApprovalResumeRequest{ConversationID: conv})
+		if err != nil || out.Input == nil {
+			t.Fatalf("ClaimApprovalResume = %+v, %v", out, err)
+		}
+		return out.Input
+	}
+	applies := func(rowID string) (v bool) {
+		t.Helper()
+		if err := s.db.QueryRowContext(ctx, `SELECT grants_apply FROM chat.chat_input_queue WHERE id = $1`, rowID).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	elsewhere := armed(other.ID, "elsewhere")
+	queued := settle(convID, armed(convID, "claimed"))
+	if !applies(queued.ID) {
+		t.Fatal("the resume could not use the grants to begin with")
+	}
+	if err := s.EndGrantsOfWaitingCards(ctx, "someone@example.com", convID); err != nil {
+		t.Fatal(err)
+	}
+	if !applies(queued.ID) {
+		t.Error("another person's message ended them")
+	}
+	if err := s.EndGrantsOfWaitingCards(ctx, strings.ToUpper(grantOwner), convID); err != nil {
+		t.Fatal(err)
+	}
+	if applies(queued.ID) {
+		t.Error("the resume in the queue may still use the grants")
+	}
+	if row := settle(other.ID, elsewhere); !row.GrantsApply {
+		t.Error("a card in another chat lost them")
+	}
+}

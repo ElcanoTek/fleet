@@ -86,10 +86,15 @@ func newSteerMailbox(st chatStore, user, convID, turnID string, buf *turnBuffer)
 // fallback runs it as the next turn.
 //
 // fromPerson is steerFromPerson: a turn offered anything else asks about every
-// email from here on, taken or not.
-func (m *steerMailbox) offer(id, text string, fromPerson bool) {
+// email from here on, taken or not, and so does the turn after a card that
+// waits in the chat. When that cannot be written the row is not offered.
+func (m *steerMailbox) offer(ctx context.Context, id, text string, fromPerson bool) {
 	if !fromPerson {
 		m.emailGrants.Store(false)
+		if err := m.store.EndGrantsOfWaitingCards(ctx, m.user, m.convID); err != nil {
+			logging.From(ctx).Error("steer not offered: could not end the email grants of waiting cards", "conv_id", safe.LogSafe(m.convID), "err", err)
+			return
+		}
 	}
 	select {
 	case m.slot <- agentcore.SteerMessage{ID: id, Text: text}:
@@ -429,7 +434,7 @@ func (s *Server) handleBusySubmit(w http.ResponseWriter, r *http.Request, user s
 
 	if created && row.Mode == store.InputModeSteer && row.State != store.InputStateCancelled {
 		if entry, ok := s.getInflight(conv.ID); ok && entry.IsRunning() && entry.steer != nil && pgtext.SameEmail(entry.steer.user, user) {
-			entry.steer.offer(row.ID, req.Message, steerFromPerson(row))
+			entry.steer.offer(r.Context(), row.ID, req.Message, steerFromPerson(row))
 		}
 	}
 	s.emitQueueUpdate(r.Context(), user, conv.ID)
@@ -1067,7 +1072,7 @@ func (s *Server) handleQueueRoutes(w http.ResponseWriter, r *http.Request, user,
 					// (steering is text-only; the row drains as a full turn).
 					if it.ID == inputID && it.State == store.InputStateQueued &&
 						it.Mode == store.InputModeSteer && (it.Attachments == "" || it.Attachments == "[]") {
-						entry.steer.offer(it.ID, it.Message, steerFromPerson(it))
+						entry.steer.offer(r.Context(), it.ID, it.Message, steerFromPerson(it))
 						break
 					}
 				}

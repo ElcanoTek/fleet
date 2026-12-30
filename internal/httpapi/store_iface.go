@@ -371,6 +371,7 @@ type chatStore interface {
 	// card of an opted-in tool, and claim the settled armed cards of a
 	// conversation into one resume queue row (or a recorded skip), atomically.
 	ArmApprovalResume(ctx context.Context, userEmail, approvalID string, stagedByResume, grantsApply bool) (bool, error)
+	EndGrantsOfWaitingCards(ctx context.Context, userEmail, convID string) error
 	ClaimApprovalResume(ctx context.Context, req store.ApprovalResumeRequest) (store.ApprovalResumeResult, error)
 	AppendApprovalResumeDroppedNotice(ctx context.Context, convID string) error
 	HasArmedApprovals(ctx context.Context, convID string) (bool, error)

@@ -126,7 +126,7 @@ func TestEmailGrant_OnlyTheOwnersOwnTurns(t *testing.T) {
 	steer := func(row store.InputQueueRow) func(TurnInput, *Server, string) {
 		return func(_ TurnInput, s *Server, convID string) {
 			entry, _ := s.getInflight(convID)
-			entry.steer.offer("steered", "and also", steerFromPerson(row))
+			entry.steer.offer(context.Background(), "steered", "and also", steerFromPerson(row))
 		}
 	}
 	for _, tc := range []struct {
@@ -541,6 +541,100 @@ func TestEmailGrant_DescribesACardOnce(t *testing.T) {
 	}
 }
 
+// grantMailbox is the mailbox of a turn that may use the chat's email grants.
+func grantMailbox(s *Server, convID string) *steerMailbox {
+	box := &steerMailbox{store: s.store, user: grantUser, convID: convID, slot: make(chan agentcore.SteerMessage, 1)}
+	box.emailGrants.Store(true)
+	return box
+}
+
+// A card carries whether its turn could use the grants, for the turn that
+// starts once it is answered. A message from another client during the turn ends
+// that for the cards already waiting, also for one written at that moment.
+func TestEmailGrant_AMessageFromElsewhereReachesWaitingCards(t *testing.T) {
+	card := func(t *testing.T, s *Server, a *approvalStager) *store.Approval {
+		t.Helper()
+		row, err := s.concreteStore(t).CreateApproval(context.Background(), a.conversationID, grantUser, "mcp_other_publish", "call-1", `{}`, 0, store.ApprovalSeat{Server: "other"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.armApprovalResume(row)
+		if row.ResumeState != store.ApprovalResumeArmed {
+			t.Fatal("the card is not armed")
+		}
+		return row
+	}
+	for _, tc := range []struct {
+		name string
+		run  func(*testing.T, *Server, *approvalStager, *steerMailbox) *store.Approval
+		want bool
+	}{
+		{name: "none came", want: true, run: func(t *testing.T, s *Server, a *approvalStager, _ *steerMailbox) *store.Approval {
+			return card(t, s, a)
+		}},
+		{name: "one from the web", want: true, run: func(t *testing.T, s *Server, a *approvalStager, box *steerMailbox) *store.Approval {
+			row := card(t, s, a)
+			box.offer(context.Background(), "row-1", "Also this.", true)
+			return row
+		}},
+		{name: "after the card", run: func(t *testing.T, s *Server, a *approvalStager, box *steerMailbox) *store.Approval {
+			row := card(t, s, a)
+			box.offer(context.Background(), "row-1", "Also this.", false)
+			return row
+		}},
+		{name: "while the card is written", run: func(t *testing.T, s *Server, a *approvalStager, box *steerMailbox) *store.Approval {
+			asked := 0
+			a.mayUseEmailGrants = func() bool {
+				if asked++; asked == 2 {
+					box.emailGrants.Store(false) // and the mailbox went over the cards before this one was there
+				}
+				return box.emailGrants.Load()
+			}
+			return card(t, s, a)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := serverFixture(t)
+			seedUsers(t, s, grantUser)
+			a, _ := grantStager(t, s)
+			a.inputKind = agent.InputKindChatPatrol
+			box := grantMailbox(s, a.conversationID)
+			a.mayUseEmailGrants = box.emailGrants.Load
+			row := tc.run(t, s, a, box)
+			ctx, st := context.Background(), s.concreteStore(t)
+			if ok, err := st.ClaimApproval(ctx, grantUser, row.ID, "rejected", "User declined this action."); err != nil || !ok {
+				t.Fatal(ok, err)
+			}
+			out, err := st.ClaimApprovalResume(ctx, store.ApprovalResumeRequest{ConversationID: a.conversationID})
+			if err != nil || out.Input == nil {
+				t.Fatalf("ClaimApprovalResume = %+v, %v", out, err)
+			}
+			if out.Input.GrantsApply != tc.want {
+				t.Errorf("the turn after the card may use the grants: %v, want %v", out.Input.GrantsApply, tc.want)
+			}
+		})
+	}
+}
+
+type noGrantEndStore struct{ chatStore }
+
+func (noGrantEndStore) EndGrantsOfWaitingCards(context.Context, string, string) error {
+	return errors.New("connection reset")
+}
+
+// When the waiting cards cannot be told, the turn does not take the message:
+// it stays in the queue and runs as a turn of its own.
+func TestEmailGrant_AMessageIsNotTakenWhenTheCardsCannotBeTold(t *testing.T) {
+	s := serverFixture(t)
+	box := grantMailbox(s, "c1")
+	box.store = noGrantEndStore{s.store}
+	box.offer(context.Background(), "row-1", "Also this.", false)
+	if msg, ok := box.Poll(); ok || box.emailGrants.Load() {
+		t.Errorf("Poll = %+v, %v, may use the grants: %v", msg, ok, box.emailGrants.Load())
+	}
+}
+
 // steeringBroker is a describer during whose call a message from another client
 // reaches the turn.
 type steeringBroker struct {
@@ -549,7 +643,7 @@ type steeringBroker struct {
 }
 
 func (b *steeringBroker) CallMCP(ctx context.Context, server, tool string, args map[string]any) (string, bool, error) {
-	b.box.offer("row-1", "Also this.", false)
+	b.box.offer(ctx, "row-1", "Also this.", false)
 	return b.describerBroker.CallMCP(ctx, server, tool, args)
 }
 
@@ -565,8 +659,7 @@ func TestEmailGrant_AMessageFromElsewhereDuringTheCheck(t *testing.T) {
 	s := serverFixture(t)
 	seedUsers(t, s, grantUser)
 	a, sink := grantStager(t, s)
-	box := &steerMailbox{slot: make(chan agentcore.SteerMessage, 1)}
-	box.emailGrants.Store(true)
+	box := grantMailbox(s, a.conversationID)
 	a.mayUseEmailGrants = box.emailGrants.Load
 	broker := &steeringBroker{describerBroker: describerBroker{text: goodCard}, box: box}
 	a.BindTurnMCPScope(agent.TurnMCPScope{Broker: broker, Catalog: append(grantCatalog(), mcp.ServerTool{ServerName: "ses_outbound", Tool: mcp.Tool{Name: "describe_email"}})})

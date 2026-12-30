@@ -81,6 +81,30 @@ func (s *Store) ArmApprovalResume(ctx context.Context, userEmail, approvalID str
 	return n == 1, err
 }
 
+// EndGrantsOfWaitingCards takes back, for every card of the person's in the
+// chat, that the turn after it may use the chat's email grants: a message from
+// another client reached a turn that staged some of them. Cards already claimed
+// into a resume that waits in the queue count too. The cards go first, as in
+// ClaimApprovalResume, so a claim on its way is waited for and then found.
+func (s *Store) EndGrantsOfWaitingCards(ctx context.Context, userEmail, convID string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, q := range []string{
+		`UPDATE chat.approvals SET grants_apply = FALSE
+		  WHERE conversation_id = $1 AND user_email = $2 AND grants_apply`,
+		`UPDATE chat.chat_input_queue SET grants_apply = FALSE
+		  WHERE conversation_id = $1 AND user_email = $2 AND grants_apply AND state = 'queued'`,
+	} {
+		if _, err := tx.ExecContext(ctx, q, convID, normalizeEmail(userEmail)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // ArmFailedApprovalResume marks an already-claimed (approved) approval row as
 // armed when its underlying execution failed and was not stopped by the user,
 // so ClaimApprovalResume starts one recovery turn with the failure in context.

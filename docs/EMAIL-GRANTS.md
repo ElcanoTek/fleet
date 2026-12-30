@@ -101,7 +101,7 @@ anything the model or a message says:
 | The owner's message from the web UI, sent at once or from the queue | yes |
 | The owner's own patrol or timer, on schedule or **Run now** | yes |
 | Fleet's turn after a card is answered | when every card it carries on came from a turn that could |
-| A turn that took in a message sent mid-reply from another client | no, from that moment |
+| A turn that took in a message sent mid-reply from another client | no, from that moment, and neither may the turn after a card that waits in the chat |
 | Another participant's message or patrol in a Multiplayer chat | no |
 | An administrator's message, and a turn continuing one | no |
 | A webhook | no |
