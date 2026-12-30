@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"charm.land/fantasy"
 	"github.com/google/uuid"
 
+	"github.com/ElcanoTek/fleet/internal/sched/budget"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 )
 
@@ -225,21 +227,32 @@ func TestCreateTask_BudgetCap(t *testing.T) {
 func TestCreateTask_BudgetGateRefuses(t *testing.T) {
 	enq := &fakeEnqueuer{}
 	var counter atomic.Int32
-	held := true
+	limit := 12.0
+	var gateErr error
 	tool := NewCreateTaskTool(CreateTaskConfig{
 		Enqueuer: enq, CreatingTaskID: uuid.New(), Counter: &counter,
-		BudgetGate: func(context.Context) error {
-			if held {
-				return errors.New("budget exceeded")
-			}
-			return nil
-		},
+		BudgetGate: func(context.Context) error { return gateErr },
 	})
-	resp := runCreateTask(t, tool, `{"prompt":"more"}`)
-	if !resp.IsError || !strings.Contains(resp.Content, "budget exceeded") || enq.calls != 0 || counter.Load() != 0 {
-		t.Fatalf("held: error=%v calls=%d counter=%d content=%q", resp.IsError, enq.calls, counter.Load(), resp.Content)
+	// The run learns why and until when; not the spend, the limit or a
+	// database's own words.
+	for says, err := range map[string]error{
+		"the budget of alice@example.com has reached its limit": fmt.Errorf("gate: %w", &budget.ExceededError{
+			Budget: models.Budget{PrincipalID: "alice@example.com"}, SpendUSD: 12.3456, LimitUSD: &limit,
+		}),
+		"its budget could not be checked": errors.New("dial tcp 10.0.0.7:5432: refused"),
+	} {
+		gateErr = err
+		resp := runCreateTask(t, tool, `{"prompt":"more"}`)
+		if !resp.IsError || !strings.Contains(resp.Content, says) || enq.calls != 0 || counter.Load() != 0 {
+			t.Errorf("held: error=%v calls=%d counter=%d content=%q", resp.IsError, enq.calls, counter.Load(), resp.Content)
+		}
+		for _, detail := range []string{"12.3456", "12.00", "10.0.0.7", "tcp"} {
+			if strings.Contains(resp.Content, detail) {
+				t.Errorf("tells the run %q: %s", detail, resp.Content)
+			}
+		}
 	}
-	held = false
+	gateErr = nil
 	if resp := runCreateTask(t, tool, `{"prompt":"more"}`); resp.IsError || enq.calls != 1 {
 		t.Fatalf("open: calls=%d content=%q", enq.calls, resp.Content)
 	}

@@ -35,6 +35,7 @@ type fakeStore struct {
 	stopMarks  map[uuid.UUID]time.Time
 	spendErr   error
 	held       int
+	heldUntil  time.Time
 }
 
 // PrincipalTaskSpend reads the one bucket of taskUsage its principal names.
@@ -63,7 +64,10 @@ func (f *fakeStore) MarkBudgetStopAlert(_ context.Context, id uuid.UUID, ws time
 	return true, nil
 }
 
-func (f *fakeStore) BudgetHeldTasks(_ context.Context, _, _ string) (int, error) { return f.held, nil }
+func (f *fakeStore) BudgetHeldTasks(_ context.Context, _, _ string, opens time.Time) (int, error) {
+	f.heldUntil = opens
+	return f.held, nil
+}
 
 func (f *fakeStore) BudgetsFor(_ context.Context, user, key string) ([]models.Budget, error) {
 	var out []models.Budget

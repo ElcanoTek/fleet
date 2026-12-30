@@ -80,8 +80,9 @@ type Store interface {
 	PrincipalTaskSpend(ctx context.Context, from, to time.Time, groupBy, principal string) (usd float64, tokens int64, err error)
 	// MarkBudgetStopAlert claims the once-per-window limit-reached message.
 	MarkBudgetStopAlert(ctx context.Context, id uuid.UUID, windowStart time.Time) (bool, error)
-	// BudgetHeldTasks counts the scheduled tasks an exhausted budget holds.
-	BudgetHeldTasks(ctx context.Context, scope, principalID string) (int, error)
+	// BudgetHeldTasks counts the scheduled tasks an exhausted budget holds:
+	// those due before it opens.
+	BudgetHeldTasks(ctx context.Context, scope, principalID string, opens time.Time) (int, error)
 }
 
 // ChatUsage aggregates the chat store's turn_metrics over [from, to) for one
@@ -97,8 +98,9 @@ type ChatUsage func(ctx context.Context, from, to time.Time, groupBy string) ([]
 type ChatSpend func(ctx context.Context, from, to time.Time, user string) (usd float64, tokens int64, err error)
 
 // ChatHolding counts what an exhausted "everything" budget holds in one
-// account's chats: queued messages and active patrols and timers.
-type ChatHolding func(ctx context.Context, user string) (queued, patrols int, err error)
+// account's chats until it opens: queued messages, and the active patrols and
+// timers due before then.
+type ChatHolding func(ctx context.Context, user string, opens time.Time) (queued, patrols int, err error)
 
 // Notifier is the alert seam (email/webhook/Web Push fan-out today), satisfied
 // by *notify.Notifier. A nil Notifier still claims the crossing marker — the
@@ -452,11 +454,22 @@ func (e *Enforcer) tellStopped(ctx context.Context, x *ExceededError) {
 	})
 }
 
+// stoppedWork names the work an "everything" budget stops, for a sentence that
+// says so. A key's budget never stops chat or patrols: they run on a person's
+// account and carry no key.
+func stoppedWork(scope string) string {
+	if scope == models.BudgetScopeKey {
+		return "new tasks, scheduled runs and triggers of this key"
+	}
+	return "new chat messages, patrols, scheduled runs and tasks"
+}
+
 // StoppedMessage says what an exhausted "everything" budget does until it
 // opens, for the notification and the email.
 func StoppedMessage(x *ExceededError) string {
-	return fmt.Sprintf("The %s budget of %s %s has reached its limit. New chat messages, patrols and scheduled runs wait or are skipped until %s, or until the limit is raised. Work already running is not cut off.",
-		x.Budget.Window, x.Budget.Scope, x.Budget.PrincipalID, x.WindowEnd.UTC().Format("2006-01-02 15:04 UTC"))
+	what := stoppedWork(x.Budget.Scope)
+	return fmt.Sprintf("The %s budget of %s %s has reached its limit. %s wait, are skipped or are refused until %s, or until the limit is raised. Work already running is not cut off.",
+		x.Budget.Window, x.Budget.Scope, x.Budget.PrincipalID, strings.ToUpper(what[:1])+what[1:], x.WindowEnd.UTC().Format("2006-01-02 15:04 UTC"))
 }
 
 // SkipReason is what a held scheduled task records as its last skip reason.
@@ -542,7 +555,8 @@ func (e *Enforcer) softAlertMessage(b models.Budget, spendUSD float64, spendToke
 	sb.WriteString(".")
 	if hardUSD, hardTokens := e.effectiveHard(b); hardUSD != nil || hardTokens != nil {
 		if b.Stops == models.BudgetStopsEverything {
-			sb.WriteString(" New chat messages, patrols, scheduled runs and tasks will be held at the hard bound")
+			what := stoppedWork(b.Scope)
+			fmt.Fprintf(&sb, " %s%s will be held at the hard bound", strings.ToUpper(what[:1]), what[1:])
 		} else {
 			sb.WriteString(" New task creation will be refused at the hard bound")
 		}
@@ -580,7 +594,7 @@ func (e *Enforcer) Statuses(ctx context.Context) ([]models.BudgetStatus, error) 
 		exhausted := e.exceeded(b, now, we, spendUSD, spendTokens) != nil
 		var holding *models.BudgetHolding
 		if exhausted && b.Stops == models.BudgetStopsEverything {
-			if holding, err = e.holding(ctx, b); err != nil {
+			if holding, err = e.holding(ctx, b, we); err != nil {
 				return nil, err
 			}
 		}
@@ -600,15 +614,15 @@ func (e *Enforcer) Statuses(ctx context.Context) ([]models.BudgetStatus, error) 
 	return out, nil
 }
 
-// holding counts what an exhausted "everything" budget holds now.
-func (e *Enforcer) holding(ctx context.Context, b models.Budget) (*models.BudgetHolding, error) {
-	tasks, err := e.cfg.Store.BudgetHeldTasks(ctx, b.Scope, b.PrincipalID)
+// holding counts what an exhausted "everything" budget holds until it opens.
+func (e *Enforcer) holding(ctx context.Context, b models.Budget, opens time.Time) (*models.BudgetHolding, error) {
+	tasks, err := e.cfg.Store.BudgetHeldTasks(ctx, b.Scope, b.PrincipalID, opens)
 	if err != nil {
 		return nil, fmt.Errorf("count held tasks: %w", err)
 	}
 	h := &models.BudgetHolding{ScheduledTasks: tasks}
 	if e.cfg.ChatHolding != nil && b.Scope == models.BudgetScopeUser {
-		if h.QueuedMessages, h.Patrols, err = e.cfg.ChatHolding(ctx, b.PrincipalID); err != nil {
+		if h.QueuedMessages, h.Patrols, err = e.cfg.ChatHolding(ctx, b.PrincipalID, opens); err != nil {
 			return nil, fmt.Errorf("count held chat work: %w", err)
 		}
 	}

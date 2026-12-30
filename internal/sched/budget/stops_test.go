@@ -162,10 +162,17 @@ func TestStatuses_HoldingOnlyForAnExhaustedEverythingBudget(t *testing.T) {
 		taskUsage: []models.UsageBucket{taskSpend(stopsUser, 6, 0)},
 		held:      3,
 	}
-	e := New(Config{Store: st, ChatHolding: func(context.Context, string) (int, int, error) { return 2, 1, nil }})
+	now := time.Date(2026, 7, 2, 12, 0, 0, 0, time.UTC)
+	var asked time.Time
+	e := New(Config{Store: st, Now: func() time.Time { return now },
+		ChatHolding: func(_ context.Context, _ string, opens time.Time) (int, int, error) { asked = opens; return 2, 1, nil }})
 	got, err := e.Statuses(context.Background())
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Counted up to the end of the day's window, for tasks as for chat.
+	if end := time.Date(2026, 7, 3, 0, 0, 0, 0, time.UTC); !asked.Equal(end) || !st.heldUntil.Equal(end) {
+		t.Errorf("counted work due before %v (chat) and %v (tasks), want %v", asked, st.heldUntil, end)
 	}
 	if h := got[0].Holding; !got[0].Exhausted || h == nil || *h != (models.BudgetHolding{QueuedMessages: 2, Patrols: 1, ScheduledTasks: 3}) {
 		t.Errorf("exhausted everything budget: exhausted=%v holding=%+v", got[0].Exhausted, h)
@@ -175,6 +182,30 @@ func TestStatuses_HoldingOnlyForAnExhaustedEverythingBudget(t *testing.T) {
 	}
 	if got[2].Exhausted || got[2].Holding != nil {
 		t.Errorf("an open budget is not exhausted: %+v", got[2])
+	}
+}
+
+// A key's budget never stops chat or patrols, which run on a person's account
+// and carry no key, so none of its messages say it does.
+func TestMessages_AKeyBudgetNamesTheKeysWork(t *testing.T) {
+	for _, tc := range []struct {
+		scope       string
+		says, never string
+	}{
+		{models.BudgetScopeUser, "new chat messages, patrols, scheduled runs and tasks", "this key"},
+		{models.BudgetScopeKey, "new tasks, scheduled runs and triggers of this key", "chat messages, patrols"},
+	} {
+		b := models.Budget{ID: uuid.New(), Scope: tc.scope, PrincipalID: "p-1", Window: models.BudgetWindowDay,
+			SoftUSD: f64(1), HardUSD: f64(5), Stops: models.BudgetStopsEverything}
+		e := New(Config{Store: &fakeStore{}})
+		for name, text := range map[string]string{
+			"limit reached": StoppedMessage(&ExceededError{Budget: b}),
+			"soft alert":    e.softAlertMessage(b, 2, 10),
+		} {
+			if text = strings.ToLower(text); !strings.Contains(text, tc.says) || strings.Contains(text, tc.never) {
+				t.Errorf("%s budget, %s: %s", tc.scope, name, text)
+			}
+		}
 	}
 }
 
