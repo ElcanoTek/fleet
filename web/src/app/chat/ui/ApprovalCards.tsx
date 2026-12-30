@@ -61,7 +61,7 @@ import {
 } from "./emailEdit";
 import { useDisabledKeepsFocus } from "@/hooks/use-disabled-keeps-focus";
 import { EmailCopies, EmailEditActions, EmailEditFields, EmailEditUnsent, EmailFieldList } from "./EmailEditForm";
-import { type EmailGrantChoice, emailGrantChoices, refreshEmailGrants } from "./emailGrant";
+import { type EmailGrantChoice, emailGrantChoices, type EmailGrantScope } from "./emailGrant";
 import {
   EmailGrantGiven,
   EmailGrantHeld,
@@ -656,10 +656,11 @@ export function ApprovalCard({
         ) : null}
       </>
     ) : null;
+  const grantScope: EmailGrantScope = { conversationId, tool: approval.tool, server: approval.mcpServer, account: approval.mcpAccount };
   const emailGrantSettled = approval.emailGrants ? (
-    <EmailGrantReceipt grants={approval.emailGrants} />
+    <EmailGrantReceipt grants={approval.emailGrants} scope={grantScope} />
   ) : grantGiven ? (
-    <EmailGrantGiven choice={grantGiven} />
+    <EmailGrantGiven choice={grantGiven} scope={grantScope} />
   ) : null;
 
   // Approval timeout countdown (#225). Called unconditionally before the
@@ -765,10 +766,7 @@ export function ApprovalCard({
       // Send: the draft stays, and the closed card says it was not sent.
       if (draft && data.email_edit_applied !== false) setEmailDraft(approval.id, undefined);
       // False when the card was decided elsewhere first: nothing was allowed.
-      if (approved && !executing && emailGrant && data.email_grant_given === true) {
-        setGrantGiven(emailGrant);
-        void refreshEmailGrants();
-      }
+      if (approved && !executing && emailGrant && data.email_grant_given === true) setGrantGiven(emailGrant);
       const nextStatus = approvalStatusFromOutcome(data);
       const narrowed = parseApprovalNarrowed(data.narrowed) ?? approval.narrowed;
       const privateChoice = parsePrivateChoice(data.private_choice) ?? approval.privateChoice;
@@ -1937,9 +1935,7 @@ function GenericActionCard({
         )
       ) : (
         <>
-          {approval.resultText ? (
-            <ApprovalResult text={approval.resultText} />
-          ) : null}
+          {approval.resultText ? <ApprovalResult text={approval.resultText} /> : null}
           {editing.unsent ? <EmailEditUnsent approvalId={approval.id} draft={editing.unsent} status={approval.status} /> : null}
           {timedOut ? <AskAgainButton approval={approval} onAskAgain={onAskAgain} /> : null}
         </>

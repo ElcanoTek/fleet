@@ -804,7 +804,7 @@ func TestEmailGrant_ListAndRemove(t *testing.T) {
 	}
 	g := mine[0].(map[string]any)
 	id := g["id"].(string)
-	if g["value"] != "ann@client.example" || g["conversation_id"] != a.conversationID || g["mcp_server"] != "ses_outbound" {
+	if g["value"] != "ann@client.example" || g["conversation_id"] != a.conversationID || g["mcp_server"] != "ses_outbound" || g["tool"] != grantTool {
 		t.Errorf("grant = %v", g)
 	}
 	if rec := adminDo(t, h, grantMate, http.MethodDelete, "/email-grants/"+id, ""); rec.Code != http.StatusNoContent || len(list(grantUser)) != 1 {

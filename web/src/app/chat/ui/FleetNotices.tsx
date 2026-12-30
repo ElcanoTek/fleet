@@ -16,7 +16,16 @@ import { labelForModel } from "@/app/lib/modelAliases";
 
 import { useId, useState } from "react";
 import { EMAIL_GRANTS_ENDED_NOTICE_KIND, MODEL_UPGRADED_NOTICE_KIND, adminMessageBody, type NoticeItem } from "./history";
+import { useEmailGrants } from "./emailGrant";
 import { Icon } from "./Icon";
+
+/** Reads the grants again too, so the cards above stop showing them as held. */
+function EmailGrantsEnded() {
+  useEmailGrants();
+  return tr(
+    "Emails in this chat ask again before they are sent. An administrator changed the instructions of a patrol here, and that ended the choices you made not to be asked.",
+  );
+}
 
 export function AutoContinueNotice({ text }: { text: string }) {
   const [expanded, setExpanded] = useState(false);
@@ -176,9 +185,7 @@ export function FleetNotices({
           >
             <Icon name="info" className="mt-0.5 size-3 shrink-0" />
             <span className="min-w-0">
-              {item.kind === EMAIL_GRANTS_ENDED_NOTICE_KIND
-                ? tr("Emails in this chat ask again before they are sent. An administrator changed the instructions of a patrol here, and that ended the choices you made not to be asked.")
-                : item.text}
+              {item.kind === EMAIL_GRANTS_ENDED_NOTICE_KIND ? <EmailGrantsEnded /> : item.text}
             </span>
           </p>
         );

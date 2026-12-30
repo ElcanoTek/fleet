@@ -142,7 +142,8 @@ test.describe("live: emails that go without asking", () => {
     const grants = patrol.getByTestId("chat-email-grants");
     await expect(grants.getByTestId("email-grant-row")).toHaveCount(1);
     await grants.getByTestId("email-grant-remove").click();
-    await expect(grants).toHaveCount(0);
+    await expect(grants.getByTestId("email-grant-row")).toHaveCount(0);
+    await expect(grants.getByTestId("chat-email-grants-gone")).toBeVisible();
     await runNow();
     await openChat(page, chat);
     await expect(pending(page).getByTestId("email-to")).toContainText("ann@client.example", { timeout: 90_000 });

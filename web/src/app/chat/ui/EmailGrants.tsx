@@ -2,7 +2,8 @@
 // it is shown: the choice on a pending email card, the receipt of an email
 // that went on it, and the list of what the person allowed.
 
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { formatList, languageDir, t as tr } from "@/app/lib/i18n";
 import { rich, richList } from "@/app/lib/i18n/rich";
 import { Button } from "@/components/ui/button";
@@ -10,12 +11,15 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
+  deleteEmailGrant,
+  dropEmailGrant,
   type EmailGrant,
   type EmailGrantChoice,
   type emailGrantChoices,
   type EmailGrantEntry,
+  type EmailGrantScope,
+  listedEmailGrant,
   refreshEmailGrants,
-  removeEmailGrant,
   type UsedEmailGrant,
   useEmailGrants,
 } from "./emailGrant";
@@ -135,28 +139,47 @@ export function EmailGrantHeld() {
   );
 }
 
-/** On the card just sent: what the person allowed with it. */
-export function EmailGrantGiven({ choice }: { choice: EmailGrantChoice }) {
-  const names = [
-    ...choice.domains.map((value) => emailGrantName({ kind: "domain", value })),
-    ...choice.addresses,
+/** On the card just sent: what the person allowed with it, as long as it holds. */
+export function EmailGrantGiven({ choice, scope }: { choice: EmailGrantChoice; scope: EmailGrantScope }) {
+  const { grants, fresh } = useEmailGrants();
+  const entries: EmailGrantEntry[] = [
+    ...choice.domains.map((value) => ({ kind: "domain", value }) as const),
+    ...choice.addresses.map((value) => ({ kind: "address", value }) as const),
   ];
+  const held = fresh ? entries.filter((e) => listedEmailGrant(grants, e, scope)) : entries;
   return (
     <p data-testid="email-grant-given" className={`m-0 mt-2 [overflow-wrap:anywhere] ${HINT}`}>
-      {tr("You won't be asked again in this chat for: {0}", [formatList(names)])}
+      {held.length > 0
+        ? tr("You won't be asked again in this chat for: {0}", [formatList(held.map(emailGrantName))])
+        : tr("Removed: emails ask again")}
     </p>
   );
 }
 
-function RemoveGrantButton({ grant }: { grant: UsedEmailGrant }) {
+/** Where the keyboard goes when a grant's Remove button goes away with it: the
+ * next Remove in the same list, or the line that says none is left. Read
+ * before the button is gone; does nothing when the focus was elsewhere. */
+function focusAfterRemoval(button: HTMLButtonElement | null): () => void {
+  const list = button?.closest("[data-email-grant-list]");
+  if (!button || !list || document.activeElement !== button) return () => {};
+  const buttons = [...list.querySelectorAll<HTMLElement>("[data-email-grant-remove]")];
+  const at = buttons.indexOf(button);
+  const next = buttons[at + 1] ?? buttons[at - 1];
+  return () => (next?.isConnected ? next : list.querySelector<HTMLElement>("[data-email-grant-gone]"))?.focus();
+}
+
+function RemoveGrantButton({ grant, onRemoved }: { grant: UsedEmailGrant; onRemoved?: () => void }) {
+  const button = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   return (
     <span className="flex shrink-0 flex-wrap items-center gap-2">
       <Button
+        ref={button}
         type="button"
         variant="outline"
         size="sm"
+        data-email-grant-remove
         data-testid="email-grant-remove"
         aria-label={tr("Remove {0}", [emailGrantName(grant)])}
         aria-disabled={busy}
@@ -165,7 +188,13 @@ function RemoveGrantButton({ grant }: { grant: UsedEmailGrant }) {
           setBusy(true);
           setFailed(false);
           try {
-            await removeEmailGrant(grant.id);
+            await deleteEmailGrant(grant.id);
+            const moveFocus = focusAfterRemoval(button.current);
+            flushSync(() => {
+              onRemoved?.();
+              dropEmailGrant(grant.id);
+            });
+            moveFocus();
           } catch {
             setFailed(true);
           } finally {
@@ -185,32 +214,39 @@ function RemoveGrantButton({ grant }: { grant: UsedEmailGrant }) {
 }
 
 /** On the receipt of an email that went without a card: which grants let it. */
-export function EmailGrantReceipt({ grants }: { grants: UsedEmailGrant[] }) {
-  const { grants: held, failed } = useEmailGrants();
+export function EmailGrantReceipt({ grants, scope }: { grants: UsedEmailGrant[]; scope: EmailGrantScope }) {
+  const { grants: listed, removed, fresh } = useEmailGrants();
   return (
     <div data-testid="email-grant-receipt" className="mt-2 grid min-w-0 gap-1.5 border-t border-[var(--color-border-subtle)] pt-2">
       <p className={`m-0 ${HINT}`}>{tr("You chose not to be asked again in this chat for:")}</p>
       <ul className="m-0 grid list-none gap-1.5 p-0">
-        {grants.map((g) => (
-          <li key={g.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-[0.78rem] text-[var(--color-text-primary)]">
-            <span className="min-w-0">
-              <GrantName grant={g} />
-            </span>
-            {held && !failed && !held.some((h) => h.id === g.id) ? (
-              <span data-testid="email-grant-removed" className={HINT}>
-                {tr("Removed: emails ask again")}
+        {grants.map((g) => {
+          const now = listedEmailGrant(listed, g, scope);
+          return (
+            <li
+              key={g.id}
+              data-email-grant-list
+              className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-[0.78rem] text-[var(--color-text-primary)]"
+            >
+              <span className="min-w-0">
+                <GrantName grant={g} />
               </span>
-            ) : (
-              <RemoveGrantButton grant={g} />
-            )}
-          </li>
-        ))}
+              {!now && (fresh || removed.has(g.id)) ? (
+                <span data-email-grant-gone tabIndex={-1} data-testid="email-grant-removed" className={HINT}>
+                  {tr("Removed: emails ask again")}
+                </span>
+              ) : (
+                <RemoveGrantButton grant={now ?? g} />
+              )}
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
 }
 
-function GrantRows({ grants }: { grants: EmailGrant[] }) {
+function GrantRows({ grants, onRemoved }: { grants: EmailGrant[]; onRemoved?: () => void }) {
   // Two connector accounts may each be allowed the same address.
   const twice = (g: EmailGrant) => grants.some((o) => o.id !== g.id && o.kind === g.kind && o.value === g.value);
   return (
@@ -229,28 +265,56 @@ function GrantRows({ grants }: { grants: EmailGrant[] }) {
               </span>
             ) : null}
           </span>
-          <RemoveGrantButton grant={g} />
+          <RemoveGrantButton grant={g} onRemoved={onRemoved} />
         </li>
       ))}
     </ul>
   );
 }
 
-/** One chat's grants, beside its approval mode. Nothing when there are none. */
-export function ChatEmailGrants({ conversationId, labelClass }: { conversationId: string; labelClass: string }) {
-  const { grants } = useEmailGrants();
-  const headingId = useId();
-  const own = grants?.filter((g) => g.conversation_id === conversationId) ?? [];
-  if (own.length === 0) return null;
+/** The list is on the page but could not be read again. */
+function GrantsUnread() {
   return (
-    <section aria-labelledby={headingId} data-testid="chat-email-grants" className="grid content-start gap-2">
+    <span className="flex flex-wrap items-center gap-2">
+      {tr("Couldn't load this list.")}
+      <Button type="button" variant="outline" size="sm" onClick={() => void refreshEmailGrants()}>
+        {tr("Try again")}
+      </Button>
+    </span>
+  );
+}
+
+/** One chat's grants, beside its approval mode. Nothing when there are none,
+ * unless the last one was removed here: then it says so. */
+export function ChatEmailGrants({ conversationId, labelClass }: { conversationId: string; labelClass: string }) {
+  const { grants, failed } = useEmailGrants();
+  const headingId = useId();
+  const [removedIn, setRemovedIn] = useState<string | null>(null);
+  const own = grants?.filter((g) => g.conversation_id === conversationId) ?? [];
+  if (own.length === 0 && removedIn !== conversationId) return null;
+  return (
+    <section
+      aria-labelledby={headingId}
+      data-email-grant-list
+      data-testid="chat-email-grants"
+      className="grid content-start gap-2"
+    >
       <h3 id={headingId} className={`${labelClass} m-0`}>
         {tr("Emails sent without asking")}
       </h3>
-      <GrantRows grants={own} />
-      <p className="m-0 text-[0.78rem] leading-[1.45] text-[var(--color-text-muted)]">
-        {tr("In every approval mode, emails in this chat that go only to them, or to you, are sent without a card. Remove one to be asked again.")}
-      </p>
+      {own.length === 0 ? (
+        <p data-email-grant-gone tabIndex={-1} data-testid="chat-email-grants-gone" className={`m-0 ${HINT}`}>
+          {tr("Removed: emails ask again")}
+        </p>
+      ) : (
+        <>
+          <GrantRows grants={own} onRemoved={() => setRemovedIn(conversationId)} />
+          {failed ? <GrantsUnread /> : null}
+          <p className="m-0 text-[0.78rem] leading-[1.45] text-[var(--color-text-muted)]">
+            {tr("In every approval mode, emails in this chat that go only to them, or to you, are sent without a card. Remove one to be asked again.")}
+          </p>
+        </>
+      )}
     </section>
   );
 }
@@ -258,22 +322,16 @@ export function ChatEmailGrants({ conversationId, labelClass }: { conversationId
 /** Every grant the person holds, by chat, for Settings. */
 export function AllEmailGrants() {
   const { grants, failed } = useEmailGrants();
-  if (!grants) {
-    return failed ? (
-      <span className="flex flex-wrap items-center gap-2">
-        {tr("Couldn't load this list.")}
-        <Button type="button" variant="outline" size="sm" onClick={() => void refreshEmailGrants()}>
-          {tr("Try again")}
-        </Button>
-      </span>
-    ) : (
-      <span>{tr("Loading…")}</span>
-    );
-  }
-  if (grants.length === 0) return <span data-testid="email-grants-none">{tr("None yet.")}</span>;
+  if (!grants) return failed ? <GrantsUnread /> : <span>{tr("Loading…")}</span>;
   const chats = [...new Set(grants.map((g) => g.conversation_id))];
   return (
-    <div className="grid gap-3">
+    <div data-email-grant-list className="grid gap-3">
+      {grants.length === 0 ? (
+        <span data-email-grant-gone tabIndex={-1} data-testid="email-grants-none">
+          {tr("None yet.")}
+        </span>
+      ) : null}
+      {failed ? <GrantsUnread /> : null}
       {chats.map((id) => {
         const own = grants.filter((g) => g.conversation_id === id);
         return (

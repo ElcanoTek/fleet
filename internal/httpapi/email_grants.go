@@ -353,7 +353,7 @@ func (s *Server) emailGrants(w http.ResponseWriter, r *http.Request) {
 	for _, g := range list {
 		out = append(out, map[string]any{
 			"id": g.ID, "conversation_id": g.ConversationID, "conversation_title": g.ConversationTitle,
-			"kind": g.Kind, "value": g.Value, "mcp_server": g.Seat.Server, "mcp_account": g.Seat.Account, "created_at": g.CreatedAt,
+			"kind": g.Kind, "value": g.Value, "tool": g.ToolName, "mcp_server": g.Seat.Server, "mcp_account": g.Seat.Account, "created_at": g.CreatedAt,
 		})
 	}
 	writeJSON(w, r, map[string]any{"grants": out})

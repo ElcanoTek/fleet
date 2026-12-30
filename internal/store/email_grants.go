@@ -35,8 +35,9 @@ var ErrEmailGrantNotAllowed = errors.New("only the chat's owner can choose not t
 type EmailGrant struct {
 	ID             string
 	ConversationID string
-	// ConversationTitle is filled by ListEmailGrants only.
+	// ConversationTitle and ToolName are filled by ListEmailGrants only.
 	ConversationTitle string
+	ToolName          string
 	emailgrant.Entry
 	Seat      ApprovalSeat
 	CreatedAt int64
@@ -252,7 +253,7 @@ func (s *Store) SetApprovalEmailGrantHeld(ctx context.Context, userEmail, approv
 // chats that are theirs and not deleted.
 func (s *Store) ListEmailGrants(ctx context.Context, userEmail string) ([]EmailGrant, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT g.id, g.conversation_id, c.title, g.kind, g.value, g.mcp_server, g.mcp_account, g.created_at
+		`SELECT g.id, g.conversation_id, c.title, g.tool_name, g.kind, g.value, g.mcp_server, g.mcp_account, g.created_at
 		   FROM chat.email_grants g JOIN chat.conversations c ON c.id = g.conversation_id
 		  WHERE g.user_email = $1 AND c.user_email = $1 AND c.deleted_at IS NULL
 		  ORDER BY c.updated_at DESC, g.conversation_id, g.kind, g.value, g.id`, normalizeEmail(userEmail))
@@ -263,7 +264,7 @@ func (s *Store) ListEmailGrants(ctx context.Context, userEmail string) ([]EmailG
 	out := []EmailGrant{}
 	for rows.Next() {
 		var g EmailGrant
-		if err := rows.Scan(&g.ID, &g.ConversationID, &g.ConversationTitle, &g.Kind, &g.Value,
+		if err := rows.Scan(&g.ID, &g.ConversationID, &g.ConversationTitle, &g.ToolName, &g.Kind, &g.Value,
 			&g.Seat.Server, &g.Seat.Account, &g.CreatedAt); err != nil {
 			return nil, err
 		}
@@ -304,7 +305,8 @@ func (s *Store) RemoveEmailGrant(ctx context.Context, userEmail, id string) (*Em
 const NoticeEmailGrantsEnded = "email_grants_ended"
 
 // dropChatEmailGrantsTx removes every grant of a chat: it changed owner, came
-// back from the recycle bin, or an administrator rewrote a patrol in it. The
+// back from the recycle bin, or an administrator rewrote or renamed a patrol in
+// it. The
 // person allowed emails for the chat as it was. It reports whether there were
 // any.
 func dropChatEmailGrantsTx(ctx context.Context, tx *sql.Tx, convID string) (bool, error) {
@@ -317,7 +319,7 @@ func dropChatEmailGrantsTx(ctx context.Context, tx *sql.Tx, convID string) (bool
 }
 
 // endEmailGrantsByAdminTx ends a chat's grants after an administrator rewrote
-// a patrol in it, and tells the owner in the chat. The notice does not depend
+// or renamed a patrol in it, and tells the owner in the chat. The notice does not depend
 // on whether the administrator announced the edit: the owner has to learn why
 // their emails ask again.
 func (s *Store) endEmailGrantsByAdminTx(ctx context.Context, tx *sql.Tx, convID string) error {

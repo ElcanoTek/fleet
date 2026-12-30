@@ -2,7 +2,7 @@
 // pending email card may offer, and the person's list of what they allowed.
 // The server decides every time; nothing here is trusted.
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { type EmailDraft } from "./emailEdit";
 import { isPublicMailDomain } from "./publicMailDomains";
 
@@ -124,16 +124,45 @@ export function emailGrantChoices(
 export type EmailGrant = UsedEmailGrant & {
   conversation_id: string;
   conversation_title: string;
+  tool?: string;
   mcp_server?: string;
   mcp_account?: string;
 };
 
-// The person's grants, shared by every receipt and list on the page. One that
-// appears reads them again, together with all that appear while that read is on
-// its way; a change made here starts a read of its own.
-type Snapshot = { grants: EmailGrant[] | null; failed: boolean };
-let snapshot: Snapshot = { grants: null, failed: false };
-let latest = 0;
+/** Where a card's grants hold: its chat, tool and connector account. */
+export type EmailGrantScope = { conversationId: string; tool: string; server?: string; account?: string };
+
+/** The listed grant that lets this entry's emails go now: the same one, or one
+ * given again since. */
+export function listedEmailGrant(
+  grants: EmailGrant[] | null,
+  entry: EmailGrantEntry & { id?: string },
+  scope: EmailGrantScope,
+): EmailGrant | undefined {
+  return (
+    grants?.find((g) => g.id === entry.id) ??
+    grants?.find(
+      (g) =>
+        g.kind === entry.kind &&
+        g.value === entry.value &&
+        g.conversation_id === scope.conversationId &&
+        g.tool === scope.tool &&
+        (g.mcp_server ?? "") === (scope.server ?? "") &&
+        (g.mcp_account ?? "") === (scope.account ?? ""),
+    )
+  );
+}
+
+// The person's grants, shared by every card and list on the page. Reads are
+// numbered as they start: `read` is the newest that gave the list, `failed`
+// that the newest one to end did not. `removed` holds what this page removed,
+// so a read that began before that, or one that fails after it, cannot bring a
+// grant back.
+type Snapshot = { grants: EmailGrant[] | null; failed: boolean; read: number; removed: ReadonlySet<string> };
+const EMPTY: Snapshot = { grants: null, failed: false, read: 0, removed: new Set() };
+let snapshot = EMPTY;
+let started = 0;
+let ended = 0;
 let reading: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
@@ -151,7 +180,7 @@ export function refreshEmailGrants(): Promise<void> {
 }
 
 async function readEmailGrants(): Promise<void> {
-  const mine = ++latest;
+  const mine = ++started;
   let grants: EmailGrant[] | null = null;
   try {
     const res = await fetch("/api/email-grants", { cache: "no-store" });
@@ -160,15 +189,38 @@ async function readEmailGrants(): Promise<void> {
   } catch {
     // The list says it could not be read; a receipt keeps its Remove button.
   }
-  if (mine === latest) set({ grants: grants ?? snapshot.grants, failed: grants === null });
+  if (mine < ended) return;
+  ended = mine;
+  set(
+    grants
+      ? { ...snapshot, grants: grants.filter((g) => !snapshot.removed.has(g.id)), failed: false, read: mine }
+      : { ...snapshot, failed: true },
+  );
 }
 
-/** Removes a grant. Rejects when the server did not confirm it. */
-export async function removeEmailGrant(id: string): Promise<void> {
+/** Reads the list unless a read later than number `after` has started. One on
+ * its way that is older ends first, so at most one waits. */
+function readLaterThan(after: number) {
+  if (started > after) return;
+  if (reading) void reading.then(() => readLaterThan(after));
+  else void refreshEmailGrants();
+}
+
+/** Asks the server to remove a grant. Rejects when it did not confirm it. */
+export async function deleteEmailGrant(id: string): Promise<void> {
   const res = await fetch(`/api/email-grants/${encodeURIComponent(id)}`, { method: "DELETE" });
   if (!res.ok) throw new Error(String(res.status));
-  // A read already on its way may still hold the removed grant.
-  await refreshEmailGrants();
+}
+
+/** Takes a grant the server confirmed removed off the page, whatever becomes
+ * of the read after it. */
+export function dropEmailGrant(id: string) {
+  set({
+    ...snapshot,
+    grants: snapshot.grants?.filter((g) => g.id !== id) ?? null,
+    removed: new Set([...snapshot.removed, id]),
+  });
+  void refreshEmailGrants();
 }
 
 function subscribe(listener: () => void) {
@@ -178,18 +230,19 @@ function subscribe(listener: () => void) {
   };
 }
 
-/** The person's grants. `active` false reads nothing. */
-export function useEmailGrants(active = true): Snapshot {
+/** The person's grants. `fresh`: the list was read after this component
+ * appeared, so a grant that is not in it is gone. Before that, the grant may
+ * only be newer than the list. */
+export function useEmailGrants(): Snapshot & { fresh: boolean } {
   const state = useSyncExternalStore(subscribe, () => snapshot);
-  useEffect(() => {
-    if (active) void (reading ?? refreshEmailGrants());
-  }, [active]);
-  return state;
+  const [before] = useState(() => started);
+  useEffect(() => readLaterThan(before), [before]);
+  return { ...state, fresh: state.read > before };
 }
 
 /** For tests: forget what was read. */
 export function resetEmailGrants() {
-  latest++;
+  ended = ++started;
   reading = null;
-  set({ grants: null, failed: false });
+  set(EMPTY);
 }
