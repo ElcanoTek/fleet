@@ -297,8 +297,12 @@ func requestedNarrowing(a *store.Approval, req approvalRequest) (*approvalNarrow
 // (private, checked by checkRequestedPrivate) is written by its own claim the
 // same way and set on a.PrivateChoice; an email card is never narrowable. An
 // email the person edited (edit) is claimed with its edits and that choice
-// together (approval_email_edit.go).
-func (s *Server) claimApproved(ctx context.Context, user, convID string, a *store.Approval, n *approvalNarrowing, edit *store.ApprovalEmailEdit, private *bool) (bool, error) {
+// together (approval_email_edit.go), and "Don't ask again" (grant) with all of
+// them (email_grants.go).
+func (s *Server) claimApproved(ctx context.Context, user, convID string, a *store.Approval, n *approvalNarrowing, edit *store.ApprovalEmailEdit, private *bool, grant *store.EmailGrantChoice) (bool, error) {
+	if grant != nil {
+		return s.claimApprovedWithGrant(ctx, user, convID, a, edit, private, *grant)
+	}
 	if edit != nil {
 		return s.claimApprovedEmailEdit(ctx, user, convID, a, edit, private)
 	}

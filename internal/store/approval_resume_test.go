@@ -34,7 +34,7 @@ func stageResume(t *testing.T, s *Store, convID, tool string, arm bool) *Approva
 		t.Fatalf("CreateApproval: %v", err)
 	}
 	if arm {
-		ok, err := s.ArmApprovalResume(ctx, resumeUser, a.ID, false)
+		ok, err := s.ArmApprovalResume(ctx, resumeUser, a.ID, false, false)
 		if err != nil || !ok {
 			t.Fatalf("ArmApprovalResume = %t, %v", ok, err)
 		}
@@ -364,7 +364,7 @@ func TestClaimApprovalResume_DropsCardsOfSomeoneWhoLostAccess(t *testing.T) {
 				if err != nil {
 					t.Fatalf("CreateApproval: %v", err)
 				}
-				if ok, err := s.ArmApprovalResume(ctx, user, a.ID, false); err != nil || !ok {
+				if ok, err := s.ArmApprovalResume(ctx, user, a.ID, false, false); err != nil || !ok {
 					t.Fatalf("ArmApprovalResume = %t, %v", ok, err)
 				}
 				return a
@@ -528,7 +528,7 @@ func TestClaimApprovalResume_TimeoutOfResumeStagedCardSkipsResume(t *testing.T) 
 	stageByResume := func(tool string) *Approval {
 		t.Helper()
 		a := stageResume(t, s, conv.ID, tool, false)
-		if ok, err := s.ArmApprovalResume(ctx, resumeUser, a.ID, true); err != nil || !ok {
+		if ok, err := s.ArmApprovalResume(ctx, resumeUser, a.ID, true, false); err != nil || !ok {
 			t.Fatalf("ArmApprovalResume = %t, %v", ok, err)
 		}
 		return a

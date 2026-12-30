@@ -182,7 +182,7 @@ func TestTransferConversationDropsArmedApprovalResumes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CreateApproval: %v", err)
 		}
-		if ok, err := s.ArmApprovalResume(ctx, user, a.ID, false); err != nil || !ok {
+		if ok, err := s.ArmApprovalResume(ctx, user, a.ID, false, false); err != nil || !ok {
 			t.Fatalf("ArmApprovalResume = %t, %v", ok, err)
 		}
 		return a

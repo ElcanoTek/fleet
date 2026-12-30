@@ -199,6 +199,7 @@ func (s *Store) AutoApproveEnableMCPConnectors(
 			Mode:           InputModeResume,
 			State:          InputStateQueued,
 			SenderEmail:    resumeAdminEmail(out.ResumeClaimed),
+			GrantsApply:    resumeGrantsApply(out.ResumeClaimed),
 		})
 		if err != nil {
 			return out, err
@@ -268,7 +269,7 @@ func claimSettledArmedApprovalsTx(ctx context.Context, tx *sql.Tx, convID, userE
 		  WHERE conversation_id = $1 AND resume_state = 'armed' AND status <> 'pending'
 		    AND ($3 = '' OR LOWER(user_email) = LOWER($3))
 		    AND NOT (status = 'approved' AND is_err IS NULL AND result_text = $2)
-		  RETURNING id, tool_name, status, COALESCE(result_text, ''), is_err, COALESCE(resolved_at, 0), created_at, admin_email`,
+		  RETURNING id, tool_name, status, COALESCE(result_text, ''), is_err, COALESCE(resolved_at, 0), created_at, admin_email, grants_apply`,
 		convID, ApprovalExecutingSentinel, strings.TrimSpace(userEmail),
 	)
 	if err != nil {
@@ -286,7 +287,7 @@ func claimSettledArmedApprovalsTx(ctx context.Context, tx *sql.Tx, convID, userE
 			status, rt string
 			isErr      sql.NullBool
 		)
-		if err := rows.Scan(&c.item.ID, &c.item.ToolName, &status, &rt, &isErr, &c.resolvedAt, &c.createdAt, &c.item.AdminEmail); err != nil {
+		if err := rows.Scan(&c.item.ID, &c.item.ToolName, &status, &rt, &isErr, &c.resolvedAt, &c.createdAt, &c.item.AdminEmail, &c.item.GrantsApply); err != nil {
 			_ = rows.Close()
 			return nil, nil, err
 		}
@@ -504,6 +505,13 @@ type Approval struct {
 	// card's settlement starts carries them on and runs in Manual approvals.
 	// Empty for a card the owner's, or a participant's, own turn staged.
 	AdminEmail string
+	// EmailGrantJSON names the grants that let this email go without a card
+	// (docs/EMAIL-GRANTS.md): []UsedEmailGrant, written with
+	// the row by ClaimEmailGrantSend. Empty for every other row.
+	EmailGrantJSON string
+	// EmailGrantHeld is why the chat's grants, which cover this email, did not
+	// let it go: EmailGrantHeldLimit, or "".
+	EmailGrantHeld string
 }
 
 // approvalCols is the one column list the full approval readers select
@@ -518,7 +526,8 @@ const approvalCols = `id, conversation_id, user_email, tool_name, args_json, sta
 	COALESCE(mcp_server, ''), COALESCE(mcp_account, ''),
 	is_err, COALESCE(card_json, ''), resume_state, COALESCE(group_id, ''), COALESCE(progress_json, ''),
 	COALESCE(result_card_json, ''), COALESCE(narrowed_json, ''), COALESCE(stop_requested_at, 0), COALESCE(narrowable_arg, ''),
-	private_choice, admin_email, COALESCE(email_edit_json, ''), COALESCE(email_editable_json, '')`
+	private_choice, admin_email, COALESCE(email_edit_json, ''), COALESCE(email_editable_json, ''),
+	COALESCE(email_grant_json, ''), email_grant_held`
 
 // scanApproval scans one row selected with approvalCols.
 func scanApproval(row rowScanner) (Approval, error) {
@@ -527,7 +536,8 @@ func scanApproval(row rowScanner) (Approval, error) {
 	err := row.Scan(&a.ID, &a.ConversationID, &a.UserEmail, &a.ToolName,
 		&a.ArgsJSON, &a.Status, &a.ResultText, &a.CreatedAt, &a.ResolvedAt, &a.ToolCallID, &a.ExpiresAt,
 		&a.MCPServer, &a.MCPAccount, &a.IsErr, &a.CardJSON, &a.ResumeState, &a.GroupID, &a.ProgressJSON, &a.ResultCardJSON,
-		&a.NarrowedJSON, &a.StopRequestedAt, &a.NarrowableArg, &private, &a.AdminEmail, &a.EmailEditJSON, &a.EmailEditableJSON)
+		&a.NarrowedJSON, &a.StopRequestedAt, &a.NarrowableArg, &private, &a.AdminEmail, &a.EmailEditJSON, &a.EmailEditableJSON,
+		&a.EmailGrantJSON, &a.EmailGrantHeld)
 	if private.Valid {
 		a.PrivateChoice = &private.Bool
 	}
@@ -1164,6 +1174,12 @@ func (s *Store) ResolveApproval(ctx context.Context, userEmail, approvalID, newS
 // expires_at never expire. The expiry sweep uses ClaimExpiredApproval
 // so it can still flip those rows for notification/audit.
 func (s *Store) claimApprovalForAuthorizedUser(ctx context.Context, userEmail, approvalID, resultText, narrowedJSON, emailEditJSON string, privateChoice sql.NullBool) (bool, error) {
+	return s.claimApprovalTx(ctx, userEmail, approvalID, resultText, narrowedJSON, emailEditJSON, privateChoice, nil)
+}
+
+// claimApprovalTx is that claim. with, when set, runs in the same transaction
+// once the claim is won; its error undoes the claim.
+func (s *Store) claimApprovalTx(ctx context.Context, userEmail, approvalID, resultText, narrowedJSON, emailEditJSON string, privateChoice sql.NullBool, with func(tx *sql.Tx, convID string) error) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -1180,6 +1196,12 @@ func (s *Store) claimApprovalForAuthorizedUser(ctx context.Context, userEmail, a
 	}
 	if err != nil {
 		return false, err
+	}
+	if with != nil {
+		// lockEmailGrantOwnerTx's lock on the account, taken before the chat's.
+		if _, err := tx.ExecContext(ctx, `SELECT 1 FROM core.users WHERE email = $1 FOR SHARE`, normalizeEmail(userEmail)); err != nil {
+			return false, err
+		}
 	}
 	if _, err := s.lockAndVerifyOwnedOrMultiplayerTx(ctx, tx, userEmail, convID); err != nil {
 		if errors.Is(err, ErrConversationNotFound) {
@@ -1203,6 +1225,11 @@ func (s *Store) claimApprovalForAuthorizedUser(ctx context.Context, userEmail, a
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return false, nil
+	}
+	if with != nil {
+		if err := with(tx, convID); err != nil {
+			return false, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return false, err

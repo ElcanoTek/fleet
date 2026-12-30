@@ -135,6 +135,11 @@ func (s *Store) TransferConversation(ctx context.Context, ownerEmail, convID, to
 		return nil, err
 	}
 
+	// "Don't ask again" was the previous owner's.
+	if _, err := dropChatEmailGrantsTx(ctx, tx, convID); err != nil {
+		return nil, err
+	}
+
 	out := &ConversationTransfer{Conversation: &conv, FromEmail: from, ToEmail: to}
 	// Counted over both people: the new owner may already have patrols of
 	// their own in the chat from taking part in it, and those are paused too.

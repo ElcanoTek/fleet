@@ -1,6 +1,7 @@
 import { getLanguage, t as tr } from "@/app/lib/i18n";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { ChatEmailGrants } from "./EmailGrants";
 import { Icon } from "./Icon";
 import type { ChatSchedule, ConversationApprovalMode } from "./history";
 import {
@@ -714,6 +715,7 @@ export function ApprovalSegmented({
 // ── PatrolsDialog: the clock's "Patrols & timers" manager ───────────────────
 
 export function PatrolsDialog({
+  conversationId,
   schedules,
   approvalMode,
   canChangeApprovalMode,
@@ -735,6 +737,8 @@ export function PatrolsDialog({
   onDismissError,
   onClose,
 }: {
+  /** The open chat, whose email grants are listed (docs/EMAIL-GRANTS.md). */
+  conversationId?: string | null;
   /** The conversation's armed or paused patrols and timers. */
   schedules: ChatSchedule[];
   approvalMode: ConversationApprovalMode;
@@ -1139,6 +1143,8 @@ export function PatrolsDialog({
               </ul>
             </section>
           ) : null}
+
+          {conversationId ? <ChatEmailGrants conversationId={conversationId} labelClass={LABEL_CLASS} /> : null}
 
           {!hasPatrols && !canCreate ? (
             <p className="m-0 text-[0.84rem] text-[var(--color-text-muted)]">
