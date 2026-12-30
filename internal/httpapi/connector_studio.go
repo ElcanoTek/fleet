@@ -1422,7 +1422,13 @@ func (s *Server) connectorStudioProbeHTTP(ctx context.Context, egress tools.Host
 
 	resp, err := probeHTTPClientUnder(s.safeProbeHTTPClient(), egress).Do(req) // #nosec G704 — reqURL is validated via mcpoauth.ValidateServerURL and dialed via safeProbeHTTPClient
 	if err != nil {
-		return nil, fmt.Errorf("probe request failed: %s", agentcore.RedactSecrets(err.Error()))
+		failed := fmt.Errorf("probe request failed: %s", agentcore.RedactSecrets(err.Error()))
+		var dial *net.OpError
+		if method != http.MethodGet && method != http.MethodHead && (!errors.As(err, &dial) || dial.Op != "dial") {
+			// The API may have received it and acted before the failure.
+			return nil, &outcomeUnknownError{failed}
+		}
+		return nil, failed
 	}
 	defer func() { _ = resp.Body.Close() }()
 

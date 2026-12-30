@@ -4975,6 +4975,7 @@
   "Thinks and writes the way I do; watches my work while I'm away.": "以我的方式思考和写作；在我离开时代为看管工作。",
   "Thinks, prioritizes and writes like you": "像你一样思考、排优先级并撰写内容",
   "Thinks, prioritizes and writes the way you would.": "以你的方式思考、排优先级并撰写内容。",
+  "This action may have taken effect. Check whether it did before running it again.": "此操作可能已经生效。请先确认是否生效，再决定是否重新运行。",
   "This Fleet's accounts are managed in Auth. Add people in Auth: granting them Fleet there creates their account here.": "此 Fleet 的账号由 Auth 统一管理。请在 Auth 中添加成员：在那里授予 Fleet 访问权限即可在此自动创建账号。",
   "This Fleet's accounts are managed in Auth. Change roles and teams there; Auth sends them here.": "此 Fleet 的账号由 Auth 统一管理。请在 Auth 中更改角色和团队，变更将自动同步至此。",
   "This Fleet's accounts are managed in Auth. Grant Fleet and its Ops Center role there.": "此 Fleet 的账号由 Auth 统一管理。请在那里授予 Fleet 访问权限及其运维中心角色。",

@@ -665,7 +665,7 @@ func (b *brokerBackend) CallMCPInScope(ctx context.Context, scopeID, server, too
 	}
 	b.mu.RUnlock()
 	if scope == nil {
-		return "", false, fmt.Errorf("mcpbroker: unknown scope %q", scopeID)
+		return "", false, mcp.MarkNotSent(fmt.Errorf("mcpbroker: unknown scope %q", scopeID))
 	}
 	defer scope.mu.RUnlock()
 	// Authorize before the credentialed client sees the call. The scope's

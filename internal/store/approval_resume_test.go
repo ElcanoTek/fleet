@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -619,5 +620,93 @@ func TestDropApprovalResumesAtBoot(t *testing.T) {
 	}
 	if noted, err := s.DropApprovalResumesAtBoot(ctx); err != nil || noted != 0 {
 		t.Fatalf("second boot = %d, %v; want nothing", noted, err)
+	}
+}
+
+// The continue text gives "fix and retry" to the actions that failed and to
+// no other: one that may have taken effect is looked up first.
+func TestApprovalResumeInputText(t *testing.T) {
+	t.Parallel()
+	ok := ApprovalResumeItem{ID: "a", ToolName: "create", Outcome: ApprovalResumeOutcomeApproved}
+	failed := ApprovalResumeItem{ID: "b", ToolName: "update", Outcome: ApprovalResumeOutcomeApproved, IsErr: true}
+	unknown := ApprovalResumeItem{ID: "c", ToolName: "send", Outcome: ApprovalResumeOutcomeUnknown}
+	const (
+		retry  = "retry only what failed"
+		lookUp = "An action with outcome=unknown may have taken effect: first look up whether it did"
+		never  = "Do not run an action whose outcome is unknown again unless a check shows it did not happen, or the user asks."
+	)
+	for _, tc := range []struct {
+		name         string
+		items        []ApprovalResumeItem
+		want, refuse []string
+	}{
+		{"one that worked", []ApprovalResumeItem{ok}, []string{"[Approval resolved]", "verify it and carry on", never}, []string{retry, lookUp}},
+		{"one that failed", []ApprovalResumeItem{failed}, []string{"update approval_id=b outcome=approved result=error", retry, never}, []string{lookUp}},
+		{"one unknown", []ApprovalResumeItem{unknown}, []string{"send approval_id=c outcome=unknown.", lookUp, never}, []string{retry, "failed", "result=error", "fix the parameters"}},
+		{"a group of unknowns", []ApprovalResumeItem{unknown, unknown}, []string{"[Approvals resolved]", lookUp, never}, []string{retry, "failed"}},
+		{"a mixed group", []ApprovalResumeItem{ok, failed, unknown}, []string{"outcome=approved result=error", "outcome=unknown.", retry, lookUp, never}, nil},
+	} {
+		text := ApprovalResumeInputText(tc.items)
+		for _, w := range tc.want {
+			if !strings.Contains(text, w) {
+				t.Errorf("%s: %q lacks %q", tc.name, text, w)
+			}
+		}
+		for _, r := range tc.refuse {
+			if strings.Contains(text, r) {
+				t.Errorf("%s: %q holds %q", tc.name, text, r)
+			}
+		}
+	}
+}
+
+// The web card shows this sentence in the person's language by matching it.
+func TestApprovalOutcomeUnknownPrefixMatchesTheWebCard(t *testing.T) {
+	t.Parallel()
+	src, err := os.ReadFile("../../web/src/app/chat/ui/history.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(src), `"`+ApprovalOutcomeUnknownPrefix+`"`) {
+		t.Error("history.ts OUTCOME_UNKNOWN_PREFIX differs from ApprovalOutcomeUnknownPrefix")
+	}
+}
+
+// An approved call whose outcome is unknown is stored as neither a success nor
+// a failure, is flagged for the model, and, when its card was armed because
+// its tool resumes, continues as outcome=unknown.
+func TestSetApprovalOutcomeUnknown(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	seedAccount(t, s, "alice@example.com")
+	ctx := context.Background()
+	conv := resumeConv(t, s)
+	a := stageResume(t, s, conv.ID, "mcp_deals_update_deal", true)
+	if ok, err := s.ClaimApproval(ctx, resumeUser, a.ID, "approved", ApprovalExecutingSentinel); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	text := ApprovalOutcomeUnknownText("context deadline exceeded")
+	if err := s.SetApprovalOutcomeUnknown(ctx, resumeUser, a.ID, text); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetApproval(ctx, resumeUser, a.ID)
+	if err != nil || got.Status != "approved" || got.IsErr.Valid || got.ResultText != text {
+		t.Fatalf("row = %+v, %v; want approved with no recorded error bit", got, err)
+	}
+	h, err := s.LoadHistory(ctx, conv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := string(h[len(h)-1].Content)
+	if !strings.Contains(last, "may have taken effect") || !strings.Contains(last, `"is_err": true`) && !strings.Contains(last, `"is_err":true`) {
+		t.Fatalf("history result = %s", last)
+	}
+	res := claimResume(t, s, conv.ID)
+	if len(res.Claimed) != 1 || res.Claimed[0].Outcome != ApprovalResumeOutcomeUnknown || res.Claimed[0].IsErr {
+		t.Fatalf("claimed = %+v, want outcome unknown", res.Claimed)
+	}
+	if msg := res.Input.Message; !strings.Contains(msg, "outcome=unknown") || strings.Contains(msg, "retry only what failed") {
+		t.Fatalf("continue text = %q", msg)
 	}
 }

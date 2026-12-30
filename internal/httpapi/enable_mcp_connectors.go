@@ -940,7 +940,7 @@ func (s *Server) runStagedEnableMCPConnectors(ctx context.Context, user, convID 
 		callerEmail = convOwnerEmail(conv, user)
 	}
 	if err := s.store.SetOptionalMCPServers(ctx, callerEmail, convID, merged); err != nil {
-		return "", fmt.Errorf("persist enabled connectors: %w", err)
+		return "", localActionError(fmt.Errorf("persist enabled connectors: %w", err))
 	}
 	return enabledConnectorsMessage(promptSafeSlice(toEnable)), nil
 }

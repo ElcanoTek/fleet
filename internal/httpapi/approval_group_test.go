@@ -95,6 +95,14 @@ func (g *groupStore) SetApprovalResult(_ context.Context, _, id, text string, is
 	return nil
 }
 
+func (g *groupStore) SetApprovalOutcomeUnknown(_ context.Context, _, id, text string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.results[id]++
+	g.approvals[id].ResultText, g.approvals[id].IsErr = text, sql.NullBool{}
+	return nil
+}
+
 func (g *groupStore) AppendHistory(_ context.Context, convID string, entries []agent.HistoryEntry) ([]int64, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

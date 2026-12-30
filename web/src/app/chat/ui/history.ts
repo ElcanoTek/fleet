@@ -740,6 +740,12 @@ export function approvalProgressText(p: ApprovalProgress): string {
   return p.message ? `${count} · ${p.message}` : count;
 }
 
+// How the server's text of an approved call that may have taken effect starts
+// (store.ApprovalOutcomeUnknownPrefix, which a Go test holds equal to this).
+// What the call itself said follows it.
+export const OUTCOME_UNKNOWN_PREFIX =
+  "The outcome is unknown: this action may have taken effect. First look up whether it did. Do not run it again unless that check shows it did not happen, or the user asks for it.";
+
 /**
  * Server fields on the approval POST body and on GET resolved_approvals.
  * status is consent (pending|approved|rejected). Execution outcome is

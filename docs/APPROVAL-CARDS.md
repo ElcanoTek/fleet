@@ -408,12 +408,54 @@ the agent verifies the outcome and continues without the user typing. In
 addition, if any approved action fails at execution time (and was not stopped
 by the user), fleet automatically arms the card and starts one recovery turn so
 the agent can diagnose the failure from the tool result and recover gracefully.
+An action that may have taken effect is not such a failure (below).
 The turn runs through the input queue (a running turn makes it wait), its input renders
 as a "Continued automatically after an approval" notice, an hourly cap bounds
 it, and a restart drops a due resume with a note instead of running it. The
 approve/decline answer says `"resume": true` for such a card so the web
 follows the conversation for that turn. See
 [RESUME-AFTER-APPROVAL.md](RESUME-AFTER-APPROVAL.md) and ADR-0083.
+
+## What an approved action's end is called
+
+An approved call that did not report success either did nothing, and fixing and
+retrying it is right, or may have taken effect, and running it again could do
+it twice. For a connector call the rule is `agentcore.ApprovedMCPCallOutcome`,
+the one the agent loop reads its own calls by; the broker's mark on the error
+decides, never the error's words.
+
+| What happened | Outcome | Continues by itself |
+|---|---|---|
+| Never sent (`mcp.RequestNotSent`: no such server, a stop or a deadline before dispatch) | failed | yes |
+| Refused by the server (HTTP 4xx), or answered with a plain error | failed | yes |
+| The deadline passed or the connection dropped after the request went out | unknown | no |
+| The answer reports a provider 5xx, a timeout, or its own "outcome unknown" code | unknown | no |
+| fleet itself failed (a contained panic) while the call ran | unknown | no |
+| `bash` reached its time limit, was cancelled, or lost its sandbox while running | unknown | no |
+| A browser run or live session ended without its worker's report | unknown | no |
+| A task, patrol or connector write whose database answer was lost (deadline, dropped connection) | unknown | no |
+| The database, or fleet's own validation, refused such a write | failed | yes |
+| `probe_http` with a method other than GET or HEAD that got no answer | unknown | no |
+
+Unknown is stored as an approved row with `is_err` NULL
+(`store.SetApprovalOutcomeUnknown`) and a result text that opens with
+`store.ApprovalOutcomeUnknownPrefix`, followed by what the call said. The
+model's tool result carries the same text, flagged as an error. Every surface
+already read such a row as "outcome not recorded": the web card adds one
+sentence in the person's language asking them to check, an email's title says
+it may have been sent, Slack and Teams say the outcome is not known, and the
+push is `⚠ May have been applied, please check: …`.
+
+What this does not do:
+
+- A second, identical proposal is still possible. It asks the person again,
+  but the new card does not mention the earlier one, which stays above it in
+  the chat.
+- A browser run whose worker reports that one step failed is a failure, though
+  the steps before it ran; the error names the step.
+- A result with its own outcome card
+  ([APPROVAL-RESULT-CARDS.md](APPROVAL-RESULT-CARDS.md)) keeps that card, which
+  says per item what to check.
 
 ## One card for the actions one turn stages
 

@@ -479,6 +479,9 @@ func taskMutationFailure(ctx context.Context, err error) string {
 	}
 	if httpapi.IsDatabaseError(err) {
 		logging.From(ctx).Error("manage_tasks: a task change could not be saved", "err", safe.LogSafe(err.Error()))
+		if httpapi.DatabaseOutcomeUnknown(err) {
+			return "the database did not answer, so the change may have been saved; look at the task before trying again"
+		}
 		return "the change could not be saved; try again"
 	}
 	return err.Error()

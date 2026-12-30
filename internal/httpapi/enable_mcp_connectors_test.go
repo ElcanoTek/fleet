@@ -261,6 +261,10 @@ func (s *enableMCPTestStore) SetApprovalResult(_ context.Context, _, id, resultT
 	return nil
 }
 
+func (s *enableMCPTestStore) SetApprovalOutcomeUnknown(ctx context.Context, user, id, resultText string) error {
+	return s.SetApprovalResult(ctx, user, id, resultText, true)
+}
+
 func (s *enableMCPTestStore) ClaimApprovalResume(_ context.Context, req store.ApprovalResumeRequest) (store.ApprovalResumeResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -530,6 +530,7 @@ client_bundle() {
       print "    always: true"
       print "    display_name: Outbox"
       print "    tools: [send_email]"
+      print "    approved_call_timeout_seconds: 5"
       next
     }
     { print }' "$REPO_ROOT/config/default/manifest.yaml" >"$bundle/manifest.yaml"

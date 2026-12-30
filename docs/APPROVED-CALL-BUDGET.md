@@ -116,7 +116,11 @@ frozen arguments:
   the request, so an early reply or a closed tab cannot skip it. A failed
   write marks the row in `approvalPersistenceFailures`, so a later Check
   result says `execution_unknown`, never success and never "still running".
-  A panic in the execution is recovered the same way.
+  A panic in the action itself is recorded as an unknown outcome; one in
+  fleet's bookkeeping around it is recovered the same way as a failed write.
+- **A call that runs out of time is not called failed.** It was sent, so it may
+  have taken effect: the card says so and nothing is retried by itself
+  ([APPROVAL-CARDS.md](APPROVAL-CARDS.md#what-an-approved-actions-end-is-called)).
 - **Restart mid-call still reports "outcome unknown".** A process that dies
   mid-call leaves the sentinel; `RecoverStrandedApprovals` (boot only)
   rewrites it to the outcome-unknown text and appends the history breadcrumb,

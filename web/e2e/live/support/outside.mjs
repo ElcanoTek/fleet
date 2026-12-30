@@ -164,6 +164,10 @@ function mcpCall(rpc) {
     case "tools/list":
       return { tools: [sendEmail] };
     case "tools/call":
+      // A provider that says no: nothing is sent.
+      if (/REFUSED/.test(rpc.params?.arguments?.subject)) {
+        return { content: [{ type: "text", text: "sender not verified" }], isError: true };
+      }
       mail.push(rpc.params?.arguments ?? {});
       return { content: [{ type: "text", text: `{"status":"queued","message_id":"e2e-${mail.length}"}` }], isError: false };
     case "ping":
@@ -192,6 +196,8 @@ createServer(async (req, res) => {
       const rpc = JSON.parse(body);
       if (rpc.id === undefined) return json(202);
       const result = mcpCall(rpc);
+      // Sent, but its answer never comes: the caller runs out of time.
+      if (rpc.method === "tools/call" && /NO ANSWER/.test(rpc.params?.arguments?.subject)) return;
       return json(200, result === undefined
         ? { jsonrpc: "2.0", id: rpc.id, error: { code: -32601, message: "method not found" } }
         : { jsonrpc: "2.0", id: rpc.id, result });

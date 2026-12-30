@@ -4975,6 +4975,7 @@
   "Thinks and writes the way I do; watches my work while I'm away.": "私と同じように考えて文章を書き、離席中も業務を見守ります。",
   "Thinks, prioritizes and writes like you": "あなたと同じように考え、優先順位をつけ、文章を書きます",
   "Thinks, prioritizes and writes the way you would.": "あなたと同じように考え、優先順位をつけ、文章を書きます。",
+  "This action may have taken effect. Check whether it did before running it again.": "この操作はすでに反映されている可能性があります。再実行する前に確認してください。",
   "This Fleet's accounts are managed in Auth. Add people in Auth: granting them Fleet there creates their account here.": "この Fleet のアカウントは Auth で管理されています。メンバーを追加するには Auth で Fleet へのアクセス権を付与してください。こちらにアカウントが自動作成されます。",
   "This Fleet's accounts are managed in Auth. Change roles and teams there; Auth sends them here.": "この Fleet のアカウントは Auth で管理されています。ロールやチームは Auth で変更してください。変更内容はこちらに同期されます。",
   "This Fleet's accounts are managed in Auth. Grant Fleet and its Ops Center role there.": "この Fleet のアカウントは Auth で管理されています。Fleet および Ops Center のロールは Auth で付与してください。",

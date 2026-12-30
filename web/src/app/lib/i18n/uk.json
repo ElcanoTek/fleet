@@ -4975,6 +4975,7 @@
   "Thinks and writes the way I do; watches my work while I'm away.": "Міркує та пише так, як я; стежить за моєю роботою, поки мене немає.",
   "Thinks, prioritizes and writes like you": "Міркує, розставляє пріоритети та пише як ви",
   "Thinks, prioritizes and writes the way you would.": "Міркує, розставляє пріоритети та пише так, як це робили б ви.",
+  "This action may have taken effect. Check whether it did before running it again.": "Ця дія могла виконатися. Перевірте це, перш ніж запускати її знову.",
   "This Fleet's accounts are managed in Auth. Add people in Auth: granting them Fleet there creates their account here.": "Облікові записи цього Fleet керуються в Auth. Додавайте людей в Auth: надання їм доступу до Fleet там створює їхній обліковий запис тут.",
   "This Fleet's accounts are managed in Auth. Change roles and teams there; Auth sends them here.": "Облікові записи цього Fleet керуються в Auth. Змінюйте ролі та команди там; Auth передає їх сюди.",
   "This Fleet's accounts are managed in Auth. Grant Fleet and its Ops Center role there.": "Облікові записи цього Fleet керуються в Auth. Надайте там доступ до Fleet і його роль Ops Center.",

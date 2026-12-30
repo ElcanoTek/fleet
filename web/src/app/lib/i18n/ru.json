@@ -4975,6 +4975,7 @@
   "Thinks and writes the way I do; watches my work while I'm away.": "Думает и пишет как я; следит за моей работой, пока меня нет.",
   "Thinks, prioritizes and writes like you": "Думает, расставляет приоритеты и пишет как вы",
   "Thinks, prioritizes and writes the way you would.": "Думает, расставляет приоритеты и пишет так же, как вы.",
+  "This action may have taken effect. Check whether it did before running it again.": "Возможно, это действие уже выполнено. Проверьте это, прежде чем запускать его снова.",
   "This Fleet's accounts are managed in Auth. Add people in Auth: granting them Fleet there creates their account here.": "Аккаунты этого Fleet управляются в Auth. Добавляйте пользователей в Auth: выдача доступа к Fleet там создаст их аккаунт здесь.",
   "This Fleet's accounts are managed in Auth. Change roles and teams there; Auth sends them here.": "Аккаунты этого Fleet управляются в Auth. Меняйте роли и команды там — Auth передаст изменения сюда.",
   "This Fleet's accounts are managed in Auth. Grant Fleet and its Ops Center role there.": "Аккаунты этого Fleet управляются в Auth. Выдайте доступ к Fleet и роль Ops Center там.",

@@ -524,6 +524,30 @@ func classifyActionResult(toolName, resultText string, succeeded bool) ActionOut
 	return ActionFailed
 }
 
+// ApprovedMCPCallOutcome is the same reading for an MCP call a person
+// approved, which runs outside the loop (httpapi's runStagedTool) and so has
+// its broker's own answer rather than the loop's text: callErr is CallMCP's
+// error, whose mark says whether the request was sent or refused
+// (mcp.RequestNotSent, mcp.RequestRefused); without one, resultText and
+// isError are the server's. The server's text is read only for what a server
+// says of its own call. Fleet's prefixes ("(not sent)") mean nothing in it,
+// so a server that writes one cannot pass for a call that was never sent.
+func ApprovedMCPCallOutcome(toolName, resultText string, isError bool, callErr error) ActionOutcome {
+	if callErr != nil {
+		if mcpCallDeliveryOf(callErr) == mcpCallMaybeSent {
+			return ActionOutcomeUnknown
+		}
+		return ActionFailed
+	}
+	if !isError && !mcpReportedFailure(resultText) && !emailProviderRejected(toolName, resultText) {
+		return ActionSucceeded
+	}
+	if serverOutcomeUnknown(toolName, resultText) {
+		return ActionOutcomeUnknown
+	}
+	return ActionFailed
+}
+
 // ActionResultRecorder is the OPTIONAL half of ActionRecorder: once a recorded
 // call (a notify-mode record, an Autonomous receipt) has returned, the record
 // is told its result, as the policy reads it (ActionOutcome). A call that
@@ -1334,6 +1358,12 @@ func callOutcomeUnknown(toolName, resultText string) bool {
 	case strings.HasPrefix(resultText, mcpCallErrorPrefix(toolName, mcpCallMaybeSent)):
 		return true
 	}
+	return serverOutcomeUnknown(toolName, resultText)
+}
+
+// serverOutcomeUnknown is callOutcomeUnknown's reading of a failed call's own
+// result, the text a server wrote: its status_code, its codes and its words.
+func serverOutcomeUnknown(toolName, resultText string) bool {
 	if code, ok := resultStatusCode(resultText); ok && code >= 500 {
 		return true
 	}
@@ -1385,10 +1415,18 @@ func isAlnumByte(b byte) bool {
 	return '0' <= b && b <= '9' || 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z'
 }
 
+// inlineHTTPStatus is how an inline HTTP tool opens the result of a non-2xx
+// answer (mcp.executeHTTPTool).
+var inlineHTTPStatus = regexp.MustCompile(`^status (\d{3}): `)
+
 // resultStatusCode returns the top-level numeric status_code of a JSON
-// object result.
+// object result, or the status an inline HTTP tool's failure opens with.
 func resultStatusCode(resultText string) (int, bool) {
 	trimmed := strings.TrimSpace(resultText)
+	if m := inlineHTTPStatus.FindStringSubmatch(trimmed); m != nil {
+		code, err := strconv.Atoi(m[1])
+		return code, err == nil
+	}
 	if trimmed == "" || trimmed[0] != '{' {
 		return 0, false
 	}

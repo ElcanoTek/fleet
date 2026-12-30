@@ -28,6 +28,7 @@ import {
   type ApprovalOutcomePayload,
   approvalStatusFromOutcome,
   isPreviewCard,
+  OUTCOME_UNKNOWN_PREFIX,
   parseApprovalNarrowed,
   parsePrivateChoice,
   resultCardFromOutcome,
@@ -530,6 +531,16 @@ export function ApprovalProgressBar({ progress }: { progress: ApprovalProgress }
 // JSON offers no break opportunities and break-words alone will not wrap it.
 function ApprovalResult({ text }: { text: string }) {
   if (!text) return null;
+  if (text.startsWith(OUTCOME_UNKNOWN_PREFIX)) {
+    return (
+      <>
+        <p data-testid="approval-outcome-unknown" className="mt-2 text-[0.78rem] text-[var(--color-text-primary)]">
+          {tr("This action may have taken effect. Check whether it did before running it again.")}
+        </p>
+        <ApprovalResult text={text.slice(OUTCOME_UNKNOWN_PREFIX.length).trim()} />
+      </>
+    );
+  }
   return (
     <pre
       data-testid="approval-result"
@@ -1078,7 +1089,9 @@ export function ApprovalCard({
           : approval.status === "rejected"
             ? tr("Send cancelled")
             : approval.status === "execution_unknown"
-              ? tr("Approved — outcome not recorded")
+              ? approval.resultText?.startsWith(OUTCOME_UNKNOWN_PREFIX)
+                ? tr("Email may have been sent")
+                : tr("Approved — outcome not recorded")
               : tr("Send failed");
 
   // Pending preview gets a dashed border to signal "draft / not real /

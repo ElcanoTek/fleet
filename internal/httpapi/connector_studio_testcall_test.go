@@ -62,12 +62,18 @@ func (e *saveAndTestEngine) OpenApprovalRemoteMCPScope(ctx context.Context, emai
 // included) reads.
 type saveAndTestStore struct {
 	*fakeChatStore
-	result string
-	isErr  bool
+	result  string
+	isErr   bool
+	unknown bool
 }
 
 func (s *saveAndTestStore) SetApprovalResult(_ context.Context, _, _, text string, isErr bool) error {
 	s.result, s.isErr = text, isErr
+	return nil
+}
+
+func (s *saveAndTestStore) SetApprovalOutcomeUnknown(_ context.Context, _, _, text string) error {
+	s.result, s.unknown = text, true
 	return nil
 }
 

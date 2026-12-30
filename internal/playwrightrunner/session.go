@@ -653,7 +653,7 @@ func (s *LiveSession) sendCommand(ctx context.Context, cmd workerCommand, timeou
 	select {
 	case msg, ok := <-replyCh:
 		if !ok {
-			return nil, fmt.Errorf("%w while waiting for response", ErrSessionClosed)
+			return nil, cutOff(fmt.Errorf("%w while waiting for response", ErrSessionClosed))
 		}
 		s.mu.Lock()
 		creds := s.credentials
@@ -681,7 +681,7 @@ func (s *LiveSession) sendCommand(ctx context.Context, cmd workerCommand, timeou
 		s.mu.Lock()
 		delete(s.pending, cmd.ReqID)
 		s.mu.Unlock()
-		return nil, fmt.Errorf("browser session command %q timed out", cmd.Cmd)
+		return nil, cutOff(fmt.Errorf("browser session command %q timed out", cmd.Cmd))
 	}
 }
 
@@ -769,7 +769,7 @@ func startSessionWorkerProcess(ctx context.Context) (*exec.Cmd, io.WriteCloser, 
 	if nodeBin, err := exec.LookPath("node"); err == nil {
 		return spawnWorkerCmd(ctx, nodeBin, []string{"-e", embeddedNodeSessionWorker}, env)
 	}
-	return nil, nil, nil, errors.New("neither python3 playwright nor node playwright is available on this host")
+	return nil, nil, nil, errNoBrowserRunner
 }
 
 func spawnWorkerCmd(ctx context.Context, bin string, args []string, env []string) (*exec.Cmd, io.WriteCloser, io.ReadCloser, error) {

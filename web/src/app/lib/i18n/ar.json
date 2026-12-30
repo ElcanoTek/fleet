@@ -4975,6 +4975,7 @@
   "Thinks and writes the way I do; watches my work while I'm away.": "يفكّر ويكتب بطريقتي؛ ويراقب عملي أثناء غيابي.",
   "Thinks, prioritizes and writes like you": "يفكّر ويرتّب الأولويات ويكتب مثلك",
   "Thinks, prioritizes and writes the way you would.": "يفكّر ويرتّب الأولويات ويكتب بالطريقة التي تفعلها أنت.",
+  "This action may have taken effect. Check whether it did before running it again.": "ربما تم تنفيذ هذا الإجراء بالفعل. تحقّق من ذلك قبل تشغيله مرة أخرى.",
   "This Fleet's accounts are managed in Auth. Add people in Auth: granting them Fleet there creates their account here.": "تُدار حسابات مثيل Fleet هذا في Auth. أضف الأشخاص في Auth: منحهم صلاحية الوصول إلى Fleet هناك ينشئ حسابهم هنا.",
   "This Fleet's accounts are managed in Auth. Change roles and teams there; Auth sends them here.": "تُدار حسابات مثيل Fleet هذا في Auth. غيّر الأدوار والفرق هناك؛ وسيقوم Auth بإرسالها إلى هنا.",
   "This Fleet's accounts are managed in Auth. Grant Fleet and its Ops Center role there.": "تُدار حسابات مثيل Fleet هذا في Auth. امنح صلاحية Fleet ودور مركز العمليات الخاص بها هناك.",

@@ -43,6 +43,10 @@ const (
 	ApprovalResumeOutcomeApproved = "approved"
 	ApprovalResumeOutcomeDeclined = "declined"
 	ApprovalResumeOutcomeTimedOut = "timed_out"
+	// ApprovalResumeOutcomeUnknown: approved, and the call may have taken
+	// effect (SetApprovalOutcomeUnknown). Such a card starts no turn of its
+	// own; one armed for another reason (its tool resumes) says so here.
+	ApprovalResumeOutcomeUnknown = "unknown"
 )
 
 // Why ClaimApprovalResume claimed cards but enqueued no turn.
@@ -134,7 +138,8 @@ func (s *Store) HasArmedApprovals(ctx context.Context, convID string) (bool, err
 type ApprovalResumeItem struct {
 	ID       string
 	ToolName string
-	// Outcome is ApprovalResumeOutcomeApproved, …Declined or …TimedOut.
+	// Outcome is ApprovalResumeOutcomeApproved, …Declined, …TimedOut or
+	// …Unknown.
 	Outcome string
 	// IsErr: approved, and the call reported an error.
 	IsErr bool
@@ -290,7 +295,7 @@ func (s *Store) ClaimApprovalResume(ctx context.Context, req ApprovalResumeReque
 			_ = rows.Close()
 			return out, err
 		}
-		c.item.Outcome = approvalResumeOutcome(status, rt)
+		c.item.Outcome = approvalResumeOutcome(status, rt, isErr)
 		c.item.IsErr = status == "approved" && isErr.Valid && isErr.Bool
 		claimed = append(claimed, c)
 	}
@@ -578,8 +583,10 @@ func stagedByResumeTurnsTx(ctx context.Context, tx *sql.Tx, ids []string) (bool,
 }
 
 // approvalResumeOutcome names a settled card's outcome from its row.
-func approvalResumeOutcome(status, resultText string) string {
+func approvalResumeOutcome(status, resultText string, isErr sql.NullBool) string {
 	switch {
+	case status == "approved" && !isErr.Valid:
+		return ApprovalResumeOutcomeUnknown
 	case status == "approved":
 		return ApprovalResumeOutcomeApproved
 	case strings.HasPrefix(resultText, approvalTimedOutPrefix):
@@ -612,28 +619,37 @@ func (s *Store) appendNoticeTx(ctx context.Context, tx *sql.Tx, convID, kind, te
 // ApprovalResumeInputText is the synthetic, clearly labelled input of a
 // resume turn. It names each settled card and its outcome, points the model at
 // the results already in the conversation, and tells it not to retry what a
-// person declined or let time out.
+// person declined or let time out, nor what may have taken effect: only an
+// action that failed (result=error) is one to fix and retry. The last sentence
+// stands in every text, because an unknown outcome starts no turn itself, so
+// one settled beside these cards is in the conversation but not in the list.
 func ApprovalResumeInputText(items []ApprovalResumeItem) string {
 	parts := make([]string, 0, len(items))
-	hasErr := false
+	hasErr, hasUnknown := false, false
 	for _, it := range items {
 		p := fmt.Sprintf("%s approval_id=%s outcome=%s", it.ToolName, it.ID, it.Outcome)
 		if it.IsErr {
 			p += " result=error"
 			hasErr = true
 		}
+		hasUnknown = hasUnknown || it.Outcome == ApprovalResumeOutcomeUnknown
 		parts = append(parts, p)
 	}
 	head, noun, pron := "[Approval resolved]", "result is", "it"
 	if len(items) > 1 {
 		head, noun, pron = "[Approvals resolved]", "results are", "them"
 	}
+	next := fmt.Sprintf("; continue the task: verify %s and carry on, or stop if nothing remains.", pron)
 	if hasErr {
-		return fmt.Sprintf("%s %s. The %s in the conversation; one or more approved actions failed with an error (result=error). Diagnose the failure from the tool_result in the conversation history, fix the parameters or state, and retry or recover gracefully so the user's request completes. Do not retry a declined or timed-out action unless the user asks. (Written by fleet, not the user.)",
-			head, strings.Join(parts, "; "), noun)
+		next = "; one or more approved actions failed with an error (result=error). Diagnose the failure from the tool_result in the conversation history, fix the parameters or state, and retry only what failed or recover gracefully so the user's request completes."
+	} else if hasUnknown {
+		next = "; continue the task, or stop if nothing remains."
 	}
-	return fmt.Sprintf("%s %s. The %s in the conversation; continue the task: verify %s and carry on, or stop if nothing remains. Do not retry a declined or timed-out action unless the user asks. (Written by fleet, not the user.)",
-		head, strings.Join(parts, "; "), noun, pron)
+	if hasUnknown {
+		next += " An action with outcome=unknown may have taken effect: first look up whether it did, and tell the user what you found."
+	}
+	return fmt.Sprintf("%s %s. The %s in the conversation%s Do not retry a declined or timed-out action unless the user asks. Do not run an action whose outcome is unknown again unless a check shows it did not happen, or the user asks. (Written by fleet, not the user.)",
+		head, strings.Join(parts, "; "), noun, next)
 }
 
 // ApprovalResumeSkippedNotice is the conversation note for a resume that was

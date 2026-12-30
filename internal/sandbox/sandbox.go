@@ -162,6 +162,10 @@ type BashResult struct {
 	// sandboxes set this after tearing down the PID namespace; the test-only
 	// host executor does not have a container to retire.
 	SandboxRetired bool
+	// ConnectionLost is set with an error when the connection to a sandbox
+	// that had been sent the command broke: the command may have run, in part
+	// or in full. Any other error is from before it started.
+	ConnectionLost bool
 	// StdoutDiscarded / StderrDiscarded count bytes dropped because the
 	// stream exceeded BashOutputCaptureCap. The tool layer surfaces a
 	// note when either is non-zero.

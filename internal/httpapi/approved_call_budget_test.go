@@ -267,6 +267,17 @@ func (c *claimStore) SetApprovalResult(_ context.Context, _, _, text string, isE
 	return nil
 }
 
+func (c *claimStore) SetApprovalOutcomeUnknown(_ context.Context, _, _, text string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.resultErr != nil {
+		return c.resultErr
+	}
+	c.results++
+	c.approval.ResultText, c.approval.IsErr = text, sql.NullBool{}
+	return nil
+}
+
 func (c *claimStore) counts() (claims, results int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

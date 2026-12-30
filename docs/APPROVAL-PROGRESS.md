@@ -117,7 +117,8 @@ server's sink keeps only the latest update and wakes a writer goroutine.
 
 - **An opted-in call finished:** after its outcome is recorded
   (`executeClaimedApproval`), the owner gets `✓ Done: <label>` or
-  `✗ Not applied: <label>`, at normal urgency. The label is the card's
+  `✗ Not applied: <label>`, or `⚠ May have been applied, please check:
+  <label>` when the outcome is unknown, at normal urgency. The label is the card's
   plain-words title when the bundle declared a describer, else the tool name.
   The call's arguments and result never go in the payload.
 - **The automatic continue was blocked** (`decideApprovalResume` skipped it

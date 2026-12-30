@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -855,7 +857,7 @@ func TestApprovalResume_ExecutionFailureAutoArmsAndStartsRecoveryTurn(t *testing
 	// Zero policy: no tool is listed in critical_tool_resume.
 	h := newResumeHarness(t, agentcore.AgentPolicy{CriticalToolSuffixes: []string{"update_deal"}}, 30*time.Millisecond)
 	h.s.scheduleTask = func(context.Context, TaskScheduleRequest) (*TaskScheduleResult, error) {
-		return nil, io.ErrUnexpectedEOF
+		return nil, errors.New("the scheduler refused the cron")
 	}
 	conv := h.conversation()
 	ctx := context.Background()
@@ -885,7 +887,7 @@ func TestApprovalResume_ExecutionFailureAutoArmsAndStartsRecoveryTurn(t *testing
 	if len(reqs) != 1 {
 		t.Fatalf("%d resume requests, want 1", len(reqs))
 	}
-	for _, want := range []string{"schedule failed: unexpected EOF", "result=error", "Diagnose the failure"} {
+	for _, want := range []string{"schedule failed: the scheduler refused the cron", "result=error", "Diagnose the failure"} {
 		if !strings.Contains(reqs[0].body, want) {
 			t.Errorf("recovery turn request lacks %q", want)
 		}
@@ -899,7 +901,7 @@ func TestApprovalResume_ExecutionFailureAutoArmsAndStartsRecoveryTurn(t *testing
 func TestApprovalResume_ExecutionFailureDeferredByBlockerWithoutOptInPolicy(t *testing.T) {
 	h := newResumeHarness(t, agentcore.AgentPolicy{CriticalToolSuffixes: []string{"update_deal"}}, 30*time.Millisecond)
 	h.s.scheduleTask = func(context.Context, TaskScheduleRequest) (*TaskScheduleResult, error) {
-		return nil, io.ErrUnexpectedEOF
+		return nil, errors.New("the scheduler refused the cron")
 	}
 	conv := h.conversation()
 	ctx := context.Background()
@@ -945,7 +947,7 @@ func (b *heldFailingBroker) CallMCP(ctx context.Context, _, _ string, _ map[stri
 	case <-ctx.Done():
 		return "", false, ctx.Err()
 	}
-	return "", false, errors.New("upstream 500")
+	return "", false, mcp.MarkRefused(errors.New("HTTP 422"))
 }
 
 // A call of a tool in critical_tool_progress answers "executing" after a
@@ -991,13 +993,13 @@ func TestApprovalResume_FailureAfterEarlyAnswerSaysResumeOnThePoll(t *testing.T)
 	h.idle(conv.ID)
 }
 
-// An outcome-unknown error (e.g. MCP transport died after sending the request)
-// must not auto-arm a retry turn when the tool did not opt into
+// An action that may have taken effect (here a schedule whose database write
+// lost its answer) must not auto-arm a retry turn when the tool did not opt into
 // critical_tool_resume, since the side effect may already have executed.
 func TestApprovalResume_OutcomeUnknownDoesNotAutoArm(t *testing.T) {
 	h := newResumeHarness(t, agentcore.AgentPolicy{CriticalToolSuffixes: []string{"update_deal"}}, 30*time.Millisecond)
 	h.s.scheduleTask = func(context.Context, TaskScheduleRequest) (*TaskScheduleResult, error) {
-		return nil, errors.New("the request was sent to the remote service before the connection failed; the outcome is unknown")
+		return nil, fmt.Errorf("add task: %w", context.DeadlineExceeded)
 	}
 	conv := h.conversation()
 	ctx := context.Background()
@@ -1015,8 +1017,8 @@ func TestApprovalResume_OutcomeUnknownDoesNotAutoArm(t *testing.T) {
 		t.Fatalf("Stage: %v", err)
 	}
 	out := h.resolve(conv.ID, id, true)
-	if out["status"] != "approved" || out["is_err"] != true || out["resume"] == true {
-		t.Fatalf("outcome-unknown answer = %v, want status=approved, is_err=true, resume!=true", out)
+	if out["status"] != "approved" || out["execution_unknown"] != true || out["is_err"] != nil || out["resume"] == true {
+		t.Fatalf("outcome-unknown answer = %v, want status=approved, execution_unknown=true, no is_err, resume!=true", out)
 	}
 	select {
 	case res := <-h.decisions:
@@ -1025,5 +1027,101 @@ func TestApprovalResume_OutcomeUnknownDoesNotAutoArm(t *testing.T) {
 	}
 	if got, _ := h.s.store.GetApproval(ctx, resumeTestUser, id); got.ResumeState != "" {
 		t.Fatalf("resume_state = %q, want empty (unarmed)", got.ResumeState)
+	}
+}
+
+// answerBroker answers every approved call the same way.
+type answerBroker struct {
+	text    string
+	isError bool
+	err     error
+	panics  bool
+	calls   atomic.Int32
+}
+
+func (b *answerBroker) CallMCP(context.Context, string, string, map[string]any) (string, bool, error) {
+	b.calls.Add(1)
+	if b.panics {
+		panic("broker bug")
+	}
+	return b.text, b.isError, b.err
+}
+
+// What an approved call's end does to its card and to the chat: a call that
+// did nothing is a failure and continues by itself; one that may have taken
+// effect is neither failed nor done and starts nothing, unless its tool
+// resumes after approval, and then the turn is told to look it up, not to
+// retry.
+func TestApprovalResume_OutcomeDecidesTheContinue(t *testing.T) {
+	const failed, unknown = "failed", "unknown"
+	for name, tc := range map[string]struct {
+		broker *answerBroker
+		want   string
+	}{
+		"not sent":        {&answerBroker{err: mcp.MarkNotSent(errors.New("server not found"))}, failed},
+		"refused":         {&answerBroker{err: mcp.MarkRefused(errors.New("HTTP 403"))}, failed},
+		"a clear no":      {&answerBroker{text: "budget must be positive", isError: true}, failed},
+		"timed out":       {&answerBroker{err: context.DeadlineExceeded}, unknown},
+		"dropped":         {&answerBroker{err: io.ErrUnexpectedEOF}, unknown},
+		"provider 5xx":    {&answerBroker{text: `{"error":"bad gateway","status_code":502}`}, unknown},
+		"its own code":    {&answerBroker{text: `{"error_code":"outcome_unknown"}`, isError: true}, unknown},
+		"contained panic": {&answerBroker{panics: true}, unknown},
+		"quotes a prefix": {&answerBroker{err: errors.New("Error calling x (not sent): nothing was sent")}, unknown},
+	} {
+		for _, optedIn := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/opted in %v", name, optedIn), func(t *testing.T) {
+				policy := agentcore.AgentPolicy{CriticalToolSuffixes: []string{"update_deal"}}
+				if optedIn {
+					policy.CriticalToolResume = []string{"update_deal"}
+				}
+				h := newResumeHarness(t, policy, 30*time.Millisecond)
+				tc.broker.calls.Store(0)
+				h.s.agent.(*resumeEngine).broker = tc.broker
+				conv := h.conversation()
+				a := h.stage(conv.ID, resumeToolA, "call_1")
+				out := h.resolve(conv.ID, a.ID, true)
+				row, err := h.s.store.GetApproval(context.Background(), resumeTestUser, a.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.want == failed {
+					if out["is_err"] != true || out["execution_unknown"] != nil || !row.IsErr.Bool {
+						t.Fatalf("answer = %v, row is_err = %v; want a failure", out, row.IsErr)
+					}
+				} else if out["execution_unknown"] != true || out["is_err"] != nil || row.IsErr.Valid ||
+					!strings.HasPrefix(row.ResultText, store.ApprovalOutcomeUnknownPrefix) || strings.Contains(row.ResultText, "failed:") {
+					t.Fatalf("answer = %v, row = %v %q; want an unknown outcome", out, row.IsErr, row.ResultText)
+				}
+				if starts := tc.want == failed || optedIn; !starts {
+					if out["resume"] == true || row.ResumeState != "" {
+						t.Fatalf("resume = %v, state %q; an unknown outcome starts nothing by itself", out["resume"], row.ResumeState)
+					}
+					select {
+					case res := <-h.decisions:
+						t.Fatalf("unexpected resume decision: %+v", res)
+					case <-time.After(100 * time.Millisecond):
+					}
+				} else {
+					if res := h.decision(); res.Input == nil {
+						t.Fatalf("decision = %+v, want a continue turn", res)
+					}
+					h.idle(conv.ID)
+					reqs := h.resumeRequests()
+					if len(reqs) != 1 {
+						t.Fatalf("%d continue turns, want 1", len(reqs))
+					}
+					const retry = "retry only what failed"
+					if got := strings.Contains(reqs[0].body, retry); got != (tc.want == failed) {
+						t.Errorf("the turn is told to retry: %v, outcome %s", got, tc.want)
+					}
+					if tc.want == unknown && !strings.Contains(reqs[0].body, "outcome=unknown") {
+						t.Error("the turn is not told the outcome is unknown")
+					}
+				}
+				if n := tc.broker.calls.Load(); n != 1 {
+					t.Errorf("the action ran %d times, want 1", n)
+				}
+			})
+		}
 	}
 }

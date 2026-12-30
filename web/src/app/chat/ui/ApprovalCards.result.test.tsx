@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { ApprovalCard } from "./ApprovalCards";
-import type { Approval } from "./history";
+import { OUTCOME_UNKNOWN_PREFIX, type Approval } from "./history";
 
 // A resolved approval card renders whatever text the tool came back with, and a
 // tool result is arbitrary text of arbitrary length. That was rendered four
@@ -220,6 +220,20 @@ describe("a resolved email approval's result", () => {
     });
     expect(screen.getByText("Approved — outcome not recorded")).toBeTruthy();
     expect(screen.queryByText("Email sent ✓")).toBeNull();
+  });
+
+  it("says an email whose outcome is unknown may have been sent, and asks to check", () => {
+    renderCard({
+      tool: "mcp_sendgrid_send_email",
+      status: "execution_unknown",
+      resultText: `${OUTCOME_UNKNOWN_PREFIX}\n\ncontext deadline exceeded`,
+      summary: { subject: "Weekly report", content: "body", content_type: "text/plain" },
+    });
+    expect(screen.getByText("Email may have been sent")).toBeTruthy();
+    expect(screen.getByTestId("approval-outcome-unknown").textContent).toMatch(/may have taken effect\. Check/);
+    // The model's half of the text stays out of the box: only the call's words.
+    expect(screen.getByTestId("approval-result").textContent).toBe("context deadline exceeded");
+    expect(screen.queryByText(/Email sent ✓|Send failed/)).toBeNull();
   });
 
   it("keeps the raw view on the preview card's result", () => {

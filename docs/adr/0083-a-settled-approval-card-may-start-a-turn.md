@@ -70,6 +70,12 @@ rules:
 - A restart loses a due resume (with a note) rather than risking an
   unattended or duplicate run.
 
+## Amendment — an action that may have taken effect is not a failure (2026-12-30)
+
+[ADR-0138](0138-an-approved-action-that-may-have-run-is-not-a-failure.md)
+narrows "failed" in rule 1: an approved action that may have taken effect (a
+timeout after the request went out) arms nothing.
+
 ## Amendment — fleet's own card-staging tools may opt in (2026-11-30)
 
 `critical_tool_resume` also accepts, by exact name, the four tools of fleet's

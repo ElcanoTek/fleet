@@ -4975,6 +4975,7 @@
   "Thinks and writes the way I do; watches my work while I'm away.": "Benim gibi düşünür ve yazar; ben yokken işimi izler.",
   "Thinks, prioritizes and writes like you": "Sizin gibi düşünür, önceliklendirir ve yazar",
   "Thinks, prioritizes and writes the way you would.": "Sizin gibi düşünür, önceliklendirir ve yazar.",
+  "This action may have taken effect. Check whether it did before running it again.": "Bu işlem gerçekleşmiş olabilir. Yeniden çalıştırmadan önce gerçekleşip gerçekleşmediğini kontrol edin.",
   "This Fleet's accounts are managed in Auth. Add people in Auth: granting them Fleet there creates their account here.": "Bu Fleet’in hesapları Auth’ta yönetilir. Kişileri Auth’ta ekleyin: onlara orada Fleet erişimi vermek burada hesaplarını oluşturur.",
   "This Fleet's accounts are managed in Auth. Change roles and teams there; Auth sends them here.": "Bu Fleet’in hesapları Auth’ta yönetilir. Rolleri ve ekipleri orada değiştirin; Auth bunları buraya gönderir.",
   "This Fleet's accounts are managed in Auth. Grant Fleet and its Ops Center role there.": "Bu Fleet’in hesapları Auth’ta yönetilir. Fleet ve Ops Center rolünü oradan verin.",

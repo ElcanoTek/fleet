@@ -1557,8 +1557,11 @@ workspace can extend that up to 7 days. The countdown on the card shows the time
 left, for example **23h 59m**.
 
 After you approve, the card shows what actually happened: it ran, it failed, it
-is still running, or — for an older card whose run finished before outcomes were
-stored — that the outcome was not recorded. A plain-words card says it in one
+is still running, or its outcome is not recorded. The last one means the action
+**may have taken effect**: it ran out of time or lost its connection after the
+request went out, or it is an older card from before outcomes were stored. An
+email then says **Email may have been sent**. Check in the other app (or ask the
+assistant to look it up) before you run it again. A plain-words card says it in one
 line (**Applied**, **Not applied**, **Declined**, **Timed out — not applied**),
 with the action's own result underneath and the records under **Details**.
 A deployment can also have chosen actions report their own outcome. The
@@ -1594,8 +1597,8 @@ running card then shows a bar and a line such as **12 of 24 · creating deal
 after a reload, and it switches to the outcome by itself when the action ends,
 without **Check result**. If you have turned on browser notifications
 (**Settings → General → Browser notifications**), you also get one when
-such an action finishes (**✓ Done** or **✗ Not applied**, named by the card's
-title), and one when the assistant could not carry on by itself after a card
+such an action finishes (**✓ Done**, **✗ Not applied**, or **⚠ May have been applied, please check**,
+named by the card's title), and one when the assistant could not carry on by itself after a card
 was approved, declined or timed out; clicking it opens the conversation, in
 your Chat tab if you have one open (it reloads, so an unsent message there is
 lost) or in a new one. Safari on
@@ -1724,6 +1727,10 @@ click or form entry in the browser, for example), so it can check the result and
 and if an action you approved fails with an error (and you did not press
 **Stop**), the assistant automatically starts one recovery turn to diagnose the
 error and fix or retry it gracefully.
+An action that **may have taken effect** (it ran out of time after it was sent,
+for example) is not treated as failed: nothing is run again, and nothing
+starts by itself unless the action is one chosen to carry on. The assistant is
+then told to look up what happened first.
 A couple of seconds after you approve, decline, or the card times out — or,
 for an action that was still running, once its result is in — a new turn
 starts on its own. It opens with a muted **Continued automatically after an

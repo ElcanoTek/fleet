@@ -4975,6 +4975,7 @@
   "Thinks and writes the way I do; watches my work while I'm away.": "Denkt und schreibt so wie ich; behält meine Arbeit im Blick, während ich weg bin.",
   "Thinks, prioritizes and writes like you": "Denkt, priorisiert und schreibt wie Sie",
   "Thinks, prioritizes and writes the way you would.": "Denkt, priorisiert und schreibt so, wie Sie es tun würden.",
+  "This action may have taken effect. Check whether it did before running it again.": "Diese Aktion ist möglicherweise wirksam geworden. Prüfen Sie das, bevor Sie sie erneut ausführen.",
   "This Fleet's accounts are managed in Auth. Add people in Auth: granting them Fleet there creates their account here.": "Die Konten dieser Fleet-Instanz werden in Auth verwaltet. Fügen Sie Personen in Auth hinzu: Wenn Sie ihnen dort Fleet gewähren, wird ihr Konto hier erstellt.",
   "This Fleet's accounts are managed in Auth. Change roles and teams there; Auth sends them here.": "Die Konten dieser Fleet-Instanz werden in Auth verwaltet. Ändern Sie Rollen und Teams dort; Auth übermittelt sie hierher.",
   "This Fleet's accounts are managed in Auth. Grant Fleet and its Ops Center role there.": "Die Konten dieser Fleet-Instanz werden in Auth verwaltet. Vergeben Sie dort Fleet und die zugehörige Ops-Center-Rolle.",

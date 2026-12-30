@@ -4975,6 +4975,7 @@
   "Thinks and writes the way I do; watches my work while I'm away.": "আমার মতো করেই ভাবে ও লেখে; আমি দূরে থাকাকালীন আমার কাজের ওপর নজর রাখে।",
   "Thinks, prioritizes and writes like you": "আপনার মতো করেই ভাবে, অগ্রাধিকার দেয় ও লেখে",
   "Thinks, prioritizes and writes the way you would.": "ঠিক আপনার মতো করেই ভাবে, অগ্রাধিকার দেয় ও লেখে।",
+  "This action may have taken effect. Check whether it did before running it again.": "এই কাজটি হয়তো কার্যকর হয়ে গেছে। আবার চালানোর আগে তা যাচাই করে নিন।",
   "This Fleet's accounts are managed in Auth. Add people in Auth: granting them Fleet there creates their account here.": "এই Fleet-এর অ্যাকাউন্টগুলো Auth-এ পরিচালিত হয়। Auth-এ লোকজন যোগ করুন: সেখানে তাদের Fleet অ্যাক্সেস দিলে এখানে তাদের অ্যাকাউন্ট তৈরি হয়ে যায়।",
   "This Fleet's accounts are managed in Auth. Change roles and teams there; Auth sends them here.": "এই Fleet-এর অ্যাকাউন্টগুলো Auth-এ পরিচালিত হয়। সেখানে ভূমিকা ও টিম পরিবর্তন করুন; Auth সেগুলো এখানে পাঠিয়ে দেয়।",
   "This Fleet's accounts are managed in Auth. Grant Fleet and its Ops Center role there.": "এই Fleet-এর অ্যাকাউন্টগুলো Auth-এ পরিচালিত হয়। সেখানে Fleet এবং এর Ops Center রোল প্রদান করুন।",

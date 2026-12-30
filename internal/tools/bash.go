@@ -200,14 +200,17 @@ func NewBashTool(sb *sandbox.Sandbox) fantasy.AgentTool {
 // server process's working directory, which is outside the conversation and
 // need not exist inside a container sandbox. An empty id is refused for the
 // same reason.
-func RunBashForApproval(ctx context.Context, sb *sandbox.Sandbox, conversationID string, params BashParams) (string, error) {
+//
+// cutOff is true when the command was cut off (its time limit, a cancel, a
+// sandbox lost while it ran), so part of it may have run.
+func RunBashForApproval(ctx context.Context, sb *sandbox.Sandbox, conversationID string, params BashParams) (text string, cutOff bool, err error) {
 	if sb == nil {
-		return "", fmt.Errorf("bash approval requires a sandbox; pool.Take returned nil or was bypassed")
+		return "", false, fmt.Errorf("bash approval requires a sandbox; pool.Take returned nil or was bypassed")
 	}
 	if conversationID == "" {
-		return "", errors.New("bash approval requires the conversation that staged it")
+		return "", false, errors.New("bash approval requires the conversation that staged it")
 	}
-	return runBashWithSandbox(WithConversationID(ctx, conversationID), sb, params)
+	return runBashCutOff(WithConversationID(ctx, conversationID), sb, params)
 }
 
 // extractCommands extracts all potential command names from a bash command string.
@@ -546,18 +549,25 @@ func auditWarnOnce(ctx context.Context, msg string) {
 // against. A nil sandbox returns an error rather than silently running
 // on the host.
 func runBashWithSandbox(ctx context.Context, sb *sandbox.Sandbox, params BashParams) (string, error) {
+	text, _, err := runBashCutOff(ctx, sb, params)
+	return text, err
+}
+
+// runBashCutOff is runBashWithSandbox, which also says whether the command was
+// cut off before its end.
+func runBashCutOff(ctx context.Context, sb *sandbox.Sandbox, params BashParams) (text string, cutOff bool, err error) {
 	if sb == nil {
-		return "", fmt.Errorf("bash requires a sandbox; pool.Take returned nil or was bypassed")
+		return "", false, fmt.Errorf("bash requires a sandbox; pool.Take returned nil or was bypassed")
 	}
 
 	command := params.Command
 	if command == "" {
-		return "", fmt.Errorf("command is required")
+		return "", false, fmt.Errorf("command is required")
 	}
 
 	workingDir, err := resolveBashWorkingDir(ctx, params.WorkingDir)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 
 	if err := checkCommandSafety(command); err != nil {
@@ -565,9 +575,9 @@ func runBashWithSandbox(ctx context.Context, sb *sandbox.Sandbox, params BashPar
 		// fails, surface it on the returned error so the dropped trail is visible
 		// for THIS turn rather than only as a once-per-process log line.
 		if auditErr := auditBashInvocation(ctx, command, workingDir, -1, 0, err.Error()); auditErr != nil {
-			return "", fmt.Errorf("%w (audit_failed: %w)", err, auditErr)
+			return "", false, fmt.Errorf("%w (audit_failed: %w)", err, auditErr)
 		}
-		return "", err
+		return "", false, err
 	}
 
 	timeoutSeconds := params.TimeoutSeconds
@@ -582,6 +592,7 @@ func runBashWithSandbox(ctx context.Context, sb *sandbox.Sandbox, params BashPar
 		Timeout:    time.Duration(timeoutSeconds) * time.Second,
 	})
 	elapsed := time.Since(start)
+	cutOff = out.TimedOut || out.Cancelled || out.ConnectionLost
 
 	result := bashResult{
 		Command:         command,
@@ -643,9 +654,9 @@ func runBashWithSandbox(ctx context.Context, sb *sandbox.Sandbox, params BashPar
 		// best-effort plain-text rendering rather than poisoning the turn.
 		//nolint:nilerr // intentional: marshal of a plain struct should never fail; fall back to a best-effort text rendering rather than erroring the turn.
 		return fmt.Sprintf("Exit Code: %d\nStdout: %s\nStderr: %s\nError: %v",
-			result.ExitCode, result.Stdout, result.Stderr, result.Error), nil
+			result.ExitCode, result.Stdout, result.Stderr, result.Error), cutOff, nil
 	}
-	return string(jsonBytes), nil
+	return string(jsonBytes), cutOff, nil
 }
 
 // bashCancellationMessage is the model-visible cancellation contract (#796).
