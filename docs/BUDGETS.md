@@ -171,6 +171,8 @@ month took 517 ms.
   whoever began the chain, but what it spends does not add to that budget.
 - Work with no person and no key (the admin key's tasks, and their triggers) is
   not checked.
+- A retry of a failed task run is a run too: due at the limit, a recurring
+  task's is skipped with that occurrence and a one-time task's waits.
 - In the moment between a budget opening and the next scheduler pass, a new
   message can run before one that was held.
 - There is no per-project budget, and no warning in the chat before the limit;
