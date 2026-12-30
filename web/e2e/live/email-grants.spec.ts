@@ -46,8 +46,9 @@ async function idle(page: Page, id: string) {
 async function settled(page: Page, id: string) {
   await expect(pending(page)).toHaveCount(1, { timeout: 90_000 });
   await idle(page, id);
-  // A patrol's reply has no Regenerate; every finished reply has Branch.
-  await expect(conversationOf(page).getByRole("article").last().getByRole("button", { name: "Branch" })).toBeVisible();
+  // A patrol's reply has no Regenerate, and a phone folds the rest away; every
+  // finished reply has Copy.
+  await expect(conversationOf(page).getByRole("article").last().getByRole("button", { name: "Copy", exact: true })).toBeVisible();
 }
 
 async function newChat(page: Page): Promise<string> {
