@@ -1,4 +1,4 @@
--- Undoes 0230: every budget goes back to stopping new tasks only, a held chat
+-- Undoes 0232: every budget goes back to stopping new tasks only, a held chat
 -- input is an ordinary queued one again, and a slot a budget skipped keeps its
 -- history row with no reason. Safe to run again.
 DROP INDEX IF EXISTS sched.idx_task_iterations_created_by_key;

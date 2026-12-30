@@ -113,7 +113,9 @@ budget and when it opens, never what was held.
 
 **Skipped is not failed.** A slot a budget skips has no run result, so it never
 counts towards the pause of a failing patrol
-([PATROL-ALERTS.md](PATROL-ALERTS.md)).
+([PATROL-ALERTS.md](PATROL-ALERTS.md)). A run that was already queued when the
+limit was reached waits like any queued message. The time it waits is not time
+it failed to start.
 
 ## What the Budgets page shows
 

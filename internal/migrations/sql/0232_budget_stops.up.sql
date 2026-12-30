@@ -1,4 +1,4 @@
--- 0230_budget_stops: a budget says what its hard limit stops
+-- 0232_budget_stops: a budget says what its hard limit stops
 -- (docs/BUDGETS.md).
 --
 --   stops  new_tasks   only the creation of new tasks is refused

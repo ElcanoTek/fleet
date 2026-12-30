@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/ElcanoTek/fleet/internal/sched/models"
 )
 
 // Holding puts the claimed row back in its place with everything else its
@@ -84,5 +86,37 @@ func TestPrincipalChatSpendMatchesUsageSummary(t *testing.T) {
 		if err != nil || !usageAlmostEqual(usd, m[who].CostUSD) || tokens != m[who].PromptTokens+m[who].CompletionTokens {
 			t.Errorf("%s = %v credits, %d tokens (%v); the report says %+v", who, usd, tokens, err, m[who])
 		}
+	}
+}
+
+// A patrol run that was already queued when its person's budget ran out waits
+// like any queued input. That is neither a failure nor a failed start, however
+// long it lasts, also for a run that had failed to start before.
+func TestBudgetHold_APatrolRunIsNotFailing(t *testing.T) {
+	t.Parallel()
+	f := newRecurringPatrol(t)
+	ref, turnID := f.begin(models.ChatScheduleTriggerSchedule, false)
+	f.finish(ref, turnID, runNoStart)
+	for range 3 {
+		row, err := f.s.ClaimNextQueuedInput(f.ctx, f.conv, ClaimTurnPrefix+"held")
+		if err != nil || row == nil {
+			t.Fatalf("claim = %+v, %v", row, err)
+		}
+		if err := f.s.HoldInputsForBudget(f.ctx, *row, f.at.Add(PatrolStartRetryWindow).Unix()); err != nil {
+			t.Fatal(err)
+		}
+		if sc := f.schedule(); f.inputState(ref) != InputStateQueued || sc.LastResult != "" || sc.FailedRuns != 0 || sc.AlertUnseen {
+			t.Fatalf("held: input %s, schedule %+v", f.inputState(ref), sc)
+		}
+		f.at = f.at.Add(PatrolStartRetryWindow + time.Minute)
+		if n, err := f.s.ReleaseBudgetHold(f.ctx, patrolOwner, f.conv); err != nil || n != 1 {
+			t.Fatalf("release = %d, %v", n, err)
+		}
+		if a := f.finish(ref, f.start(false), runNoStart); a != nil || f.inputState(ref) != InputStateQueued {
+			t.Fatalf("a try after the hold: alert %+v, input %s", a, f.inputState(ref))
+		}
+	}
+	if a := f.finish(ref, f.start(true), runGood); a != nil || f.result(ref.InputID) != "succeeded" {
+		t.Fatalf("the run in the end = %s, alert %+v", f.result(ref.InputID), a)
 	}
 }

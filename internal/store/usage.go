@@ -149,7 +149,7 @@ func (s *Store) UsageSummary(ctx context.Context, from, to time.Time, groupBy st
 }
 
 // PrincipalChatSpend is one person's bucket of UsageSummary(group_by=user)
-// over [from, to), read by index (0230) instead of by aggregating everyone's
+// over [from, to), read by index instead of by aggregating everyone's
 // turns: what a budget reads before every chat message. user is the account's
 // email. A row's email is matched as accounts are keyed (pgtext.EmailKey),
 // decided here and not only by the index's lower(), which folds some letters
