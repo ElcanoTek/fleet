@@ -98,6 +98,8 @@ export type PatrolBrief = {
   /** How a teammate's patrol's chat is shared with the caller. */
   multiplayer?: boolean;
   team_visible?: boolean;
+  /** A run is waiting in the chat's queue or running: its result is still to come. */
+  run_pending?: boolean;
   /** What each run is asked to do: GET /api/patrols/{id} only, for its creator. */
   prompt?: string;
 } & PatrolHealth;
@@ -129,14 +131,13 @@ const PATROL_DUE_SLACK_MS = 30_000;
 const PATROL_DUE_MAX_DELAY_MS = 6 * 60 * 60 * 1000;
 let dueTimer: ReturnType<typeof setTimeout> | null = null;
 
-// A run started lately whose end has not been read: the list is read again
-// after this long, so a failed one is marked without a page change.
+// While a run is waiting or running the list is read again after this long, so
+// a failed one is marked without a page change. The server says when no run is
+// left (run_pending), which a run a person stopped ends too.
 const PATROL_RESULT_WAIT_MS = 60_000;
-const PATROL_RESULT_WAIT_MAX_S = 60 * 60;
 
 function awaitsResult(p: PatrolBrief): boolean {
-  const started = p.last_run_at ?? 0;
-  return isOwnPatrol(p) && started > (p.last_result_at ?? 0) && Date.now() / 1000 - started < PATROL_RESULT_WAIT_MAX_S;
+  return isOwnPatrol(p) && p.run_pending === true;
 }
 
 function scheduleDueRefresh(list: readonly PatrolBrief[]) {
@@ -155,6 +156,8 @@ function scheduleDueRefresh(list: readonly PatrolBrief[]) {
   );
   dueTimer = setTimeout(() => {
     dueTimer = null;
+    // Nobody sees a hidden tab: coming back to it reads the list again.
+    if (document.visibilityState === "hidden") return;
     if (patrolListeners.size > 0) patrolsChanged();
   }, delay);
 }

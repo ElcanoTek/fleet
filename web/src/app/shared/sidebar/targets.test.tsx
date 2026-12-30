@@ -243,8 +243,8 @@ describe("what went wrong with a patrol, until it is looked at", () => {
     vi.useFakeTimers();
     try {
       const now = Math.floor(Date.now() / 1000);
-      const running = patrol({ last_run_at: now - 5, next_run_at: now + 86_400 });
-      const fetchMock = stubPatrols([[running], [{ ...running, last_result: "failed", last_result_at: now + 30, alert_unseen: true }]]);
+      const running = patrol({ last_run_at: now - 5, next_run_at: now + 86_400, run_pending: true });
+      const fetchMock = stubPatrols([[running], [{ ...running, run_pending: false, last_result: "failed", last_result_at: now + 30, alert_unseen: true }]]);
       render(<Unseen />);
       await act(() => vi.advanceTimersByTimeAsync(61_000));
       expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -252,6 +252,31 @@ describe("what went wrong with a patrol, until it is looked at", () => {
       await act(() => vi.advanceTimersByTimeAsync(600_000));
       expect(fetchMock).toHaveBeenCalledTimes(2);
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops reading once a stopped run is over, and rests in a hidden tab", async () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const running = patrol({ last_run_at: now - 5, next_run_at: now + 86_400, run_pending: true });
+      // A stopped run leaves no newer result behind.
+      const fetchMock = stubPatrols([[running], [running], [{ ...running, run_pending: false }]]);
+      render(<Unseen />);
+      await act(() => vi.advanceTimersByTimeAsync(600_000));
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      visibility.mockReturnValue("visible");
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      await act(() => vi.advanceTimersByTimeAsync(600_000));
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    } finally {
+      visibility.mockRestore();
       vi.useRealTimers();
     }
   });

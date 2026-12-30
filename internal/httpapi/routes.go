@@ -97,8 +97,9 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("/sidebar", auth(member(mutate(http.HandlerFunc(s.handleSidebar)))))
 	// Per-user approval alert mute preferences (migration 0220).
 	mux.Handle("/approval-alert-prefs", auth(member(mutate(http.HandlerFunc(s.handleApprovalAlertPrefs)))))
-	// The same for patrol alerts (docs/PATROL-ALERTS.md).
-	mux.Handle("/patrol-alert-prefs", auth(member(mutate(http.HandlerFunc(s.handlePatrolAlertPrefs)))))
+	// The same for patrol alerts (docs/PATROL-ALERTS.md). A Viewer is sent
+	// those about the patrols they set up before, so they may turn them off.
+	mux.Handle("/patrol-alert-prefs", auth(member(http.HandlerFunc(s.handlePatrolAlertPrefs))))
 	// Per-user remote (hosted) MCP servers + OAuth (#443). The /oauth/mcp/callback
 	// completion is POSTed here by the browser-facing web-tier callback route.
 	mux.Handle("/remote-mcp-servers", auth(member(mutate(http.HandlerFunc(s.remoteMCPServers)))))
