@@ -29,7 +29,9 @@ subject and body there, and approve that version.
 1. **Five arguments, nothing else.** `to_email`, `cc_emails`, `bcc_emails`,
    `subject` and `content`. Attachments, sender, reply-to, account, template,
    format and every other argument run as staged. A field the call does not
-   carry cannot be edited, except a Cc or Bcc its tool declares.
+   carry cannot be edited, except a Cc or Bcc its tool declares. A field the
+   call carries twice cannot be edited either. What a card offers is fixed when
+   it is staged.
 2. **Approve once, by the approver.** An edit goes with an approval of scope
    `once`. It is refused with a decline, a wider scope or a narrowing.
 3. **Checked before the claim.** The edited email meets what a staged one
@@ -45,7 +47,8 @@ subject and body there, and approve that version.
    argument must be editable on it, in the call's own shape and valid. Any
    mismatch refuses the run. The staged email is never sent instead.
 6. **The model is told** in one labelled line which fields changed and the
-   final recipients and subject.
+   final recipients and subject, and, when the email was not sent, in a second
+   one their body. People are shown the tool's own answer without these lines.
 7. **Not where something else judged the staged text.** An email tool with a
    `pre_tool_use` hook or a card describer is not editable: both read the
    staged arguments, and neither can be asked about the edited ones from the

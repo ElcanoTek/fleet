@@ -35,7 +35,11 @@ in view and unchanged; "apply to every later call" is not offered while editing.
 
 The server decides (`emailEditSurfaceFor`) and says so in the card's
 `email_editable`: the fields, their staged text, and the body's format or why it
-is locked.
+is locked. What it offers is stored when the card is staged
+(`approvals.email_editable_json`), read from that turn's own tools, and the card,
+its reloads, the decision and the run all read it from there (`offeredEmailEdit`).
+A mail server that only this person connected is not in the server-wide catalog,
+so a later look could not find its Cc and Bcc.
 
 | Field | Editable when |
 | --- | --- |
@@ -45,6 +49,13 @@ is locked.
 | Body, HTML | it is text with simple tags (`p`, `br`, `strong`, `em`, lists, headings, links) and no attributes but a link's `href`. The person edits the source beside a live preview |
 | Body, designed HTML (tables, styles, images) | no: the card says so and offers the other fields. Turning it into plain text would lose its design |
 | Body over 1 MiB, or not in the call (a template's) | no; the card says why |
+| Recipients or a body the call carries twice | no; the card says why, and shows the second copy |
+
+The last row is about calls with, say, `text_content` beside `content` or `cc`
+beside `cc_emails`. The connector decides which copy it uses, so an edit to one
+would leave the other as staged. The names come from the one list fleet keeps of
+an email call's arguments (`allowedSelfOwnerEmailKeys`). An argument that is not
+on that list is not recognized as a copy.
 
 An email has no **Edit…** at all when its tool has a `pre_tool_use` hook or a card
 describer (both judged the staged text, and the decision cannot ask them again),
@@ -63,11 +74,15 @@ decline, with a scope other than `once` or with a narrowing. Before anything is
 claimed, the edited email is checked:
 
 - each recipient is one address, bare or as `Name <address>`, at a domain with a
-  dot, without hidden characters; at most 100 in a field (or as many as were
+  dot, without added hidden characters; at most 100 in a field (or as many as were
   staged); To keeps at least one. A comma or semicolon in a name is refused, because bundle
   senders split a recipient list there;
 - the subject is one line of at most 998 characters, the body is at most 1 MiB,
   and neither is empty;
+- the edit adds no control character, no direction override and, outside the
+  body, no other invisible character. The joiners that Persian, Hindi and
+  Bengali text and many emoji need are allowed in a subject and a name. A
+  character the staged text already had does not block fixing something else;
 - no unfilled `${tool:…}` placeholder, and the values the tool's schema allows;
 - the person has not chosen to decline such emails in this chat (a refusal that
   already covered the staged email does not count: pressing Send overrides it,
@@ -112,8 +127,32 @@ One line after the result, in the conversation and in a patrol's record:
 
 A long recipient list ends in "and N more". When the output rules (personal data,
 the guardrail) would change the line, it names the changed fields only, and so
-does the note after a restart. The edited body is not repeated. The audit log
+does the note after a restart. The audit log
 line names the changed fields and never a value.
+
+When the email did not go out (the call failed, or the provider answered with an
+error or a status outside 2xx) and the person had changed the body, a second line
+carries their body as one JSON string, so a retry the assistant stages starts
+from it. It is at most 16 KiB and only what the output limit leaves after the
+result. When an output rule would change it, the line says to ask the person for
+the text instead.
+
+### What people are shown
+
+Fleet's lines are for the model. The row and the history keep them after the
+tool's text, and every surface a person reads leaves them out: the card, the
+transcript, the Markdown, HTML and JSON exports and the admin view of a chat. The
+card says it in its own words (**Edited**, what was left out, that Stop was
+pressed), and an email's answer is read as the provider wrote it, so a rejected
+one says **Not sent**. This covers the lines for a narrowed and a stopped call
+too (`store.SplitFleetNotes`). A history row says whether fleet added lines
+(`fleet_notes`), so a tool cannot hide text by writing a line like fleet's. Rows
+written before this release have no such mark and show the line as they did. An
+export marks the result of an edited email, because the call above it is the
+assistant's version.
+
+**Save as workflow** leaves out the arguments of an edited email, with a marker in
+their place.
 
 ## Deviations and limits
 
@@ -122,6 +161,10 @@ line names the changed fields and never a value.
   text runs of a designed email in place, keeping its markup, is the natural next
   step.
 - Attachments cannot be removed or added.
+- A card staged before the update that brings this offers no edit.
+- The card's title still reads **Email sent ✓** when the call ran and the
+  provider rejected the email, edited or not; the result under it says **Not
+  sent**.
 - The terminal chat client and approvals from outside the web page send the
   staged email or decline; they do not edit. They show nothing about drafts.
 - The time a card waits does not change.
@@ -130,6 +173,7 @@ line names the changed fields and never a value.
 
 `internal/httpapi/approval_email_edit_test.go`,
 `internal/store/approval_email_edit_test.go`,
+`internal/store/approval_notes_test.go`,
 `web/src/app/chat/ui/ApprovalCards.emailEdit.test.tsx`, and
 `web/e2e/live/edit-email.spec.ts`, which reads what the run's mail connector
 (`cmd/fake-mail`) was asked to send.

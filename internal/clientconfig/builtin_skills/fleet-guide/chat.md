@@ -1703,7 +1703,9 @@ The sender and the attachments stay the same.
   body is edited as HTML, with a preview below as you type. An email with a
   designed layout can have its recipients and subject changed, but not its
   text: press **Cancel** and ask the assistant for that. The text of a template
-  email that is not on the card cannot be edited either.
+  email that is not on the card cannot be edited either. Nor can recipients or
+  text that the email carries a second time in another field: the card shows
+  that copy and says so.
 - Your changes stay on the card when you scroll away or open another chat, but
   not when you reload or close the page. If the card times out, or is decided
   in another window first, your changes are not sent; the card says so and keeps

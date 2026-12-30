@@ -161,7 +161,8 @@ The approved-call budget is computed for the narrowed arguments (a smaller
   positions 2 were left out; the other 2 were approved. The
   call's deal_ids held only the approved ones; the result says whether they ran.
   Do not run the left-out ones unless the person asks. (Written by fleet, not
-  the tool.)` It records the decision only, never that anything ran (the call
+  the tool.)` It is for the model: the card and the transcript show the tool's
+  text without it (APPROVAL-EMAIL-EDIT.md). It records the decision only, never that anything ran (the call
   may have failed before it was sent). It names the smaller side exactly by its positions in the staged
   list (which the recorded tool call holds), and never by value: the values
   are model-authored, so a line built from them could carry what output

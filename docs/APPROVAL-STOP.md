@@ -125,7 +125,9 @@ Elcano bundle's deal-plan execute does this).
   person asks. (Written by fleet, not the tool.)` A recorded stop proves the
   stop signal closed while the call was out, not that the cancellation was
   sent: a transport whose answer was already in hand returns it without
-  sending one, so the line does not claim delivery.
+  sending one, so the line does not claim delivery. The line is for the model:
+  the card says that Stop was pressed in its own words and shows the tool's
+  text without it (APPROVAL-EMAIL-EDIT.md).
 - **Payloads.** `stoppable: true` rides the pending card (live event and
   GET), the early `executing` answer and the executing rows; `stopping: true`
   an executing row that was stopped; `stopped: true` a settled one. Every
