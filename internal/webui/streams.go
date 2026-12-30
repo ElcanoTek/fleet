@@ -15,11 +15,14 @@ import (
 // happened once: the keepalive cadence was dropped and the client's liveness
 // watchdog silently degraded (#1584). The conversation id rides a header
 // because a brand-new chat's socket can die before its `conversation` frame
-// (#1591). scripts/check_sse_passthrough_headers_test.go pins this list
+// (#1591), and the turn id so the client can show a turn whose response it did
+// not expect to be one (docs/CHAT-STREAM-RECOVERY.md, "A message sent just as an
+// answer ends"). scripts/check_sse_passthrough_headers_test.go pins this list
 // against what the Go producer sets.
 var ssePassthroughHeaders = []string{
 	"X-Fleet-Heartbeat-Interval-Ms",
 	"X-Fleet-Conversation-Id",
+	"X-Fleet-Turn-Id",
 }
 
 // sseOut re-emits a chat SSE stream: the fixed streaming header set plus the

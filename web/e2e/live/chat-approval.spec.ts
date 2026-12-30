@@ -1,4 +1,5 @@
 import { test, expect } from "./fixtures";
+import { turnOver } from "./support/chat";
 
 // LIVE core chat journey: the default flows `make verify-live` walks (with
 // auth.spec.ts) and that the e2e-live CI job runs with the rest of the suite.
@@ -49,6 +50,7 @@ test.describe("live chat: message, reply, approval card", () => {
     await expect(conversation).toContainText("git push");
     const approve = conversation.getByRole("button", { name: "Approve & run" });
     await expect(approve).toBeEnabled();
+    await turnOver(page);
     await approve.click();
 
     // The card settles with the command's real output from the sandbox: the

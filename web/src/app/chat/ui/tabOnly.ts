@@ -416,6 +416,30 @@ export function unsentPrompts(messages: readonly Message[]): Map<number, number>
   return out;
 }
 
+/**
+ * The transcript with a send only this tab has the text of, and its failed
+ * reply, in its place: above the first of the `later` sends that is on screen,
+ * else above a reply still in progress, which is a later turn's.
+ */
+export function withUnsentSend(
+  messages: Message[],
+  prompt: Message,
+  reply: Message,
+  later: ReadonlyArray<{ id: string; text: string }>,
+): Message[] {
+  if (messages.some((m) => m.sentAs === prompt.sentAs)) return messages;
+  // A row the server stored carries no input_id.
+  const placeOf = (send: { id: string; text: string }) => {
+    const at = messages.findIndex((m) => m.sentAs === send.id);
+    return at >= 0 ? at : messages.findLastIndex((m) => m.role === "user" && !m.steered && m.content === send.text);
+  };
+  let at = later.map(placeOf).find((i) => i >= 0) ?? -1;
+  const last = turnsOf(messages).at(-1);
+  if (at < 0 && last?.rest.some(inProgress)) at = last.rest.some(settledReply) ? messages.length - 1 : last.at;
+  if (at < 0) at = messages.length;
+  return [...messages.slice(0, at), prompt, reply, ...messages.slice(at)];
+}
+
 /** The transcript split into its unsent messages and all the rest. */
 export function splitUnsent(messages: readonly Message[]): { unsent: Message[]; rest: Message[] } {
   const unsent: Message[] = [];

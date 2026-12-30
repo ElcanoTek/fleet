@@ -1,18 +1,11 @@
 import { test, expect } from "./fixtures";
 import type { Page, Locator } from "@playwright/test";
+import { conversation, send, turnOver } from "./support/chat";
 
 // LIVE edit + regenerate against the real turn loop. Both affordances re-run a
 // turn through the REAL chat server + SSE (the fake LLM echoes the prompt token
 // deterministically), and the edit path mutates the persisted user message — so
 // this exercises real streaming + persistence, not a route mock.
-
-const conversationRegion = (page: Page) => page.getByRole("region", { name: /conversation/i });
-
-async function send(page: Page, marker: string) {
-  const composer = page.getByPlaceholder(/message .* ai/i);
-  await composer.fill(`[[echo:${marker}]]`);
-  await composer.press("Enter");
-}
 
 // The composer carries the placeholder; the inline edit box is the other
 // textarea, found by its current value.
@@ -37,10 +30,11 @@ test.describe("live edit + regenerate (real turn loop)", () => {
     test.setTimeout(120_000);
     await login();
 
-    await send(page, "alpha");
-    const conv = conversationRegion(page);
+    await send(page, "[[echo:alpha]]");
+    const conv = conversation(page);
     await expect(conv.getByText("alpha", { exact: true }).first()).toBeVisible({ timeout: 60_000 });
 
+    await turnOver(page);
     await page.getByRole("button", { name: /^Regenerate$/ }).click();
 
     // A fresh reply for the same turn streams again.
@@ -56,10 +50,11 @@ test.describe("live edit + regenerate (real turn loop)", () => {
     test.setTimeout(120_000);
     await login();
 
-    await send(page, "alpha");
-    const conv = conversationRegion(page);
+    await send(page, "[[echo:alpha]]");
+    const conv = conversation(page);
     await expect(conv.getByText("alpha", { exact: true }).first()).toBeVisible({ timeout: 60_000 });
 
+    await turnOver(page);
     await page.getByRole("button", { name: /^Edit$/ }).click();
     const box = await editBoxWith(page, "echo:alpha");
     await box.fill("[[echo:bravo]]");

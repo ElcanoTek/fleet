@@ -23,47 +23,69 @@ import (
 // checkStreamLiveness. Every deployment behind the (then Next.js) proxy ran the
 // watchdog in its weakest mode, and it looked healthy the whole time.
 //
-// So this test pins the producer's header constants against the gateway's list. A
-// header added on one side and not the other fails here instead of degrading
-// a client behaviour quietly months later.
+// So this test pins the producer's header names against the gateway's list. It
+// reads them from the source: a table kept by hand here missed X-Fleet-Turn-Id
+// for as long as nothing in the browser asked for it.
 
-// goSideHeaderConsts are the X-Fleet-* SSE response headers the Go server sets
-// on a stream, paired with the file that declares each one. Adding a header
-// here without adding it to sseHeaders.ts is the failure this test catches.
-var goSideHeaderConsts = map[string]string{
-	"X-Fleet-Heartbeat-Interval-Ms": filepath.Join("internal", "httpapi", "capabilities.go"),
-	"X-Fleet-Conversation-Id":       filepath.Join("internal", "httpapi", "chat.go"),
+// headersNotForBrowser are the X-Fleet-* names internal/httpapi uses that a
+// chat stream does not have to bring to the browser, and why.
+var headersNotForBrowser = map[string]string{
+	"X-Fleet-Capabilities":           "a request header",
+	"X-Fleet-Client":                 "a request header",
+	"X-Fleet-Supported-Capabilities": "for terminal and ACP clients; the web client ships with its server",
+	"X-Fleet-Active-Turns":           "on the health answer, not on a stream",
+	"X-Fleet-Active-Approvals":       "on the health answer, not on a stream",
 }
 
 func TestSSEPassthroughHeadersCoverEveryGoSideHeader(t *testing.T) {
 	root := repoRoot(t)
 
-	tsPath := filepath.Join("internal", "webui", "streams.go")
-	raw, err := os.ReadFile(filepath.Join(root, tsPath))
+	streams := filepath.Join("internal", "webui", "streams.go")
+	raw, err := os.ReadFile(filepath.Join(root, streams))
 	if err != nil {
-		t.Fatalf("read %s: %v", tsPath, err)
+		t.Fatalf("read %s: %v", streams, err)
 	}
-	// Match the passthroughHeaders ARRAY, not the file. The file also explains
-	// the bug in prose and names the header there, so a substring search over
-	// the whole source passes even with the entry deleted — measured, by
-	// deleting it. The list is the contract; the comment is not.
+	// Match the list, not the file. The file also explains the bug in prose and
+	// names the header there, so a substring search over the whole source passes
+	// even with the entry deleted — measured, by deleting it. The list is the
+	// contract; the comment is not.
 	listed := passthroughHeaderList(t, string(raw))
 
-	for header, declaredIn := range goSideHeaderConsts {
-		// The Go side must really still set it — otherwise this table is the
-		// thing that is stale, and a green test would be meaningless.
-		goRaw, err := os.ReadFile(filepath.Join(root, declaredIn))
-		if err != nil {
-			t.Fatalf("read %s: %v", declaredIn, err)
-		}
-		if !strings.Contains(string(goRaw), header) {
-			t.Errorf("%s no longer names %q — update goSideHeaderConsts in this test", declaredIn, header)
+	files, err := filepath.Glob(filepath.Join(root, "internal", "httpapi", "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	literal := regexp.MustCompile(`"(X-Fleet-[A-Za-z-]+)"`)
+	declared := map[string]string{}
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
 			continue
 		}
-		if !listed[header] {
-			t.Errorf("%s does not forward %q, which %s sets.\n"+
-				"The stream routes rebuild their header set, so the browser will never see it.",
-				tsPath, header, declaredIn)
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range literal.FindAllStringSubmatch(string(src), -1) {
+			declared[m[1]] = filepath.Base(file)
+		}
+	}
+	for header, file := range declared {
+		if !listed[header] && headersNotForBrowser[header] == "" {
+			t.Errorf("%s does not forward %q, which internal/httpapi/%s names.\n"+
+				"The stream routes rebuild their header set, so the browser will never see it. "+
+				"List it there, or say in headersNotForBrowser why it is not needed.",
+				streams, header, file)
+		}
+	}
+	// A name nobody uses any more would make this test vouch for nothing.
+	for header := range listed {
+		if declared[header] == "" {
+			t.Errorf("%s forwards %q, which internal/httpapi no longer names", streams, header)
+		}
+	}
+	for header := range headersNotForBrowser {
+		if declared[header] == "" {
+			t.Errorf("headersNotForBrowser names %q, which internal/httpapi no longer does", header)
 		}
 	}
 }
