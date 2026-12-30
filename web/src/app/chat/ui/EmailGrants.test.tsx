@@ -203,6 +203,21 @@ describe("the card", () => {
     expect(calls[0].body).not.toHaveProperty("email_grant");
   });
 
+  it("lays the options out right to left in Arabic", async () => {
+    window.history.replaceState({}, "", "/chat?lang=ar");
+    vi.resetModules();
+    try {
+      const { renderToStaticMarkup } = await import("react-dom/server");
+      const { createElement } = await import("react");
+      const { EmailGrantPicker } = await import("./EmailGrants");
+      const choices = { exact: { addresses: ["ann@client.example"], domains: [] } };
+      expect(renderToStaticMarkup(createElement(EmailGrantPicker, { choices, pick: "exact", onPick: () => {} }))).toMatch(/role="radiogroup"[^>]*dir="rtl"/);
+    } finally {
+      window.history.replaceState({}, "", "/");
+      vi.resetModules();
+    }
+  });
+
   it("declines without the choice, and claims nothing the server did not confirm", async () => {
     let calls = server();
     const { onResolved, unmount } = renderCard();

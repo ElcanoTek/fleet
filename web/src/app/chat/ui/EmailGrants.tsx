@@ -3,7 +3,7 @@
 // that went on it, and the list of what the person allowed.
 
 import { useId, useState } from "react";
-import { formatList, t as tr } from "@/app/lib/i18n";
+import { formatList, languageDir, t as tr } from "@/app/lib/i18n";
 import { rich, richList } from "@/app/lib/i18n/rich";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -79,6 +79,8 @@ export function EmailGrantPicker({
       {on ? (
         <div className="grid min-w-0 gap-2 ps-6">
           <RadioGroup
+            // Radix lays its group out left to right unless told otherwise.
+            dir={languageDir()}
             value={pick}
             onValueChange={(v) => onPick(v as EmailGrantPick)}
             aria-label={tr("Don't ask again in this chat for these recipients")}
