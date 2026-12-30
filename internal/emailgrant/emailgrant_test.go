@@ -173,7 +173,7 @@ func TestPublicDomain(t *testing.T) {
 		Public  bool
 		Domains []string
 	}
-	var kinds []kind
+	kinds := make([]kind, 0, 9)
 	if err := json.Unmarshal(raw, &kinds); err != nil || len(kinds) < 7 {
 		t.Fatalf("%d kinds, %v", len(kinds), err)
 	}
