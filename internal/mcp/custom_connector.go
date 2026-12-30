@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -242,6 +243,10 @@ func (t *playwrightToolTransport) Call(ctx context.Context, method string, param
 		Args:        args,
 		HostPolicy:  t.egress.HostPolicy,
 	})
+	if errors.Is(err, playwrightrunner.ErrCutOff) {
+		// Its steps may have run (delivery.go): not the tool's own answer.
+		return nil, fmt.Errorf("playwright browser error: %w", err)
+	}
 	if err != nil {
 		return json.Marshal(&ToolResult{
 			Content: []ContentBlock{{Type: "text", Text: fmt.Sprintf("playwright browser error: %v", err)}},

@@ -98,13 +98,17 @@ func TestSettledApprovalLines(t *testing.T) {
 		settled("a4", "approved", "", sql.NullBool{}),
 		settled("a5", "rejected", "too low", sql.NullBool{}),
 		{ID: "a6", ToolName: previewEmailToolName, Status: "approved"},
+		settled("a7", "approved", store.ApprovalOutcomeUnknownText("deadline exceeded"), sql.NullBool{}),
+		settled("a8", "approved", store.ApprovalOutcomeUnknownText("Authorization: Bearer sk-live-"+strings.Repeat("7", 24)), sql.NullBool{}), // gitleaks:allow (made-up test value)
 	})
-	if len(got) != 5 {
-		t.Fatalf("%d lines, want 5: %v", len(got), got)
+	if len(got) != 7 {
+		t.Fatalf("%d lines, want 7: %v", len(got), got)
 	}
 	for i, wants := range [][]string{
 		{"approval_id a1", "ran", "ch-1"}, {"approval_id a2", "failed", "DSP said no"}, {"approval_id a3", "still running"},
 		{"approval_id a4", "outcome not recorded"}, {"approval_id a5", "rejected", "not run"},
+		{"approval_id a7", "outcome unknown", "Do not run it again unless that check shows it did not happen"},
+		{"approval_id a8", "outcome unknown", "Do not run it again unless that check shows it did not happen"},
 	} {
 		for _, want := range wants {
 			if !strings.Contains(got[i], want) {

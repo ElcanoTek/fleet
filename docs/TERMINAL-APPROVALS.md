@@ -120,7 +120,7 @@ echo the same extra keys so a retry or reload cannot look like success:
 | --- | --- | --- |
 | `is_err` | Execution finished (`true` = failed, an email its provider refused included; `false` = succeeded) | Failure is an error; `is_err: false` is the only success |
 | `executing` | Claim won, tool still running (`result_text` is the named sentinel `Approved — executing…`) | Not success. TUI returns `approvalRunningError`, keeps the card, empty status. `/approve <id>` is idempotent result retrieval. Web hydrates `executing` on the pending card: no deny/edit/apply-all, expiry countdown suppressed, **Check result** retrieves the outcome. |
-| `execution_unknown` | Approved row with no stored `is_err` (legacy) | Not success. TUI errors with the authoritative status; web shows “outcome not recorded”, never “Email sent ✓”. |
+| `execution_unknown` | Approved row with no stored `is_err`: the call may have taken effect, or an older row | Not success. TUI errors with the authoritative status and the `result_text` (what to check, and the cause); web shows “outcome not recorded”, never “Email sent ✓”. |
 
 Do not infer failure by parsing `result_text`. In-flight rows also appear on
 GET `resolved_approvals` with `executing: true` so `/approvals reload` can

@@ -1256,6 +1256,10 @@ func (losesOutcomes) SetApprovalResult(context.Context, string, string, string, 
 	return errors.New("no answer")
 }
 
+func (losesOutcomes) SetApprovalOutcomeUnknown(context.Context, string, string, string) error {
+	return errors.New("no answer")
+}
+
 // "It is running" is never the last word: it ends as the outcome, or as an
 // outcome nobody knows when fleet could not write it, without a restart.
 func TestSlackMessage_RunningAlwaysEnds(t *testing.T) {

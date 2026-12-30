@@ -396,7 +396,7 @@ func (s *Server) formatResolvedApprovalCards(resolved []store.Approval, id strin
 			"tool":         a.ToolName,
 			"summary":      summarizeApprovalInput(a.ToolName, a.ArgsJSON, id, ownPrivate, s.emailLogoPath()),
 			"status":       a.Status,
-			"result_text":  a.PersonResultText(),
+			"result_text":  personResultText(&a),
 			"mcp_server":   a.MCPServer,
 			"mcp_account":  a.MCPAccount,
 			"tool_call_id": a.ToolCallID,

@@ -41,6 +41,7 @@ import (
 	wire "github.com/a2aproject/a2a-go/v2/a2a"
 
 	"github.com/ElcanoTek/fleet/internal/mcpoauth"
+	"github.com/ElcanoTek/fleet/internal/netguard"
 )
 
 // DepthHeader is the fleet extension header an outbound send carries so a
@@ -277,7 +278,7 @@ func (c *Client) WaitForUpdate(ctx context.Context, id wire.TaskID, wait time.Du
 	}
 	c.applyHeaders(req)
 	req.Header.Set("Accept", "text/event-stream, application/json")
-	resp, err := c.stream.Do(req)
+	resp, err := netguard.Do(c.stream, req)
 	if err != nil {
 		return WaitResult{}, fmt.Errorf("%s: %w", MethodSubscribeToTask, err)
 	}
@@ -506,7 +507,7 @@ func (c *Client) call(ctx context.Context, method string, params any, extra map[
 	for k, v := range extra {
 		req.Header.Set(k, v)
 	}
-	resp, err := c.unary.Do(req)
+	resp, err := netguard.Do(c.unary, req)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", method, err)
 	}

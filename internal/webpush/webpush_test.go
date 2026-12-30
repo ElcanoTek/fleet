@@ -417,7 +417,7 @@ func TestNotifyApprovalFinishedAndResumeSkipped(t *testing.T) {
 	relay := &fakeRelay{}
 	svc := newTestService(t, st, relay)
 
-	if err := svc.NotifyApprovalFinished(context.Background(), "u@x.com", "conv-1", "Create 12 deals on PubMatic", false); err != nil {
+	if err := svc.NotifyApprovalFinished(context.Background(), "u@x.com", "conv-1", "Create 12 deals on PubMatic", false, false); err != nil {
 		t.Fatalf("NotifyApprovalFinished: %v", err)
 	}
 	if err := svc.NotifyResumeSkipped(context.Background(), "u@x.com", "conv-1"); err != nil {
@@ -434,23 +434,28 @@ func TestNotifyApprovalFinishedAndResumeSkipped(t *testing.T) {
 	}
 
 	svc.cfg.OnApprovalRequest = false
-	_ = svc.NotifyApprovalFinished(context.Background(), "u@x.com", "conv-1", "x", true)
+	_ = svc.NotifyApprovalFinished(context.Background(), "u@x.com", "conv-1", "x", true, false)
 	_ = svc.NotifyResumeSkipped(context.Background(), "u@x.com", "conv-1")
 	if len(relay.requests) != 2 {
 		t.Error("FLEET_PUSH_ON_APPROVAL_REQUEST=false must suppress both")
 	}
 	var nilSvc *Service
-	if err := nilSvc.NotifyApprovalFinished(context.Background(), "u@x.com", "c", "x", false); err != nil {
+	if err := nilSvc.NotifyApprovalFinished(context.Background(), "u@x.com", "c", "x", false, false); err != nil {
 		t.Errorf("nil NotifyApprovalFinished: %v", err)
 	}
 }
 
 func TestApprovalFinishedTitle(t *testing.T) {
-	if got := approvalFinishedTitle("Create 12 deals", false); got != "✓ Done: Create 12 deals" {
+	if got := approvalFinishedTitle("Create 12 deals", false, false); got != "✓ Done: Create 12 deals" {
 		t.Errorf("success title = %q", got)
 	}
-	if got := approvalFinishedTitle("mcp_x_execute_plan", true); got != "✗ Not applied: mcp_x_execute_plan" {
+	if got := approvalFinishedTitle("mcp_x_execute_plan", true, false); got != "✗ Not applied: mcp_x_execute_plan" {
 		t.Errorf("failure title = %q", got)
+	}
+	// A call that may have taken effect is neither done nor not applied,
+	// whatever its error bit says.
+	if got := approvalFinishedTitle("Create 12 deals", true, true); got != "⚠ May have been applied, please check: Create 12 deals" {
+		t.Errorf("unknown title = %q", got)
 	}
 }
 

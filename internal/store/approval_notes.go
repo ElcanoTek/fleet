@@ -81,6 +81,14 @@ func PersonToolResultText(c agent.ToolResultContent) string {
 	return own
 }
 
+// ToolResultOutcomeUnknown reports whether c is an approved call that may have
+// taken effect: its result is flagged as an error, since the call reported no
+// success, but it is not one (SetApprovalOutcomeUnknown), or a restart cut it
+// off (RecoverStrandedApprovals).
+func ToolResultOutcomeUnknown(c agent.ToolResultContent) bool {
+	return c.IsErr && (strings.HasPrefix(c.Text, ApprovalOutcomeUnknownPrefix) || strings.HasPrefix(c.Text, ApprovalRecoveryOutcome))
+}
+
 // EditedEmailResult reports whether c settles an email the person edited on its
 // card, so its tool call's arguments are not what was approved.
 func EditedEmailResult(c agent.ToolResultContent) bool {

@@ -21,6 +21,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/config/envreg"
 	"github.com/ElcanoTek/fleet/internal/logging"
+	"github.com/ElcanoTek/fleet/internal/netguard"
 )
 
 const (
@@ -979,7 +980,8 @@ func restartFailedError(err, restartErr error) error {
 // callNotSent reports whether a transport's error for one request says
 // that request never reached the server. Only the transport's own mark
 // counts (MarkNotSent at the source — StdioTransport's failed write and
-// poisoned-transport refusal, a tool not found, a stop before send), never
+// poisoned-transport refusal, an HTTP request that never got a connection, a
+// tool not found, a stop before send), never
 // the error's text: an HTTP transport's error carries the server's response
 // body, which can say anything, "request not delivered" included.
 func callNotSent(err error) bool {
@@ -1611,9 +1613,9 @@ func (t *HTTPTransport) Call(ctx context.Context, method string, params interfac
 	if stoppedBeforeSend(ctx) {
 		return nil, ErrStoppedBeforeSend
 	}
-	resp, err := t.client.Do(httpReq)
+	resp, err := netguard.Do(t.client, httpReq)
 	if err != nil {
-		return nil, err
+		return nil, markUnsent(err)
 	}
 	defer resp.Body.Close()
 

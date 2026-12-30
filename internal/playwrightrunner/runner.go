@@ -395,11 +395,28 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 			return res, nil
 		}
 	}
-	if runErr != nil {
-		return nil, fmt.Errorf("playwright browser failed: %s", maskSecrets(refused.explain(runErr.Error(), 0), req.Credentials))
+	if errors.Is(runErr, errNoBrowserRunner) {
+		return nil, runErr
 	}
-	return nil, errors.New("playwright browser returned no output")
+	if runErr != nil {
+		return nil, cutOff(fmt.Errorf("playwright browser failed: %s", maskSecrets(refused.explain(runErr.Error(), 0), req.Credentials)))
+	}
+	return nil, cutOff(errors.New("playwright browser returned no output"))
 }
+
+// ErrCutOff is in the chain of a browser run that ended without its worker's
+// report (the time limit, a worker that died), so some of its steps may have
+// run on the page. A step the page refused is reported, and is not one.
+var ErrCutOff = errors.New("browser run cut off")
+
+type cutOffError struct{ error }
+
+func (cutOffError) Is(target error) bool { return target == ErrCutOff }
+func (e cutOffError) Unwrap() error      { return e.error }
+
+func cutOff(err error) error { return cutOffError{err} }
+
+var errNoBrowserRunner = errors.New("neither python3 playwright nor node playwright is available on this host")
 
 type runnerInput struct {
 	URL            string      `json:"url"`
@@ -435,7 +452,7 @@ func executeRunnerProcess(ctx context.Context, stdinBytes []byte) ([]byte, error
 			return nil, nerr
 		}
 	}
-	return nil, errors.New("neither python3 playwright nor node playwright is available on this host")
+	return nil, errNoBrowserRunner
 }
 
 func runSubprocess(ctx context.Context, bin string, args []string, env []string, stdinBytes []byte) ([]byte, error) {

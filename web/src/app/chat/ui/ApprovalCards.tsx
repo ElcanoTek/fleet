@@ -28,6 +28,7 @@ import {
   type ApprovalOutcomePayload,
   approvalStatusFromOutcome,
   isPreviewCard,
+  OUTCOME_UNKNOWN_PREFIX,
   parseApprovalNarrowed,
   parsePrivateChoice,
   resultCardFromOutcome,
@@ -44,7 +45,7 @@ import { applyAllText, approvalToolLabel, ConnectorNamesContext, DefaultAccountL
 import { Icon } from "./Icon";
 import { useApprovalProgressPoll } from "./useApprovalProgressPoll";
 import { EmailSendResult } from "./ToolChips";
-import { asEmailAnswered, parseEmailSendPayload } from "./emailSendAnswer";
+import { asEmailAnswered, parseEmailSendPayload, readEmailSendAnswer } from "./emailSendAnswer";
 import {
   beginEmailDraft,
   emailDraftTakesFocus,
@@ -530,6 +531,16 @@ export function ApprovalProgressBar({ progress }: { progress: ApprovalProgress }
 // JSON offers no break opportunities and break-words alone will not wrap it.
 function ApprovalResult({ text }: { text: string }) {
   if (!text) return null;
+  if (text.startsWith(OUTCOME_UNKNOWN_PREFIX)) {
+    return (
+      <>
+        <p data-testid="approval-outcome-unknown" className="mt-2 text-[0.78rem] text-[var(--color-text-primary)]">
+          {tr("This action may have taken effect. Check whether it did before running it again.")}
+        </p>
+        <ApprovalResult text={text.slice(OUTCOME_UNKNOWN_PREFIX.length).trim()} />
+      </>
+    );
+  }
   return (
     <pre
       data-testid="approval-result"
@@ -539,6 +550,17 @@ function ApprovalResult({ text }: { text: string }) {
       {text}
     </pre>
   );
+}
+
+// openEmailText is the result of an email that may have been sent, with the
+// provider's answer cut down to its reason: the answer itself is JSON.
+function openEmailText(text: string): string {
+  if (!text.startsWith(OUTCOME_UNKNOWN_PREFIX)) return text;
+  const payload = parseEmailSendPayload(text.slice(OUTCOME_UNKNOWN_PREFIX.length).trim());
+  if (!payload) return text;
+  const { status, reason } = readEmailSendAnswer(payload);
+  const why = [status ? `HTTP ${status}` : "", reason].filter(Boolean).join(": ");
+  return why ? `${OUTCOME_UNKNOWN_PREFIX}\n\n${why}` : text;
 }
 
 // EmailApprovalOutcome renders a resolved email approval's result. The send
@@ -1078,7 +1100,9 @@ export function ApprovalCard({
           : approval.status === "rejected"
             ? tr("Send cancelled")
             : approval.status === "execution_unknown"
-              ? tr("Approved — outcome not recorded")
+              ? approval.resultText?.startsWith(OUTCOME_UNKNOWN_PREFIX)
+                ? tr("Email may have been sent")
+                : tr("Approved — outcome not recorded")
               : tr("Send failed");
 
   // Pending preview gets a dashed border to signal "draft / not real /
@@ -1309,7 +1333,7 @@ export function ApprovalCard({
               it again. */}
           {approval.resultText && !replacedPreview && !(approval.emailGrants && (record?.outcome === "ran" || record?.outcome === "running")) ? (
             isPreviewOnly || approval.status === "execution_unknown" ? (
-              <ApprovalResult text={approval.resultText} />
+              <ApprovalResult text={openEmailText(approval.resultText)} />
             ) : (
               <EmailApprovalOutcome
                 text={approval.resultText}

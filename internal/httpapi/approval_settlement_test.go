@@ -81,6 +81,10 @@ func (s *failedOutcomeStore) SetApprovalResult(context.Context, string, string, 
 	return errors.New("history unavailable")
 }
 
+func (s *failedOutcomeStore) SetApprovalOutcomeUnknown(ctx context.Context, user, id, text string) error {
+	return s.SetApprovalResult(ctx, user, id, text, true)
+}
+
 func TestApprovalPersistenceFailureReportsUnknownOutcome(t *testing.T) {
 	t.Parallel()
 

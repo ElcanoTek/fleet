@@ -91,6 +91,14 @@ func (s *stopStore) SetApprovalResult(_ context.Context, _, _, text string, isEr
 	return nil
 }
 
+func (s *stopStore) SetApprovalOutcomeUnknown(ctx context.Context, user, id, text string) error {
+	err := s.SetApprovalResult(ctx, user, id, text, true)
+	s.mu.Lock()
+	s.approval.IsErr = sql.NullBool{}
+	s.mu.Unlock()
+	return err
+}
+
 // stopChild answers once its call's stop signal closes, as a cooperative
 // server does after its current item.
 type stopChild struct {

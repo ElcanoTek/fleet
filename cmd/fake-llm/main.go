@@ -101,6 +101,18 @@ func registerLiveScenarios(s *fakellm.Server) {
 		fakellm.TextStep("FAKELLM_EMAIL_STAGED: the email is waiting for your approval."),
 	}})
 
+	// email-no-answer and email-refused: the same connector takes the email and
+	// never answers, or refuses it (approved-action-unknown.spec.ts). The last
+	// step answers only a turn after the card, if one starts.
+	for name, subject := range map[string]string{"email-no-answer": "Q4 numbers NO ANSWER", "email-refused": "Q4 numbers REFUSED"} {
+		s.Scenario(name, fakellm.Scenario{Steps: []fakellm.Step{
+			fakellm.ToolStep(fakellm.ToolCall{ID: "call_email", Name: "mcp_outbox_send_email",
+				Arguments: `{"to_email":"alice@client.example","subject":"` + subject + `","content":"The numbers are in."}`}),
+			fakellm.TextStep("FAKELLM_EMAIL_STAGED: the email is waiting for your approval."),
+			fakellm.TextStep("FAKELLM_CONTINUED"),
+		}})
+	}
+
 	s.Scenario("tool-loop", fakellm.Scenario{Steps: []fakellm.Step{
 		fakellm.BashStep("call_bash_1", "echo FAKELLM_BASH_OK"),
 		fakellm.PythonStep("call_py_1", "print('FAKELLM_PY_RESULT', 6 * 7)"),

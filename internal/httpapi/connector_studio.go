@@ -1626,7 +1626,13 @@ func (s *Server) connectorStudioProbeBrowser(ctx context.Context, egress tools.H
 		if len(steps) > 0 {
 			return sess.RunSteps(ctx, steps, inspectDOM, false)
 		}
-		return sess.Snapshot(ctx, inspectDOM, false)
+		snap, serr := sess.Snapshot(ctx, inspectDOM, false)
+		if serr != nil {
+			// Not wrapped: a look at the page changes nothing, so a browser
+			// cut off here leaves nothing open.
+			return nil, errors.New(serr.Error())
+		}
+		return snap, nil
 	}
 
 	return playwrightrunner.Run(ctx, playwrightrunner.RunRequest{
@@ -1748,6 +1754,25 @@ func (s *Server) enableConnectorOnConversation(ctx context.Context, user string,
 	}
 }
 
+// redactedError is what a failed action says about err: its text with the
+// secrets taken out, while errors.Is and errors.As still see err itself.
+type redactedError struct{ said, err error }
+
+func (e *redactedError) Error() string { return e.said.Error() }
+func (e *redactedError) Unwrap() error { return e.err }
+
+// connectorSaveError is the failure to add or save a connector. Only the save
+// itself keeps its error, for localActionError to read: what failed before it,
+// a vendor that did not answer the check for one, saved nothing.
+// said is that failure's redacted text.
+func connectorSaveError(said, err error) error {
+	var save *remotemcp.SaveError
+	if errors.As(err, &save) {
+		return &redactedError{said, err}
+	}
+	return said
+}
+
 func (s *Server) connectorStudioConnectMCP(ctx context.Context, user string, conv *store.Conversation, params tools.ConnectorStudioParams) (any, error) {
 	if !s.remoteMCPEnabled() {
 		return nil, errRemoteMCPNotConfigured
@@ -1805,7 +1830,7 @@ func (s *Server) connectorStudioConnectMCP(ctx context.Context, user string, con
 		APIKeyPrefix: params.APIKeyPrefix,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("connect MCP server: %s", agentcore.RedactSecrets(err.Error()))
+		return nil, connectorSaveError(fmt.Errorf("connect MCP server: %s", agentcore.RedactSecrets(err.Error())), err)
 	}
 
 	sharedEveryone := strings.EqualFold(strings.TrimSpace(params.ShareScope), "everyone")
@@ -1821,7 +1846,7 @@ func (s *Server) connectorStudioConnectMCP(ctx context.Context, user string, con
 	if server.Status == store.RemoteMCPStatusLoginRequired {
 		authURL, aerr := s.remoteMCP.Authorize(ctx, user, server.ID)
 		if aerr != nil {
-			return nil, fmt.Errorf("initiate OAuth flow: %s", agentcore.RedactSecrets(aerr.Error()))
+			return nil, &redactedError{fmt.Errorf("initiate OAuth flow: %s", agentcore.RedactSecrets(aerr.Error())), aerr}
 		}
 		return map[string]any{
 			"status":               "pending_oauth",
@@ -1928,7 +1953,9 @@ func (s *Server) connectorStudioCreateCustom(ctx context.Context, user string, c
 		}
 		snap, err := sess.Snapshot(ctx, false, true)
 		if err != nil {
-			return nil, fmt.Errorf("export browser session storage state: %w", err)
+			// Not wrapped: nothing was saved yet, so a browser cut off here
+			// (playwrightrunner.ErrCutOff) leaves nothing open.
+			return nil, fmt.Errorf("export browser session storage state: %v", err) //nolint:errorlint // on purpose, see above
 		}
 		if len(snap.StorageState) > 0 {
 			creds.StorageState = snap.StorageState
@@ -1973,7 +2000,7 @@ func (s *Server) connectorStudioCreateCustom(ctx context.Context, user string, c
 		ShareScope:   params.ShareScope,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("save custom connector: %s", agentcore.RedactSecrets(err.Error()))
+		return nil, connectorSaveError(fmt.Errorf("save custom connector: %s", agentcore.RedactSecrets(err.Error())), err)
 	}
 	everyoneShareDone = true // the save applied ShareScope
 

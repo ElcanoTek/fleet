@@ -158,6 +158,19 @@ func TestBashToolWithWorkingDir(t *testing.T) {
 	}
 }
 
+// A command its time limit cut off may have done part of its work; one that
+// ended by itself, with any exit code, has said what it did.
+func TestRunBashForApprovalSaysWhenCutOff(t *testing.T) {
+	t.Setenv("FLEET_WORKSPACE_ROOT", t.TempDir())
+	t.Setenv("FLEET_AUDIT_DIR", t.TempDir())
+	for command, want := range map[string]bool{"exit 3": false, "true": false, "sleep 30": true} {
+		_, cutOff, err := RunBashForApproval(context.Background(), sandbox.NewHost(nil), "conv-a", BashParams{Command: command, TimeoutSeconds: 1})
+		if err != nil || cutOff != want {
+			t.Errorf("%q: cut off = %v, %v; want %v", command, cutOff, err, want)
+		}
+	}
+}
+
 // An approved call runs outside the turn that staged it, so it must be told
 // its conversation: one staged with no working_dir runs in that conversation's
 // workspace, and one with no conversation is refused before anything runs
@@ -167,7 +180,7 @@ func TestRunBashForApprovalRunsInStagingConversation(t *testing.T) {
 	t.Setenv("FLEET_WORKSPACE_ROOT", root)
 	t.Setenv("FLEET_AUDIT_DIR", t.TempDir())
 
-	raw, err := RunBashForApproval(context.Background(), sandbox.NewHost(nil), "conv-a", BashParams{Command: "pwd"})
+	raw, _, err := RunBashForApproval(context.Background(), sandbox.NewHost(nil), "conv-a", BashParams{Command: "pwd"})
 	if err != nil {
 		t.Fatalf("RunBashForApproval: %v", err)
 	}
@@ -180,7 +193,7 @@ func TestRunBashForApprovalRunsInStagingConversation(t *testing.T) {
 	}
 
 	marker := filepath.Join(t.TempDir(), "ran")
-	if _, err := RunBashForApproval(context.Background(), sandbox.NewHost(nil), "", BashParams{Command: "touch " + marker}); err == nil {
+	if _, _, err := RunBashForApproval(context.Background(), sandbox.NewHost(nil), "", BashParams{Command: "touch " + marker}); err == nil {
 		t.Fatal("an approval with no conversation ran; want it refused")
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {

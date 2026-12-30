@@ -3,6 +3,8 @@ package mcp
 import (
 	"errors"
 	"net/http"
+
+	"github.com/ElcanoTek/fleet/internal/netguard"
 )
 
 // A failed tools/call can mean three different things to a caller whose tool
@@ -48,6 +50,16 @@ func MarkNotSent(err error) error {
 		return nil
 	}
 	return &deliveryError{err: err, state: deliveryNotSent}
+}
+
+// markUnsent marks the failure of the HTTP request that carries a tool call
+// (netguard.Do) as not sent when it never got a connection, and leaves any
+// other as it is: the server may have received it.
+func markUnsent(err error) error {
+	if netguard.NeverConnected(err) {
+		return MarkNotSent(err)
+	}
+	return err
 }
 
 // MarkRefused marks err as the server's refusal of a request it received

@@ -74,10 +74,18 @@ agent_policy:
   `noteApprovalSettled` returns before touching anything, no card is armed at
   staging, the approve/decline answers carry no new key, and the card payload
   gains no new field (`resume_after_approval` is only sent when true). When an
-  approved action **fails at execution time** (`toolErr != nil` and not stopped
-  by the user), `executeClaimedApproval` durably arms the row via
+  approved action **fails at execution time** (it did nothing, and was not
+  stopped by the user), `executeClaimedApproval` durably arms the row via
   `ArmFailedApprovalResume` so a single recovery turn starts with the error in
   context.
+- **An action that may have taken effect starts nothing by itself**
+  ([ADR-0138](adr/0138-an-approved-action-that-may-have-run-is-not-a-failure.md)).
+  A timeout after the request went out, a dropped connection, a provider's 5xx
+  or a server's own "outcome unknown" is not a failure to fix and retry. The
+  row keeps `is_err` NULL and the card reads as `execution_unknown`. A card
+  that was armed at staging still continues, with `outcome=unknown`.
+  [APPROVAL-CARDS.md](APPROVAL-CARDS.md#what-an-approved-actions-end-is-called)
+  has the table.
 
 ### The flow
 
@@ -145,13 +153,17 @@ agent_policy:
    [Approval resolved] mcp_deals_update_deal approval_id=… outcome=approved.
    The result is in the conversation; continue the task: verify it and carry
    on, or stop if nothing remains. Do not retry a declined or timed-out action
-   unless the user asks. (Written by fleet, not the user.)
+   unless the user asks. Do not run an action whose outcome is unknown again
+   unless a check shows it did not happen, or the user asks. (Written by
+   fleet, not the user.)
    ```
 
    Several cards read `[Approvals resolved] a approval_id=… outcome=approved;
    b approval_id=… outcome=declined. …`; an approved call that reported an
-   error adds `result=error`. The outcome is `approved`, `declined` or
-   `timed_out`. The turn carries `agent.InputKindApprovalResume`: the
+   error adds `result=error`, and only then does the text say to fix and
+   retry, "only what failed". The outcome is `approved`, `declined`,
+   `timed_out` or `unknown` (it may have taken effect: look it up first)
+   (`store.ApprovalResumeInputText`). The turn carries `agent.InputKindApprovalResume`: the
    persisted user entry has `content.kind = "approval_resume"`, `user.message`
    carries `kind`, and both `turn.started` frames carry `input_kind`. The
    blocks that read the user's words (context handles, `/skill` invocation,

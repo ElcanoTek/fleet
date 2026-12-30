@@ -130,6 +130,8 @@ func renderConversationHTML(conv *store.Conversation, history []agent.HistoryEnt
 			case c.NotRun:
 				// The turn ended before the call started: it did nothing.
 				label = "Tool call not run"
+			case store.ToolResultOutcomeUnknown(c):
+				label = "Tool outcome unknown"
 			case c.IsErr:
 				label = "Tool error"
 			}

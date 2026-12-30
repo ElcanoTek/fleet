@@ -69,7 +69,7 @@ func (s *Server) runStagedManageTasks(ctx context.Context, approval *store.Appro
 
 	res, err := s.manageTasks(ctx, req)
 	if err != nil {
-		return "", err
+		return "", localActionError(err)
 	}
 	return formatTaskMutationReport(req.Action, res, s.orchestratorTaskLink()), nil
 }
@@ -320,13 +320,7 @@ func (s *Server) runStagedTool(ctx context.Context, approval *store.Approval) (t
 	}
 	sent = true
 	text, isError, err := broker.CallMCP(callCtx, server, tool, args)
-	if err != nil {
-		return "", err
-	}
-	if isError {
-		return "", fmt.Errorf("MCP tool reported an error: %s", strings.TrimSpace(text))
-	}
-	return strings.TrimSpace(text), nil
+	return approvedMCPResult(approval.ToolName, text, isError, err)
 }
 
 // approvalPreparation returns how approval's preparation steps derive their
@@ -772,7 +766,13 @@ func (s *Server) runStagedBash(ctx context.Context, approval *store.Approval) (s
 		return "", err
 	}
 	defer cleanup()
-	return tools.RunBashForApproval(ctx, sb, approval.ConversationID, params)
+	text, cutOff, err := tools.RunBashForApproval(ctx, sb, approval.ConversationID, params)
+	if err == nil && cutOff {
+		// Cut off part-way (its time limit, a lost sandbox): what it had
+		// done by then is done, and the output does not say what that was.
+		return "", &outcomeUnknownError{errors.New(text)}
+	}
+	return text, err
 }
 
 func (s *Server) runStagedPlaywrightBrowser(ctx context.Context, approval *store.Approval) (string, error) {
@@ -799,7 +799,8 @@ func (s *Server) runStagedPlaywrightBrowser(ctx context.Context, approval *store
 	if !ok {
 		return "", fmt.Errorf("approval handler: no sandbox pool wired (chat-server boot misconfigured?)")
 	}
-	return tools.RunPlaywrightBrowserForApproval(ctx, pctx, egress, params)
+	text, err := tools.RunPlaywrightBrowserForApproval(ctx, pctx, egress, params)
+	return text, localActionError(err)
 }
 
 // browserHostEgress is the network posture a playwright_browser call runs
@@ -853,7 +854,7 @@ func (s *Server) runStagedConnectorStudio(ctx context.Context, approval *store.A
 	}
 	res, err := handler(ctx, egress, params)
 	if err != nil {
-		return "", err
+		return "", localActionError(err)
 	}
 	out, err := json.MarshalIndent(res, "", "  ")
 	if err != nil {
@@ -881,7 +882,7 @@ func (s *Server) runStagedChatPatrol(ctx context.Context, approval *store.Approv
 	handler := s.newChatPatrolHandler(conv, approval.UserEmail, nil)
 	res, err := handler(ctx, params)
 	if err != nil {
-		return "", err
+		return "", localActionError(err)
 	}
 	out, err := json.MarshalIndent(res, "", "  ")
 	if err != nil {
@@ -1203,7 +1204,7 @@ func (s *Server) runStagedScheduleTask(ctx context.Context, approval *store.Appr
 
 	res, err := s.scheduleTask(ctx, req)
 	if err != nil {
-		return "", err
+		return "", localActionError(err)
 	}
 
 	var b strings.Builder

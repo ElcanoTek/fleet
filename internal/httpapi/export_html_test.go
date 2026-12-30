@@ -87,6 +87,7 @@ func TestRenderConversationHTML_NotRunCall(t *testing.T) {
 		entry(t, "tool", "tool_result", agent.ToolResultContent{Name: "write_file", Text: "skipped", IsErr: true, NotRun: true}),
 		entry(t, "assistant", "tool_call", agent.ToolCallContent{Name: "bash", Input: `{}`}),
 		entry(t, "tool", "tool_result", agent.ToolResultContent{Name: "bash", Text: "boom", IsErr: true}),
+		entry(t, "tool", "tool_result", agent.ToolResultContent{Name: "send", Text: store.ApprovalOutcomeUnknownText("deadline exceeded"), IsErr: true}),
 	)
 	page := renderConversationHTML(conv, history, time.Unix(0, 0).UTC(), scopeFull)
 	if !strings.Contains(page, "<summary>Tool call not run: write_file</summary>") {
@@ -94,6 +95,9 @@ func TestRenderConversationHTML_NotRunCall(t *testing.T) {
 	}
 	if strings.Contains(page, "Tool error: write_file") {
 		t.Error("not-run call labelled as a tool error")
+	}
+	if !strings.Contains(page, "<summary>Tool outcome unknown: send</summary>") {
+		t.Error("a call that may have taken effect is not labelled so")
 	}
 	if !strings.Contains(page, "<summary>Tool error: bash</summary>") {
 		t.Error("failed call lost its tool error label")

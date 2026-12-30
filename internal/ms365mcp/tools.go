@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ElcanoTek/fleet/internal/logging"
+	"github.com/ElcanoTek/fleet/internal/netguard"
 	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
@@ -611,6 +613,19 @@ func (h *Handler) graphRequest(ctx context.Context, token, method, path string, 
 	return res, hdrs, err
 }
 
+// errGraphUnreachable is a request that never got a connection to Graph.
+var errGraphUnreachable = errors.New("microsoft graph could not be reached: no connection was made, so nothing was sent")
+
+// graphOutcomeOpen adds outcome_unknown, the code fleet reads as "this may
+// have taken effect", to the failure of a request that can change something
+// and that Graph may have received. A GET changes nothing.
+func graphOutcomeOpen(method string, err error) error {
+	if method == http.MethodGet {
+		return err
+	}
+	return fmt.Errorf("%w (outcome_unknown: Microsoft may have made this change; check before trying again)", err)
+}
+
 func (h *Handler) graphRequestWithSize(ctx context.Context, token, method, path string, query url.Values, body any, headers map[string]string) (any, http.Header, int, error) {
 	base := strings.TrimRight(h.cfg.GraphBaseURL, "/")
 	if base == "" {
@@ -660,18 +675,24 @@ func (h *Handler) graphRequestWithSize(ctx context.Context, token, method, path 
 		}
 	}
 
-	resp, err := h.httpClient().Do(req) //nolint:gosec // fullURL is pinned to configured GraphBaseURL.
+	resp, err := netguard.Do(h.httpClient(), req)
+	if netguard.NeverConnected(err) && method != http.MethodGet {
+		// The cause is left out: a dial's "i/o timeout" would read as an open
+		// outcome, and nothing was sent.
+		logging.From(ctx).Warn("ms365: Microsoft Graph could not be reached", "err", err)
+		return nil, nil, 0, errGraphUnreachable
+	}
 	if err != nil {
-		return nil, nil, 0, fmt.Errorf("graph request failed: %w", err)
+		return nil, nil, 0, graphOutcomeOpen(method, fmt.Errorf("graph request failed: %w", err))
 	}
 	defer resp.Body.Close()
 
 	rawBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxGraphJSONBytes+1))
 	if err != nil {
-		return nil, nil, 0, fmt.Errorf("read Microsoft Graph response: %w", err)
+		return nil, nil, 0, graphOutcomeOpen(method, fmt.Errorf("read Microsoft Graph response: %w", err))
 	}
 	if len(rawBytes) > maxGraphJSONBytes {
-		return nil, resp.Header, len(rawBytes), fmt.Errorf("graph response exceeded maximum size (%d bytes)", maxGraphJSONBytes)
+		return nil, resp.Header, len(rawBytes), graphOutcomeOpen(method, fmt.Errorf("graph response exceeded maximum size (%d bytes)", maxGraphJSONBytes))
 	}
 
 	if resp.StatusCode == http.StatusUnauthorized {
@@ -683,7 +704,11 @@ func (h *Handler) graphRequestWithSize(ctx context.Context, token, method, path 
 		if errText == "" {
 			errText = resp.Status
 		}
-		return nil, resp.Header, len(rawBytes), fmt.Errorf("graph HTTP %d: %s", resp.StatusCode, errText)
+		failed := fmt.Errorf("graph HTTP %d: %s", resp.StatusCode, errText)
+		if resp.StatusCode >= http.StatusInternalServerError {
+			failed = graphOutcomeOpen(method, failed)
+		}
+		return nil, resp.Header, len(rawBytes), failed
 	}
 
 	if resp.StatusCode == http.StatusNoContent || len(bytes.TrimSpace(rawBytes)) == 0 {

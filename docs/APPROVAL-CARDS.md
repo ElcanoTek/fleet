@@ -243,24 +243,22 @@ covers `send_email` and `send_template_email` tools only; another approved tool'
 answer is not read this way.
 
 A refusal is stored as an error on the approval and in the history the model
-reads. One that leaves open whether the email went out is not, because an error
-there tells a turn that continues after the approval to try again. The rule is the
-one that keeps a run from sending the same email twice
-(`agentcore.ClassifyToolOutcome`): a timeout, a dropped connection, a code for an
-unknown outcome (`ses_outcome_unknown`), or a provider's own error (5xx). Two more
-count here: a 5xx written as text, and `"status_code": 0` with no error, a sender
-that got no answer and does not say why. The card says **Send failed** for these
-too, and a patrol's list of its earlier emails says "outcome unknown". An export and
-the administrator's transcript read the stored outcome, so they show the
-provider's answer without an error label.
+reads, and starts the one recovery turn a failed action starts (below).
 
-An answer longer than the output limit is cut when it is stored. A cut answer
-cannot be read again, so an open refusal that would be cut is stored as a short
-answer instead: the status, the start of the error, and a note that the email may
-have gone out.
+An answer that leaves open whether the email went out is not a refusal: it is an
+unknown outcome like any other
+([What an approved action's end is called](#what-an-approved-actions-end-is-called)),
+and the card says **Email may have been sent**. Such an answer reports a timeout,
+a dropped connection, a code for an unknown outcome (`ses_outcome_unknown`), or a
+provider's own error (5xx, as a number or as text), or it has `"status_code": 0`
+with no error: a sender that got no answer and does not say why
+(`emailRefusalOpen`; the fixture's `open` rows). The first release that read
+answers this way stored these as a success with the answer; such a row is read
+again and says the same on every card and in a patrol's list. An export, the
+administrator's transcript and the call's chip in the transcript still show its
+answer as that release did.
 
-An email that went without asking keeps its own words: **Send failed** for a
-refusal, **Email may have been sent** for one that leaves it open.
+An email that went without asking uses the same two titles.
 
 ## Resolved cards survive reload
 
@@ -408,12 +406,66 @@ the agent verifies the outcome and continues without the user typing. In
 addition, if any approved action fails at execution time (and was not stopped
 by the user), fleet automatically arms the card and starts one recovery turn so
 the agent can diagnose the failure from the tool result and recover gracefully.
+An action that may have taken effect is not such a failure (below).
 The turn runs through the input queue (a running turn makes it wait), its input renders
 as a "Continued automatically after an approval" notice, an hourly cap bounds
 it, and a restart drops a due resume with a note instead of running it. The
 approve/decline answer says `"resume": true` for such a card so the web
 follows the conversation for that turn. See
 [RESUME-AFTER-APPROVAL.md](RESUME-AFTER-APPROVAL.md) and ADR-0083.
+
+## What an approved action's end is called
+
+An approved call that did not report success either did nothing, and fixing and
+retrying it is right, or may have taken effect, and running it again could do
+it twice. For a connector call the rule is `agentcore.ApprovedMCPCallOutcome`,
+the one the agent loop reads its own calls by; the broker's mark on the error
+decides, never the error's words.
+
+| What happened | Outcome | Continues by itself |
+|---|---|---|
+| Never sent (`mcp.RequestNotSent`): no such server, a stop or a deadline before dispatch, or no connection was ever made (refused port, unknown name, blocked address, failed TLS handshake; `netguard.Do`) | failed | yes |
+| Refused by the server (HTTP 4xx), or answered with a result flagged as an error | failed | yes |
+| An email's answer that says it did not go out ([above](#an-email-its-provider-refused)) | failed | yes |
+| Any other normal answer with `"success": false` or an `error` in the text | as it worked, with that text | no |
+| The deadline passed or the connection dropped after the request went out, also on the way to a redirect | unknown | no |
+| The server answered with a JSON-RPC protocol error | unknown | no |
+| The answer reports a provider 5xx, a timeout, or its own "outcome unknown" code | unknown | no |
+| fleet itself failed (a contained panic) while the call ran | unknown | no |
+| `bash` reached its time limit or was cancelled; on Kubernetes also when the connection to its pod broke while it ran | unknown | no |
+| A browser run or live session ended without its worker's report | unknown | no |
+| A task, patrol or connector write whose database answer was lost (deadline, dropped connection) | unknown | no |
+| The database, or fleet's own validation, refused such a write | failed | yes |
+| `probe_http`, or a look at a live browser session, that got no answer: it only reads | failed | yes |
+
+Unknown is stored as an approved row with `is_err` NULL
+(`store.SetApprovalOutcomeUnknown`) and a result text that opens with
+`store.ApprovalOutcomeUnknownPrefix`, followed by what the call said (its two ends,
+when the whole is over the output limit). The
+model's tool result carries the same text, flagged as an error. Every surface
+already read such a row as "outcome not recorded": the web card adds one
+sentence in the person's language asking them to check, an email's title says
+it may have been sent, Slack and Teams say the outcome is not known, and the
+push is `⚠ May have been applied, please check: …`.
+
+What this does not do:
+
+- A second, identical proposal is still possible. It asks the person again,
+  unless they allowed the tool for the session or granted the email, and then
+  it runs. A new card does not mention the earlier one, which stays above it
+  in the chat.
+- Except for an email, a normal answer that reports a failure in its text
+  (`"success": false`) is
+  stored as an action that ran, as before; its text is on the card and in the
+  chat. Calling it failed would start a turn told to retry, and such an answer
+  can stand for a batch that was applied in part, or carry `"error": false`.
+- With Podman, a command whose container is killed under it (out of memory,
+  say) ends with an exit status like any other, and reads as finished.
+- A browser run whose worker reports that one step failed is a failure, though
+  the steps before it ran; the error names the step.
+- A result with its own outcome card
+  ([APPROVAL-RESULT-CARDS.md](APPROVAL-RESULT-CARDS.md)) keeps that card, which
+  says per item what to check.
 
 ## One card for the actions one turn stages
 

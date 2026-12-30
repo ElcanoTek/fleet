@@ -286,6 +286,32 @@ func TestK8sBashExec(t *testing.T) {
 	}
 }
 
+// A command whose stream breaks may have run (ConnectionLost); one whose pod
+// was gone before the exec did not.
+func TestK8sBashConnectionLostOnlyOnceStarted(t *testing.T) {
+	fake := newFakeKube(t)
+	fake.bashBehaviors["drop"] = func(_ string, stdout, _ io.Writer, conn *websocket.Conn) int {
+		_, _ = stdout.Write([]byte("half"))
+		_ = conn.NetConn().Close()
+		return 0
+	}
+	backend := fake.backend(t, KubernetesConfig{Namespace: "fleet-sandboxes"})
+	sb, err := backend.newSandbox(context.Background(), testContainerConfig(t))
+	if err != nil {
+		t.Fatalf("newSandbox: %v", err)
+	}
+	defer sb.Close()
+	if res, err := sb.RunBash(context.Background(), BashRequest{Command: "drop"}); err == nil || !res.ConnectionLost {
+		t.Errorf("a stream cut after the start: ConnectionLost = %v, err %v; want true with an error", res.ConnectionLost, err)
+	}
+	fake.mu.Lock()
+	clear(fake.pods)
+	fake.mu.Unlock()
+	if res, err := sb.RunBash(context.Background(), BashRequest{Command: "drop"}); err == nil || res.ConnectionLost {
+		t.Errorf("a pod gone before the exec: ConnectionLost = %v, err %v; want false with an error", res.ConnectionLost, err)
+	}
+}
+
 func TestK8sBashCancelPoisonsAndDeletesPod(t *testing.T) {
 	fake := newFakeKube(t)
 	started := make(chan struct{}, 1)

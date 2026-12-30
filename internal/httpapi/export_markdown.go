@@ -67,6 +67,8 @@ func renderConversationMarkdown(conv *store.Conversation, history []agent.Histor
 			case c.NotRun:
 				// The turn ended before the call started: it did nothing.
 				errMark = " (not run)"
+			case store.ToolResultOutcomeUnknown(c):
+				errMark = " ⚠ outcome unknown"
 			case c.IsErr:
 				errMark = " ⚠ error"
 			}

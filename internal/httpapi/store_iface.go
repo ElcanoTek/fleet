@@ -348,6 +348,9 @@ type chatStore interface {
 	ClaimExpiredApproval(ctx context.Context, userEmail, approvalID, newStatus, resultText string) (bool, error)
 	ResolveApproval(ctx context.Context, userEmail, approvalID, newStatus, resultText string) error
 	SetApprovalResult(ctx context.Context, userEmail, approvalID, resultText string, isErr bool) error
+	// SetApprovalOutcomeUnknown records an approved call that may have taken
+	// effect: neither a success nor a failure (approval_outcome.go).
+	SetApprovalOutcomeUnknown(ctx context.Context, userEmail, approvalID, resultText string) error
 	ListPendingApprovals(ctx context.Context, userEmail, convID string) ([]store.Approval, error)
 	// ListResolvedApprovals re-hydrates resolved cards on reload so the
 	// transcript keeps the same shape it had live — including notify-mode

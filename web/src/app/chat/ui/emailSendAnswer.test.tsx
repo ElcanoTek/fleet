@@ -4,14 +4,14 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApprovalCard } from "./ApprovalCards";
 import { emailSendRefused, parseEmailSendPayload, readEmailSendAnswer } from "./emailSendAnswer";
-import { hydrateResolvedApproval } from "./history";
+import { hydrateResolvedApproval, OUTCOME_UNKNOWN_PREFIX } from "./history";
 import { ToolChip } from "./ToolChips";
 
 // What an email provider's answer says, and that every part of a card says the
 // same. testdata/contracts/email-send-results.json is read by the server's test
 // too (internal/httpapi TestEmailSendResultsContract), so the two agree.
 
-type Case = { name: string; result: string; refused: boolean; status?: number; reason?: string };
+type Case = { name: string; result: string; refused: boolean; open?: boolean; status?: number; reason?: string };
 
 const CASES: Case[] = JSON.parse(
   readFileSync(path.resolve(__dirname, "../../../../../testdata/contracts/email-send-results.json"), "utf8"),
@@ -59,6 +59,16 @@ describe("an email provider's answer", () => {
       expect(el.getAttribute("style")).toContain(c.refused ? "--color-danger-border" : "--color-success-border");
       cleanup();
     }
+  });
+
+  // The server sends an open answer as an unknown outcome, never as a refusal.
+  it.each(CASES.filter((c) => c.open).map((c) => [c.name, c] as const))("the card says it may have been sent: %s", (_, c) => {
+    show(settled(`${OUTCOME_UNKNOWN_PREFIX}\n\n${c.result}`, { is_err: undefined, execution_unknown: true }));
+    expect(screen.getByText("Email may have been sent")).toBeTruthy();
+    expect(screen.getByTestId("approval-outcome-unknown")).toBeTruthy();
+    expect(screen.queryByText(/^(Send failed|Not sent|Email sent ✓)$/)).toBeNull();
+    const why = [c.status ? `HTTP ${c.status}` : "", c.reason ?? ""].filter(Boolean).join(": ");
+    expect(screen.getByTestId("approval-result").textContent).toBe(why || c.result);
   });
 
   it("says so on an email that was edited, and on a template email", () => {

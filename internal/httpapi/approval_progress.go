@@ -217,10 +217,11 @@ func approvalPushLabel(a *store.Approval) string {
 	return a.ToolName
 }
 
-// notifyApprovalFinished sends the owner a "done" or "not applied" push once
-// an opted-in approved call has recorded its outcome. Fire-and-forget on the
-// server's background tracker, like the approval-needed push.
-func (s *Server) notifyApprovalFinished(user, convID string, approval *store.Approval, failed bool) {
+// notifyApprovalFinished sends the owner a "done", "not applied" or "may have
+// been applied" push once an opted-in approved call has recorded its outcome.
+// Fire-and-forget on the server's background tracker, like the approval-needed
+// push.
+func (s *Server) notifyApprovalFinished(user, convID string, approval *store.Approval, failed, unknown bool) {
 	if !approvalReportsProgress(approval.ToolName) || !s.push.ApprovalPushEnabled() {
 		return
 	}
@@ -228,7 +229,7 @@ func (s *Server) notifyApprovalFinished(user, convID string, approval *store.App
 	s.background.Go("httpapi.approval_finished_push", func() {
 		ctx, cancel := context.WithTimeout(detachedCtx(user, convID, ""), 30*time.Second)
 		defer cancel()
-		if err := push.NotifyApprovalFinished(ctx, user, convID, label, failed); err != nil {
+		if err := push.NotifyApprovalFinished(ctx, user, convID, label, failed, unknown); err != nil {
 			logging.From(ctx).Error("push: approval-finished notification failed", "conv_id", safe.LogSafe(convID), "err", safe.LogSafe(err.Error()))
 		}
 	})

@@ -142,6 +142,7 @@ describe("sw.js push", () => {
     ["⏸ Waiting for your answer: ", "⏸ Aguardando sua resposta: "],
     ["⚠ Approval needed: ", "⚠ É necessária aprovação: "],
     ["✗ Not applied: ", "✗ Não aplicado: "],
+    ["⚠ May have been applied, please check: ", "⚠ Pode ter sido aplicado, verifique: "],
     ["✓ Done: ", "✓ Concluído: "],
     ["✗ Patrol failed: ", "✗ Falha na patrulha: "],
     ["⚠ Patrol needs attention: ", "⚠ A patrulha precisa de atenção: "],

@@ -49,6 +49,8 @@ import (
 	wire "github.com/a2aproject/a2a-go/v2/a2a"
 
 	a2abridge "github.com/ElcanoTek/fleet/internal/a2a"
+	"github.com/ElcanoTek/fleet/internal/logging"
+	"github.com/ElcanoTek/fleet/internal/netguard"
 )
 
 // A2AToolServerName is the synthetic MCP-server name a2a peer tools register
@@ -295,13 +297,13 @@ func (t *a2aToolTransport) execute(ctx context.Context, spec A2APeerSpec, client
 			}
 			res, err := client.SendMessage(ctx, message, "", depth)
 			if err != nil {
-				return a2aRenderError(spec.Name, err)
+				return a2aActionError(ctx, spec.Name, err)
 			}
 			return a2aRenderSend(spec.Name, res)
 		}
 		res, err := client.SendMessage(ctx, message, taskID, 0)
 		if err != nil {
-			return a2aRenderError(spec.Name, err)
+			return a2aActionError(ctx, spec.Name, err)
 		}
 		return a2aRenderSend(spec.Name, res)
 
@@ -353,7 +355,7 @@ func (t *a2aToolTransport) execute(ctx context.Context, spec A2APeerSpec, client
 		}
 		task, err := client.Cancel(ctx, taskID)
 		if err != nil {
-			return a2aRenderError(spec.Name, err)
+			return a2aActionError(ctx, spec.Name, err)
 		}
 		return a2aTextResult(a2aRenderTask(spec.Name, task, ""))
 	}
@@ -515,6 +517,33 @@ func a2aRenderError(peer string, err error) *ToolResult {
 		return a2aErrorResult(a2aUntrustedBanner + "\n" + text)
 	}
 	return a2aErrorResult(fmt.Sprintf("peer %q could not be reached: %v", peer, err))
+}
+
+// a2aActionError renders a send or a cancel that failed, which unlike a read
+// may have acted on the peer. The peer's own refusal (a JSON-RPC error, an
+// HTTP 4xx) is a verdict, rendered as any other. Without one (a dropped
+// connection, a deadline, a 5xx, its own "internal error", an answer that is
+// none) the text says outcome_unknown, the code agentcore reads as an open
+// outcome from any server. It stays a result and not a transport error, whose
+// text the credential broker withholds. A request that never got a connection
+// did nothing; its text leaves out the cause, since a dial's "i/o timeout"
+// would read as an open outcome too, and the host log has it.
+func a2aActionError(ctx context.Context, peer string, err error) *ToolResult {
+	if netguard.NeverConnected(err) {
+		logging.From(ctx).Warn("a2a: peer could not be reached", "peer", peer, "err", err)
+		return a2aErrorResult(fmt.Sprintf("peer %q could not be reached: no connection was made, so nothing was sent to it.", peer))
+	}
+	res := a2aRenderError(peer, err)
+	var rpcErr *a2abridge.RPCError
+	var httpErr *a2abridge.HTTPError
+	switch {
+	case errors.As(err, &rpcErr) && rpcErr.Code != a2abridge.CodeFor(wire.ErrInternalError):
+		return res
+	case errors.As(err, &httpErr) && httpErr.Status >= http.StatusBadRequest && httpErr.Status < http.StatusInternalServerError:
+		return res
+	}
+	res.Content[0].Text += "\noutcome_unknown: the peer may have received this request and acted on it. Check before sending it again."
+	return res
 }
 
 // a2aToolDescription composes the model-visible description: the

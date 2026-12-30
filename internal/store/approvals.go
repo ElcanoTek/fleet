@@ -291,7 +291,7 @@ func claimSettledArmedApprovalsTx(ctx context.Context, tx *sql.Tx, convID, userE
 			_ = rows.Close()
 			return nil, nil, err
 		}
-		c.item.Outcome = approvalResumeOutcome(status, rt)
+		c.item.Outcome = approvalResumeOutcome(status, rt, isErr)
 		c.item.IsErr = status == "approved" && isErr.Valid && isErr.Bool
 		claimed = append(claimed, c)
 	}
@@ -1426,6 +1426,35 @@ func (s *Store) ClaimExpiredApproval(ctx context.Context, userEmail, approvalID,
 // written together so an idempotent retry cannot echo the claim sentinel
 // (or a result without its error bit).
 func (s *Store) SetApprovalResult(ctx context.Context, userEmail, approvalID, resultText string, isErr bool) error {
+	return s.settleApprovedCall(ctx, userEmail, approvalID, resultText, sql.NullBool{Bool: isErr, Valid: true})
+}
+
+// ApprovalOutcomeUnknownPrefix opens the result text of a person's approved
+// call that may have taken effect although it reported no success (a timeout
+// after the request went out, a dropped connection, a provider's 5xx). What
+// the call itself said follows it. The person and the model read the same
+// text; the web card shows the sentence in the person's language
+// (ApprovalCards.tsx matches this prefix), so keep the two in step. It holds
+// "outcome is unknown", the words agentcore.callOutcomeUnknown reads.
+const ApprovalOutcomeUnknownPrefix = "The outcome is unknown: this action may have taken effect. " +
+	"First look up whether it did. Do not run it again unless that check shows it did not happen, or the user asks for it."
+
+// ApprovalOutcomeUnknownText is the whole result text: the prefix, then detail.
+func ApprovalOutcomeUnknownText(detail string) string {
+	return strings.TrimSpace(ApprovalOutcomeUnknownPrefix + "\n\n" + strings.TrimSpace(detail))
+}
+
+// SetApprovalOutcomeUnknown is SetApprovalResult for a call that may have
+// taken effect: is_err stays NULL, so the row reads neither as a success nor
+// as a failure (as after RecoverStrandedApprovals), while the model's
+// tool_result is flagged as an error, since the call did not report success.
+func (s *Store) SetApprovalOutcomeUnknown(ctx context.Context, userEmail, approvalID, resultText string) error {
+	return s.settleApprovedCall(ctx, userEmail, approvalID, resultText, sql.NullBool{})
+}
+
+// settleApprovedCall writes an approved call's outcome: isErr NULL when the
+// call may or may not have taken effect.
+func (s *Store) settleApprovedCall(ctx context.Context, userEmail, approvalID, resultText string, isErr sql.NullBool) error {
 	// The next model turn must see the same outcome as the approval card.
 	// Commit both together so a crash cannot leave APPROVAL_REQUIRED as the
 	// only model-visible result of an action that already executed.
@@ -1451,7 +1480,7 @@ func (s *Store) SetApprovalResult(ctx context.Context, userEmail, approvalID, re
 	if err != nil {
 		return err
 	}
-	payloadMap := map[string]any{"id": callID, "name": tool, "text": resultText, "is_err": isErr}
+	payloadMap := map[string]any{"id": callID, "name": tool, "text": resultText, "is_err": isErr.Bool || !isErr.Valid}
 	if sender := strings.TrimSpace(userEmail); sender != "" {
 		payloadMap["sender_email"] = sender
 	}

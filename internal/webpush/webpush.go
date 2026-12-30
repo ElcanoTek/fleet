@@ -729,11 +729,11 @@ func (s *Service) NotifyApprovalRequired(ctx context.Context, userEmail, convers
 // describer, else the tool name; the call's arguments and result never enter
 // the payload. Normal urgency: nothing is blocked on the person. Shares the
 // FLEET_PUSH_ON_APPROVAL_REQUEST gate with the other approval pushes.
-func (s *Service) NotifyApprovalFinished(ctx context.Context, userEmail, conversationID, label string, failed bool) error {
+func (s *Service) NotifyApprovalFinished(ctx context.Context, userEmail, conversationID, label string, failed, unknown bool) error {
 	if !s.Enabled() || !s.cfg.OnApprovalRequest {
 		return nil
 	}
-	return s.sendToUser(ctx, userEmail, approvalFinishedTitle(label, failed), "", s.ConversationLink(conversationID), UrgencyNormal)
+	return s.sendToUser(ctx, userEmail, approvalFinishedTitle(label, failed, unknown), "", s.ConversationLink(conversationID), UrgencyNormal)
 }
 
 // NotifyResumeSkipped tells the conversation owner that fleet did not carry
@@ -778,7 +778,10 @@ func PatrolAlertTitle(kind models.PatrolAlertKind, timer bool, label string) str
 
 // approvalFinishedTitle renders the finished-call title. Pure, so the exact
 // text contract is unit-testable.
-func approvalFinishedTitle(label string, failed bool) string {
+func approvalFinishedTitle(label string, failed, unknown bool) string {
+	if unknown {
+		return "⚠ May have been applied, please check: " + label
+	}
 	if failed {
 		return "✗ Not applied: " + label
 	}

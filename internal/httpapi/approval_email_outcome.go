@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
-	"github.com/ElcanoTek/fleet/internal/truncate"
+	"github.com/ElcanoTek/fleet/internal/store"
 )
 
 // An email provider that refuses an email answers its tool call normally, with
@@ -40,35 +40,32 @@ func emailSendRefused(toolName, text string) bool {
 // answers it does not read as open: a 5xx written as text, and status 0 with no
 // error, a sender that got no answer and does not say why.
 func emailRefusalOpen(toolName, text string) bool {
+	if !emailSendRefused(toolName, text) {
+		return false
+	}
 	a := readEmailSendAnswer(text)
-	return a.refused && (a.status >= 500 || (a.hasStatus && a.status == 0 && !a.hasError) ||
-		agentcore.ClassifyToolOutcome(agentcore.ToolResultFacts{Tool: toolName, Text: text, IsErr: true}) == agentcore.OutcomeUnknown)
+	return a.status >= 500 || (a.hasStatus && a.status == 0 && !a.hasError) ||
+		agentcore.ClassifyToolOutcome(agentcore.ToolResultFacts{Tool: toolName, Text: text, IsErr: true}) == agentcore.OutcomeUnknown
 }
 
-// maxShortEmailErrorRunes is what shortOpenEmailAnswer keeps of the error.
-const maxShortEmailErrorRunes = 300
+// oldOpenEmailAnswer reports whether a is an email whose answer leaves open
+// whether it went out, stored as a success with that answer. Fleet stores one
+// as an unknown outcome now (approvedMCPResult); such a row is from before.
+func oldOpenEmailAnswer(a *store.Approval) bool {
+	if a.Status != "approved" || !a.IsErr.Valid || a.IsErr.Bool {
+		return false
+	}
+	return emailRefusalOpen(a.ToolName, a.PersonResultText())
+}
 
-// shortOpenEmailAnswer is an open refusal too long to store whole, as a short
-// answer of the same shape. A cut answer cannot be read again, and the stored
-// flag does not say an open refusal failed, so the card would read as sent
-// after a reload.
-func shortOpenEmailAnswer(text string) string {
-	var p map[string]json.RawMessage
-	_ = json.Unmarshal([]byte(text), &p) // refused, so it is an object
-	short := map[string]any{"success": false, "note": "outcome_unknown: the email may have gone out. Fleet shortened this answer."}
-	if status, ok := emailAnswerStatus(p["status_code"]); ok {
-		short["status_code"] = status
+// personResultText is what a settled card says its call answered, an old row's
+// open answer in the words a new one is stored with.
+func personResultText(a *store.Approval) string {
+	text := a.PersonResultText()
+	if oldOpenEmailAnswer(a) {
+		return store.ApprovalOutcomeUnknownText(text)
 	}
-	if emailAnswerHasError(p["error"]) {
-		var reason struct{ Message string }
-		msg := string(p["error"])
-		if json.Unmarshal(p["error"], &msg) != nil && json.Unmarshal(p["error"], &reason) == nil && reason.Message != "" {
-			msg = reason.Message
-		}
-		short["error"] = truncate.Runes(msg, maxShortEmailErrorRunes, "…")
-	}
-	out, _ := json.Marshal(short) // strings, a number and a bool
-	return string(out)
+	return text
 }
 
 // emailSendAnswer is what an email sender's answer says.

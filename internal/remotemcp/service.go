@@ -347,6 +347,21 @@ type AddServerInput struct {
 	APIKeyPrefix string
 }
 
+// SaveError is a failure of the write that saves a server, as opposed to a
+// check or a handshake with the vendor before it: only after a SaveError can
+// the server have been saved all the same (the database's answer was lost).
+type SaveError struct{ err error }
+
+func (e *SaveError) Error() string { return e.err.Error() }
+func (e *SaveError) Unwrap() error { return e.err }
+
+func saveError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &SaveError{err}
+}
+
 // AddServer validates + canonicalizes the URL and persists the server. OAuth
 // adds walk the discovery chain + dynamic client registration (or use manual
 // credentials) and land in status login_required — the login flow itself
@@ -385,7 +400,7 @@ func (s *Service) AddServer(ctx context.Context, in AddServerInput) (*store.Remo
 			Status:    store.RemoteMCPStatusConnected,
 			AuthKind:  store.RemoteMCPAuthOpen,
 		})
-		return server, report, cerr
+		return server, report, saveError(cerr)
 	}
 	if in.AuthMode == store.RemoteMCPAuthAPIKey {
 		header, verr := validateAPIKeyAuth(in.APIKey, in.APIKeyHeader)
@@ -431,7 +446,7 @@ func (s *Service) AddServer(ctx context.Context, in AddServerInput) (*store.Remo
 			APIKeyQuery:  query,
 			APIKeyPrefix: prefix,
 		})
-		return server, report, cerr
+		return server, report, saveError(cerr)
 	}
 	if in.AuthMode != "" && in.AuthMode != store.RemoteMCPAuthOAuth {
 		return nil, noProbe, fmt.Errorf("unsupported remote MCP auth mode %q", in.AuthMode)
@@ -507,7 +522,7 @@ func (s *Service) AddServer(ctx context.Context, in AddServerInput) (*store.Remo
 		ClientSecret:          clientSecret,
 		RegistrationToken:     regToken,
 	})
-	return server, noProbe, err
+	return server, noProbe, saveError(err)
 }
 
 // probeServer performs a real MCP handshake — initialize + tools/list, over
@@ -749,7 +764,8 @@ func (s *Service) AddCustomConnector(ctx context.Context, in AddCustomConnectorI
 		CustomTools:  customTools,
 	}
 
-	return s.upsertCustomConnector(ctx, in.Email, name, account, in.ShareScope, input)
+	server, updated, err = s.upsertCustomConnector(ctx, in.Email, name, account, in.ShareScope, input)
+	return server, updated, saveError(err)
 }
 
 func sameCustomOrigin(a, b string) bool {

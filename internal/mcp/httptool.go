@@ -316,7 +316,7 @@ func newHTTPToolClient(dial func(ctx context.Context, network, addr string) (net
 // is set and the body is valid JSON, the jq program filters/transforms it first.
 func executeHTTPTool(ctx context.Context, client *http.Client, spec HTTPToolSpec, args map[string]interface{}) (*ToolResult, error) {
 	if err := validateFixedURLOrigin(spec.URL); err != nil {
-		return nil, err
+		return nil, MarkNotSent(err)
 	}
 	reqURL := substituteTokens(spec.URL, args, substModeURL)
 
@@ -327,15 +327,15 @@ func executeHTTPTool(ctx context.Context, client *http.Client, spec HTTPToolSpec
 
 	req, err := http.NewRequestWithContext(ctx, spec.Method, reqURL, body)
 	if err != nil {
-		return nil, fmt.Errorf("build request: %w", err)
+		return nil, MarkNotSent(fmt.Errorf("build request: %w", err))
 	}
 	for k, v := range spec.Headers {
 		req.Header.Set(k, v)
 	}
 
-	resp, err := client.Do(req)
+	resp, err := netguard.Do(client, req)
 	if err != nil {
-		return nil, fmt.Errorf("http request failed: %w", err)
+		return nil, markUnsent(fmt.Errorf("http request failed: %w", err))
 	}
 	defer resp.Body.Close()
 

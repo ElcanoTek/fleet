@@ -99,6 +99,14 @@ func (n *narrowStore) SetApprovalResult(_ context.Context, _, _, text string, is
 	return nil
 }
 
+func (n *narrowStore) SetApprovalOutcomeUnknown(_ context.Context, _, _, text string) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.result = text
+	n.approval.ResultText, n.approval.IsErr = text, sql.NullBool{}
+	return nil
+}
+
 // narrowChild is the credential-owning side: it records the arguments and the
 // fleet `_meta` the approved call reached it with.
 type narrowChild struct {
@@ -630,6 +638,10 @@ type failingResultNarrowStore struct{ *narrowStore }
 
 func (f *failingResultNarrowStore) SetApprovalResult(context.Context, string, string, string, bool) error {
 	return errors.New("db down")
+}
+
+func (f *failingResultNarrowStore) SetApprovalOutcomeUnknown(ctx context.Context, user, id, text string) error {
+	return f.SetApprovalResult(ctx, user, id, text, true)
 }
 
 // An outcome that could not be recorded still answers what was approved, so

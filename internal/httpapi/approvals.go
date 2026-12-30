@@ -2896,14 +2896,20 @@ func (s *Server) executeClaimedApproval(execCtx context.Context, user, convID, a
 	// (stopAccountApprovals), so nothing here lands after its rows are gone.
 	actionCtx := s.executingApprovals.register(execCtx, convID, user, approvalID)
 	defer s.executingApprovals.unregister(approvalID)
-	text, toolErr := s.runClaimedApprovalAction(actionCtx, user, convID, approval, req)
+	text, toolErr := s.runApprovedAction(actionCtx, user, convID, approval, req)
+	unknown := mayHaveTakenEffect(toolErr)
 	// The call has returned, so nothing listens to its stop signal any more:
 	// close the stop window now (approval_stop.go). A Stop accepted before
 	// this point is recorded AND in the stop line below; one after it is
 	// refused, so the row's stop mark and the history never disagree.
 	stopped := s.finalizeApprovalStop(approvalID)
 	resultText := text
-	if toolErr != nil {
+	switch {
+	case unknown:
+		// It may have taken effect: neither "failed" nor done, whatever the
+		// call's own words were.
+		resultText = store.ApprovalOutcomeUnknownText(toolErr.Error())
+	case toolErr != nil:
 		// The approval stays approved so the user knows the action was
 		// attempted; surface the failure in result_text so the UI can
 		// show it.
@@ -2922,24 +2928,17 @@ func (s *Server) executeClaimedApproval(execCtx context.Context, user, convID, a
 	var governed string
 	trailer := approvalTrailer(narrowed, approvalResultNotes(execCtx, approval, resultText, toolErr, stopped)...)
 	resultText, isErr, governed = governApprovalResultWithTrailer(execCtx, approval, resultText, isErr, trailer)
+	if unknown && !strings.HasPrefix(resultText, store.ApprovalOutcomeUnknownPrefix) {
+		// Too long to store whole, or withheld: the text in its place opens
+		// with neither fleet's request to check first nor, for a long one,
+		// anything but the advice to run the call again.
+		resultText, isErr, _ = governApprovalResultWithTrailer(execCtx, approval, shortUnknownText(governed, trailer), true, trailer)
+	}
 	// A sender that answered, to say the email did not go out, is a failure too
 	// (approval_email_outcome.go). Read from the whole answer: the stored one
-	// may be cut. The row and the model's history say so as well, but for a
-	// refusal that leaves open whether the email went out: "failed" there tells
-	// a continued turn to try again, which could send it twice. The answer
-	// itself says it, and approvalOutcomeFlags reads that.
+	// may be cut. An answer that leaves open whether it went out is an error
+	// here already (approvedMCPResult), and unknown.
 	refused := toolErr == nil && emailSendRefused(approval.ToolName, text)
-	open := refused && emailRefusalOpen(approval.ToolName, text)
-	if open && !isErr {
-		own := resultText
-		if trailer != "" {
-			own, _ = store.SplitFleetNotes(resultText)
-		}
-		if !emailSendRefused(approval.ToolName, own) { // cut, so stored short instead
-			resultText, isErr, _ = governApprovalResultWithTrailer(execCtx, approval, shortOpenEmailAnswer(text), false, trailer)
-		}
-	}
-	recordedErr := isErr || (refused && !open)
 	isErr = isErr || refused
 	// A tool in critical_tool_result_cards: the outcome card its own result
 	// carries, stored on the still-executing row just before the outcome, so
@@ -2949,7 +2948,11 @@ func (s *Server) executeClaimedApproval(execCtx context.Context, user, convID, a
 	if toolErr == nil && !isErr {
 		resultCard = s.recordApprovalResultCard(execCtx, user, approval, governed)
 	}
-	if err := s.store.SetApprovalResult(execCtx, user, approvalID, resultText, recordedErr); err != nil {
+	record := func() error { return s.store.SetApprovalResult(execCtx, user, approvalID, resultText, isErr) }
+	if unknown {
+		record = func() error { return s.store.SetApprovalOutcomeUnknown(execCtx, user, approvalID, resultText) }
+	}
+	if err := record(); err != nil {
 		logging.From(actionCtx).Error("SetApprovalResult failed", "err", err)
 		s.approvalPersistenceFailures.Store(approvalID, true)
 		return withApprovedChoices(map[string]any{
@@ -2958,14 +2961,15 @@ func (s *Server) executeClaimedApproval(execCtx context.Context, user, convID, a
 		}, approval)
 	}
 	// SetApprovalResult commits the history breadcrumb in the same transaction.
-	// When the underlying execution itself failed (toolErr != nil && !stopped,
+	// When the underlying execution itself failed (an error, or an email its
+	// provider refused, and !stopped,
 	// excluding post-execution output governance blocks whose side effect
-	// already ran, user-stopped executions, and MCP transport disconnects where
-	// the remote outcome is unknown), durably arm the row in Postgres so the
-	// conversation automatically resumes and the agent can diagnose the error
-	// and recover gracefully instead of stopping dead.
-	outcomeUnknown := toolErr != nil && strings.Contains(strings.ToUpper(toolErr.Error()), "OUTCOME IS UNKNOWN")
-	execFailed := toolErr != nil && !stopped && !outcomeUnknown
+	// already ran, user-stopped executions, and calls that may have taken
+	// effect, where a turn told to fix and retry could do the action twice),
+	// durably arm the row in Postgres so the conversation automatically resumes
+	// and the agent can diagnose the error and recover gracefully instead of
+	// stopping dead.
+	execFailed := (toolErr != nil || refused) && !stopped && !unknown
 	if execFailed && approval.ResumeState == "" && (s.cfg == nil || !s.cfg.MockMode) {
 		if st, ok := s.store.(*store.Store); ok && s.agent != nil {
 			if armed, aerr := st.ArmFailedApprovalResume(execCtx, user, approvalID); aerr == nil && armed {
@@ -2976,7 +2980,7 @@ func (s *Server) executeClaimedApproval(execCtx context.Context, user, convID, a
 	s.maybeRegisterSessionPolicy(execCtx, convID, user, approval.ToolName, req)
 	// A tool in critical_tool_progress: tell the owner it finished, in case
 	// they walked away from the running card (approval_progress.go).
-	s.notifyApprovalFinished(user, convID, approval, isErr)
+	s.notifyApprovalFinished(user, convID, approval, isErr, unknown)
 	// The outcome is in the conversation now, so a resume turn can read it —
 	// this is also where a long call answered "executing" earlier lands.
 	s.noteApprovalSettled(convID, approval)
@@ -2988,7 +2992,11 @@ func (s *Server) executeClaimedApproval(execCtx context.Context, user, convID, a
 	reply := map[string]any{
 		"status":      "approved",
 		"result_text": shownText,
-		"is_err":      isErr,
+	}
+	if unknown {
+		reply["execution_unknown"] = true
+	} else {
+		reply["is_err"] = isErr
 	}
 	if resultCard != nil {
 		reply["result_card"] = resultCard
@@ -3085,6 +3093,9 @@ func approvalOutcomeFlags(a *store.Approval) map[string]any {
 		if a.IsErr.Bool && notRunResultTexts[a.ResultText] {
 			return map[string]any{"is_err": true, "not_run": true}
 		}
+		if oldOpenEmailAnswer(a) {
+			return map[string]any{"execution_unknown": true}
+		}
 		return map[string]any{"is_err": approvedActionFailed(a)}
 	}
 	if a.ToolName == tools.SuggestAdvancedModelToolName {
@@ -3119,7 +3130,7 @@ func approvalOutcomeFlags(a *store.Approval) map[string]any {
 // approvedActionFailed reads the outcome of a row that has one: the call
 // failed, or the email provider it reached refused the email. The answer is
 // read as well as the stored flag, which a row from before fleet recorded a
-// refusal as an error, or one whose refusal is open, does not carry.
+// refusal as an error does not carry.
 func approvedActionFailed(a *store.Approval) bool {
 	return a.IsErr.Bool || emailSendRefused(a.ToolName, a.PersonResultText())
 }
@@ -3175,7 +3186,7 @@ func withApprovedChoices(payload map[string]any, a *store.Approval) map[string]a
 func (s *Server) approvalClientState(a *store.Approval) map[string]any {
 	out := map[string]any{
 		"status":      a.Status,
-		"result_text": a.PersonResultText(),
+		"result_text": personResultText(a),
 	}
 	for k, v := range s.approvalOutcomeFlags(a) {
 		out[k] = v
