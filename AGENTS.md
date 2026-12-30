@@ -261,7 +261,8 @@ that explicit instruction a feature PR waits for a human. The sole standing
 exception is Dependabot PRs (both routine grouped minor+patch refreshes and
 major version bumps): once `CI gate` is green and Codex review is completed
 with no unresolved findings, the pre-authorized on-duty production-support
-sweep may squash-merge them routinely. Tests are deterministic
+sweep reviews and merges them as they come in (on hourly watches as well as
+nightly). Tests are deterministic
 without a live model: use the fake-LLM seam (`internal/fakellm` via
 `OPENROUTER_BASE_URL`), never a real key.
 
@@ -409,6 +410,12 @@ same PR.
   (`chat.`, `core.`, `sched.` — new migrations run with `search_path`
   `pg_catalog`). Files under `sql/legacy/` are frozen. Every store open
   migrates; `scripts/check-migrations.sh` lints the files a branch adds.
+  **Every merged Fleet release rolls out automatically in the nightly
+  production-support pass, including releases with database migrations**
+  (canarying `fleetdev.elcanotek.com` first, with `fleet release install`'s
+  automatic rollback and down migrations on readiness failure) — so every
+  migration must follow safe-DDL patterns and ship a tested, reversible
+  `.down.sql`.
 - **New task fields thread one way.** A new per-task column is one migration
   plus one row in `taskColumnRegistry`
   (`internal/sched/db/task_columns.go`, #1126) plus the `models.Task` field —
@@ -497,9 +504,10 @@ Prefer the standard library or a small piece of owned code; add a dependency
 only when it earns its keep (a protocol, a large or security-critical body of
 code we should not own). Dependabot opens one grouped version-update PR per
 ecosystem a month (7-day cooldown; majors separate); Dependabot PRs (both
-routine minor+patch refreshes and major version bumps) are merged routinely
-once `CI gate` is green and Codex review is clean — either by a human or by the
-pre-authorized on-duty production-support sweep — so drift stays small. Out of
+routine minor+patch refreshes and major version bumps) are reviewed and merged
+as they come in once `CI gate` is green and Codex review is clean — either by
+a human or by the pre-authorized on-duty production-support sweep (hourly and
+nightly) — so drift stays small. Out of
 cycle, a manual bump is
 merged only when it earns it — a specific commit we need, a security scanner
 update (such as CodeQL), or a CVE whose code
