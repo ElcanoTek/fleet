@@ -58,6 +58,7 @@ var (
 	isLine     = match(`[1-3](?:\.\d+)?|` + length)
 	isSpacing  = match(`(?:auto|` + length + `)(?: (?:auto|` + length + `)){0,3}`)
 	fontList   = match(family + `(?: ?, ?` + family + `)*`)
+	viewport   = match(`width=device-width(?:, ?initial-scale=1(?:\.0)?)?`)
 	utf8HTML   = match(`text/html; ?charset=utf-8`)
 	nearZero   = match(`(?:0|0?\.\d+)(?:px|pt|em|rem|%)?|1(?:\.\d+)?(?:px|pt|%)`)
 	farAway    = match(`.*-\d{3,}.*|rect\(.*|inset\(.*|scale\(0.*`)
@@ -78,7 +79,7 @@ func (w *writer) attribute(n *html.Node, key, val string, l *look) bool {
 	case "valign":
 		return vertical(v)
 	case "border", "cellpadding", "cellspacing":
-		return smallCount(v)
+		return smallCount(v) && len(v) < 3
 	case "bgcolor":
 		c, ok := parseColour(attributeColour(v))
 		return ok && background(n, c, l)
@@ -86,7 +87,7 @@ func (w *writer) attribute(n *html.Node, key, val string, l *look) bool {
 		if digits(v) {
 			v += "px"
 		}
-		return sensible(v, n)
+		return sensible(key, v, n)
 	case "hidden":
 		l.hidden = true
 		return false
@@ -113,7 +114,7 @@ func (w *writer) attribute(n *html.Node, key, val string, l *look) bool {
 			}
 			return ok
 		case "face":
-			return fontList(v)
+			return knownFonts(v)
 		case "size":
 			px := map[string]float64{"1": 10, "2": 13, "3": 16, "4": 18, "5": 24, "6": 32, "7": 48}[v]
 			if px > 0 {
@@ -136,7 +137,7 @@ func metaAttribute(n *html.Node, key, v string) bool {
 	case "http-equiv":
 		return v == "content-type" && utf8HTML(strings.ToLower(attr(n, "content")))
 	case "name":
-		return v == "viewport"
+		return v == "viewport" && viewport(strings.ToLower(attr(n, "content")))
 	case "content":
 		return attr(n, "http-equiv") != "" || attr(n, "name") != "" // judged with them
 	default:
@@ -160,7 +161,7 @@ func attributeColour(v string) string {
 // properties are the CSS properties with no effect on what can be read, as
 // long as the value has the form given.
 var properties = map[string]func(string) bool{
-	"font-family":     fontList,
+	"font-family":     knownFonts,
 	"font-weight":     match(`normal|bold|bolder|lighter|[1-9]00`),
 	"font-style":      match(`normal|italic`),
 	"text-align":      alignment,
@@ -179,6 +180,27 @@ func init() {
 		properties["padding"+side] = spacing
 		properties["border"+side] = line
 	}
+}
+
+// fonts are the ones that draw letters as letters: one of symbols would show
+// something else than the text says.
+var fonts = set(
+	"arial", "helvetica", "helvetica neue", "verdana", "tahoma", "trebuchet ms", "geneva", "georgia", "garamond", "palatino", "times", "times new roman",
+	"courier", "courier new", "consolas", "menlo", "monaco", "calibri", "cambria", "aptos", "segoe ui", "lucida grande", "lucida sans unicode",
+	"roboto", "open sans", "lato", "inter", "montserrat", "noto sans", "source sans pro", "ubuntu", "cantarell", "oxygen",
+	"-apple-system", "blinkmacsystemfont", "system-ui", "sans-serif", "serif", "monospace",
+)
+
+func knownFonts(v string) bool {
+	if !fontList(v) {
+		return false
+	}
+	for _, name := range strings.Split(v, ",") {
+		if !fonts[strings.Trim(name, ` '"`)] {
+			return false
+		}
+	}
+	return true
 }
 
 // spacing allows room around text that cannot push it out of sight.
@@ -254,10 +276,14 @@ func declaration(n *html.Node, prop, val string, parentPx float64, l *look) bool
 		}
 		return true
 	case "width", "min-width", "max-width", "height":
-		return sensible(val, n)
+		return sensible(prop, val, n)
 	case "display":
-		if n.DataAtom == atom.Li {
-			return false // it may take the number away
+		switch n.DataAtom {
+		case atom.Li: // it may take the number away
+			return false
+		case atom.Table, atom.Thead, atom.Tbody, atom.Tr, atom.Td, atom.Th: // and make a height a limit
+			return false
+		default:
 		}
 	}
 	if strings.HasPrefix(prop, "margin") || strings.HasPrefix(prop, "padding") {
@@ -274,9 +300,16 @@ func declaration(n *html.Node, prop, val string, parentPx float64, l *look) bool
 
 // sensible reports whether a box of this size neither hides what is in it nor
 // moves it out of view.
-func sensible(v string, n *html.Node) bool {
+func sensible(prop, v string, n *html.Node) bool {
 	if v == "auto" {
 		return true
+	}
+	if prop == "height" && hasContent(n) {
+		switch n.DataAtom {
+		case atom.Table, atom.Tr, atom.Td, atom.Th, atom.Img:
+		default:
+			return false // what does not fit runs under whatever comes next
+		}
 	}
 	if !isLength(v) {
 		return false

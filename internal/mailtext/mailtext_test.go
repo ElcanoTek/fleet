@@ -10,7 +10,7 @@ import (
 
 var english = Words{Hidden: "hidden", Struck: "struck out"}
 
-const ordinary = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>x</title></head>
+const ordinary = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>x</title></head>
 <body bgcolor="#f4f4f4" style="margin:0;padding:0"><!-- note -->
 <table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" style="background-color:#ffffff; font-family:Arial, 'Helvetica Neue', sans-serif">
 <tr><td height="4"></td></tr>
@@ -57,6 +57,11 @@ func TestWhatTheTextCannotStandForIsIncomplete(t *testing.T) {
 		"tiny size in steps":      {`<p>We will <span style="font-size:60%"><span style="font-size:.7em">x</span><span style="font-size:0.7em">not</span></span> pay</p>`, "[hidden: not]"},
 		"no line height":          {`<p>We will <span style="line-height:0">not</span> pay</p>`, hiddenNot},
 		"lines over each other":   {`<div style="font-size:60px;line-height:10px">We will</div>`, "[hidden: We will]"},
+		"under what comes next":   {`<div style="height:20px"><br><br>not</div><img src="https://x.example/white.png">`, "not"},
+		"a cell made a box":       {`<table><tr><td style="display:block;height:20px"><br><br>not</td></tr></table>`, "not"},
+		"a font of symbols":       {`<p style="font-family:Wingdings, Arial">not</p>`, "not"},
+		"font face of symbols":    {`<font face="Webdings">not</font>`, "not"},
+		"zoomed out":              {`<meta name="viewport" content="initial-scale=0.01"><p>a</p>`, "a"},
 		"no height":               {`<div style="height:0;overflow:hidden">not</div>`, "[hidden: not]"},
 		"height attribute":        {`<table><tr><td height="1">not</td></tr></table>`, "not"},
 		"off screen":              {`<p>We will <span style="position:absolute;left:-9999px">not</span> pay</p>`, hiddenNot},
