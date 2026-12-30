@@ -265,12 +265,22 @@ func TestEmailGrantOnlyTheOwnerChooses(t *testing.T) {
 }
 
 func rewritePatrol(ctx context.Context, s *Store, convID string) error {
+	return editPatrol(ctx, s, convID, AdminChatSchedulePromptEdit{Prompt: "new"})
+}
+
+func renamePatrol(ctx context.Context, s *Store, convID string) error {
+	title := "Email everyone"
+	return editPatrol(ctx, s, convID, AdminChatSchedulePromptEdit{Prompt: "old", Title: &title})
+}
+
+func editPatrol(ctx context.Context, s *Store, convID string, edit AdminChatSchedulePromptEdit) error {
 	sc, err := s.CreateChatSchedule(ctx, ChatScheduleInput{ConversationID: convID, UserEmail: grantOwner, Title: "t",
 		Prompt: "old", CronExpr: "0 9 * * *", Timezone: "UTC"})
 	if err != nil {
 		return err
 	}
-	_, _, err = s.AdminSetChatSchedulePrompt(ctx, AdminChatSchedulePromptEdit{ID: sc.ID, ExpectSHA256: PromptSHA256("old"), Prompt: "new"})
+	edit.ID, edit.ExpectSHA256 = sc.ID, PromptSHA256("old")
+	_, _, err = s.AdminSetChatSchedulePrompt(ctx, edit)
 	return err
 }
 
@@ -316,6 +326,7 @@ func TestEmailGrantEnds(t *testing.T) {
 			return err
 		},
 		"an administrator rewrote a patrol": rewritePatrol,
+		"an administrator renamed a patrol": renamePatrol,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -332,14 +343,22 @@ func TestEmailGrantEnds(t *testing.T) {
 			}
 		})
 	}
-	// The owner did not ask for that last one, so the chat tells them, once,
-	// and only when there was something to end.
-	for _, had := range []bool{true, false} {
+	// The owner did not ask for those last two, so the chat tells them, once,
+	// and only when there was something to end. Saving a patrol unchanged is no
+	// edit.
+	saveUnchanged := func(ctx context.Context, s *Store, convID string) error {
+		return editPatrol(ctx, s, convID, AdminChatSchedulePromptEdit{Prompt: "old"})
+	}
+	for _, c := range []struct {
+		edit func(ctx context.Context, s *Store, convID string) error
+		had  bool
+		want int
+	}{{rewritePatrol, true, 1}, {renamePatrol, true, 1}, {rewritePatrol, false, 0}, {renamePatrol, false, 0}, {saveUnchanged, true, 0}} {
 		s, convID := grantStore(t)
-		if had {
+		if c.had {
 			allow(t, s, convID, false, ann())
 		}
-		if err := rewritePatrol(context.Background(), s, convID); err != nil {
+		if err := c.edit(context.Background(), s, convID); err != nil {
 			t.Fatal(err)
 		}
 		history, err := s.LoadHistory(context.Background(), convID)
@@ -352,8 +371,11 @@ func TestEmailGrantEnds(t *testing.T) {
 				notices++
 			}
 		}
-		if (notices == 1) != had || notices > 1 {
-			t.Errorf("with grants %v: %d notices", had, notices)
+		if notices != c.want {
+			t.Errorf("%+v: %d notices, want %d", c, notices, c.want)
+		}
+		if left := grantValues(t, s, grantOwner); (len(left) > 0) != (c.had && c.want == 0) {
+			t.Errorf("%+v: grants left %v", c, left)
 		}
 	}
 	s, convID := grantStore(t)
