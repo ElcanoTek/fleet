@@ -46,6 +46,44 @@
 # A client bundle's own Containerfile makes its own choice, or layers on the
 # release image (ARG FLEET_SANDBOX_BASE — docs/RELEASE-ARTIFACTS.md).
 
+# ── Pillow, compiled against Fedora's libraries ──
+# Pillow's PyPI wheel carries its own copies of the C libraries it uses. The
+# 13.0.0 wheel bundles libbrotlidec 1.2.0, which has the decoder overflow
+# CVE-2026-111497 (fixed in 1.2.1), and neither `microdnf upgrade` nor Grype
+# sees inside a wheel. Built from the hash-locked source release instead, Pillow
+# loads the RPM libraries, so a Fedora fix reaches it and Grype covers it.
+# Every codec the wheel has is required (`=enable` fails the build without it);
+# imagequant is off in the wheel too (GPL).
+# --no-build-isolation: the build backend comes from Fedora, not unpinned PyPI.
+FROM registry.fedoraproject.org/fedora-minimal:45@sha256:ef221f00e46f2e51c950188e6c64fdb45cfc375b0480f575be150ca0bda4c3cc AS pillow-build
+COPY requirements.txt /tmp/requirements.txt
+RUN microdnf upgrade -y \
+    && microdnf install -y \
+        --setopt=install_weak_deps=0 \
+        --setopt=tsflags=nodocs \
+        freetype-devel \
+        gcc \
+        gcc-c++ \
+        lcms2-devel \
+        libavif-devel \
+        libjpeg-turbo-devel \
+        libraqm-devel \
+        libtiff-devel \
+        libwebp-devel \
+        libxcb-devel \
+        openjpeg-devel \
+        python3-devel \
+        python3-pip \
+        python3-pybind11 \
+        python3-setuptools \
+        zlib-ng-compat-devel \
+    && awk '/^[A-Za-z0-9]/ { keep = /^pillow==/ } keep' /tmp/requirements.txt > /tmp/pillow.txt \
+    && python3 -m pip install --no-cache-dir --break-system-packages --root /out --ignore-installed \
+        --require-hashes --no-deps --no-build-isolation --no-binary pillow \
+        -C avif=enable -C freetype=enable -C jpeg=enable -C jpeg2000=enable -C lcms=enable -C raqm=enable \
+        -C tiff=enable -C webp=enable -C xcb=enable -C zlib=enable -C imagequant=disable \
+        -r /tmp/pillow.txt
+
 FROM registry.fedoraproject.org/fedora-minimal:45@sha256:ef221f00e46f2e51c950188e6c64fdb45cfc375b0480f575be150ca0bda4c3cc
 
 # Python stack via Fedora RPMs rather than pip. Fedora rebuilds the
@@ -75,6 +113,7 @@ RUN microdnf upgrade -y \
         grep \
         jq \
         less \
+        libavif \
         pandoc \
         unzip \
         python3 \
@@ -129,7 +168,8 @@ RUN microdnf upgrade -y \
 # releases into /usr/local and remove the vulnerable RPM copies so neither the
 # runtime nor the CVE scan sees them. These packages ship prebuilt wheels (or
 # pure-Python wheels) for Fedora's Python, unlike the rest of the native data
-# stack kept on RPMs. Every package — and every one of their dependencies — is
+# stack kept on RPMs; Pillow alone comes from the pillow-build stage above, not
+# its wheel. Every package — and every one of their dependencies — is
 # pinned with its hashes in requirements.txt (compiled from requirements.in;
 # Dependabot's pip entry keeps it current) and installed --require-hashes
 # --no-deps, so nothing unreviewed reaches the image. `rpm -e --nodeps` leaves dangling RPM-db requires
@@ -137,16 +177,23 @@ RUN microdnf upgrade -y \
 # harmless, the /usr/local copies satisfy the actual imports, and nothing runs
 # dnf inside the built image.
 COPY requirements.txt /tmp/fleet-sandbox-requirements.txt
-RUN python3 -m pip install --no-cache-dir --break-system-packages --upgrade \
-        --ignore-installed --require-hashes --no-deps -r /tmp/fleet-sandbox-requirements.txt \
-    && rm -f /tmp/fleet-sandbox-requirements.txt \
+COPY --from=pillow-build /out/usr/local/ /usr/local/
+RUN awk '/^[A-Za-z0-9]/ { keep = !/^pillow==/ } keep' /tmp/fleet-sandbox-requirements.txt > /tmp/fleet-sandbox-wheels.txt \
+    && python3 -m pip install --no-cache-dir --break-system-packages --upgrade \
+        --ignore-installed --require-hashes --no-deps -r /tmp/fleet-sandbox-wheels.txt \
+    && rm -f /tmp/fleet-sandbox-requirements.txt /tmp/fleet-sandbox-wheels.txt \
     && rpm -e --nodeps python3-pip python3-certifi python3-docutils python3-pillow python3-pypdf python3-soupsieve python3-pygments python3-tornado \
     && rm -rf /root/.cache/pip \
     && python3 -c "import sys, PIL, pip, certifi, docutils, duckdb, plotly, pypdf, pdfplumber, pypdfium2, python_calamine, docx, pptx, soupsieve, pygments, tornado, \
 jsonschema, xlrd, brotli, pytz, weasyprint, rapidfuzz, jinja2, markdown, pydantic, httpx, statsmodels, sympy, networkx, tqdm; \
 stale = [m.__name__ for m in (PIL, pip, certifi, docutils, duckdb, plotly, pypdf, pdfplumber, pypdfium2, python_calamine, docx, pptx, soupsieve, pygments, tornado) \
          if not m.__file__.startswith('/usr/local/')]; \
-sys.exit('RPM copy still shadows the pip overlay: %r' % stale if stale else 0)"
+sys.exit('RPM copy still shadows the pip overlay: %r' % stale if stale else 0)" \
+    && python3 -c "import sys; from PIL import features; \
+missing = [f for f in ('avif', 'freetype2', 'jpg', 'jpg_2000', 'libtiff', 'littlecms2', 'raqm', 'webp', 'xcb', 'zlib') if not features.check(f)]; \
+sys.exit('Pillow was built without: %r' % missing if missing else 0)" \
+    && bundled="$(find / -xdev -name 'libbrotli*.so*' -not -path '/usr/lib64/libbrotli*')" \
+    && if [ -n "$bundled" ]; then echo "a wheel bundles its own Brotli: $bundled" >&2; exit 1; fi
 
 # Pre-warm matplotlib's font cache so the first plot at runtime doesn't
 # pay the multi-second TTF scan.

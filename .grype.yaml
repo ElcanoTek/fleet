@@ -21,8 +21,16 @@
 # gate and the SARIF upload, so only suppress one you have consciously accepted.
 # Review this list quarterly, or whenever the affected package is upgraded.
 
-ignore: []
-  # Example — one block per accepted CVE:
-  # - vulnerability: CVE-2024-12345
-  #   # Accepted: not reachable in fleet's runtime path. Tracking in issue #NNN.
-  #   # Review by 2026-12-31.
+ignore:
+  # Brotli decoder overflow (CVE-2026-111497, "Node2Shell"), reported for the
+  # pyarrow that Fedora's python3-pyarrow RPM ships. The advisory is about the
+  # PyPI wheel, which bundles Brotli. Fedora's build has none: its Arrow and
+  # Parquet libraries load the libbrotli RPM, fixed since 1.2.1-1.fc45. Grype
+  # still checks that RPM itself, and only pyarrow under /usr/lib64 is
+  # covered here: a pip-installed one (/usr/local) is still reported.
+  # Remove once Fedora ships pyarrow >= 26.0.1. Review by 2027-03-31.
+  - vulnerability: GHSA-9v8h-qqgm-4m35
+    package:
+      name: pyarrow
+      type: python
+      location: "/usr/lib64/python3*/site-packages/**"
