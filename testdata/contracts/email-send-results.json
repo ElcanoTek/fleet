@@ -39,7 +39,12 @@
   { "name": "success false", "result": "{\"success\":false}", "refused": true },
   { "name": "success false beside an accepting status", "result": "{\"status_code\":202,\"success\":false}", "refused": true, "status": 202 },
   { "name": "a redirect", "result": "{\"status_code\":302}", "refused": true, "status": 302 },
-  { "name": "no answer from the provider", "result": "{\"status_code\":0}", "refused": true },
-  { "name": "a provider error of its own", "result": "{\"status_code\":500,\"error\":\"internal error\"}", "refused": true, "status": 500, "reason": "internal error" },
-  { "name": "a gateway that gave up, the status written as text", "result": "{\"status_code\":\"503\"}", "refused": true, "status": 503 }
+  { "name": "no answer from the provider, and no word of why", "result": "{\"status_code\":0}", "refused": true, "open": true },
+  { "name": "no answer from the provider: the email never left", "result": "{\"status_code\":0,\"error\":\"could not resolve host\"}", "refused": true, "reason": "could not resolve host" },
+  { "name": "no answer from the provider in time", "result": "{\"status_code\":0,\"error\":\"timed out\"}", "refused": true, "open": true, "reason": "timed out" },
+  { "name": "a read timeout", "result": "{\"error\":\"Read timeout on endpoint URL https://email.example\"}", "refused": true, "open": true, "reason": "Read timeout on endpoint URL https://email.example" },
+  { "name": "a dropped connection", "result": "{\"error\":\"connection reset by peer\"}", "refused": true, "open": true, "reason": "connection reset by peer" },
+  { "name": "a code for an unknown outcome", "result": "{\"success\":false,\"error_code\":\"ses_outcome_unknown\"}", "refused": true, "open": true },
+  { "name": "a provider error of its own", "result": "{\"status_code\":500,\"error\":\"internal error\"}", "refused": true, "open": true, "status": 500, "reason": "internal error" },
+  { "name": "a gateway that gave up, the status written as text", "result": "{\"status_code\":\"503\"}", "refused": true, "open": true, "status": 503 }
 ]

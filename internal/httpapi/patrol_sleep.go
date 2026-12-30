@@ -172,7 +172,7 @@ func journalActionLines(rows []store.TurnJournalRow, isCritical func(string) boo
 		if answered {
 			outcome = "succeeded"
 			switch refused := emailSendRefused(tool, res.Content); {
-			case refused && !res.IsErr && emailRefusalOpen(res.Content):
+			case refused && !res.IsErr && emailRefusalOpen(tool, res.Content):
 				outcome = "outcome unknown"
 			case res.IsErr || refused:
 				outcome = "failed"
@@ -260,7 +260,7 @@ func settledApprovalOutcome(a store.Approval) string {
 		return "approved" + when + ", still running when this was written"
 	case !a.IsErr.Valid:
 		return "approved" + when + ", outcome not recorded"
-	case !a.IsErr.Bool && emailSendRefused(a.ToolName, a.PersonResultText()) && emailRefusalOpen(a.PersonResultText()):
+	case !a.IsErr.Bool && emailSendRefused(a.ToolName, a.PersonResultText()) && emailRefusalOpen(a.ToolName, a.PersonResultText()):
 		return "approved" + when + ", outcome unknown" + ledgerResult(a.ResultText)
 	case approvedActionFailed(&a):
 		return "approved" + when + ", failed" + ledgerResult(a.ResultText)

@@ -19,6 +19,8 @@ type emailSendResultCase struct {
 	Result  string `json:"result"`
 	Refused bool   `json:"refused"`
 	Status  int    `json:"status"`
+	// Open: refused, but the email may have gone out.
+	Open bool `json:"open"`
 }
 
 // The answers an email sender gives and whether each says the email did not go
@@ -45,8 +47,11 @@ func TestEmailSendResultsContract(t *testing.T) {
 		if got := emailSendRefused(editTool, tc.Result); got != tc.Refused {
 			t.Errorf("%s: refused = %v, want %v (%s)", tc.Name, got, tc.Refused, tc.Result)
 		}
-		if _, status := readEmailSendAnswer(tc.Result); tc.Refused && status != tc.Status {
+		if status := readEmailSendAnswer(tc.Result).status; tc.Refused && status != tc.Status {
 			t.Errorf("%s: status = %d, want %d", tc.Name, status, tc.Status)
+		}
+		if got := emailRefusalOpen(editTool, tc.Result); got != tc.Open {
+			t.Errorf("%s: open = %v, want %v", tc.Name, got, tc.Open)
 		}
 		if emailSendRefused("mcp_http_fetch", tc.Result) {
 			t.Errorf("%s: read as an email's although its tool sends none", tc.Name)
@@ -76,14 +81,29 @@ func TestApprovedEmail_OutcomeIsTheProvidersAnswer(t *testing.T) {
 				}
 				// A refusal is an error in the record and the model's history
 				// too, but for one that leaves open whether the email went out.
-				if want := tc.Refused && tc.Status < 500; st.approval.IsErr.Bool != want {
-					t.Errorf("stored is_err = %v, want %v", st.approval.IsErr.Bool, want)
+				// The first would tell a continued turn to try again.
+				stored := st.approval.IsErr.Bool
+				if want := tc.Refused && !tc.Open; stored != want {
+					t.Errorf("stored is_err = %v, want %v", stored, want)
+				}
+				resume := store.ApprovalResumeInputText([]store.ApprovalResumeItem{{ID: "ap-1", ToolName: editTool, Outcome: store.ApprovalResumeOutcomeApproved, IsErr: stored}})
+				if got := strings.Contains(resume, "and retry or recover"); got != (tc.Refused && !tc.Open) {
+					t.Errorf("the continued turn is told %q", resume)
+				}
+				patrol := map[bool]string{true: "outcome unknown", false: "failed"}[tc.Open]
+				if !tc.Refused {
+					patrol = "ran"
 				}
 				row := st.approval
 				row.ResultText = st.result
 				old := row
 				old.IsErr = sql.NullBool{Valid: true}
 				for name, a := range map[string]*store.Approval{"new row": &row, "old row": &old} {
+					// An old row of a refusal that is not open has no error flag,
+					// and reads the same.
+					if got := settledApprovalOutcome(*a); !strings.HasPrefix(got, "approved, "+patrol+"; result") {
+						t.Errorf("%s: the patrol's line reads %q, want %q", name, got, patrol)
+					}
 					if got := s.formatResolvedApprovalCards([]store.Approval{*a}, "c1", false, false)[0]["is_err"]; got != tc.Refused {
 						t.Errorf("%s: a reload reads is_err %v, want %v", name, got, tc.Refused)
 					}
@@ -110,6 +130,42 @@ func TestApprovedEmail_RefusedWithALongAnswerStaysRefused(t *testing.T) {
 	}
 	if got := s.approvalClientState(&st.approval)["is_err"]; got != true {
 		t.Errorf("a reload reads is_err %v", got)
+	}
+}
+
+// A refusal that leaves open whether the email went out is not stored as an
+// error, so its answer must stay readable however long it is.
+func TestApprovedEmail_LongOpenRefusalStaysReadable(t *testing.T) {
+	long := strings.Repeat("the queue is full ", 20_000)
+	for name, answer := range map[string]string{
+		"a 5xx":                  `{"status_code":503,"error":"` + long + `"}`,
+		"a 5xx written as text":  `{"status_code":"503 Busy","error":{"message":"` + long + `"}}`,
+		"a timeout at the end":   `{"error":"` + long + `timed out"}`,
+		"a code and long detail": `{"success":false,"error_code":"ses_outcome_unknown","detail":"` + long + `"}`,
+	} {
+		for _, body := range []string{`{"approved":true}`, `{"approved":true,"email_edits":{"subject":"Weekly numbers","body":"Hi Alice"}}`} {
+			t.Run(name, func(t *testing.T) {
+				s, st, child := editServer(t, editStagedArgs)
+				child.answer = answer
+				if got := replyOf(t, postNarrowApproval(t, s, body).Body.Bytes()); got["is_err"] != true {
+					t.Fatalf("reply is_err = %v", got["is_err"])
+				}
+				if st.approval.IsErr.Bool {
+					t.Error("stored as an error, which tells a continued turn to try again")
+				}
+				row := st.approval
+				row.ResultText = st.result
+				if got := s.approvalClientState(&row)["is_err"]; got != true {
+					t.Errorf("a reload reads is_err %v", got)
+				}
+				if got := settledApprovalOutcome(row); !strings.HasPrefix(got, "approved, outcome unknown; result") {
+					t.Errorf("the patrol's line reads %q", got)
+				}
+				if len(st.result) > 2000 {
+					t.Errorf("stored %d bytes", len(st.result))
+				}
+			})
+		}
 	}
 }
 
@@ -149,6 +205,7 @@ func TestPatrolLines_ARefusedEmailDidNotRun(t *testing.T) {
 		`{"status_code":202}`:                       "",
 		`{"status_code":400,"error":"no such box"}`: "failed",
 		`{"status_code":503}`:                       "outcome unknown",
+		`{"error":"Read timeout on endpoint URL"}`:  "outcome unknown",
 	} {
 		card := settledApprovalOutcome(store.Approval{ToolName: editTool, Status: "approved", ResultText: answer, IsErr: sql.NullBool{Valid: true}})
 		if w := want; !strings.HasPrefix(card, "approved, "+map[bool]string{true: "ran", false: w}[w == ""]+"; result") {

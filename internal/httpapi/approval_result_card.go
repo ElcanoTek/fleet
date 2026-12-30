@@ -646,7 +646,7 @@ func (a *approvalStager) RecordActionResult(toolName, toolCallID, rawInput, resu
 		// as text, say) but that says the email did not go out: the record says
 		// what the result in the transcript does.
 		outcome = agentcore.ActionFailed
-		if emailRefusalOpen(resultText) {
+		if emailRefusalOpen(toolName, resultText) {
 			outcome = agentcore.ActionOutcomeUnknown
 		}
 	}

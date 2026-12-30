@@ -243,12 +243,24 @@ covers `send_email` and `send_template_email` tools only; another approved tool'
 answer is not read this way.
 
 A refusal is stored as an error on the approval and in the history the model
-reads. A provider's own error (5xx) is not: the email may have gone out, and an
-error there tells a turn that continues after the approval to try again. The card
-says **Send failed** for it too.
+reads. One that leaves open whether the email went out is not, because an error
+there tells a turn that continues after the approval to try again. The rule is the
+one that keeps a run from sending the same email twice
+(`agentcore.ClassifyToolOutcome`): a timeout, a dropped connection, a code for an
+unknown outcome (`ses_outcome_unknown`), or a provider's own error (5xx). Two more
+count here: a 5xx written as text, and `"status_code": 0` with no error, a sender
+that got no answer and does not say why. The card says **Send failed** for these
+too, and a patrol's list of its earlier emails says "outcome unknown". An export and
+the administrator's transcript read the stored outcome, so they show the
+provider's answer without an error label.
+
+An answer longer than the output limit is cut when it is stored. A cut answer
+cannot be read again, so an open refusal that would be cut is stored as a short
+answer instead: the status, the start of the error, and a note that the email may
+have gone out.
 
 An email that went without asking keeps its own words: **Send failed** for a
-refusal, **Email may have been sent** for a 5xx.
+refusal, **Email may have been sent** for one that leaves it open.
 
 ## Resolved cards survive reload
 

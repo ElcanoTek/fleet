@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
+	"github.com/ElcanoTek/fleet/internal/truncate"
 )
 
 // An email provider that refuses an email answers its tool call normally, with
@@ -29,32 +30,70 @@ func emailSendRefused(toolName, text string) bool {
 	if !agentcore.IsOutboundEmailTool(toolName) {
 		return false
 	}
-	refused, _ := readEmailSendAnswer(text)
-	return refused
+	return readEmailSendAnswer(text).refused
 }
 
 // emailRefusalOpen reports whether a refusal leaves open whether the email went
-// out: a provider's error of its own (5xx) may come after it took the message.
-func emailRefusalOpen(text string) bool {
-	refused, status := readEmailSendAnswer(text)
-	return refused && status >= 500
+// out: a timeout, a dropped connection, a code for an unknown outcome or a
+// provider's error of its own (5xx) may come after it took the message. The
+// rule is agentcore's, the one that refuses to send again in a run, plus two
+// answers it does not read as open: a 5xx written as text, and status 0 with no
+// error, a sender that got no answer and does not say why.
+func emailRefusalOpen(toolName, text string) bool {
+	a := readEmailSendAnswer(text)
+	return a.refused && (a.status >= 500 || (a.hasStatus && a.status == 0 && !a.hasError) ||
+		agentcore.ClassifyToolOutcome(agentcore.ToolResultFacts{Tool: toolName, Text: text, IsErr: true}) == agentcore.OutcomeUnknown)
 }
 
-// readEmailSendAnswer reads an email sender's answer: whether it says the email
-// did not go out, and the provider's status, 0 when it gives none.
-func readEmailSendAnswer(text string) (refused bool, status int) {
+// maxShortEmailErrorRunes is what shortOpenEmailAnswer keeps of the error.
+const maxShortEmailErrorRunes = 300
+
+// shortOpenEmailAnswer is an open refusal too long to store whole, as a short
+// answer of the same shape. A cut answer cannot be read again, and the stored
+// flag does not say an open refusal failed, so the card would read as sent
+// after a reload.
+func shortOpenEmailAnswer(text string) string {
+	var p map[string]json.RawMessage
+	_ = json.Unmarshal([]byte(text), &p) // refused, so it is an object
+	short := map[string]any{"success": false, "note": "outcome_unknown: the email may have gone out. Fleet shortened this answer."}
+	if status, ok := emailAnswerStatus(p["status_code"]); ok {
+		short["status_code"] = status
+	}
+	if emailAnswerHasError(p["error"]) {
+		var reason struct{ Message string }
+		msg := string(p["error"])
+		if json.Unmarshal(p["error"], &msg) != nil && json.Unmarshal(p["error"], &reason) == nil && reason.Message != "" {
+			msg = reason.Message
+		}
+		short["error"] = truncate.Runes(msg, maxShortEmailErrorRunes, "…")
+	}
+	out, _ := json.Marshal(short) // strings, a number and a bool
+	return string(out)
+}
+
+// emailSendAnswer is what an email sender's answer says.
+type emailSendAnswer struct {
+	refused   bool // the email did not go out
+	hasError  bool
+	hasStatus bool
+	status    int // the provider's, 0 when it gives none
+}
+
+func readEmailSendAnswer(text string) emailSendAnswer {
 	// A map, not a struct: a struct field also takes a name in another case,
 	// which the web's reading does not.
 	var p map[string]json.RawMessage
 	if json.Unmarshal([]byte(text), &p) != nil {
-		return false, 0
+		return emailSendAnswer{}
 	}
-	status, hasStatus := emailAnswerStatus(p["status_code"])
+	a := emailSendAnswer{hasError: emailAnswerHasError(p["error"])}
+	a.status, a.hasStatus = emailAnswerStatus(p["status_code"])
 	var success *bool
 	if json.Unmarshal(p["success"], &success) != nil {
 		success = nil
 	}
-	return emailAnswerHasError(p["error"]) || (success != nil && !*success) || (hasStatus && (status < 200 || status >= 300)), status
+	a.refused = a.hasError || (success != nil && !*success) || (a.hasStatus && (a.status < 200 || a.status >= 300))
+	return a
 }
 
 // emailAnswerStatus reads status_code: a number, or text that starts with a

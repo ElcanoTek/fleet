@@ -2920,7 +2920,8 @@ func (s *Server) executeClaimedApproval(execCtx context.Context, user, convID, a
 		narrowed = n
 	}
 	var governed string
-	resultText, isErr, governed = governApprovalResultWithTrailer(execCtx, approval, resultText, isErr, approvalTrailer(narrowed, approvalResultNotes(execCtx, approval, resultText, toolErr, stopped)...))
+	trailer := approvalTrailer(narrowed, approvalResultNotes(execCtx, approval, resultText, toolErr, stopped)...)
+	resultText, isErr, governed = governApprovalResultWithTrailer(execCtx, approval, resultText, isErr, trailer)
 	// A sender that answered, to say the email did not go out, is a failure too
 	// (approval_email_outcome.go). Read from the whole answer: the stored one
 	// may be cut. The row and the model's history say so as well, but for a
@@ -2928,7 +2929,17 @@ func (s *Server) executeClaimedApproval(execCtx context.Context, user, convID, a
 	// a continued turn to try again, which could send it twice. The answer
 	// itself says it, and approvalOutcomeFlags reads that.
 	refused := toolErr == nil && emailSendRefused(approval.ToolName, text)
-	recordedErr := isErr || (refused && !emailRefusalOpen(text))
+	open := refused && emailRefusalOpen(approval.ToolName, text)
+	if open && !isErr {
+		own := resultText
+		if trailer != "" {
+			own, _ = store.SplitFleetNotes(resultText)
+		}
+		if !emailSendRefused(approval.ToolName, own) { // cut, so stored short instead
+			resultText, isErr, _ = governApprovalResultWithTrailer(execCtx, approval, shortOpenEmailAnswer(text), false, trailer)
+		}
+	}
+	recordedErr := isErr || (refused && !open)
 	isErr = isErr || refused
 	// A tool in critical_tool_result_cards: the outcome card its own result
 	// carries, stored on the still-executing row just before the outcome, so
