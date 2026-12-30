@@ -171,6 +171,14 @@ RestartSec=5s
 # Ctrl-C) is the immediate path.
 KillSignal=SIGTERM
 TimeoutStopSec=330s
+# SIGTERM goes to fleet alone; whatever is left once it has exited is SIGKILLed
+# at once. The default (control-group) also signals every child at the start of
+# the drain: it cuts off the connectors and sandbox commands the draining turns
+# still use, and it can hang the stop. A rootless `podman` re-execs itself, and
+# a parent that dies of that SIGTERM before it releases its child leaves the
+# child waiting forever with SIGTERM ignored and SIGABRT blocked, so systemd
+# waited out TimeoutStopSec twice (11 minutes down) before it sent SIGKILL.
+KillMode=mixed
 
 # ── Service identity + rootless-Podman sandbox ──
 # Runs as a DEDICATED fixed system user, NOT DynamicUser. The execution sandbox is

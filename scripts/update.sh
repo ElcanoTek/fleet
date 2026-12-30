@@ -1579,6 +1579,18 @@ if command -v systemctl >/dev/null 2>&1; then
         NEED_DAEMON_RELOAD=1
       fi
     fi
+    # Add KillMode=mixed to a unit that sets no KillMode=, even when
+    # --adopt-units is not set: under systemd's default a leftover `podman`
+    # child can hold the stop for twice TimeoutStopSec (deploy/fleet.service
+    # says how). An operator's own KillMode= is kept.
+    if [[ "$unit" == "fleet.service" && "$DRY_RUN" != "1" ]] \
+      && grep -q '^TimeoutStopSec=' "$installed" 2>/dev/null \
+      && ! grep -q '^KillMode=' "$installed" 2>/dev/null; then
+      if sed -i 's/^TimeoutStopSec=.*$/&\nKillMode=mixed/' "$installed" 2>/dev/null; then
+        ok "migrated $installed: added KillMode=mixed (a stop no longer waits for leftover child processes)"
+        NEED_DAEMON_RELOAD=1
+      fi
+    fi
     # Migrate pre-subgroup fleet.service units in place even when --adopt-units is
     # not set, so DelegateSubgroup=supervisor reaches existing boxes on `fleet update --yes`
     # and per-sandbox cgroup v2 memory/cpu/pids caps are enforced after step 5's restart.
