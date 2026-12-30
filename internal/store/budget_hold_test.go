@@ -42,7 +42,19 @@ func TestBudgetHold_KeepsPlaceAndReleasesPerChat(t *testing.T) {
 	if row, err := s.ClaimNextQueuedInput(ctx, a, "turn-d"); err != nil || row != nil {
 		t.Fatalf("a held row was claimed: %+v, %v", row, err)
 	}
-	if q, _, err := s.BudgetHolding(ctx, user); err != nil || q != 3 {
+	// Nor is a later one of the same sender, though nothing marks it: it may
+	// not overtake.
+	enqueue(t, s, a, "a3", "third", InputModeQueued)
+	if row, err := s.ClaimNextQueuedInput(ctx, a, "turn-d"); err != nil || row != nil {
+		t.Fatalf("a later input overtook the held ones: %+v, %v", row, err)
+	}
+	if behind, err := s.HasBudgetHeldInput(ctx, user, a); err != nil || !behind {
+		t.Errorf("held input in a = %v, %v", behind, err)
+	}
+	if behind, err := s.HasBudgetHeldInput(ctx, "other@example.com", a); err != nil || behind {
+		t.Errorf("the other sender has nothing held: %v, %v", behind, err)
+	}
+	if q, _, err := s.BudgetHolding(ctx, user, time.Now()); err != nil || q != 3 {
 		t.Errorf("holding %d queued (%v), want 3", q, err)
 	}
 	if err := s.ExtendBudgetHold(ctx, user, until+60); err != nil {
@@ -55,13 +67,33 @@ func TestBudgetHold_KeepsPlaceAndReleasesPerChat(t *testing.T) {
 	if n, err := s.ReleaseBudgetHold(ctx, user, a); err != nil || n != 2 {
 		t.Fatalf("release = %d, %v; want 2", n, err)
 	}
-	for _, want := range []string{"first", "second"} {
+	// Released and not run yet: listed first, no longer counted as held.
+	if holds, err := s.BudgetHeldInputs(ctx); err != nil || len(holds) != 2 || holds[0].ConversationID != a || holds[0].Until != 0 {
+		t.Errorf("after the release: %+v, %v", holds, err)
+	}
+	if q, _, err := s.BudgetHolding(ctx, user, time.Now()); err != nil || q != 1 {
+		t.Errorf("holding %d queued after the release (%v), want 1", q, err)
+	}
+	for _, want := range []string{"first", "second", "third"} {
 		if row, err := s.ClaimNextQueuedInput(ctx, a, "turn-"+want); err != nil || row == nil || row.Message != want {
 			t.Fatalf("after release claimed %+v, %v; want %q", row, err, want)
 		}
 	}
 	if row, err := s.ClaimNextQueuedInput(ctx, b, "turn-e"); err != nil || row != nil {
 		t.Fatalf("the other chat was released too: %+v, %v", row, err)
+	}
+}
+
+// The budgets page counts the patrols and timers that miss a run before the
+// budget opens, not every active one.
+func TestBudgetHolding_CountsPatrolsDueBeforeItOpens(t *testing.T) {
+	t.Parallel()
+	f := newRecurringPatrol(t)
+	next := time.Unix(f.schedule().NextRunAt, 0)
+	for opens, want := range map[time.Time]int{next.Add(time.Minute): 1, next: 0, next.Add(-time.Minute): 0} {
+		if _, n, err := f.s.BudgetHolding(f.ctx, patrolOwner, opens); err != nil || n != want {
+			t.Errorf("opens %v from its next run: %d patrols (%v), want %d", opens.Sub(next), n, err, want)
+		}
 	}
 }
 

@@ -9,12 +9,19 @@ import (
 // at its limit stays queued, in its place, stamped with when the budget opens;
 // the drain passes over it. The stamp is per sender and chat, so in a
 // Multiplayer chat another participant's inputs go on.
+//
+// budget_held_until has three states: NULL, an ordinary input; a time, held;
+// 0, released. A release does not go back to NULL because the row is then owed
+// a start that only the releasing process knows about: should it stop before
+// it starts the chat's queue, nothing would tell the row from the ordinary
+// ones a restart leaves waiting on purpose (docs/INPUT-QUEUE.md).
 
 // BudgetHold is one sender's held inputs in one chat.
 type BudgetHold struct {
 	UserEmail      string
 	ConversationID string
-	// Until is when the budget was last seen to open (Unix seconds).
+	// Until is when the budget was last seen to open (Unix seconds); 0 for
+	// inputs released already that have not run yet.
 	Until int64
 }
 
@@ -31,14 +38,15 @@ func (s *Store) HoldInputsForBudget(ctx context.Context, row InputQueueRow, unti
 	return err
 }
 
-// BudgetHeldInputs lists every hold, the one waiting longest first.
+// BudgetHeldInputs lists every hold: a chat already released first, then the
+// one waiting longest.
 func (s *Store) BudgetHeldInputs(ctx context.Context) ([]BudgetHold, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT user_email, conversation_id, MAX(budget_held_until)
 		   FROM chat_input_queue
 		  WHERE state = 'queued' AND budget_held_until IS NOT NULL
 		  GROUP BY user_email, conversation_id
-		  ORDER BY MIN(accepted_seq) NULLS FIRST, conversation_id`)
+		  ORDER BY (MAX(budget_held_until) = 0) DESC, MIN(accepted_seq) NULLS FIRST, conversation_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -66,12 +74,14 @@ func (s *Store) ExtendBudgetHold(ctx context.Context, userEmail string, until in
 	return err
 }
 
-// ReleaseBudgetHold makes the inputs userEmail has held in one chat ordinary
-// queued ones again, and reports how many. The caller kicks the drain.
+// ReleaseBudgetHold lets the inputs userEmail has held in one chat run, and
+// reports how many. The caller starts the chat's queue on every way out; the
+// rows stay marked as released (0), so BudgetHeldInputs finds them should it
+// not get to.
 func (s *Store) ReleaseBudgetHold(ctx context.Context, userEmail, convID string) (int, error) {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE chat_input_queue SET budget_held_until = NULL, updated_at = $3
-		  WHERE user_email = $1 AND conversation_id = $2 AND budget_held_until IS NOT NULL`,
+		`UPDATE chat_input_queue SET budget_held_until = 0, updated_at = $3
+		  WHERE user_email = $1 AND conversation_id = $2 AND state = 'queued' AND budget_held_until > 0`,
 		userEmail, convID, time.Now().Unix())
 	if err != nil {
 		return 0, err
@@ -80,15 +90,29 @@ func (s *Store) ReleaseBudgetHold(ctx context.Context, userEmail, convID string)
 	return int(n), err
 }
 
+// HasBudgetHeldInput reports whether userEmail has an input in this chat that
+// a budget held and that has not started, released or not: one a new message of
+// theirs must go behind. A claimed row counts, since its turn may not be
+// registered yet.
+func (s *Store) HasBudgetHeldInput(ctx context.Context, userEmail, convID string) (bool, error) {
+	var held bool
+	err := s.db.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM chat_input_queue
+		  WHERE user_email = $1 AND conversation_id = $2
+		    AND state IN ('queued', 'running') AND budget_held_until IS NOT NULL)`,
+		userEmail, convID).Scan(&held)
+	return held, err
+}
+
 // BudgetHolding counts what a budget at its limit holds in one account's
-// chats, for the budgets page: queued inputs it holds, and the active patrols
-// and timers whose slots it skips.
-func (s *Store) BudgetHolding(ctx context.Context, userEmail string) (queued, patrols int, err error) {
+// chats until it opens, for the budgets page: queued inputs, and the active
+// patrols and timers with a run due before then. One due later misses nothing.
+func (s *Store) BudgetHolding(ctx context.Context, userEmail string, opens time.Time) (queued, patrols int, err error) {
 	err = s.db.QueryRowContext(ctx,
 		`SELECT (SELECT count(*) FROM chat_input_queue
-		          WHERE user_email = $1 AND state = 'queued' AND budget_held_until IS NOT NULL),
+		          WHERE user_email = $1 AND state = 'queued' AND budget_held_until > 0),
 		        (SELECT count(*) FROM `+chatSchedulesTable+`
-		          WHERE user_email = $1 AND status = 'active')`,
-		userEmail).Scan(&queued, &patrols)
+		          WHERE user_email = $1 AND status = 'active' AND next_run_at < $2)`,
+		userEmail, opens.Unix()).Scan(&queued, &patrols)
 	return queued, patrols, err
 }

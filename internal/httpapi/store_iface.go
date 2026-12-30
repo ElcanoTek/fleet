@@ -156,6 +156,7 @@ type chatStore interface {
 	BudgetHeldInputs(ctx context.Context) ([]store.BudgetHold, error)
 	ExtendBudgetHold(ctx context.Context, userEmail string, until int64) error
 	ReleaseBudgetHold(ctx context.Context, userEmail, convID string) (int, error)
+	HasBudgetHeldInput(ctx context.Context, userEmail, convID string) (bool, error)
 	BindInputTurn(ctx context.Context, id, turnID string) (bool, error)
 	LookupInput(ctx context.Context, convID, clientID string) (*store.InputQueueRow, error)
 	SentInputs(ctx context.Context, userEmail, convID string, clientIDs []string) (map[string]store.SentInput, error)

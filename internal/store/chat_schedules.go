@@ -1284,6 +1284,18 @@ func ChatScheduleInputKey(fire models.ChatScheduleFire) string {
 	return fmt.Sprintf("%s%s:%d:%s-%s", ChatPatrolInputKeyPrefix, fire.ScheduleID, fire.RunNumber, kind, fire.FireID)
 }
 
+// heldByBudget settles a fire whose person's budget holds new work
+// (docs/BUDGETS.md): a scheduled slot is skipped, Run now is refused.
+func heldByBudget(fire models.ChatScheduleFire) models.ChatScheduleDelivery {
+	d := models.ChatScheduleDelivery{
+		Outcome: models.ChatScheduleBusy, Reason: models.ChatScheduleBusyBudget, OpensAt: fire.BudgetOpensAt,
+	}
+	if fire.Trigger == models.ChatScheduleTriggerManual {
+		d.Outcome = models.ChatScheduleRejected
+	}
+	return d
+}
+
 // DeliverChatScheduleFire is the chat side of a chat schedule fire claimed by
 // the scheduler: it enqueues the patrol or timer turn into the conversation's
 // input queue, in one transaction that locks the conversation (the same lock
@@ -1408,17 +1420,10 @@ func (s *Store) DeliverChatScheduleFire(ctx context.Context, fire models.ChatSch
 	}
 
 	if fire.BudgetOpensAt > 0 {
-		// The person's budget holds new work (docs/BUDGETS.md): a scheduled
-		// slot is skipped, Run now is refused. Before the checks below, so
-		// the slot says the reason that decides it: a patrol turn the same
-		// budget holds in the queue would otherwise be given as the reason.
-		d := models.ChatScheduleDelivery{
-			Outcome: models.ChatScheduleBusy, Reason: models.ChatScheduleBusyBudget, OpensAt: fire.BudgetOpensAt,
-		}
-		if manual {
-			d.Outcome = models.ChatScheduleRejected
-		}
-		return d, tx.Commit()
+		// Before the checks below, so the slot says the reason that decides
+		// it: a patrol turn the same budget holds in the queue would
+		// otherwise be given as the reason.
+		return heldByBudget(fire), tx.Commit()
 	}
 
 	busy := func(reason string) models.ChatScheduleDelivery {
@@ -1549,7 +1554,7 @@ func (s *Store) ListQueuedPatrolConversations(ctx context.Context) ([]string, er
 		   FROM chat_input_queue
 		  WHERE state = 'queued'
 		    AND mode IN ('patrol', 'admin')
-		    AND budget_held_until IS NULL
+		    AND COALESCE(budget_held_until, 0) = 0
 		  ORDER BY conversation_id ASC
 		  LIMIT 25`,
 	)

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -111,10 +112,11 @@ func queuedRows(t *testing.T, s *Server, user, convID string) []store.InputQueue
 	return rows
 }
 
-// holdOne queues message behind a running turn of user's, closes the budget,
+// holdOne queues message behind a running turn of Alice's, closes the budget,
 // ends the turn, and waits until the queued message is held.
-func holdOne(t *testing.T, s *Server, eng *gatedEngine, g *switchGate, user, convID, message string) {
+func holdOne(t *testing.T, s *Server, eng *gatedEngine, g *switchGate, convID, message string) {
 	t.Helper()
+	const user = budgetAlice
 	go postChatJSON(t, s, user, map[string]any{"message": "running " + message, "conversation_id": convID})
 	<-eng.started
 	if w := postChatJSON(t, s, user, map[string]any{"message": message, "conversation_id": convID, "input_id": "in-" + message}); w.Code != http.StatusAccepted {
@@ -216,7 +218,7 @@ func TestBudget_QueuedMessageIsHeldNotLost(t *testing.T) {
 	g := newSwitchGate()
 	s, eng := budgetServer(t, g)
 	conv := budgetChat(t, s, budgetAlice)
-	holdOne(t, s, eng, g, budgetAlice, conv, "later")
+	holdOne(t, s, eng, g, conv, "later")
 	if eng.turns.Load() != 1 || eng.cancelled.Load() != 0 {
 		t.Fatalf("%d turns, %d cancelled; want the running one finished and no other", eng.turns.Load(), eng.cancelled.Load())
 	}
@@ -249,10 +251,10 @@ func TestBudget_HeldMessagesGoOnOneChatAtATime(t *testing.T) {
 	g := newSwitchGate()
 	s, eng := budgetServer(t, g)
 	first, second := budgetChat(t, s, budgetAlice), budgetChat(t, s, budgetAlice)
-	holdOne(t, s, eng, g, budgetAlice, first, "one")
+	holdOne(t, s, eng, g, first, "one")
 	g.open(budgetAlice)
 	// The first stays held while the second is prepared: only a pass releases.
-	holdOne(t, s, eng, g, budgetAlice, second, "two")
+	holdOne(t, s, eng, g, second, "two")
 	ctx := context.Background()
 
 	s.KickQueuedChatScheduleTurns(ctx)
@@ -285,13 +287,166 @@ func TestBudget_HeldMessagesGoOnOneChatAtATime(t *testing.T) {
 	waitFor(t, "the second to finish", func() bool { return len(queuedRows(t, s, budgetAlice, second)) == 0 })
 }
 
+// userTexts is what was said in a chat, in the order it ran.
+func userTexts(t *testing.T, s *Server, convID string) []string {
+	t.Helper()
+	h, err := s.concreteStore(t).LoadHistory(t.Context(), convID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range h {
+		if e.Role != "user" {
+			continue
+		}
+		var c struct{ Text string }
+		if err := json.Unmarshal(e.Content, &c); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, c.Text)
+	}
+	return out
+}
+
+// holdTwo leaves "a" and "b" held in one chat of Alice's, in that order.
+func holdTwo(t *testing.T, s *Server, eng *gatedEngine, g *switchGate, convID string) []store.InputQueueRow {
+	t.Helper()
+	go postChatJSON(t, s, budgetAlice, map[string]any{"message": "running", "conversation_id": convID})
+	<-eng.started
+	for _, m := range []string{"a", "b"} {
+		if w := postChatJSON(t, s, budgetAlice, map[string]any{"message": m, "conversation_id": convID, "input_id": "in-" + m}); w.Code != http.StatusAccepted {
+			t.Fatalf("queue %s: %d %s", m, w.Code, w.Body.String())
+		}
+	}
+	g.close(budgetAlice)
+	eng.release <- struct{}{}
+	waitFor(t, "both to be held", func() bool {
+		rows := queuedRows(t, s, budgetAlice, convID)
+		return len(rows) == 2 && rows[0].BudgetHeldUntil > 0 && rows[1].BudgetHeldUntil > 0
+	})
+	return queuedRows(t, s, budgetAlice, convID)
+}
+
+// Send now on a message removed in another tab releases the chat's other held
+// ones on its way to saying so. They run; nothing is left waiting unmarked.
+func TestBudget_SendNowOnARemovedMessageStartsTheOthers(t *testing.T) {
+	t.Parallel()
+	g := newSwitchGate()
+	s, eng := budgetServer(t, g)
+	conv := budgetChat(t, s, budgetAlice)
+	rows := holdTwo(t, s, eng, g, conv)
+	h := s.Routes()
+	if w := do(t, h, http.MethodDelete, "/conversations/"+conv+"/queue/"+rows[0].ID, nil, budgetAlice); w.Code != http.StatusNoContent {
+		t.Fatalf("remove = %d", w.Code)
+	}
+	g.open(budgetAlice)
+	eng.release <- struct{}{}
+	if w := do(t, h, http.MethodPost, "/conversations/"+conv+"/queue/"+rows[0].ID+"/send-now", nil, budgetAlice); w.Code != http.StatusConflict {
+		t.Fatalf("Send now on the removed message = %d, want 409", w.Code)
+	}
+	waitFor(t, "the other message to run", func() bool {
+		return len(queuedRows(t, s, budgetAlice, conv)) == 0 && slices.Equal(userTexts(t, s, conv), []string{"running", "b"})
+	})
+}
+
+// Send now runs the message it names first, and the other one it released
+// after it.
+func TestBudget_SendNowRunsItsMessageFirst(t *testing.T) {
+	t.Parallel()
+	g := newSwitchGate()
+	s, eng := budgetServer(t, g)
+	conv := budgetChat(t, s, budgetAlice)
+	rows := holdTwo(t, s, eng, g, conv)
+	g.open(budgetAlice)
+	eng.release <- struct{}{}
+	eng.release <- struct{}{}
+	if w := do(t, s.Routes(), http.MethodPost, "/conversations/"+conv+"/queue/"+rows[1].ID+"/send-now", nil, budgetAlice); w.Code != http.StatusOK {
+		t.Fatalf("Send now = %d %s", w.Code, w.Body.String())
+	}
+	waitFor(t, "both to run", func() bool { return len(userTexts(t, s, conv)) == 3 })
+	if got := userTexts(t, s, conv); !slices.Equal(got, []string{"running", "b", "a"}) {
+		t.Errorf("ran %q", got)
+	}
+}
+
+// A chat released by a process that stopped before it started the queue is
+// started by the next pass, also after a restart put the rows back. An
+// ordinary queued message is not: a restart leaves those for the person
+// (docs/INPUT-QUEUE.md).
+func TestBudget_AReleaseThatWasNeverStartedGoesOn(t *testing.T) {
+	t.Parallel()
+	g := newSwitchGate()
+	s, eng := budgetServer(t, g)
+	st := s.concreteStore(t)
+	conv, plain := budgetChat(t, s, budgetAlice), budgetChat(t, s, budgetBob)
+	holdOne(t, s, eng, g, conv, "later")
+	if _, _, err := st.EnqueueInput(t.Context(), store.InputQueueRow{ID: "iq-plain", ConversationID: plain, UserEmail: budgetBob,
+		ClientInputID: "plain", Message: "ordinary", Attachments: "[]", Mode: store.InputModeQueued}); err != nil {
+		t.Fatal(err)
+	}
+	g.open(budgetAlice)
+	if n, err := st.ReleaseBudgetHold(t.Context(), budgetAlice, conv); err != nil || n != 1 {
+		t.Fatalf("release = %d, %v", n, err)
+	}
+	if row, err := st.ClaimNextQueuedInput(t.Context(), conv, store.ClaimTurnPrefix+"lost"); err != nil || row == nil {
+		t.Fatalf("claim = %+v, %v", row, err)
+	}
+	if _, _, _, err := st.RecoverInputQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	eng.release <- struct{}{}
+	s.KickQueuedChatScheduleTurns(context.Background())
+	waitFor(t, "the released message to run", func() bool {
+		return slices.Equal(userTexts(t, s, conv), []string{"running later", "later"})
+	})
+	if rows := queuedRows(t, s, budgetBob, plain); len(rows) != 1 || rows[0].State != store.InputStateQueued {
+		t.Errorf("the ordinary message = %+v, want it left waiting", rows)
+	}
+}
+
+// Once the budget is open, a new message in a chat with held ones goes behind
+// them, also as a steer, and starts that chat at once although another chat of
+// the person has waited longer. Someone with nothing held there sends directly.
+func TestBudget_ANewMessageGoesBehindHeldOnes(t *testing.T) {
+	t.Parallel()
+	g := newSwitchGate()
+	s, eng := budgetServer(t, g)
+	longer, conv := budgetChat(t, s, budgetAlice), budgetChat(t, s, budgetAlice)
+	holdOne(t, s, eng, g, longer, "elsewhere")
+	g.open(budgetAlice)
+	holdOne(t, s, eng, g, conv, "older")
+	g.open(budgetAlice)
+	w := postChatJSON(t, s, budgetAlice, map[string]any{"message": "newer", "conversation_id": conv, "input_id": "n1", "mode": "steer"})
+	var ack struct {
+		Input struct{ Mode string } `json:"input"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &ack); err != nil || w.Code != http.StatusAccepted || ack.Input.Mode != store.InputModeQueued {
+		t.Fatalf("new message = %d %s, want it queued", w.Code, w.Body.String())
+	}
+	<-eng.started
+	eng.release <- struct{}{}
+	<-eng.started
+	eng.release <- struct{}{}
+	waitFor(t, "both to run", func() bool { return len(userTexts(t, s, conv)) == 3 })
+	if got := userTexts(t, s, conv); !slices.Equal(got, []string{"running older", "older", "newer"}) {
+		t.Errorf("ran %q, want the held message first", got)
+	}
+	if rows := queuedRows(t, s, budgetAlice, longer); len(rows) != 1 || rows[0].BudgetHeldUntil == 0 {
+		t.Errorf("the other chat = %+v, want it still held for its own turn", rows)
+	}
+	eng.release <- struct{}{}
+	if w := postChatJSON(t, s, budgetAlice, map[string]any{"message": "direct", "conversation_id": conv}); w.Code != http.StatusOK {
+		t.Errorf("a message with nothing held before it = %d, want it to start its turn", w.Code)
+	}
+}
+
 // An account disabled while its message was held starts nothing.
 func TestBudget_DisabledAccountIsNotReleased(t *testing.T) {
 	t.Parallel()
 	g := newSwitchGate()
 	s, eng := budgetServer(t, g)
 	conv := budgetChat(t, s, budgetAlice)
-	holdOne(t, s, eng, g, budgetAlice, conv, "later")
+	holdOne(t, s, eng, g, conv, "later")
 	if _, err := s.concreteStore(t).Identity().DB().Exec(`UPDATE core.users SET enabled = FALSE WHERE email = $1`, budgetAlice); err != nil {
 		t.Fatal(err)
 	}

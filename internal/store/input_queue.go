@@ -93,8 +93,9 @@ type InputQueueRow struct {
 	PatrolFullHistory bool
 	// BudgetHeldUntil is set while the sender's budget holds the row
 	// (docs/BUDGETS.md): when the budget's window ends (Unix seconds). The
-	// row is queued and keeps its place, but no drain claims it until
-	// ReleaseBudgetHold clears this. 0 when nothing holds it.
+	// row is queued and keeps its place, but no drain claims it, nor a later
+	// one of the same sender, until ReleaseBudgetHold sets this to 0. 0 when
+	// nothing holds it.
 	BudgetHeldUntil int64
 }
 
@@ -411,12 +412,12 @@ func (s *Store) InputsAhead(ctx context.Context, id string) (ahead int, inLine b
 		`SELECT (SELECT count(*) FROM chat_input_queue q
 		          WHERE q.conversation_id = me.conversation_id
 		            AND q.state = 'queued' AND q.mode <> 'direct' AND q.stop_requested_at IS NULL
-		            AND q.budget_held_until IS NULL
+		            AND COALESCE(q.budget_held_until, 0) = 0
 		            AND (q.position, q.created_at, q.id) < (me.position, me.created_at, me.id))
 		   FROM chat_input_queue me
 		  WHERE me.id = $1
 		    AND me.state = 'queued' AND me.mode <> 'direct' AND me.stop_requested_at IS NULL
-		    AND me.budget_held_until IS NULL`,
+		    AND COALESCE(me.budget_held_until, 0) = 0`,
 		id).Scan(&ahead)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
@@ -432,8 +433,9 @@ func (s *Store) InputsAhead(ctx context.Context, id string) (ahead int, inLine b
 // drainers safe without process-level coordination; nil means the queue is
 // empty. A row a Stop by key stamped (stop_requested_at) is never claimed:
 // it is cancelled instead, as the Stop that stamped it would have withdrawn it.
-// A row its sender's budget holds is passed over, so another participant's
-// input behind it still runs.
+// A row its sender's budget holds is passed over, and with it every later one
+// of the same sender: nothing of theirs overtakes it, while another
+// participant's input behind it still runs.
 func (s *Store) ClaimNextQueuedInput(ctx context.Context, convID, turnID string) (*InputQueueRow, error) {
 	// A stamped row left queued (its Stop could not withdraw it and was not
 	// retried) is cancelled here rather than skipped for good: nothing would
@@ -446,9 +448,13 @@ func (s *Store) ClaimNextQueuedInput(ctx context.Context, convID, turnID string)
 	}
 	row := s.db.QueryRowContext(ctx,
 		`UPDATE chat_input_queue SET state = 'running', turn_id = $2, updated_at = $3
-		  WHERE id = (SELECT id FROM chat_input_queue
+		  WHERE id = (SELECT id FROM chat_input_queue q
 		               WHERE conversation_id = $1 AND state = 'queued' AND stop_requested_at IS NULL
-		                 AND budget_held_until IS NULL
+		                 AND NOT EXISTS (
+		                     SELECT 1 FROM chat_input_queue h
+		                      WHERE h.conversation_id = q.conversation_id AND h.user_email = q.user_email
+		                        AND h.state = 'queued' AND h.budget_held_until > 0
+		                        AND (h.position, h.created_at, h.id) <= (q.position, q.created_at, q.id))
 		               ORDER BY position, created_at, id LIMIT 1
 		                 FOR UPDATE SKIP LOCKED)
 		 RETURNING `+inputQueueColumns,

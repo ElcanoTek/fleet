@@ -157,6 +157,9 @@ func (s *Server) admitQueuedForBudget(ctx context.Context, convID string, row *s
 // turn of theirs is running: a budget that opens with ten chats waiting starts
 // one turn, not ten, and each further one is checked against what the turns
 // before it spent.
+//
+// A chat that was released and still has an input that has not run comes
+// first: whoever released it may have stopped before its queue was started.
 func (s *Server) releaseBudgetHolds(ctx context.Context) {
 	holds, err := s.store.BudgetHeldInputs(ctx)
 	if err != nil {
@@ -186,15 +189,59 @@ func (s *Server) releaseBudgetHolds(ctx context.Context) {
 			}
 			continue
 		}
-		n, err := s.store.ReleaseBudgetHold(ctx, h.UserEmail, h.ConversationID)
+		start, err := s.releaseBudgetHold(ctx, h.UserEmail, h.ConversationID)
 		if err != nil {
 			logging.From(ctx).Error("budget holds: release failed", "conv_id", safe.LogSafe(h.ConversationID), "err", safe.LogSafe(err.Error()))
 			continue
 		}
-		logging.From(ctx).Info("budget open again: held inputs go on", "conv_id", safe.LogSafe(h.ConversationID), "inputs", n)
-		s.emitQueueUpdate(ctx, h.UserEmail, h.ConversationID)
-		s.maybeDrainQueue(h.ConversationID)
+		start()
 	}
+}
+
+// releaseBudgetHold lets what user has held in one chat run. It is the one
+// place that releases, and start is the other half of it: the caller runs it on
+// every way out (defer it), because nothing else would start these inputs
+// before the scheduler's next pass. start is never nil.
+func (s *Server) releaseBudgetHold(ctx context.Context, user, convID string) (start func(), err error) {
+	n, err := s.store.ReleaseBudgetHold(ctx, user, convID)
+	if err != nil {
+		return func() {}, err
+	}
+	if n > 0 {
+		logging.From(ctx).Info("budget open again: held inputs go on", "conv_id", safe.LogSafe(convID), "inputs", n)
+		s.emitQueueUpdate(ctx, user, convID)
+	}
+	return func() { s.maybeDrainQueue(convID) }, nil
+}
+
+// goBehindHeld keeps the order within a chat: a new message of someone who has
+// inputs there that a budget held goes behind them, through the queue, and the
+// chat is released now rather than when its turn among their chats comes. Asked
+// only once the budget is known to be open. ok is false when the answer is
+// written.
+func (s *Server) goBehindHeld(w http.ResponseWriter, r *http.Request, user, convID string) (behind, ok bool) {
+	if s.budgetGate == nil {
+		return false, true
+	}
+	behind, err := s.store.HasBudgetHeldInput(r.Context(), user, convID)
+	if err == nil && behind {
+		_, err = s.releaseBudgetHold(r.Context(), user, convID)
+		// At once, not when this request ends: it may still be refused for a
+		// reason of its own, and the ones before it go on all the same.
+		s.rekickDrainAfter(convID, 0)
+	}
+	if err != nil {
+		writeInternalError(w, r, err)
+		return false, false
+	}
+	return behind, true
+}
+
+// mustQueue reports whether a submission waits its turn in the chat's queue
+// instead of starting one: a turn is running, or inputs a budget held go first.
+func (s *Server) mustQueue(convID string, req chatRequest) bool {
+	entry, ok := s.getInflight(convID)
+	return req.behindHeld || (ok && entry.IsRunning())
 }
 
 // hasRunningTurn reports whether a turn user sent is running in any chat.

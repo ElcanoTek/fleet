@@ -335,10 +335,15 @@ any legacy ties.
 **A row a budget holds.** When a row is about to run and its sender's budget
 is at its limit ([BUDGETS.md](BUDGETS.md)), it goes back to its place marked
 with `budget_held_until`, with the sender's other rows in that chat. The drain
-passes over held rows, so another participant's go on. The scheduler's pass
-releases them once the budget opens. **Send now** on a held row asks the budget
-again; removing it always works. A new message is not queued at the limit: it
-is refused with 402 and stays in the composer.
+passes over held rows and over later ones of the same sender, so another
+participant's go on and nothing of the sender's overtakes. The scheduler's pass
+releases them once the budget opens, which sets the mark to 0; it also starts a
+chat that has such a released row waiting and no running turn. An ordinary row
+(no mark) is not started by it, so what a restart leaves waiting still waits.
+**Send now** on a held row asks the budget again; removing it always works. A
+new message is not queued at the limit: it is refused with 402 and stays in the
+composer. Sent once the budget is open, in a chat with held rows of its sender,
+it goes behind them (never as a steer) and releases them at once.
 
 ## Getting a drained turn onto the screen
 

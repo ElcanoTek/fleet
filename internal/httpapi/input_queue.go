@@ -316,8 +316,9 @@ func (s *Server) handleBusySubmit(w http.ResponseWriter, r *http.Request, user s
 	mode := store.InputModeQueued
 	// Steering carries text only: attachments need the full turn-start
 	// multimodal path, so a steer submission with attachments downgrades to a
-	// queued follow-up (stated in the response).
-	if strings.EqualFold(req.Mode, "steer") && len(req.Attachments) == 0 {
+	// queued follow-up (stated in the response). So does one that goes behind
+	// inputs a budget held: the running turn would take it before them.
+	if strings.EqualFold(req.Mode, "steer") && len(req.Attachments) == 0 && !req.behindHeld {
 		mode = store.InputModeSteer
 	}
 	// The two ids are stored separately and never substituted for each other.
@@ -1038,11 +1039,13 @@ func (s *Server) handleQueueRoutes(w http.ResponseWriter, r *http.Request, user,
 		if s.refuseForBudget(w, r, user) {
 			return
 		}
-		if n, err := s.store.ReleaseBudgetHold(r.Context(), user, convID); err != nil {
+		start, err := s.releaseBudgetHold(r.Context(), user, convID)
+		// Also when this row turns out to be gone: the others it released go
+		// on. After the promotion below, so that this one runs first.
+		defer start()
+		if err != nil {
 			writeInternalError(w, r, err)
 			return
-		} else if n > 0 {
-			logging.From(r.Context()).Info("budget hold released by Send now", "conv_id", safe.LogSafe(convID), "inputs", n)
 		}
 		ok, err := s.store.PromoteQueuedInput(r.Context(), user, convID, inputID)
 		if err != nil {
