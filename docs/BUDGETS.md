@@ -152,8 +152,11 @@ last, so the time given is one at which trying again can work.
 
 **Cost.** Without a budget, a check is one indexed `SELECT` on `budgets`. With
 one, it reads one person's rows through an index on the account and the time
-(`turn_metrics`, `task_iterations`) instead of adding up everyone's:
-`PERF_LINE`
+(`turn_metrics`, `task_iterations`) instead of adding up everyone's. Measured
+on 2 million chat turns of 200 people over 60 days, the chat half of a check
+took 0.3 ms for a person with no turns in the window, 2 ms for 1,700 turns,
+10 ms for 12,000 and 52 ms for 52,000 in a month; adding up everyone for that
+month took 517 ms.
 
 ## Limits
 
