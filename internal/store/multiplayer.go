@@ -271,8 +271,9 @@ func (s *Store) mutateConversationMultiplayer(
 		return nil, err
 	}
 
-	multiplayer, nextParticipants, nextExcluded := mutate(curMultiplayer, scanEmailJSONArray(partRaw), scanEmailJSONArray(exclRaw))
-	if multiplayer && (archivedAt.Valid || lockdown) {
+	curParticipants, curExcluded := scanEmailJSONArray(partRaw), scanEmailJSONArray(exclRaw)
+	multiplayer, nextParticipants, nextExcluded := mutate(curMultiplayer, curParticipants, curExcluded)
+	if multiplayer && archivedAt.Valid {
 		return nil, ErrArchivedNotShareable
 	}
 	// Anyone explicitly excluded is removed from explicit participants so the
@@ -285,6 +286,16 @@ func (s *Store) mutateConversationMultiplayer(
 			}
 		}
 		nextParticipants = filtered
+	}
+	// A Lockdown chat is never opened to anyone: under FLEET_LOCKDOWN_ONLY
+	// that is every chat, including one made before the switch whose own
+	// column is false and whose Multiplayer settings predate it. Its owner may
+	// still narrow those (turn Multiplayer off, remove people), which is all
+	// the share dialog offers on such a chat; anything that would admit
+	// someone the stored settings did not is refused.
+	if multiplayer && (lockdown || s.lockdownOnly) &&
+		multiplayerWidens(curMultiplayer, curParticipants, curExcluded, nextParticipants, nextExcluded) {
+		return nil, ErrArchivedNotShareable
 	}
 
 	partJSON := marshalEmailSlice(nextParticipants)
@@ -384,6 +395,28 @@ func (s *Store) mutateConversationMultiplayer(
 		return nil, ErrConversationNotFound
 	}
 	return updated, nil
+}
+
+// multiplayerWidens reports whether moving a chat's Multiplayer settings from
+// (curMultiplayer, curParticipants, curExcluded) to Multiplayer on with
+// nextParticipants and nextExcluded could admit someone who was not admitted
+// before: turning Multiplayer on, naming a participant who was not one (or
+// was excluded), or dropping an exclusion.
+func multiplayerWidens(curMultiplayer bool, curParticipants, curExcluded, nextParticipants, nextExcluded []string) bool {
+	if !curMultiplayer {
+		return true
+	}
+	for _, p := range nextParticipants {
+		if !containsEmail(curParticipants, p) || containsEmail(curExcluded, p) {
+			return true
+		}
+	}
+	for _, e := range curExcluded {
+		if !containsEmail(nextExcluded, e) {
+			return true
+		}
+	}
+	return false
 }
 
 // lockAndVerifyOwnedOrMultiplayerTx locks the conversation row for convID and
@@ -567,14 +600,17 @@ func (s *Store) canParticipateInMultiplayer(ctx context.Context, q rowQueryer, c
 	if err != nil {
 		caller = multiplayerCaller{email: normalizeEmail(callerEmail)}
 	}
-	return multiplayerAdmits(caller, c, sharedTeam, sharedTeamID)
+	return multiplayerAdmits(caller, c, sharedTeam, sharedTeamID, s.lockdownOnly)
 }
 
 // multiplayerAdmits is the Multiplayer access rule: whether caller may take
 // part in c, which is stamped to sharedTeam (and sharedTeamID). It reads
 // nothing, so a listing can ask it for every row while its rows are open.
-func multiplayerAdmits(caller multiplayerCaller, c *Conversation, sharedTeam string, sharedTeamID sql.NullInt64) bool {
-	if caller.email == "" || c == nil || !c.Multiplayer || c.ArchivedAt != nil || c.Lockdown {
+// lockdownOnly is the store's FLEET_LOCKDOWN_ONLY (Store.lockdownOnly): under
+// it every chat is a Lockdown chat, whatever its own column says, and a
+// Lockdown chat admits nobody.
+func multiplayerAdmits(caller multiplayerCaller, c *Conversation, sharedTeam string, sharedTeamID sql.NullInt64, lockdownOnly bool) bool {
+	if caller.email == "" || c == nil || !c.Multiplayer || c.ArchivedAt != nil || c.Lockdown || lockdownOnly {
 		return false
 	}
 	if caller.email == normalizeEmail(c.UserEmail) {
@@ -785,7 +821,7 @@ func (s *Store) sharedAndMultiplayerConversations(ctx context.Context, callerEma
 		c.MultiplayerParticipants = scanEmailJSONArray(mpParticipantsRaw)
 		c.MultiplayerExcluded = scanEmailJSONArray(mpExcludedRaw)
 		if c.Multiplayer {
-			if containsEmail(c.MultiplayerExcluded, callerEmail) || !multiplayerAdmits(caller, &c, strings.TrimSpace(sharedTeam), sharedTeamID) {
+			if containsEmail(c.MultiplayerExcluded, callerEmail) || !multiplayerAdmits(caller, &c, strings.TrimSpace(sharedTeam), sharedTeamID, s.lockdownOnly) {
 				if c.TeamVisible && callerTeam != "" && strings.TrimSpace(sharedTeam) == callerTeam {
 					c.Multiplayer = false
 				} else {

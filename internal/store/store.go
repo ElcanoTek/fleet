@@ -71,6 +71,13 @@ type Store struct {
 	// (hard delete — no behavior change for existing deployments). Set via
 	// SetSoftDelete from FLEET_CONVERSATION_SOFT_DELETE.
 	softDelete bool
+	// lockdownOnly is FLEET_LOCKDOWN_ONLY: every chat is a Lockdown chat,
+	// including one created before the operator turned it on, whose own
+	// lockdown column is still false. The Multiplayer access rule and its
+	// writes read it alongside the column (multiplayerLockedDown), so a chat
+	// from before the switch is closed to everyone but its owner. Set via
+	// SetLockdownOnly.
+	lockdownOnly bool
 	// uploadRefsScanned is set once this process has run
 	// BackfillMessageUploads to the end. Until then the attachment cleanup
 	// keeps every chat upload, even when an earlier start completed the
@@ -126,6 +133,12 @@ func (s *Store) SetSearchEnabled(enabled bool) { s.searchEnabled = enabled }
 // inside SweepExpired) permanently removes expired tombstones. Off (default)
 // → delete is a hard DELETE, unchanged from the historical behavior.
 func (s *Store) SetSoftDelete(enabled bool) { s.softDelete = enabled }
+
+// SetLockdownOnly tells the store that every chat runs under Lockdown
+// (FLEET_LOCKDOWN_ONLY). cmd/fleet calls this from config right after Open.
+// A chat's lockdown column is written at creation and never rewritten, so
+// without it a chat made before the switch stayed open to Multiplayer.
+func (s *Store) SetLockdownOnly(enabled bool) { s.lockdownOnly = enabled }
 
 // Conversation is the list-item shape exposed to handlers.
 type Conversation struct {

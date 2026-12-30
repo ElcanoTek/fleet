@@ -37,6 +37,31 @@ When an owner enables Multiplayer mode on a conversation (`SetConversationMultip
    shared project) clear `multiplayer = FALSE` alongside `team_visible = FALSE`
    so revoking a team stamp never widens access to the whole instance.
 
+### Lockdown chats are never Multiplayer
+
+A Lockdown chat admits nobody but its owner, and Multiplayer cannot be turned on
+for it. `FLEET_LOCKDOWN_ONLY` makes every chat a Lockdown chat, including one
+created before the operator turned the switch on, whose own `lockdown` column
+is still `false` (the column is written at creation and never rewritten). The
+store is told about the switch at boot (`Store.SetLockdownOnly`), and both
+halves of the rule read it alongside the column:
+
+- **Access.** The one access rule (`multiplayerAdmits`) refuses every
+  participant, so `GetMultiplayerConversation`, the shared listing, turn and
+  approval writes (`lockAndVerifyOwnedOrMultiplayerTx`), approval resume and
+  team links all treat such a chat as closed. A teammate on the chat's team
+  keeps the team share's read-only view when the chat is also shared with the
+  team, exactly as for an excluded teammate.
+- **Writes.** `SetConversationMultiplayer` and
+  `UpdateConversationMultiplayerAccess` refuse (409, `ErrArchivedNotShareable`)
+  any change that would admit someone the stored settings did not: turning
+  Multiplayer on, naming a new participant, or dropping an exclusion
+  (`multiplayerWidens`). Turning Multiplayer off and removing people still
+  work, which is what the share dialog offers on such a chat (#2480).
+
+The stored Multiplayer settings are left as they are, so turning the switch off
+again restores the chat as it was.
+
 ### Per-turn sender identity & isolation
 
 When an allowed participant submits `POST /chat` on a multiplayer conversation:

@@ -2372,6 +2372,10 @@ you share it yourself. When Multiplayer mode is on:
   already have open too: a reply running for them stops, and a message they
   send is refused. While the chat is also shared with the team, a teammate you
   removed can still read it; choose **Stop sharing** to end that.
+- A chat in **Lockdown** is never in Multiplayer mode. When your admin makes
+  every chat a Lockdown chat, that includes chats from before: one that was
+  already in Multiplayer mode is closed to everyone but its owner, and the
+  share dialog offers only **Turn off** and **Remove** on it.
 
 **Transferring a chat.** To hand a chat to someone else, with its dashboard,
 files and patrols, open the chat's `⋯` menu in the sidebar and choose

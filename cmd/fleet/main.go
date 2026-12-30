@@ -433,6 +433,9 @@ func run() error {
 	// hard-deleting; reads hide tombstoned rows and SweepExpired permanently
 	// purges rows older than 30 days. Default off = unchanged hard-delete behavior.
 	chatStore.SetSoftDelete(cfg.ConversationSoftDelete)
+	// FLEET_LOCKDOWN_ONLY: every chat is a Lockdown chat, so the Multiplayer
+	// access rule closes a chat made before the switch to all but its owner.
+	chatStore.SetLockdownOnly(cfg.LockdownOnly)
 	if cfg.ConversationSoftDelete {
 		slog.Info("conversation soft-delete: ENABLED (deleted rows tombstoned, purged after 30 days)")
 	}
