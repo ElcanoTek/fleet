@@ -1872,7 +1872,7 @@
     {
       "message": "export browser session storage state: {0}",
       "fields": [
-        "%w"
+        "%v"
       ]
     },
     {

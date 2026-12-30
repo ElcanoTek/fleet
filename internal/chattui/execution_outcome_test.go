@@ -11,17 +11,19 @@ import (
 )
 
 func TestApprovalReplayDoesNotClaimUnknownExecutionSuccess(t *testing.T) {
-	for _, tc := range []struct{ name, body, status string }{
-		{"running", `{"status":"approved","executing":true}`, ""},
-		{"legacy", `{"status":"approved","execution_unknown":true}`, "approved"},
-		{"failed", `{"status":"approved","is_err":true,"result_text":"Tool failed"}`, "approved"},
+	for _, tc := range []struct{ name, body, status, says string }{
+		{"running", `{"status":"approved","executing":true}`, "", ""},
+		{"legacy", `{"status":"approved","execution_unknown":true}`, "approved", "outcome is unavailable"},
+		// The person reads what the server says to do, and the cause.
+		{"unknown", `{"status":"approved","execution_unknown":true,"result_text":"The outcome is unknown. First look up whether it did.\n\ndeadline exceeded"}`, "approved", "First look up whether it did.\n\ndeadline exceeded"},
+		{"failed", `{"status":"approved","is_err":true,"result_text":"Tool failed"}`, "approved", "Tool failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, tc.body) }))
 			defer srv.Close()
-			status, _, err := NewClient(Config{ServerURL: srv.URL}).ResolveApproval(context.Background(), "c", "a", true)
-			if err == nil || status != tc.status {
-				t.Fatalf("status=%q err=%v", status, err)
+			status, text, err := NewClient(Config{ServerURL: srv.URL}).ResolveApproval(context.Background(), "c", "a", true)
+			if err == nil || status != tc.status || !strings.Contains(err.Error(), tc.says) {
+				t.Fatalf("status=%q text=%q err=%v, want %q", status, text, err, tc.says)
 			}
 		})
 	}

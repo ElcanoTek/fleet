@@ -1559,9 +1559,10 @@ left, for example **23h 59m**.
 After you approve, the card shows what actually happened: it ran, it failed, it
 is still running, or its outcome is not recorded. The last one means the action
 **may have taken effect**: it ran out of time or lost its connection after the
-request went out, or it is an older card from before outcomes were stored. An
-email then says **Email may have been sent**. Check in the other app (or ask the
-assistant to look it up) before you run it again. A plain-words card says it in one
+request went out, or fleet restarted while it ran, or it is an older card from
+before outcomes were stored. When an email ran out of time or lost its
+connection, its card says **Email may have been sent**. Check in the other app
+(or ask the assistant to look it up) before you run it again. A plain-words card says it in one
 line (**Applied**, **Not applied**, **Declined**, **Timed out — not applied**),
 with the action's own result underneath and the records under **Details**.
 A deployment can also have chosen actions report their own outcome. The
@@ -1817,7 +1818,10 @@ changed. An email without **Edit…** cannot be edited on its card in your
 workspace.
 
 If the email service refuses an email you sent from its card, edited or not, the
-card says **Send failed**, with **Not sent** and the service's reason below.
+card says **Send failed**, with **Not sent** and the service's reason below. If the
+service's answer leaves open whether the email went out (an error of its own, or
+no answer in time), the card says **Email may have been sent**: check before you
+send it again.
 
 ### Stop being asked about the same recipients
 

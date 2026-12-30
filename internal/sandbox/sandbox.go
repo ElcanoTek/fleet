@@ -164,7 +164,9 @@ type BashResult struct {
 	SandboxRetired bool
 	// ConnectionLost is set with an error when the connection to a sandbox
 	// that had been sent the command broke: the command may have run, in part
-	// or in full. Any other error is from before it started.
+	// or in full. Any other error is from before it started. Only the
+	// Kubernetes backend can tell: when a Podman container is killed under a
+	// command, podman reports an exit status like any command's.
 	ConnectionLost bool
 	// StdoutDiscarded / StderrDiscarded count bytes dropped because the
 	// stream exceeded BashOutputCaptureCap. The tool layer surfaces a

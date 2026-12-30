@@ -285,6 +285,33 @@ func TestA2APeerRemoteErrorsAreToolErrors(t *testing.T) {
 	}
 }
 
+// A send or a cancel the peer gave no verdict on may have been acted on, and
+// says so; its refusal, and any failed read, is a plain error.
+func TestA2APeerOpenOutcomeOnlyForActions(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		peer *fakeA2APeer
+		open bool
+	}{
+		{"502", &fakeA2APeer{httpCode: http.StatusBadGateway}, true},
+		{"its internal error", &fakeA2APeer{rpcError: &a2abridge.ErrorObject{Code: -32603, Message: "boom"}}, true},
+		{"401", &fakeA2APeer{httpCode: http.StatusUnauthorized}, false},
+		{"invalid params", &fakeA2APeer{rpcError: &a2abridge.ErrorObject{Code: -32602, Message: "no"}}, false},
+	} {
+		c := NewClient()
+		c.AddA2APeers([]A2APeerSpec{testPeerSpec(tc.peer.serve(t), "k")})
+		for tool, args := range map[string]map[string]interface{}{
+			"helpdesk_send": {"message": "x"}, "helpdesk_cancel": {"task_id": "t"}, "helpdesk_status": {"task_id": "t"},
+		} {
+			res := callA2A(context.Background(), t, c, tool, args)
+			want := tc.open && tool != "helpdesk_status"
+			if got := strings.Contains(res.Content[0].Text, "outcome_unknown"); !res.IsError || got != want {
+				t.Errorf("%s, %s: open = %v, want %v: %+v", tc.name, tool, got, want, res)
+			}
+		}
+	}
+}
+
 func TestA2APeerWaitBoundedAndRendered(t *testing.T) {
 	peer := &fakeA2APeer{state: wire.TaskStateWorking, streamFor: 10 * time.Second}
 	srv := peer.serve(t)

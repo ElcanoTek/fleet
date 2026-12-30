@@ -16,6 +16,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/playwrightrunner"
 	"github.com/ElcanoTek/fleet/internal/safe"
 	"github.com/ElcanoTek/fleet/internal/store"
+	"github.com/ElcanoTek/fleet/internal/truncate"
 )
 
 // An approved call that did not report success either did nothing, and fixing
@@ -38,11 +39,35 @@ func mayHaveTakenEffect(err error) bool {
 	return errors.As(err, &u)
 }
 
+// shortUnknownText is an unknown outcome's governed text with what the call
+// said cut to its two ends, so that it is stored whole beside trailer under the
+// output limit live now.
+func shortUnknownText(governed, trailer string) string {
+	const cut = "\n…\n"
+	said := strings.TrimSpace(strings.TrimPrefix(governed, store.ApprovalOutcomeUnknownPrefix))
+	room := agentcore.ApprovalTrailerSpare(0, len(trailer)) - len(store.ApprovalOutcomeUnknownText(cut))
+	if end := min(max(room/2, 0), 1<<10); len(said) > 2*end {
+		said = truncate.Clamp(said, end, "") + cut + truncate.Tail(said, end)
+	}
+	return store.ApprovalOutcomeUnknownText(said)
+}
+
 // approvedMCPResult reads what an approved MCP call returned, by the rule the
 // agent loop reads its own calls by (agentcore.ApprovedMCPCallOutcome).
 func approvedMCPResult(toolName, text string, isError bool, callErr error) (string, error) {
 	text = strings.TrimSpace(text)
 	outcome := agentcore.ApprovedMCPCallOutcome(toolName, text, isError, callErr)
+	if callErr == nil && agentcore.IsOutboundEmailTool(toolName) {
+		// An email's answer has one reading (approval_email_outcome.go), which
+		// is the loop's and takes two more shapes as open. A refusal that is
+		// not open is returned as it is: executeClaimedApproval reads it.
+		switch {
+		case emailRefusalOpen(toolName, text):
+			outcome = agentcore.ActionOutcomeUnknown
+		case !isError:
+			return text, nil
+		}
+	}
 	switch {
 	case callErr != nil:
 		if outcome == agentcore.ActionOutcomeUnknown {

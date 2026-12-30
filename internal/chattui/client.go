@@ -793,6 +793,11 @@ func (c *Client) ResolveApprovalWithOptions(ctx context.Context, convID, approva
 		return "", out.ResultText, "", approvalRunningError{}
 	}
 	if out.ExecutionUnknown {
+		// What the server says about it: that the action may have taken
+		// effect, to look it up first, and the cause.
+		if text := strings.TrimSpace(out.ResultText); text != "" {
+			return out.Status, out.ResultText, "", fmt.Errorf("approval was recorded, but whether the action ran is not known: %s", text)
+		}
 		return out.Status, out.ResultText, "", fmt.Errorf("approval was recorded, but its execution outcome is unavailable")
 	}
 	if out.IsErr || (decision.Approved && out.Status != "approved") || (!decision.Approved && out.Status != "rejected") {

@@ -44,10 +44,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"path"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -148,7 +150,7 @@ func (c *k8sClient) execPod(ctx context.Context, namespace, pod, container strin
 
 	executor, err := remotecommand.NewWebSocketExecutor(c.restConfigForExec(), "GET", u.String())
 	if err != nil {
-		return nil, fmt.Errorf("pod exec executor: %w", err)
+		return nil, &execNotStartedError{fmt.Errorf("pod exec executor: %w", err)}
 	}
 
 	sessCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
@@ -229,7 +231,28 @@ func execOutcome(streamErr error) (int, error) {
 	if errors.Is(streamErr, context.Canceled) || errors.Is(streamErr, context.DeadlineExceeded) {
 		return -1, streamErr
 	}
-	return -1, fmt.Errorf("pod exec: %s", sanitizeClusterText(streamErr.Error()))
+	failed := fmt.Errorf("pod exec: %s", sanitizeClusterText(streamErr.Error()))
+	if execNeverStarted(streamErr) {
+		return -1, &execNotStartedError{failed}
+	}
+	return -1, failed
+}
+
+// execNotStartedError is an exec that failed before the pod had the command:
+// nothing ran. Any other stream error may have cut a command that did run.
+type execNotStartedError struct{ err error }
+
+func (e *execNotStartedError) Error() string { return e.err.Error() }
+func (e *execNotStartedError) Unwrap() error { return e.err }
+
+// execNeverStarted reports whether client-go's stream error is from before the
+// exec: the apiserver could not be dialed, or refused the request (a pod that
+// is gone, a missing permission), which client-go opens with these words. Its
+// error type lives in a module this one does not import.
+func execNeverStarted(streamErr error) bool {
+	var op *net.OpError
+	return errors.As(streamErr, &op) && op.Op == "dial" ||
+		strings.HasPrefix(streamErr.Error(), "unable to upgrade streaming request: ")
 }
 
 // k8sStdinWriteTimeout bounds how long writeStdin waits for the executor to

@@ -1132,7 +1132,8 @@ func (k *k8sImpl) runBash(ctx context.Context, req BashRequest) (BashResult, err
 	if execErr != nil {
 		// Same reasoning as the bridge EOF above: an exec against an evicted
 		// or OOM-killed pod fails with a transport error that names no cause.
-		res.ConnectionLost = true
+		var notStarted *execNotStartedError
+		res.ConnectionLost = !errors.As(execErr, &notStarted)
 		return res, fmt.Errorf("pod exec bash: %w%s", execErr, k.podFailureSuffix())
 	}
 	return res, nil

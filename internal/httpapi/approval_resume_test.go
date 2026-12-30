@@ -8,6 +8,7 @@ package httpapi
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -261,7 +262,11 @@ func (h *resumeHarness) stageIn(ctx context.Context, inputKind string, input age
 		h.t.Fatal(err)
 	}
 	stager := &approvalStager{ctx: ctx, store: h.s.store, conversationID: convID, userEmail: resumeTestUser, sink: discardSink{}, inputKind: inputKind}
-	id, err := stager.Stage(tool, callID, `{"deal_id":"D1"}`)
+	args := `{"deal_id":"D1"}`
+	if agentcore.IsOutboundEmailTool(tool) {
+		args = `{"to_email":"a@client.example","subject":"Numbers","content":"Hi"}`
+	}
+	id, err := stager.Stage(tool, callID, args)
 	if err != nil {
 		h.t.Fatalf("Stage: %v", err)
 	}
@@ -1057,28 +1062,35 @@ func TestApprovalResume_OutcomeDecidesTheContinue(t *testing.T) {
 	for name, tc := range map[string]struct {
 		broker *answerBroker
 		want   string
+		tool   string // resumeToolA when empty
 	}{
-		"not sent":        {&answerBroker{err: mcp.MarkNotSent(errors.New("server not found"))}, failed},
-		"refused":         {&answerBroker{err: mcp.MarkRefused(errors.New("HTTP 403"))}, failed},
-		"a clear no":      {&answerBroker{text: "budget must be positive", isError: true}, failed},
-		"timed out":       {&answerBroker{err: context.DeadlineExceeded}, unknown},
-		"dropped":         {&answerBroker{err: io.ErrUnexpectedEOF}, unknown},
-		"provider 5xx":    {&answerBroker{text: `{"error":"bad gateway","status_code":502}`}, unknown},
-		"its own code":    {&answerBroker{text: `{"error_code":"outcome_unknown"}`, isError: true}, unknown},
-		"contained panic": {&answerBroker{panics: true}, unknown},
-		"quotes a prefix": {&answerBroker{err: errors.New("Error calling x (not sent): nothing was sent")}, unknown},
+		"not sent":        {&answerBroker{err: mcp.MarkNotSent(errors.New("server not found"))}, failed, ""},
+		"refused":         {&answerBroker{err: mcp.MarkRefused(errors.New("HTTP 403"))}, failed, ""},
+		"a clear no":      {&answerBroker{text: "budget must be positive", isError: true}, failed, ""},
+		"timed out":       {&answerBroker{err: context.DeadlineExceeded}, unknown, ""},
+		"dropped":         {&answerBroker{err: io.ErrUnexpectedEOF}, unknown, ""},
+		"provider 5xx":    {&answerBroker{text: `{"error":"bad gateway","status_code":502}`}, unknown, ""},
+		"its own code":    {&answerBroker{text: `{"error_code":"outcome_unknown"}`, isError: true}, unknown, ""},
+		"contained panic": {&answerBroker{panics: true}, unknown, ""},
+		"quotes a prefix": {&answerBroker{err: errors.New("Error calling x (not sent): nothing was sent")}, unknown, ""},
+		"a long answer":   {&answerBroker{text: strings.Repeat("the queue is full ", 20_000) + "timed out", isError: true}, unknown, ""},
+		"email refused":   {&answerBroker{text: `{"status_code":400,"error":"no such recipient"}`}, failed, "mcp_mail_send_email"},
+		"email, open":     {&answerBroker{text: `{"status_code":"503"}`}, unknown, "mcp_mail_send_email"},
 	} {
 		for _, optedIn := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/opted in %v", name, optedIn), func(t *testing.T) {
-				policy := agentcore.AgentPolicy{CriticalToolSuffixes: []string{"update_deal"}}
+				tool := cmp.Or(tc.tool, resumeToolA)
+				policy := agentcore.AgentPolicy{CriticalToolSuffixes: []string{"update_deal", "send_email"}}
 				if optedIn {
-					policy.CriticalToolResume = []string{"update_deal"}
+					policy.CriticalToolResume = []string{"update_deal", "send_email"}
 				}
 				h := newResumeHarness(t, policy, 30*time.Millisecond)
 				tc.broker.calls.Store(0)
-				h.s.agent.(*resumeEngine).broker = tc.broker
+				engine := h.s.agent.(*resumeEngine)
+				engine.broker = tc.broker
+				engine.catalog = append(engine.catalog, mcp.ServerTool{ServerName: "mail", Tool: mcp.Tool{Name: "send_email"}})
 				conv := h.conversation()
-				a := h.stage(conv.ID, resumeToolA, "call_1")
+				a := h.stage(conv.ID, tool, "call_1")
 				out := h.resolve(conv.ID, a.ID, true)
 				row, err := h.s.store.GetApproval(context.Background(), resumeTestUser, a.ID)
 				if err != nil {

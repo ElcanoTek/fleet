@@ -76,40 +76,43 @@ func TestApprovedEmail_OutcomeIsTheProvidersAnswer(t *testing.T) {
 					body = `{"approved":true,"email_edits":{"subject":"Weekly numbers"}}`
 				}
 				rec := postNarrowApproval(t, s, body)
-				if got := replyOf(t, rec.Body.Bytes()); rec.Code != 200 || got["status"] != "approved" || got["is_err"] != tc.Refused {
-					t.Fatalf("reply = %d %v, want is_err %v", rec.Code, got, tc.Refused)
+				sent, failed, open := !tc.Refused, tc.Refused && !tc.Open, tc.Open
+				reads := func(m map[string]any) bool {
+					if open {
+						_, known := m["is_err"]
+						text, _ := m["result_text"].(string)
+						return m["execution_unknown"] == true && !known && strings.HasPrefix(text, store.ApprovalOutcomeUnknownPrefix)
+					}
+					return m["execution_unknown"] == nil && m["is_err"] == failed
 				}
-				// A refusal is an error in the record and the model's history
-				// too, but for one that leaves open whether the email went out.
-				// The first would tell a continued turn to try again.
-				stored := st.approval.IsErr.Bool
-				if want := tc.Refused && !tc.Open; stored != want {
-					t.Errorf("stored is_err = %v, want %v", stored, want)
+				if got := replyOf(t, rec.Body.Bytes()); rec.Code != 200 || got["status"] != "approved" || !reads(got) {
+					t.Fatalf("reply = %d %v (sent %v, failed %v, open %v)", rec.Code, got, sent, failed, open)
 				}
-				resume := store.ApprovalResumeInputText([]store.ApprovalResumeItem{{ID: "ap-1", ToolName: editTool, Outcome: store.ApprovalResumeOutcomeApproved, IsErr: stored}})
-				if got := strings.Contains(resume, "and retry or recover"); got != (tc.Refused && !tc.Open) {
-					t.Errorf("the continued turn is told %q", resume)
+				// The row says it too: a refusal is an error, which a continued
+				// turn is told to fix, and an open answer is neither.
+				if got := st.approval.IsErr; got.Valid == open || got.Bool != failed {
+					t.Errorf("stored is_err = %v (sent %v, failed %v, open %v)", got, sent, failed, open)
 				}
-				patrol := map[bool]string{true: "outcome unknown", false: "failed"}[tc.Open]
-				if !tc.Refused {
-					patrol = "ran"
+				patrol, chatApp := "ran", "done"
+				if failed {
+					patrol, chatApp = "failed", "failed"
+				}
+				if open {
+					patrol, chatApp = "outcome unknown", "unknown"
 				}
 				row := st.approval
 				row.ResultText = st.result
-				old := row
-				old.IsErr = sql.NullBool{Valid: true}
+				old := row // as a release before stored it: a success, with the answer
+				old.ResultText, old.IsErr = tc.Result, sql.NullBool{Valid: true}
 				for name, a := range map[string]*store.Approval{"new row": &row, "old row": &old} {
-					// An old row of a refusal that is not open has no error flag,
-					// and reads the same.
 					if got := settledApprovalOutcome(*a); !strings.HasPrefix(got, "approved, "+patrol+"; result") {
 						t.Errorf("%s: the patrol's line reads %q, want %q", name, got, patrol)
 					}
-					if got := s.formatResolvedApprovalCards([]store.Approval{*a}, "c1", false, false)[0]["is_err"]; got != tc.Refused {
-						t.Errorf("%s: a reload reads is_err %v, want %v", name, got, tc.Refused)
+					if got := s.formatResolvedApprovalCards([]store.Approval{*a}, "c1", false, false)[0]; !reads(got) {
+						t.Errorf("%s: a reload reads %v", name, got)
 					}
-					want := map[bool]string{true: "failed", false: "done"}[tc.Refused]
-					if key, _ := messengerOutcome(a, s.approvalOutcomeFlags(a)); key != want {
-						t.Errorf("%s: the chat-app message reads %q, want %q", name, key, want)
+					if key, _ := messengerOutcome(a, s.approvalOutcomeFlags(a)); key != chatApp {
+						t.Errorf("%s: the chat-app message reads %q, want %q", name, key, chatApp)
 					}
 				}
 			})
@@ -133,9 +136,9 @@ func TestApprovedEmail_RefusedWithALongAnswerStaysRefused(t *testing.T) {
 	}
 }
 
-// A refusal that leaves open whether the email went out is not stored as an
-// error, so its answer must stay readable however long it is.
-func TestApprovedEmail_LongOpenRefusalStaysReadable(t *testing.T) {
+// An open answer is unknown on the row itself, so it reads the same however
+// much of a long one the record keeps.
+func TestApprovedEmail_LongOpenAnswerStaysUnknown(t *testing.T) {
 	long := strings.Repeat("the queue is full ", 20_000)
 	for name, answer := range map[string]string{
 		"a 5xx":                  `{"status_code":503,"error":"` + long + `"}`,
@@ -147,22 +150,19 @@ func TestApprovedEmail_LongOpenRefusalStaysReadable(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				s, st, child := editServer(t, editStagedArgs)
 				child.answer = answer
-				if got := replyOf(t, postNarrowApproval(t, s, body).Body.Bytes()); got["is_err"] != true {
-					t.Fatalf("reply is_err = %v", got["is_err"])
-				}
-				if st.approval.IsErr.Bool {
-					t.Error("stored as an error, which tells a continued turn to try again")
+				if got := replyOf(t, postNarrowApproval(t, s, body).Body.Bytes()); got["execution_unknown"] != true {
+					t.Fatalf("reply = %v", got["is_err"])
 				}
 				row := st.approval
 				row.ResultText = st.result
-				if got := s.approvalClientState(&row)["is_err"]; got != true {
-					t.Errorf("a reload reads is_err %v", got)
+				if len(row.ResultText) >= len(answer) {
+					t.Fatal("the stored answer was not cut, so this proves nothing")
+				}
+				if got := s.approvalClientState(&row); got["execution_unknown"] != true || row.IsErr.Valid {
+					t.Errorf("a reload reads is_err %v, unknown %v", got["is_err"], got["execution_unknown"])
 				}
 				if got := settledApprovalOutcome(row); !strings.HasPrefix(got, "approved, outcome unknown; result") {
 					t.Errorf("the patrol's line reads %q", got)
-				}
-				if len(st.result) > 2000 {
-					t.Errorf("stored %d bytes", len(st.result))
 				}
 			})
 		}

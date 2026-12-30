@@ -259,9 +259,18 @@ func settledApprovalOutcome(a store.Approval) string {
 	case a.ResultText == approvalExecutingSentinel:
 		return "approved" + when + ", still running when this was written"
 	case !a.IsErr.Valid:
-		return "approved" + when + ", outcome not recorded"
-	case !a.IsErr.Bool && emailSendRefused(a.ToolName, a.PersonResultText()) && emailRefusalOpen(a.ToolName, a.PersonResultText()):
-		return "approved" + when + ", outcome unknown" + ledgerResult(a.ResultText)
+		result := ledgerResult(a.ResultText)
+		if !strings.HasPrefix(a.ResultText, store.ApprovalOutcomeUnknownPrefix) {
+			return "approved" + when + ", outcome not recorded" + result
+		}
+		if result == "" {
+			// Withheld for what the call said: the request to check first is
+			// fleet's own and stays.
+			result = ledgerResult(store.ApprovalOutcomeUnknownPrefix)
+		}
+		return "approved" + when + ", outcome unknown" + result
+	case oldOpenEmailAnswer(&a):
+		return "approved" + when + ", outcome unknown" + ledgerResult(personResultText(&a))
 	case approvedActionFailed(&a):
 		return "approved" + when + ", failed" + ledgerResult(a.ResultText)
 	}

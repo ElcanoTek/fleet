@@ -21,7 +21,8 @@ rule for this, for calls that run without asking.
 
 1. **One rule.** Whether an approved connector call may have taken effect is
    read by the loop's own rule, from the broker's mark on the error (not sent,
-   refused, or neither) and the server's answer. Error text is never searched
+   refused, or neither) and the server's answer. "Not sent" over HTTP means that
+   no connection was ever made, on any hop. Error text is never searched
    for fleet's own words, because a server can write them. fleet's own actions
    (shell, browser, tasks, patrols, connectors) say it with a typed error from
    the place that ran them.
@@ -40,4 +41,9 @@ rule for this, for calls that run without asking.
 - A JSON-RPC error answer carries no mark, so it reads as unknown even when the
   server refused the arguments: some servers send the same code after the tool
   ran.
-- Rows written before this keep the outcome they were stored with.
+- Except for an email, whose answer has a reader of its own, a normal answer
+  that says `"success": false` is still stored as an action
+  that ran, where the loop counts it as a failure: it can stand for a batch
+  applied in part.
+- Rows written before this keep the outcome they were stored with. An email's
+  open answer stored as a success is read as unknown on its card.

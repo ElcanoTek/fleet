@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/playwrightrunner"
+	"github.com/ElcanoTek/fleet/internal/store"
 )
 
 // fleet's own approved actions: a write whose answer was lost, or a browser
@@ -44,3 +47,28 @@ func TestLocalActionError(t *testing.T) {
 		}
 	}
 }
+
+// A long answer is cut, never the request to check first, whatever the output
+// limit and however long fleet's own lines under it are.
+func TestShortUnknownText_FitsBesideTheTrailer(t *testing.T) {
+	long := store.ApprovalOutcomeUnknownText("begins " + strings.Repeat("é queue ", 9000) + "timed out")
+	for _, limit := range []int{agentcore.MinMaxToolOutputBytes, 4096, 32 << 10} {
+		agentcore.SetMaxToolOutputBytes(limit)
+		t.Cleanup(func() { agentcore.SetMaxToolOutputBytes(-1) })
+		for _, trailer := range []string{"", strings.Repeat("x", agentcore.ApprovalTrailerRoom())} {
+			got, isErr, _ := governApprovalResultWithTrailer(t.Context(), unknownOutcomeApproval, shortUnknownText(long, trailer), true, trailer)
+			if !isErr || !strings.HasPrefix(got, store.ApprovalOutcomeUnknownPrefix) || !strings.HasSuffix(got, trailer) || len(got) > limit {
+				t.Errorf("limit %d, trailer %d: %d bytes, %q", limit, len(trailer), len(got), got[:min(len(got), 260)])
+			}
+			if trailer == "" && (!strings.Contains(got, "begins") || !strings.HasSuffix(got, "timed out")) {
+				t.Errorf("limit %d: neither end of the answer is there: %q", limit, got)
+			}
+		}
+	}
+	notice := "[output withheld]"
+	if got := shortUnknownText(notice, ""); got != store.ApprovalOutcomeUnknownText(notice) {
+		t.Errorf("a withheld answer reads %q", got)
+	}
+}
+
+var unknownOutcomeApproval = &store.Approval{ID: "ap-1", ToolName: "mcp_dsp_update_deal"}

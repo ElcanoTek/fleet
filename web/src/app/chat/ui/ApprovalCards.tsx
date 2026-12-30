@@ -45,7 +45,7 @@ import { applyAllText, approvalToolLabel, ConnectorNamesContext, DefaultAccountL
 import { Icon } from "./Icon";
 import { useApprovalProgressPoll } from "./useApprovalProgressPoll";
 import { EmailSendResult } from "./ToolChips";
-import { asEmailAnswered, parseEmailSendPayload } from "./emailSendAnswer";
+import { asEmailAnswered, parseEmailSendPayload, readEmailSendAnswer } from "./emailSendAnswer";
 import {
   beginEmailDraft,
   emailDraftTakesFocus,
@@ -550,6 +550,17 @@ function ApprovalResult({ text }: { text: string }) {
       {text}
     </pre>
   );
+}
+
+// openEmailText is the result of an email that may have been sent, with the
+// provider's answer cut down to its reason: the answer itself is JSON.
+function openEmailText(text: string): string {
+  if (!text.startsWith(OUTCOME_UNKNOWN_PREFIX)) return text;
+  const payload = parseEmailSendPayload(text.slice(OUTCOME_UNKNOWN_PREFIX.length).trim());
+  if (!payload) return text;
+  const { status, reason } = readEmailSendAnswer(payload);
+  const why = [status ? `HTTP ${status}` : "", reason].filter(Boolean).join(": ");
+  return why ? `${OUTCOME_UNKNOWN_PREFIX}\n\n${why}` : text;
 }
 
 // EmailApprovalOutcome renders a resolved email approval's result. The send
@@ -1322,7 +1333,7 @@ export function ApprovalCard({
               it again. */}
           {approval.resultText && !replacedPreview && !(approval.emailGrants && (record?.outcome === "ran" || record?.outcome === "running")) ? (
             isPreviewOnly || approval.status === "execution_unknown" ? (
-              <ApprovalResult text={approval.resultText} />
+              <ApprovalResult text={openEmailText(approval.resultText)} />
             ) : (
               <EmailApprovalOutcome
                 text={approval.resultText}
