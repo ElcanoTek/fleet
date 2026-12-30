@@ -375,7 +375,7 @@ export function ConversationSidebar({
   }
   // Each project starts collapsed and remembers its expansion for the page.
   const [expandedProjects, setExpandedProjects] = useState<Set<string>>(new Set());
-  // "All N projects": the section lists the most recently updated few until asked.
+  // "All N projects": the section lists the few the person used last until asked.
   const [showAllProjects, setShowAllProjects] = useState(false);
   // Whose chats the Chats list shows (the chips over it).
   const [scope, setScope] = useState<ChatScope>("all");
@@ -675,8 +675,8 @@ export function ConversationSidebar({
     [projects, railLayout],
   );
   const projectTree = useMemo(
-    () => projectGroups(conversations, listedProjects, Number.POSITIVE_INFINITY, chatOrders),
-    [conversations, listedProjects, chatOrders],
+    () => projectGroups(conversations, listedProjects, Number.POSITIVE_INFINITY, chatOrders, userEmail),
+    [conversations, listedProjects, chatOrders, userEmail],
   );
   const pinnedProjectTree = useMemo(
     () => new Map(projectGroups(conversations, pinnedProjects, Number.POSITIVE_INFINITY, chatOrders).map((g) => [g.project.id, g])),
@@ -685,8 +685,8 @@ export function ConversationSidebar({
     [conversations, projects, railLayout, chatOrders],
   );
   const matchingProjectTree = useMemo(
-    () => (searching ? projectGroups(conversations, matchingProjects, Math.max(matchingProjects.length, 1), chatOrders) : []),
-    [searching, conversations, matchingProjects, chatOrders],
+    () => (searching ? projectGroups(conversations, matchingProjects, Math.max(matchingProjects.length, 1), chatOrders, userEmail) : []),
+    [searching, conversations, matchingProjects, chatOrders, userEmail],
   );
   // The open project (or the open chat's project) is never behind "All N
   // projects": the list opens up to show where the person is.

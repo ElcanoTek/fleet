@@ -398,7 +398,7 @@ describe("ConversationSidebar — project rows (decision #23)", () => {
   });
 });
 
-// The Projects section lists the most recently updated few; the rest are one
+// The Projects section lists the few used last; the rest are one
 // click away, and a pinned project is listed in Pinned, not here.
 describe("ConversationSidebar — the Projects section stays short", () => {
   const many: Project[] = Array.from({ length: 11 }, (_, i) => ({

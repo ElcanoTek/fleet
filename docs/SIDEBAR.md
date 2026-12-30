@@ -153,7 +153,8 @@ the redesign needed.
   (**Reorder**: drag, or the arrows). The saved order names a chat by its id
   and a project as `project:<id>` ([CHAT-ORDER.md](CHAT-ORDER.md)). A pinned
   project is listed here and not again under Projects.
-- **Projects** lists the first eight, then **All N projects** opens the rest
+- **Projects** lists the eight the person used last
+  ([PROJECTS.md](PROJECTS.md)), then **All N projects** opens the rest
   in place; the open project is never behind that fold. A project's row has
   three targets, each doing one thing: the name opens the project's page (and
   leaves the fold as it is), the chevron at its left shows or hides the

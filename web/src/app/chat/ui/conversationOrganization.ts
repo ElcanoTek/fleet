@@ -434,14 +434,25 @@ export function recentUnfiled<T extends OrganizableConversation>(
 // ProjectLike is the structural slice of a Project the rail grouping needs
 // (the full type lives in ProjectsModal.tsx; a minimal shape keeps this
 // module React-free and unit-testable, like OrganizableConversation above).
-export type ProjectLike = { id: string; name: string; updated_at: number; pinned?: boolean };
+export type ProjectLike = {
+  id: string;
+  name: string;
+  updated_at: number;
+  pinned?: boolean;
+  owner_email?: string;
+  created_at?: number;
+};
 
 export type ProjectGroup<T, P extends ProjectLike = ProjectLike> = { project: P; chats: T[] };
 
 // projectGroups returns the rail's project tree: pinned projects first (in
-// place, no separate section), then the rest by the project's own most recent
-// update (its updated_at — a settings change, not chat activity); each
-// group's conversations keep the caller's list order (the server already sorts
+// place, no separate section), then the rest by the viewer's own latest
+// activity in each: their newest chat there or, in a project of their own,
+// its creation (so one made a moment ago is at the top before it has a chat).
+// Projects they have done nothing in come last, by the project's updated_at
+// (a settings change, theirs or a teammate's). `conversations` are the
+// viewer's own chats, so a teammate's never move a project. Each group's
+// conversations keep the caller's list order (the server already sorts
 // by updated_at DESC). Every project is returned unless the caller passes
 // `max` (search caps the tree to its matches). The rail used to cut this to
 // the five freshest projects, with "the rest reachable through the Projects
@@ -459,6 +470,7 @@ export function projectGroups<T extends OrganizableConversation, P extends Proje
   // Saved chat orders by scope; a project's own ("project:<id>") orders its
   // chats (applyChatOrder). Absent: the caller's list order.
   orders?: Readonly<Record<string, readonly string[]>>,
+  viewerEmail = "",
 ): ProjectGroup<T, P>[] {
   // One pass over the conversations, not one per project: with every project
   // listed, a per-project filter is O(projects × conversations) on each render.
@@ -469,8 +481,19 @@ export function projectGroups<T extends OrganizableConversation, P extends Proje
     if (list) list.push(c);
     else byProject.set(c.project_id, [c]);
   }
+  const me = viewerEmail.trim().toLowerCase();
+  const activity = new Map(
+    projects.map((p) => {
+      const made = me && p.owner_email?.trim().toLowerCase() === me ? (p.created_at ?? 0) : 0;
+      return [p.id, (byProject.get(p.id) ?? []).reduce((at, c) => Math.max(at, c.updated_at ?? 0), made)];
+    }),
+  );
+  const at = (p: P) => activity.get(p.id) ?? 0;
   return [...projects]
-    .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updated_at - a.updated_at)
+    .sort(
+      (a, b) =>
+        Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || at(b) - at(a) || b.updated_at - a.updated_at,
+    )
     .slice(0, max)
     .map((project) => ({
       project,
