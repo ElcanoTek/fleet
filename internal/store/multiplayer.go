@@ -346,7 +346,12 @@ func (s *Store) mutateConversationMultiplayer(
 			WHERE id = $4 AND user_email = $5 AND deleted_at IS NULL`,
 			partJSON, exclJSON, now, convID, ownerEmail,
 		)
-	case team != "":
+	case team != "" && !s.sealed(lockdown):
+		// Not on a Lockdown chat: there only narrowing reaches here (a
+		// Multiplayer chat from before FLEET_LOCKDOWN_ONLY losing people), and
+		// stamping the owner's team now would newly show the sealed chat to
+		// the whole team (team view, files, branching). It takes the
+		// list-only update below.
 		res, err = tx.ExecContext(ctx, `
 			WITH t AS (
 				INSERT INTO teams (name, created_at) VALUES ($1, $2)

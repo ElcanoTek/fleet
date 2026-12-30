@@ -2327,7 +2327,7 @@ func (s *Store) ListTeamConversations(ctx context.Context, callerEmail string) (
 	callerCanParticipate := caller.Role != RoleViewer
 	for i := range list {
 		list[i].ShareToken = ""
-		if list[i].Multiplayer && (normalizeEmail(list[i].UserEmail) != callerEmail && (!callerCanParticipate || list[i].Lockdown || containsEmail(list[i].MultiplayerExcluded, callerEmail))) {
+		if list[i].Multiplayer && (normalizeEmail(list[i].UserEmail) != callerEmail && (!callerCanParticipate || s.sealed(list[i].Lockdown) || containsEmail(list[i].MultiplayerExcluded, callerEmail))) {
 			list[i].Multiplayer = false
 		}
 		list[i].MultiplayerExcluded = nil

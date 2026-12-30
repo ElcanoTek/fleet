@@ -237,6 +237,13 @@ func (c *claimStore) Get(context.Context, string, string) (*store.Conversation, 
 	return nil, nil
 }
 
+// GetMultiplayerConversation answers the access check every decision makes
+// (getOwnedOrMultiplayerConversation; Get above answers no owned chat): the
+// card's person takes part in its chat.
+func (c *claimStore) GetMultiplayerConversation(_ context.Context, _, convID string) (*store.Conversation, error) {
+	return &store.Conversation{ID: convID}, nil
+}
+
 func (c *claimStore) GetApproval(context.Context, string, string) (*store.Approval, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

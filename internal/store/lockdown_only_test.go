@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 )
@@ -159,4 +160,75 @@ func TestLockdownOnlyRefusesWideningMultiplayer(t *testing.T) {
 			t.Errorf("Multiplayer = true after turning it off")
 		}
 	})
+}
+
+// Removing someone from a Multiplayer chat shared before FLEET_LOCKDOWN_ONLY
+// only narrows it: it must not stamp the owner's team onto the sealed chat.
+// The owner shared it while teamless and joined a team later; stamping the
+// team now would newly show the chat to the whole team (team view, files,
+// branching).
+func TestLockdownOnlyRemoveDoesNotShareWithTheTeam(t *testing.T) {
+	t.Parallel()
+	s, owner, mate, other, convID := lockdownOnlyFixture(t)
+	ctx := context.Background()
+	if _, err := s.db.ExecContext(ctx, `UPDATE core.users SET team_id = 'alpha' WHERE email = ANY($1)`, []string{owner, mate, other}); err != nil {
+		t.Fatalf("join team: %v", err)
+	}
+	if _, err := s.UpdateConversationMultiplayerAccess(ctx, owner, convID, nil, []string{mate}); err != nil {
+		t.Fatalf("remove mate: %v", err)
+	}
+	var visible bool
+	var team sql.NullString
+	if err := s.db.QueryRowContext(ctx, `SELECT team_visible, team_shared_with FROM conversations WHERE id = $1`, convID).Scan(&visible, &team); err != nil {
+		t.Fatalf("read chat: %v", err)
+	}
+	if visible || team.Valid {
+		t.Errorf("after remove: team_visible = %v, team_shared_with = %q; want the chat still not shared with a team", visible, team.String)
+	}
+	if got, err := s.GetTeamVisibleConversation(ctx, other, convID); err != nil || got != nil {
+		t.Errorf("GetTeamVisibleConversation(teammate) = %v, %v; want nil, nil", got != nil, err)
+	}
+}
+
+// The team listing describes a Multiplayer chat shared before the switch as
+// not Multiplayer to teammates: they can no longer take part in it.
+func TestLockdownOnlyTeamListingMasksMultiplayer(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	ctx := context.Background()
+	const owner, mate = "owner@elcanotek.com", "mate@elcanotek.com"
+	for _, email := range []string{owner, mate} {
+		if _, err := s.CreateUser(ctx, email, "correct horse battery staple"); err != nil {
+			t.Fatalf("CreateUser(%s): %v", email, err)
+		}
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE core.users SET team_id = 'alpha' WHERE email = ANY($1)`, []string{owner, mate}); err != nil {
+		t.Fatalf("join team: %v", err)
+	}
+	conv, err := s.CreateConversation(ctx, owner, "Team plan", "victoria", "", false)
+	if err != nil {
+		t.Fatalf("CreateConversation: %v", err)
+	}
+	if _, err := s.SetConversationMultiplayer(ctx, owner, conv.ID, true, nil, nil); err != nil {
+		t.Fatalf("SetConversationMultiplayer: %v", err)
+	}
+	find := func() *Conversation {
+		list, err := s.ListTeamConversations(ctx, mate)
+		if err != nil {
+			t.Fatalf("ListTeamConversations: %v", err)
+		}
+		for i := range list {
+			if list[i].ID == conv.ID {
+				return &list[i]
+			}
+		}
+		return nil
+	}
+	if c := find(); c == nil || !c.Multiplayer {
+		t.Fatalf("before the switch, the team listing = %+v; want the chat as Multiplayer", c)
+	}
+	s.SetLockdownOnly(true)
+	if c := find(); c != nil && c.Multiplayer {
+		t.Errorf("under FLEET_LOCKDOWN_ONLY the team listing still reports the chat as Multiplayer")
+	}
 }

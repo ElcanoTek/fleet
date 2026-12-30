@@ -47,6 +47,11 @@ type stopStore struct {
 	resulted chan struct{}
 }
 
+// Get answers the access check every decision makes
+// (getOwnedOrMultiplayerConversation): the card's own person owns its chat.
+func (*stopStore) Get(_ context.Context, user, id string) (*store.Conversation, error) {
+	return &store.Conversation{ID: id, UserEmail: user}, nil
+}
 func (s *stopStore) GetApproval(_ context.Context, user, id string) (*store.Approval, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

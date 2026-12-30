@@ -2563,6 +2563,18 @@ func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{
 	if approval.ConversationID != convID {
 		return approvalError(http.StatusBadRequest, "approval/conversation mismatch")
 	}
+	// The card is the caller's own, but the chat may no longer be open to
+	// them: a participant taken off it, or one of a chat shared before
+	// FLEET_LOCKDOWN_ONLY was turned on. Reading a settled card's result or
+	// rejecting a pending one writes into, or reads from, that chat, so it
+	// needs the access every other route of the chat needs (the Slack and
+	// Teams cards check the same). The card stays pending for the expiry
+	// sweep's default deny.
+	if conv, err := s.getOwnedOrMultiplayerConversation(ctx, user, convID); err != nil {
+		return approvalInternalError(ctx, err)
+	} else if conv == nil {
+		return approvalError(http.StatusNotFound, "approval not found")
+	}
 	if approval.Status != "pending" {
 		// Idempotent: return the already-resolved state without re-firing.
 		return s.resolvedApprovalDecision(ctx, user, approval.ID)

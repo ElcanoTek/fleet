@@ -3,7 +3,10 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
+
+	"github.com/ElcanoTek/fleet/internal/store"
 )
 
 // A Multiplayer chat shared before the operator turned FLEET_LOCKDOWN_ONLY on
@@ -66,5 +69,59 @@ func TestLockdownOnlyClosesAPreSwitchMultiplayerChat(t *testing.T) {
 	}
 	if w := do(t, h, http.MethodPost, "/conversations/"+convID+"/multiplayer", map[string]any{"multiplayer": true}, owner); w.Code != http.StatusConflict {
 		t.Errorf("owner turns Multiplayer back on: %d %s, want 409", w.Code, w.Body.String())
+	}
+}
+
+// A participant shut out of a chat shared before FLEET_LOCKDOWN_ONLY keeps
+// their own approval cards in it, but deciding one reads from or writes into
+// the sealed chat: a settled card's result is not handed back and a pending
+// card is not rejected (nothing is appended to the chat). The card stays
+// pending for the expiry sweep.
+func TestLockdownOnlyShutsParticipantsOutOfTheirCards(t *testing.T) {
+	t.Parallel()
+
+	const owner, mate = "user@x.com", "mate@x.com"
+	s := memberFixture(t, owner, mate)
+	h := s.Routes()
+	st := s.concreteStore(t)
+	ctx := t.Context()
+	convID := createConv(t, h, owner, "Pre-switch plan")
+	if w := do(t, h, http.MethodPost, "/conversations/"+convID+"/multiplayer", map[string]any{"multiplayer": true, "participants": []string{mate}}, owner); w.Code != http.StatusOK {
+		t.Fatalf("turn on Multiplayer: %d %s", w.Code, w.Body.String())
+	}
+	pending, err := st.CreateApproval(ctx, convID, mate, "bash", "call-pending", `{"command":"ls"}`, 0, store.ApprovalSeat{})
+	if err != nil {
+		t.Fatalf("CreateApproval(pending): %v", err)
+	}
+	settled, err := st.CreateApproval(ctx, convID, mate, "bash", "call-settled", `{"command":"ls"}`, 0, store.ApprovalSeat{})
+	if err != nil {
+		t.Fatalf("CreateApproval(settled): %v", err)
+	}
+	if err := st.ResolveApproval(ctx, mate, settled.ID, "approved", "sealed tool output"); err != nil {
+		t.Fatalf("ResolveApproval: %v", err)
+	}
+	before, err := st.LoadHistory(ctx, convID)
+	if err != nil {
+		t.Fatalf("LoadHistory: %v", err)
+	}
+
+	s.cfg.LockdownOnly = true
+	st.SetLockdownOnly(true)
+
+	if w := do(t, h, http.MethodPost, "/conversations/"+convID+"/approvals/"+settled.ID, map[string]any{"approved": true}, mate); w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "sealed tool output") {
+		t.Errorf("mate reads the settled card: %d %s, want 404 without its result", w.Code, w.Body.String())
+	}
+	if w := do(t, h, http.MethodPost, "/conversations/"+convID+"/approvals/"+pending.ID, map[string]any{"approved": false}, mate); w.Code != http.StatusNotFound {
+		t.Errorf("mate rejects the pending card: %d %s, want 404", w.Code, w.Body.String())
+	}
+	if a, err := st.GetApproval(ctx, mate, pending.ID); err != nil || a == nil || a.Status != "pending" {
+		t.Errorf("pending card after the refused reject = %+v, %v; want still pending", a, err)
+	}
+	after, err := st.LoadHistory(ctx, convID)
+	if err != nil {
+		t.Fatalf("LoadHistory: %v", err)
+	}
+	if len(after) != len(before) {
+		t.Errorf("history grew from %d to %d entries: the refused decision wrote into the sealed chat", len(before), len(after))
 	}
 }
