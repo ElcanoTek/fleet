@@ -123,6 +123,9 @@ func TestFakeLLM_Mail(t *testing.T) {
 	if got := post(`{"role":"user","content":"[[mail:ann@client.example odd]]"}`); !strings.Contains(got, "eve@else.example") {
 		t.Errorf("an odd subject: %s", got)
 	}
+	if got := post(`{"role":"user","content":"[[mail:ann@client.example rejected]]"}`); !strings.Contains(got, "Weekly numbers REJECTED") {
+		t.Errorf("an email the provider refuses: %s", got)
+	}
 	for name, after := range map[string]string{
 		"after the call":   `,{"role":"assistant","content":""},{"role":"tool","content":"sent"}`,
 		"the next message": `,{"role":"user","content":"The card was approved."}`,

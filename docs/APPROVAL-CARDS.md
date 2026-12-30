@@ -223,6 +223,45 @@ told the person "every weekday at 9:00" with no zone at all.
   tool's result does not name the zone of a recurring follow-up either. A
   default of `Local` is named as "Local" (a separate follow-up).
 
+## An email its provider refused
+
+A provider that refuses an email answers the call normally, with the refusal in
+the answer (`{"status_code": 400, "error": "…"}`). The call did not fail, but the
+email did not go out, so the approval reads as failed (`is_err: true`) in every
+answer: the reply to **Send**, a reload, a group's result, the terminal client and
+the Slack and Teams messages. The email card says **Send failed** in the danger
+frame, over a result that says **Not sent** and why. A card settled before this
+release reads the same, because the stored answer is read again each time.
+
+An answer says the email did not go out when it has an `error` with something in
+it (text, an object such as `{"message": "…"}`, a list, `true`), or `"success":
+false`, or a `status_code` outside 200-299, as a number or as text. The server
+(`internal/httpapi/approval_email_outcome.go`) and the web
+(`web/src/app/chat/ui/emailSendAnswer.ts`) each have one reader, and
+`testdata/contracts/email-send-results.json` holds both to the same answers. It
+covers `send_email` and `send_template_email` tools only; another approved tool's
+answer is not read this way.
+
+A refusal is stored as an error on the approval and in the history the model
+reads. One that leaves open whether the email went out is not, because an error
+there tells a turn that continues after the approval to try again. The rule is the
+one that keeps a run from sending the same email twice
+(`agentcore.ClassifyToolOutcome`): a timeout, a dropped connection, a code for an
+unknown outcome (`ses_outcome_unknown`), or a provider's own error (5xx). Two more
+count here: a 5xx written as text, and `"status_code": 0` with no error, a sender
+that got no answer and does not say why. The card says **Send failed** for these
+too, and a patrol's list of its earlier emails says "outcome unknown". An export and
+the administrator's transcript read the stored outcome, so they show the
+provider's answer without an error label.
+
+An answer longer than the output limit is cut when it is stored. A cut answer
+cannot be read again, so an open refusal that would be cut is stored as a short
+answer instead: the status, the start of the error, and a note that the email may
+have gone out.
+
+An email that went without asking keeps its own words: **Send failed** for a
+refusal, **Email may have been sent** for one that leaves it open.
+
 ## Resolved cards survive reload
 
 The conversation GET used to return only *pending* approvals, so every

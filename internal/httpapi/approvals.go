@@ -2920,7 +2920,27 @@ func (s *Server) executeClaimedApproval(execCtx context.Context, user, convID, a
 		narrowed = n
 	}
 	var governed string
-	resultText, isErr, governed = governApprovalResultWithTrailer(execCtx, approval, resultText, isErr, approvalTrailer(narrowed, approvalResultNotes(execCtx, approval, resultText, toolErr, stopped)...))
+	trailer := approvalTrailer(narrowed, approvalResultNotes(execCtx, approval, resultText, toolErr, stopped)...)
+	resultText, isErr, governed = governApprovalResultWithTrailer(execCtx, approval, resultText, isErr, trailer)
+	// A sender that answered, to say the email did not go out, is a failure too
+	// (approval_email_outcome.go). Read from the whole answer: the stored one
+	// may be cut. The row and the model's history say so as well, but for a
+	// refusal that leaves open whether the email went out: "failed" there tells
+	// a continued turn to try again, which could send it twice. The answer
+	// itself says it, and approvalOutcomeFlags reads that.
+	refused := toolErr == nil && emailSendRefused(approval.ToolName, text)
+	open := refused && emailRefusalOpen(approval.ToolName, text)
+	if open && !isErr {
+		own := resultText
+		if trailer != "" {
+			own, _ = store.SplitFleetNotes(resultText)
+		}
+		if !emailSendRefused(approval.ToolName, own) { // cut, so stored short instead
+			resultText, isErr, _ = governApprovalResultWithTrailer(execCtx, approval, shortOpenEmailAnswer(text), false, trailer)
+		}
+	}
+	recordedErr := isErr || (refused && !open)
+	isErr = isErr || refused
 	// A tool in critical_tool_result_cards: the outcome card its own result
 	// carries, stored on the still-executing row just before the outcome, so
 	// the settled card and its reply carry both. Only for a call that ran and
@@ -2929,7 +2949,7 @@ func (s *Server) executeClaimedApproval(execCtx context.Context, user, convID, a
 	if toolErr == nil && !isErr {
 		resultCard = s.recordApprovalResultCard(execCtx, user, approval, governed)
 	}
-	if err := s.store.SetApprovalResult(execCtx, user, approvalID, resultText, isErr); err != nil {
+	if err := s.store.SetApprovalResult(execCtx, user, approvalID, resultText, recordedErr); err != nil {
 		logging.From(actionCtx).Error("SetApprovalResult failed", "err", err)
 		s.approvalPersistenceFailures.Store(approvalID, true)
 		return withApprovedChoices(map[string]any{
@@ -2998,7 +3018,7 @@ func approvalResultNotes(ctx context.Context, a *store.Approval, resultText stri
 			notes = append(notes, approvalStopNote)
 		}
 	}
-	if toolErr != nil || emailSendRejected(resultText) {
+	if toolErr != nil || emailSendRefused(a.ToolName, resultText) {
 		if note := approvalEmailBodyNote(ctx, a, resultText, strings.Join(notes, "\n\n")); note != "" {
 			notes = append(notes, note)
 		}
@@ -3065,7 +3085,7 @@ func approvalOutcomeFlags(a *store.Approval) map[string]any {
 		if a.IsErr.Bool && notRunResultTexts[a.ResultText] {
 			return map[string]any{"is_err": true, "not_run": true}
 		}
-		return map[string]any{"is_err": a.IsErr.Bool}
+		return map[string]any{"is_err": approvedActionFailed(a)}
 	}
 	if a.ToolName == tools.SuggestAdvancedModelToolName {
 		// Even before is_err existed, approval and the model pin committed in
@@ -3094,6 +3114,14 @@ func approvalOutcomeFlags(a *store.Approval) map[string]any {
 		return map[string]any{"is_err": false}
 	}
 	return map[string]any{"execution_unknown": true}
+}
+
+// approvedActionFailed reads the outcome of a row that has one: the call
+// failed, or the email provider it reached refused the email. The answer is
+// read as well as the stored flag, which a row from before fleet recorded a
+// refusal as an error, or one whose refusal is open, does not carry.
+func approvedActionFailed(a *store.Approval) bool {
+	return a.IsErr.Bool || emailSendRefused(a.ToolName, a.PersonResultText())
 }
 
 // notRunResultTexts are the result texts of an approved row whose call was not
