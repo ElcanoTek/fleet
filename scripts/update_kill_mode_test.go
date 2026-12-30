@@ -41,11 +41,11 @@ func TestFleetServiceStopsWithKillModeMixed(t *testing.T) {
 		}
 		script := "set -euo pipefail\nok() { :; }\nunit=fleet.service DRY_RUN=0 NEED_DAEMON_RELOAD=0\ninstalled=\"$1\"\n" +
 			step + "echo \"$NEED_DAEMON_RELOAD\"\n"
-		out, err := exec.CommandContext(t.Context(), "bash", "-c", script, "bash", path).CombinedOutput() //nolint:gosec // the repo's own script on a temp file
+		out, err := exec.CommandContext(t.Context(), "bash", "-c", script, "bash", path).CombinedOutput()
 		if err != nil {
 			t.Fatalf("migration: %v\n%s", err, out)
 		}
-		got, err := os.ReadFile(path) //nolint:gosec // the temp file above
+		got, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
