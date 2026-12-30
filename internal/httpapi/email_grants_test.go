@@ -273,7 +273,7 @@ func TestEmailGrant_AWebhookTurnAsks(t *testing.T) {
 	body := []byte(`{"title":"x"}`)
 	postWebhook(t, srv, "gh", body, map[string]string{"X-Hub-Signature-256": hmacSig("hmac-signing-secret", body)})
 	if <-seen {
-		t.Error("a webhook's turn may use email grants")
+		t.Fatal("a webhook's turn may use email grants")
 	}
 	if got := <-eng.stages; got == agentcore.RecordedSentinel {
 		t.Error("a webhook's email went without a card")
