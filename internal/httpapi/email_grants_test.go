@@ -541,6 +541,47 @@ func TestEmailGrant_DescribesACardOnce(t *testing.T) {
 	}
 }
 
+// steeringBroker is a describer during whose call a message from another client
+// reaches the turn.
+type steeringBroker struct {
+	describerBroker
+	box *steerMailbox
+}
+
+func (b *steeringBroker) CallMCP(ctx context.Context, server, tool string, args map[string]any) (string, bool, error) {
+	b.box.offer("row-1", "Also this.", false)
+	return b.describerBroker.CallMCP(ctx, server, tool, args)
+}
+
+// A turn that a message from another client reaches asks from that moment, also
+// for the email whose card is being described just then.
+func TestEmailGrant_AMessageFromElsewhereDuringTheCheck(t *testing.T) {
+	t.Cleanup(func() { agentcore.ConfigureAgentPolicy(agentcore.AgentPolicy{}) })
+	agentcore.ConfigureAgentPolicy(agentcore.AgentPolicy{
+		CriticalToolSuffixes:       []string{"send_email"},
+		ParallelSafeTools:          []string{"mcp_ses_outbound_describe_email"},
+		CriticalToolCardDescribers: map[string]string{"send_email": "describe_email"},
+	})
+	s := serverFixture(t)
+	seedUsers(t, s, grantUser)
+	a, sink := grantStager(t, s)
+	box := newSteerMailbox(s.store, grantUser, a.conversationID, "turn-1", nil)
+	box.emailGrants.Store(true)
+	a.mayUseEmailGrants = box.emailGrants.Load
+	broker := &steeringBroker{describerBroker: describerBroker{text: goodCard}, box: box}
+	a.BindTurnMCPScope(agent.TurnMCPScope{Broker: broker, Catalog: append(grantCatalog(), mcp.ServerTool{ServerName: "ses_outbound", Tool: mcp.Tool{Name: "describe_email"}})})
+	allowEmails(t, s.concreteStore(t), a.conversationID, grantTool, address("ann@client.example"))
+	if got, err := a.Stage(grantTool, "call-1", toArgs("ann@client.example")); err != nil || got == agentcore.RecordedSentinel {
+		t.Fatalf("Stage = %q, %v; want a card", got, err)
+	}
+	if calls := len(broker.called()); calls != 1 {
+		t.Errorf("described %d times, want once", calls)
+	}
+	if eventNamed(sink, "tool.action_recorded") != nil || eventNamed(sink, "tool.approval_required") == nil {
+		t.Errorf("events %v, want only the card", sink.names)
+	}
+}
+
 // lostCommitStore writes a receipt and then reports that it did not.
 type lostCommitStore struct {
 	chatStore

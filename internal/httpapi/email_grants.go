@@ -116,6 +116,11 @@ func (a *approvalStager) tryEmailGrant(toolName, toolCallID, callInput, rawInput
 		return false, ""
 	}
 	send.CardJSON = cardJSON
+	// Asked again: a message from another client may have reached the turn
+	// (steerMailbox.offer) while the store and the describer answered.
+	if !a.mayUseEmailGrants() {
+		return false, ""
+	}
 	approval, held, err := a.store.ClaimEmailGrantSend(a.ctx, send)
 	if err != nil {
 		if approval != nil {
