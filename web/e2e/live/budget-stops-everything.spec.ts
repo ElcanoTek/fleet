@@ -21,6 +21,20 @@ async function send(page: Page, text: string) {
   await composer(page).press("Enter");
 }
 
+/** The id of the person's one chat. The page shows the turn as running as soon
+ *  as a message is sent, a moment before the server has made its chat. */
+async function onlyChat(page: Page): Promise<string> {
+  let ids: string[] = [];
+  await expect
+    .poll(async () => {
+      const list = (await (await page.request.get("/api/conversations")).json()) as { conversations: { id: string }[] | null };
+      ids = (list.conversations ?? []).map((c) => c.id);
+      return ids.length;
+    })
+    .toBe(1);
+  return ids[0];
+}
+
 /** Puts a message in the chat's queue behind its running turn. Typed text
  *  would be read by that turn if it comes before the model is asked. */
 async function queueBehind(page: Page, conv: string, message: string) {
@@ -72,8 +86,7 @@ test.describe("live budget that stops everything", () => {
       // Work that starts by itself: a patrol in a chat, and a recurring task.
       await send(page, "hello");
       await expect(conversation(page)).toContainText(REPLY, { timeout: 60_000 });
-      const listed = (await (await page.request.get("/api/conversations")).json()) as { conversations: { id: string }[] };
-      const conv = listed.conversations[0].id;
+      const conv = await onlyChat(page);
       const made = await page.request.post(`/api/conversations/${conv}/schedules`, {
         headers: origin(page),
         data: { title: "Deal pacing", prompt: "Check the deals", cron: "0 9 1 1 *", timezone: "UTC" },
@@ -203,8 +216,7 @@ test.describe("live budget that stops everything", () => {
     try {
       await send(page, "take your time [[scenario:slow-reply]]");
       await expect(page.getByRole("button", { name: "Stop generating" })).toBeVisible({ timeout: 30_000 });
-      const listed = (await (await page.request.get("/api/conversations")).json()) as { conversations: { id: string }[] };
-      await queueBehind(page, listed.conversations[0].id, "and then this [[echo:HELD_ANSWERED]]");
+      await queueBehind(page, await onlyChat(page), "and then this [[echo:HELD_ANSWERED]]");
       await page.reload();
       const answers = (text: string) => conversation(page).getByText(text, { exact: true });
       const row = page.getByTestId("queued-input");
