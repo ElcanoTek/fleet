@@ -23,7 +23,7 @@ func TestReadyReplies(t *testing.T) {
 	}
 	mark := func(user, id string, at int64) {
 		t.Helper()
-		if err := s.MarkReplyReady(ctx, user, id, at); err != nil {
+		if err := s.MarkReplyReady(ctx, user, id, ReadyReply{FinishedAt: at, LastMessageID: at}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -35,9 +35,13 @@ func TestReadyReplies(t *testing.T) {
 	}
 	want := func(when, user string, w map[string]int64) {
 		t.Helper()
-		got, err := s.ListReadyReplies(ctx, user)
+		marks, err := s.ListReadyReplies(ctx, user)
 		if err != nil {
 			t.Fatal(err)
+		}
+		got := map[string]int64{}
+		for id, r := range marks {
+			got[id] = r.FinishedAt
 		}
 		if !maps.Equal(got, w) {
 			t.Errorf("%s: %s's marks = %v, want %v", when, user, got, w)
@@ -70,4 +74,54 @@ func TestReadyReplies(t *testing.T) {
 	mark(alice, two, 3000)
 	mark(alice, "no-such-chat", 3000)
 	want("deleted", alice, map[string]int64{})
+}
+
+// The mark names the reply's last row, or, once that was deleted from another
+// device, the newest one left: what a page that shows the chat holds.
+func TestReadyReplies_LastMessage(t *testing.T) {
+	const alice = "alice@x.com"
+	s, _ := newTestStoreDSN(t)
+	seedAccount(t, s, alice)
+	ctx := context.Background()
+	c, err := s.CreateConversation(ctx, alice, "Deals", "victoria", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(role, kind, turn string) int64 {
+		t.Helper()
+		var id int64
+		if err := s.db.QueryRowContext(ctx,
+			`INSERT INTO chat.messages (conversation_id, role, type, content, turn_id, created_at)
+			 VALUES ($1, $2, $3, '{}', NULLIF($4, ''), 1) RETURNING id`, c.ID, role, kind, turn).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	prompt := add("user", "text", "t1")
+	add("tool", "tool_result", "") // an approval's outcome row: HistoryMark leaves it out
+	reply := add("assistant", "text", "t1")
+	if err := s.MarkReplyReady(ctx, alice, c.ID, ReadyReply{FinishedAt: 5, LastMessageID: reply}); err != nil {
+		t.Fatal(err)
+	}
+	last := func() int64 {
+		t.Helper()
+		marks, err := s.ListReadyReplies(ctx, alice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return marks[c.ID].LastMessageID
+	}
+	if got := last(); got != reply {
+		t.Errorf("last message = %d, want the reply's %d", got, reply)
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM chat.messages WHERE id = $1`, reply); err != nil {
+		t.Fatal(err)
+	}
+	held, err := s.HistoryMark(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := last(); got != prompt || got != held.LastID {
+		t.Errorf("after the reply was deleted: last message = %d, want %d (history mark %d)", got, prompt, held.LastID)
+	}
 }

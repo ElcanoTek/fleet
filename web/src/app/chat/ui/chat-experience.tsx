@@ -145,7 +145,7 @@ import {
   formatScheduleCadence,
   liveSchedules,
 } from "./PatrolBanner";
-import { refreshReadyReplies, useSeeOpenReply } from "@/app/shared/lib/readyReplies";
+import { noteReplyShown, refreshReadyReplies, useSeeOpenReply } from "@/app/shared/lib/readyReplies";
 import { formatCountdown } from "@/app/shared/lib/timeLeft";
 import { PatrolsDialog, type CreatePatrolInput } from "./PatrolsDialog";
 import { readPatrolBarHidden, writePatrolBarHidden } from "./patrolBarPrefs";
@@ -3889,8 +3889,10 @@ export function ChatExperience({
         });
       });
       const mark = parseHistoryMark(data.history_mark);
-      if (mark) heldMarksRef.current.set(data.conversation.id, mark);
-      else heldMarksRef.current.delete(data.conversation.id);
+      if (mark) {
+        heldMarksRef.current.set(data.conversation.id, mark);
+        noteReplyShown(data.conversation.id, mark.lastId);
+      } else heldMarksRef.current.delete(data.conversation.id);
       caughtUpToRef.current.delete(data.conversation.id);
       // What is held of the conversation now: its newest window with more
       // behind it, or (no page) all of it.
@@ -7031,6 +7033,7 @@ export function ChatExperience({
     onHistoryPersisted: (convId, ids) => {
       const held = heldMarksRef.current.get(convId);
       if (held) heldMarksRef.current.set(convId, advanceHeldMark(held, ids));
+      noteReplyShown(convId, Math.max(0, ...ids));
       caughtUpToRef.current.delete(convId);
     },
     onHistoryRemoved: (convId) => {

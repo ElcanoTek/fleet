@@ -566,7 +566,7 @@ export function ConversationSidebar({
     return {
       streaming: streamingConvs.has(c.id),
       pendingApprovals: c.pending_approval_count,
-      readyAt: readyReplies.get(c.id),
+      readyAt: readyReplies.get(c.id)?.at,
       expiresIn: own ? expiresIn(c) : null,
       patrol: isPatrol(c.id) ? { status: patrol?.status ?? "active", nextRunAt: patrol?.next_run_at } : null,
       live: Boolean(c.multiplayer),

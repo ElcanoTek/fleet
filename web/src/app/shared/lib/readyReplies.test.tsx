@@ -4,6 +4,7 @@ import {
   READY_REPLIES_POLL_MS,
   _resetReadyRepliesForTests,
   markReplySeen,
+  noteReplyShown,
   readyReplies,
   refreshReadyReplies,
   useReadyReplies,
@@ -36,7 +37,9 @@ beforeEach(() => {
         return new Response("{}", { status: seenStatus });
       }
       reads++;
-      const body = JSON.stringify({ ready: server });
+      const body = JSON.stringify({
+        ready: Object.fromEntries(Object.entries(server).map(([id, at]) => [id, { finished_at: at, last_message_id: at / 10 }])),
+      });
       const wait = hold;
       hold = null;
       await wait;
@@ -53,7 +56,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const marks = () => Object.fromEntries(readyReplies());
+const marks = () => Object.fromEntries([...readyReplies()].map(([id, r]) => [id, r.at]));
 
 function Row({ id }: { id: string }) {
   return <p>{useReadyReplies().has(id) ? "ready" : "plain"}</p>;
@@ -132,15 +135,27 @@ describe("readyReplies", () => {
   });
 });
 
+// The reply that finished at N has last row N / 10 (the mock above).
 describe("useSeeOpenReply", () => {
-  it("clears the open chat, and only that one", async () => {
+  it("clears the open chat, and only that one, once its transcript shows the reply", async () => {
     server = { a: 100, b: 200 };
+    noteReplyShown("a", 9); // the copy the page kept, from before that reply
+    noteReplyShown("b", 20);
     render(<Open id="a" />);
-    await waitFor(() => expect(marks()).toEqual({ b: 200 }));
+    await act(() => refreshReadyReplies());
+    expect(marks()).toEqual({ a: 100, b: 200 });
+    act(() => noteReplyShown("a", 10));
+    expect(marks()).toEqual({ b: 200 });
+    // An older read landing late does not take the transcript back.
+    noteReplyShown("a", 3);
+    server = { a: 100, b: 200 };
+    await act(() => refreshReadyReplies());
+    expect(marks()).toEqual({ b: 200 });
   });
 
   it("leaves it while something covers the chat", async () => {
     server = { a: 100 };
+    noteReplyShown("a", 10);
     const view = render(<Open id={null} />);
     await waitFor(() => expect(marks()).toEqual({ a: 100 }));
     view.rerender(<Open id="a" />);
@@ -150,6 +165,7 @@ describe("useSeeOpenReply", () => {
   it("leaves it while the tab is hidden, and clears it on return", async () => {
     visibility = "hidden";
     server = { a: 100 };
+    noteReplyShown("a", 10);
     render(<Open id="a" />);
     await act(() => refreshReadyReplies());
     expect(marks()).toEqual({ a: 100 });

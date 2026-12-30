@@ -5,7 +5,8 @@ import type { ConversationSummary } from "./chat-experience";
 import type { Project } from "./ProjectsModal";
 import { DEFAULT_BRANDING } from "@/app/lib/useClientConfig";
 import { _resetReadyRepliesForTests } from "@/app/shared/lib/readyReplies";
-import { resetSidebarStoreForTests } from "@/app/shared/sidebar/store";
+import { BUILTIN_LAYOUT, keepAtTop } from "@/app/shared/sidebar/layout";
+import { loadSidebar, resetSidebarStoreForTests } from "@/app/shared/sidebar/store";
 
 // The "Ready" mark where the person looks for it (docs/READY-REPLIES.md): on
 // the chat's row, and on the project that hides the chat while it is folded.
@@ -21,6 +22,7 @@ const noop = () => {};
 const asyncNoop = async () => {};
 
 let ready: Record<string, number>;
+let layout: unknown;
 
 async function renderSidebar(conversations: ConversationSummary[], over: Record<string, unknown> = {}) {
   const props = {
@@ -55,10 +57,15 @@ const statusOf = (el: HTMLElement) => within(el).queryByTestId("row-status")?.ge
 beforeEach(() => {
   resetSidebarStoreForTests();
   ready = {};
+  layout = null;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) =>
-      new Response(JSON.stringify(String(url) === "/api/ready-replies" ? { ready } : {}), { status: 200 }),
+      new Response(JSON.stringify(String(url) === "/api/ready-replies"
+        ? { ready: Object.fromEntries(Object.entries(ready).map(([id, at]) => [id, { finished_at: at, last_message_id: 1 }])) }
+        : String(url) === "/api/sidebar" && layout
+          ? { layout, rev: 1 }
+          : {}), { status: 200 }),
     ),
   );
 });
@@ -106,5 +113,27 @@ describe("the Ready mark", () => {
     await renderSidebar([chat("a", { project_id: "p1" }), chat("b", { project_id: "p1", pending_approval_count: 2 })]);
     expect(statusOf(project())).toBe("needs-approval");
     expect(screen.getByText("Waiting for your approval (2)")).toHaveClass("sr-only");
+  });
+
+  it("is on a chat kept at the top, which no list below shows", async () => {
+    ready = { a: Date.now() };
+    layout = keepAtTop(BUILTIN_LAYOUT, { kind: "chat", ref: "a", title: "Chat a" });
+    await act(async () => void (await loadSidebar()));
+    await renderSidebar([chat("a"), chat("b")]);
+    const top = screen.getByTestId("rail-shortcut-row");
+    expect(statusOf(top)).toBe("ready");
+    expect(within(top).getByText(/^Reply finished: /)).toHaveClass("sr-only");
+  });
+
+  it("with Status on rows off, is only said to a screen reader, everywhere", async () => {
+    ready = { a: Date.now(), b: Date.now(), c: Date.now() };
+    layout = { ...keepAtTop(BUILTIN_LAYOUT, { kind: "chat", ref: "a", title: "Chat a" }), status_off: true };
+    await act(async () => void (await loadSidebar()));
+    await renderSidebar([chat("a"), chat("b"), chat("c", { project_id: "p1" })]);
+    for (const el of [screen.getByTestId("rail-shortcut-row"), row("b"), project()]) expect(statusOf(el)).toBeNull();
+    expect(within(row("b")).getByText("Chat b")).not.toHaveClass("font-semibold");
+    expect(within(project()).getByText("Dell")).not.toHaveClass("font-semibold");
+    expect(within(screen.getByTestId("rail-shortcut-row")).getByText(/^Reply finished: /)).toHaveClass("sr-only");
+    expect(within(project()).getByText("1 chat has a reply you have not opened")).toHaveClass("sr-only");
   });
 });

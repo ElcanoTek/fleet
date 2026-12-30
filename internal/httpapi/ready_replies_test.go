@@ -7,13 +7,14 @@ import (
 	"testing"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
+	"github.com/ElcanoTek/fleet/internal/store"
 )
 
-func readyMarks(t *testing.T, h http.Handler, user string) map[string]int64 {
+func readyMarks(t *testing.T, h http.Handler, user string) map[string]store.ReadyReply {
 	t.Helper()
 	w := do(t, h, http.MethodGet, "/ready-replies", nil, user)
 	var body struct {
-		Ready map[string]int64 `json:"ready"`
+		Ready map[string]store.ReadyReply `json:"ready"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &body); w.Code != http.StatusOK || err != nil || body.Ready == nil {
 		t.Fatalf("GET /ready-replies = %d %s (%v)", w.Code, w.Body.String(), err)
@@ -33,7 +34,7 @@ func TestReadyReplies_HTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, u := range []string{alice, viewer} {
-		if err := s.store.MarkReplyReady(ctx, u, conv.ID, 2000); err != nil {
+		if err := s.store.MarkReplyReady(ctx, u, conv.ID, store.ReadyReply{FinishedAt: 2000, LastMessageID: 7}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -53,7 +54,7 @@ func TestReadyReplies_HTTP(t *testing.T) {
 	if got := readyMarks(t, h, viewer); len(got) != 0 {
 		t.Errorf("the Viewer's marks = %v, want none", got)
 	}
-	if got := readyMarks(t, h, alice); got[conv.ID] != 2000 {
+	if got := readyMarks(t, h, alice); got[conv.ID].FinishedAt != 2000 {
 		t.Errorf("alice's marks = %v, want hers untouched", got)
 	}
 	if code := see(alice, map[string]any{"conversation_id": conv.ID, "through": 1999}); code != http.StatusOK || len(readyMarks(t, h, alice)) != 1 {
@@ -71,7 +72,7 @@ func TestReadyReplies_HTTP(t *testing.T) {
 // one and a patrol run do not.
 func TestReadyReplies_WhichTurnsMark(t *testing.T) {
 	h := newPatrolAlertHarness(t, "Report pacing.")
-	marks := func() map[string]int64 {
+	marks := func() map[string]store.ReadyReply {
 		t.Helper()
 		got, err := h.s.store.ListReadyReplies(context.Background(), resumeTestUser)
 		if err != nil {
@@ -95,8 +96,13 @@ func TestReadyReplies_WhichTurnsMark(t *testing.T) {
 		return conv.ID
 	}
 	failed, done := send("[[scenario:broken]] hello"), send("hello")
-	if got := marks(); got[done] == 0 || got[failed] != 0 || len(got) != 1 {
+	got := marks()
+	if len(got) != 1 || got[done].FinishedAt == 0 {
 		t.Errorf("marks = %v, want only the finished reply's (%s; failed %s)", got, done, failed)
+	}
+	// It names the reply's last row, which is what a page then holds.
+	if held, err := h.s.store.HistoryMark(context.Background(), done); err != nil || got[done].LastMessageID != held.LastID {
+		t.Errorf("last message = %d, want the history's %d (%v)", got[done].LastMessageID, held.LastID, err)
 	}
 
 	for _, c := range []struct {

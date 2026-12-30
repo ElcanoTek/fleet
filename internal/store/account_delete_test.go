@@ -168,7 +168,7 @@ var accountColumns = map[string]accountColumnRule{
 	"chat.email_grants.user_email": {kind: "deleted",
 		seed: `INSERT INTO chat.email_grants (id, conversation_id, user_email, tool_name, mcp_server, kind, value, created_at) VALUES ('guard-grant', 'guard-mate', $1, 't', 's', 'address', 'a@b.example', 1)`},
 	"chat.ready_replies.user_email": {kind: "deleted",
-		seed: `INSERT INTO chat.ready_replies (user_email, conversation_id, finished_at) VALUES ($1, 'guard-mate', 1)`},
+		seed: `INSERT INTO chat.ready_replies (user_email, conversation_id, finished_at, last_message_id) VALUES ($1, 'guard-mate', 1, 1)`},
 	"chat.user_memory_prefs.user_email": {kind: "deleted",
 		seed: `INSERT INTO chat.user_memory_prefs (user_email, auto_save_preferences, updated_at) VALUES ($1, TRUE, 1)`},
 	"chat.memory_entities.user_email": {kind: "deleted",

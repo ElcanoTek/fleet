@@ -12,8 +12,9 @@
 import { useLayoutEffect, useSyncExternalStore } from "react";
 import { startVisibleInterval } from "@/app/shared/lib/visibleInterval";
 
-/** Chat id → when its reply finished, in unix ms. */
-export type ReadyReplies = ReadonlyMap<string, number>;
+/** When the reply finished (unix ms), and its last stored message row. */
+export type ReadyReply = { at: number; lastId: number };
+export type ReadyReplies = ReadonlyMap<string, ReadyReply>;
 
 export const READY_REPLIES_POLL_MS = 15_000;
 /** A read that has not answered by then fails, so it cannot hold up the next. */
@@ -25,6 +26,10 @@ let ready: ReadyReplies = NONE;
 // What this page already saw: a read that left before its "seen" landed would
 // bring the mark back. A reply that finished later is past it, and shows.
 const seenThrough = new Map<string, number>();
+// How far into each chat's stored history a transcript drawn on this page
+// goes. The open chat is "seen" only once it shows the reply itself: opening
+// Chat first draws the copy it kept, which may end before that reply.
+const shownThrough = new Map<string, number>();
 let unsupported = false;
 let inflight: Promise<void> | null = null;
 let again = false;
@@ -36,7 +41,7 @@ export function readyReplies(): ReadyReplies {
 }
 
 function publish(next: ReadyReplies): void {
-  if (next.size === ready.size && [...next].every(([id, at]) => ready.get(id) === at)) return;
+  if (next.size === ready.size && [...next].every(([id, r]) => ready.get(id)?.at === r.at)) return;
   ready = next;
   for (const l of listeners) l();
 }
@@ -80,9 +85,11 @@ async function read(): Promise<void> {
     if (!res.ok) return;
     const body = (await res.json()) as { ready?: unknown } | null;
     if (!body || typeof body.ready !== "object" || body.ready === null) return;
-    const next = new Map<string, number>();
-    for (const [id, at] of Object.entries(body.ready)) {
-      if (typeof at === "number" && at > (seenThrough.get(id) ?? 0)) next.set(id, at);
+    const next = new Map<string, ReadyReply>();
+    for (const [id, v] of Object.entries(body.ready as Record<string, { finished_at?: unknown; last_message_id?: unknown } | null>)) {
+      const at = v?.finished_at;
+      const lastId = v?.last_message_id;
+      if (typeof at === "number" && typeof lastId === "number" && at > (seenThrough.get(id) ?? 0)) next.set(id, { at, lastId });
     }
     publish(next);
   } catch {
@@ -96,7 +103,7 @@ async function read(): Promise<void> {
  * read brings the mark back, and the chat being on screen clears it again.
  */
 export function markReplySeen(id: string): void {
-  const through = ready.get(id);
+  const through = ready.get(id)?.at;
   if (through === undefined) return;
   seenThrough.set(id, through);
   const next = new Map(ready);
@@ -114,6 +121,13 @@ export function markReplySeen(id: string): void {
   }).then((res) => {
     if (!res.ok) failed();
   }, failed);
+}
+
+/** The transcript on screen now holds this chat's stored history up to a row. */
+export function noteReplyShown(id: string, lastId: number): void {
+  if (lastId <= (shownThrough.get(id) ?? -1)) return;
+  shownThrough.set(id, lastId);
+  for (const l of listeners) l();
 }
 
 function subscribe(onChange: () => void): () => void {
@@ -137,16 +151,23 @@ export function useReadyReplies(): ReadyReplies {
   return useSyncExternalStore(subscribe, readyReplies);
 }
 
+// Whether the chat on screen shows the reply its mark is about, as one value a
+// subscription can compare: the finish time to clear, else 0.
+function shownReplyAt(id: string | null): number {
+  const r = id ? ready.get(id) : undefined;
+  return id && r && (shownThrough.get(id) ?? -1) >= r.lastId ? r.at : 0;
+}
+
 /**
- * Clears the mark of the chat on screen: when it opens, when a reply finishes
- * in it, and when the person comes back to the tab. `id` is null while
- * something else covers the chat. Before paint, so the open chat's own row
- * never flashes "Ready".
+ * Clears the mark of the chat on screen once its transcript shows the reply:
+ * when it opens, when a reply finishes in it, and when the person comes back
+ * to the tab. `id` is null while something else covers the chat. Before paint,
+ * so the open chat's own row does not flash "Ready".
  */
 export function useSeeOpenReply(id: string | null): void {
-  const at = useReadyReplies().get(id ?? "");
+  const at = useSyncExternalStore(subscribe, () => shownReplyAt(id));
   useLayoutEffect(() => {
-    if (!id || at === undefined) return;
+    if (!id || !at) return;
     const see = () => {
       if (document.visibilityState === "visible") markReplySeen(id);
     };
@@ -161,6 +182,7 @@ export function _resetReadyRepliesForTests(): void {
   stopPolling();
   listeners.clear();
   seenThrough.clear();
+  shownThrough.clear();
   ready = NONE;
   unsupported = false;
   inflight = null;

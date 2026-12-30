@@ -213,6 +213,17 @@ func (c *turnCommits) persisted() (int64, []int64) {
 	return c.userID, c.ids
 }
 
+// lastID is the newest row the turn stored: the reply's last, or the prompt's
+// when a retried commit no longer knows the reply's.
+func (c *turnCommits) lastID() int64 {
+	userID, ids := c.persisted()
+	last := userID
+	for _, id := range ids {
+		last = max(last, id)
+	}
+	return last
+}
+
 // failedTurnEntries is the history.persisted payload of a turn that failed
 // after its terminal commit stored rows (commitPartialSideEffects), nil when
 // it stored none: such a turn returns no NewHistory to pair the ids with.

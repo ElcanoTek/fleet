@@ -15,8 +15,10 @@ title in bold. Opening the chat clears it.
 - **What never does.** A stopped or failed reply, a patrol or timer run (those
   have results and alerts of their own, [PATROL-ALERTS.md](PATROL-ALERTS.md)),
   and a chat a webhook started.
-- **What clears it.** Having the chat on screen in a visible tab: when it is
-  opened, when a reply finishes in it, and on coming back to the tab. A project's
+- **What clears it.** Having the reply on screen in a visible tab: when the
+  chat is opened, when a reply finishes in it, and on coming back to the tab.
+  The page compares the mark's last message row with how far its transcript
+  goes, so the older copy Chat draws first on a return clears nothing. A project's
   page or a teammate's read-only chat covering it does not count. The client
   sends the finish time it saw, so a reply that ended later keeps its mark.
 - **Where it shows.** On the chat's row wherever that is (Chats, Pinned, a
@@ -33,7 +35,7 @@ title in bold. Opening the chat clears it.
 - `chat.ready_replies` (migration 0234): one row per person and chat, present
   exactly while the mark is. Times are unix milliseconds. It goes with the
   account and with the chat. Nothing is backfilled.
-- `GET /ready-replies` → `{"ready": {"<chat id>": <finished at>}}` and
+- `GET /ready-replies` → `{"ready": {"<chat id>": {finished_at, last_message_id}}}` and
   `POST /ready-replies/seen` `{conversation_id, through}`: the caller's own
   marks only. A Viewer may call both: having looked changes nothing.
 - `web/src/app/shared/lib/readyReplies.ts`: one store per page. It reads when a

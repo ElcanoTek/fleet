@@ -242,21 +242,23 @@ export function RailNav({
     const menu = targets?.menuFor?.(item) ?? <TopItemMenu item={item} title={title} />;
     // A chat kept here is not in the lists below, so a reply that finished in
     // it is marked here, and before the home mark: it is news.
-    const readyAt = item.kind === "chat" ? ready.get(item.ref ?? "") : undefined;
-    const status = (readyAt === undefined ? homeMark(item) : null) ??
-      (patrol || readyAt !== undefined ? (
+    const readyAt = item.kind === "chat" ? ready.get(item.ref ?? "")?.at : undefined;
+    // "Status on rows" is off: the sentence stays for a screen reader.
+    const showReady = readyAt !== undefined && !layout.status_off;
+    const status = (showReady ? null : homeMark(item)) ??
+      (patrol || showReady ? (
         <span className={["ml-auto inline-flex shrink-0", collapsed ? "sm:hidden" : ""].join(" ")}>
           <RowStatus
-            status={{ readyAt, patrol: patrol ? { status: patrol.status, nextRunAt: patrol.next_run_at } : null }}
+            status={{ readyAt: showReady ? readyAt : undefined, patrol: patrol ? { status: patrol.status, nextRunAt: patrol.next_run_at } : null }}
             now={now}
           />
-          {readyAt !== undefined ? <span className="sr-only">{describeRowStatus({ readyAt }, now)}</span> : null}
         </span>
       ) : null);
     const body = (
       <>
         {icon(item, active, Boolean(patrol))}
         <RailLabel title={title} collapsed={collapsed} />
+        {readyAt !== undefined ? <span className="sr-only">{describeRowStatus({ readyAt }, now)}</span> : null}
         {/* The status steps aside while the ⋯ button shows, as on the lists' rows. */}
         {status ? <span className={["ml-auto inline-flex shrink-0", STATUS_YIELDS_TO_ACTIONS].join(" ")}>{status}</span> : null}
       </>

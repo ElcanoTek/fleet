@@ -1523,7 +1523,7 @@ func (s *Server) runTurnAsync(
 	onReplyStored := func() {
 		// Only a webhook's turn has no steer mailbox.
 		if replyIsForSomeone(inputKind, steer == nil) {
-			s.markReplyReady(turnCtx, user, conv.ID)
+			s.markReplyReady(turnCtx, user, conv.ID, commits.lastID())
 		}
 	}
 	res, err := s.agent.RunTurn(turnCtx, TurnInput{
