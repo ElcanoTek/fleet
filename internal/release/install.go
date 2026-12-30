@@ -146,7 +146,7 @@ type InstallResult struct {
 	// alone, and only the bundle has to go back.
 	swapped bool
 	// BundleLeft: the client bundle should have gone back and could not (Log
-	// says why).
+	// says why), and the live binary was not seen to run on it as it is.
 	BundleLeft bool
 }
 
@@ -372,6 +372,7 @@ func (o InstallOptions) install(ctx context.Context) (InstallResult, error) {
 		return res, fmt.Errorf("%w; rolled back to %s, but it did not become ready either: %w", gateErr, prev, err)
 	}
 	res.RolledBack = true
+	res.BundleLeft = false // whatever is there now, the previous binary answers ready on it
 	return res, fmt.Errorf("%w: %w", ErrRolledBack, gateErr)
 }
 

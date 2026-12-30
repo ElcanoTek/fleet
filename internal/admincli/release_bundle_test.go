@@ -521,7 +521,13 @@ func TestReleaseInstallInterruptedWhileVerifying(t *testing.T) {
 		cancel()
 		return nil, context.Canceled
 	}
-	rc := releaseInstall(ctx, []string{"--tag", "v2026.12.30.1", "--dir", t.TempDir(), "--install-dir", t.TempDir(), "--bundle-record", b.record})
+	var rc int
+	out := captureStderr(t, func() {
+		rc = releaseInstall(ctx, []string{"--tag", "v2026.12.30.1", "--dir", t.TempDir(), "--install-dir", t.TempDir(), "--bundle-record", b.record})
+	})
+	if !strings.Contains(out, "putting the client bundle back") {
+		t.Errorf("the output does not say what it is doing:\n%s", out)
+	}
 	if rc != releaseExitNothingChanged || b.git("rev-parse", "HEAD") != b.old {
 		t.Fatalf("exit %d with the bundle at %s, want %d and %s", rc, b.git("rev-parse", "HEAD"), releaseExitNothingChanged, b.old)
 	}

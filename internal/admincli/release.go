@@ -504,6 +504,7 @@ func releaseInstall(ctx context.Context, argv []string) int {
 		if *bundleRecord != "" && !handedOver {
 			// Also when ctx ended (Ctrl-C while the files are verified), and
 			// that is when it matters.
+			fmt.Fprintf(os.Stderr, "putting the client bundle back, with its sandbox image and connector packages — up to %d minutes, please wait\n", int(release.BundleRestoreLimit.Minutes()))
 			_ = releaseBundle([]string{"restore", "--file", *bundleRecord, "--install-dir", inf.installDir})
 		}
 	}()
@@ -533,8 +534,8 @@ func releaseInstall(ctx context.Context, argv []string) int {
 	handedOver = true
 	res, err := release.Install(ctx, o)
 	// The record is with fleet.prev now, or done with. When the bundle should
-	// have gone back and could not, it still says what the live binary ran on:
-	// the next update goes on with it.
+	// have gone back and could not, and nothing came up on it since, it still
+	// says what the live binary ran on: the next update goes on with it.
 	if *bundleRecord != "" && !res.BundleLeft {
 		_ = os.Remove(*bundleRecord)
 	}

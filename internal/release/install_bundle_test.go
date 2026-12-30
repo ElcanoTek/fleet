@@ -153,11 +153,22 @@ func TestInstallRollbackGoesOnWithoutTheBundle(t *testing.T) {
 	var log strings.Builder
 	o := w.options(bin)
 	o.Log = &log
-	if _, err := Install(context.Background(), o); !errors.Is(err, ErrRolledBack) {
+	res, err := Install(context.Background(), o)
+	if !errors.Is(err, ErrRolledBack) {
 		t.Fatalf("err = %v, want ErrRolledBack", err)
 	}
 	if !strings.Contains(log.String(), "did NOT go back with the binary: it has local edits (M manifest.yaml)") {
 		t.Fatalf("log:\n%s", log.String())
+	}
+	// It runs on b2 now: the next update must not take b1 for the bundle from
+	// before it. Unless it did not come up on b2.
+	if res.BundleLeft {
+		t.Fatal("BundleLeft, although the previous binary is ready on the bundle")
+	}
+	w2, bin := newBundleWorld(t)
+	w2.restoreErr = w.restoreErr
+	if res, err = Install(context.Background(), w2.options(bin)); err == nil || res.RolledBack || !res.BundleLeft {
+		t.Fatalf("Install = %+v, %v; want a failed rollback with BundleLeft", res, err)
 	}
 	if got := w.prevBundle(); got != "b1>b2" {
 		t.Fatalf("fleet.prev.bundle = %q, want b1 with the bundle left at b2", got)
@@ -307,8 +318,8 @@ func TestInstallRollbackKeepsACommitMadeMeanwhile(t *testing.T) {
 	o := w.options(bin)
 	o.Log = &log
 	res, err := Install(context.Background(), o)
-	if !errors.Is(err, ErrRolledBack) || !res.BundleLeft {
-		t.Fatalf("Install = %+v, %v; want a rollback that left the bundle", res, err)
+	if !errors.Is(err, ErrRolledBack) {
+		t.Fatalf("Install = %+v, %v; want a rollback", res, err)
 	}
 	if w.at != "hand" || !strings.Contains(log.String(), "did NOT go back") {
 		t.Fatalf("bundle at %s; log:\n%s", w.at, log.String())

@@ -355,11 +355,11 @@ the sandbox image or keys; that is `fleet validate-config` and `fleet mcp test`.
   does without the check. For providers left to the admin UI it says so only on
   the commit that does it.
 
-The checkout then moves as `git pull --ff-only` moves it: hooks, tags,
-`merge.autoStash` and, with `submodule.recurse=true`, submodules included. Two
-things differ. A commit that brings a file git ignores in the checkout is
-refused by git, by name, instead of replacing the file (exit 3), and
-`rebase.autoStash` is not used: an edit in the way of the commit is a refusal.
+The checkout then moves as `git pull --ff-only` moves it: hooks, tags and, with
+`submodule.recurse=true`, submodules included. Two things differ. A commit that
+brings a file git ignores in the checkout is refused by git, by name, instead of
+replacing the file (exit 3). And a local edit in the way of the commit is a
+refusal also where git is set to stash it (`merge.autoStash`, `rebase.autoStash`).
 
 This holds for pins (`--pin`), `--no-pull`, a bundle that is not a git checkout
 and the generic bundle: whatever the service would load is checked.

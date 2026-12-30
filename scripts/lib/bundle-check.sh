@@ -69,7 +69,7 @@ fleet_bundle_fetched() {
 # commit that is already fetched: the merge, then the submodules when
 # submodule.recurse asks for them. Unlike git pull it never replaces an ignored
 # file with one the commit brings, and never stashes a local edit that is in the
-# way (pull.rebase with rebase.autoStash): git refuses instead, and says so.
+# way (merge.autoStash, rebase.autoStash): git refuses instead, and says so.
 # Returns 1 when nothing moved, 2 when the submodules did not follow.
 fleet_bundle_advance() {
   git -C "$1" merge --ff-only --no-autostash --no-overwrite-ignore "$2" || return 1
