@@ -64,9 +64,45 @@ func TestSchedBudgetCreateWarnsAboveTheCeiling(t *testing.T) {
 		}
 	}
 
-	// The default ceiling of 50 credits.
+	envFile := os.Getenv("FLEET_ENV_FILE")
+	// The same database under another address: to the command, another server.
+	elsewhere := d.DSN + "?application_name=elsewhere"
+	if strings.Contains(d.DSN, "?") {
+		elsewhere = d.DSN + "&application_name=elsewhere"
+	}
+	setEnv := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(envFile, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unknown := func(out string) {
+		t.Helper()
+		wants(out, "could not be read", "applies at the ceiling", "FLEET_MAX_COST_USD")
+		if strings.Contains(out, "caps every budget") || strings.Contains(out, "50.00") {
+			t.Errorf("names a ceiling it did not read:\n%s", out)
+		}
+	}
+
+	// Nothing of the server's here: no number, not even the built-in default.
+	if err := os.Remove(envFile); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	unknown(create("--hard-usd", "500"))
+	// A database elsewhere: this machine's env file is another server's.
+	setEnv("FLEET_MAX_COST_USD=20\n")
+	unknown(create("--hard-usd", "500", "--database-url", elsewhere))
+	// This shell's variable is not the server's.
+	t.Setenv("FLEET_MAX_COST_USD", "7")
+	unknown(create("--hard-usd", "500"))
+	if err := os.Unsetenv("FLEET_MAX_COST_USD"); err != nil {
+		t.Fatal(err)
+	}
+
+	// The server's env file, which leaves both at their defaults.
+	setEnv("FLEET_LOG_LEVEL=info\n")
 	out := create("--hard-usd", "500")
-	wants(out, "caps every budget at 50.00 credits", "stops the person's chats, patrols and runs at 50.00 credits in each window, not at 500.00",
+	wants(out, "configured per-run ceiling caps every budget at 50.00 credits", "stops the person's chats, patrols and runs at 50.00 credits in each window, not at 500.00",
 		"Settings → Admin → Features", "FLEET_MAX_COST_USD")
 	// An update, narrowed, with tokens too.
 	out = create("--hard-usd", "500", "--hard-tokens", "20000000", "--stops", "new_tasks")
@@ -76,14 +112,14 @@ func TestSchedBudgetCreateWarnsAboveTheCeiling(t *testing.T) {
 	}
 
 	// The server's env file, then the admin setting above it.
-	if err := os.WriteFile(os.Getenv("FLEET_ENV_FILE"), []byte("FLEET_MAX_COST_USD=20\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	setEnv("FLEET_MAX_COST_USD=20\n")
 	wants(create("--hard-usd", "50"), "caps every budget at 20.00 credits")
 	if _, err := chat.SetWorkspaceSetting(ctx, "max_cost_usd", "30", "admin@budget.test"); err != nil {
 		t.Fatal(err)
 	}
 	wants(create("--hard-usd", "50"), "caps every budget at 30.00 credits")
+	// The saved setting is in the database, so it is known from anywhere.
+	wants(create("--hard-usd", "50", "--database-url", elsewhere), "caps every budget at 30.00 credits")
 	if _, err := chat.SetWorkspaceSetting(ctx, "max_cost_usd", "0", "admin@budget.test"); err != nil {
 		t.Fatal(err)
 	}
@@ -92,10 +128,8 @@ func TestSchedBudgetCreateWarnsAboveTheCeiling(t *testing.T) {
 	}
 
 	// A ceiling that cannot be read is said, and the budget is still saved.
-	if err := os.WriteFile(os.Getenv("FLEET_ENV_FILE"), []byte("FLEET_MAX_TOTAL_TOKENS=lots\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	wants(create("--hard-usd", "501"), "could not be read", "applies at the ceiling")
+	setEnv("FLEET_MAX_TOTAL_TOKENS=lots\n")
+	wants(create("--hard-usd", "501", "--hard-tokens", "5"), "could not be read", "applies at the ceiling")
 	if got, err := sched.ListBudgets(ctx); err != nil || len(got) != 1 || got[0].HardUSD == nil || *got[0].HardUSD != 501 {
 		t.Errorf("saved = %+v, %v", got, err)
 	}

@@ -145,13 +145,7 @@ func schedBudgetCreate(argv []string) int {
 	}
 	fmt.Printf("saved budget %s (%s %s %s, stops %s)\n", b.ID, b.Scope, b.PrincipalID, b.Window, b.Stops)
 	if b.HardUSD != nil || b.HardTokens != nil {
-		ceilings, err := configuredBudgetCeilings(context.Background(), *dbURL)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "note: the server's ceilings could not be read (%v). A hard limit above one applies at the ceiling: %s; %s.\n",
-				err, costCeilingPlace, tokenCeilingPlace)
-			return 0
-		}
-		warnBudgetCeilings(os.Stderr, *b, ceilings)
+		warnBudgetCeilings(os.Stderr, *b, configuredBudgetCeilings(context.Background(), *dbURL))
 	}
 	return 0
 }
