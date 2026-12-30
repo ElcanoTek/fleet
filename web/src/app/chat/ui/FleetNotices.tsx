@@ -23,7 +23,7 @@ import { Icon } from "./Icon";
 function EmailGrantsEnded() {
   useEmailGrants();
   return tr(
-    "Emails in this chat ask again before they are sent. An administrator changed the instructions of a patrol here, and that ended the choices you made not to be asked.",
+    "Emails in this chat ask again before they are sent. An administrator changed a patrol here, and that ended the choices you made not to be asked.",
   );
 }
 

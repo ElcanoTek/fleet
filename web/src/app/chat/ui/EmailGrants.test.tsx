@@ -462,7 +462,7 @@ describe("the receipt and the lists", () => {
     expect(screen.queryByTestId("email-grant-removed")).toBeNull();
     now.grants = [];
     render(<FleetNotices notices={undefined} items={[{ kind: "email_grants_ended", text: "server text" }]} />);
-    expect(screen.getByTestId("fleet-notices").textContent).toContain("An administrator changed the instructions of a patrol here");
+    expect(screen.getByTestId("fleet-notices").textContent).toContain("An administrator changed a patrol here");
     expect(await screen.findByTestId("email-grant-removed")).toBeTruthy();
   });
 

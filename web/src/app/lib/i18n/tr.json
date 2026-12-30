@@ -578,7 +578,7 @@
   "Any time": "Herhangi bir zaman",
   "Anyone with an address at {0}": "{0} üzerinde adresi olan herkes",
   "You changed Private for this email, so you can't also choose not to be asked again: the next email wouldn't have that change.": "Bu e-posta için Özel seçeneğini değiştirdiniz, bu yüzden ayrıca bir daha sorulmamasını seçemezsiniz: sonraki e-postada bu değişiklik olmaz.",
-  "Emails in this chat ask again before they are sent. An administrator changed the instructions of a patrol here, and that ended the choices you made not to be asked.": "Bu sohbetteki e-postalar gönderilmeden önce yeniden onay ister. Bir yönetici buradaki bir devriyenin talimatlarını değiştirdi ve bu, sorulmaması yönündeki seçimlerinizi sona erdirdi.",
+  "Emails in this chat ask again before they are sent. An administrator changed a patrol here, and that ended the choices you made not to be asked.": "Bu sohbetteki e-postalar gönderilmeden önce yeniden onay ister. Bir yönetici buradaki bir devriyeyi değiştirdi ve bu, sorulmaması yönündeki seçimlerinizi sona erdirdi.",
   "Anyone holding the link loses access at once.": "Bağlantıya sahip olan herkesin erişimi anında kesilir.",
   "Anyone with access can jump into this chat and send messages directly using their own email and connected tools.": "Erişimi olan herkes bu sohbete katılabilir ve kendi e-postası ile bağlı araçlarını kullanarak doğrudan mesaj gönderebilir.",
   "Anyone with the link can read the transcript, including people outside your team. They can’t branch it, and files are never included.": "Bağlantıya sahip olan herkes, ekibinizin dışındaki kişiler dahil, dökümü okuyabilir. Dallandıramazlar ve dosyalar asla dahil edilmez.",

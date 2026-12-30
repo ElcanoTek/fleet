@@ -578,7 +578,7 @@
   "Any time": "전체 기간",
   "Anyone with an address at {0}": "{0}에 주소가 있는 모든 사람",
   "You changed Private for this email, so you can't also choose not to be asked again: the next email wouldn't have that change.": "이 이메일의 비공개 설정을 변경했으므로 다시 묻지 않기를 함께 선택할 수 없습니다. 다음 이메일에는 그 변경이 적용되지 않습니다.",
-  "Emails in this chat ask again before they are sent. An administrator changed the instructions of a patrol here, and that ended the choices you made not to be asked.": "이 채팅의 이메일은 보내기 전에 다시 확인을 요청합니다. 관리자가 여기 있는 패트롤의 지침을 변경하여 묻지 않도록 한 선택이 종료되었습니다.",
+  "Emails in this chat ask again before they are sent. An administrator changed a patrol here, and that ended the choices you made not to be asked.": "이 채팅의 이메일은 보내기 전에 다시 확인을 요청합니다. 관리자가 여기 있는 패트롤을 변경하여 묻지 않도록 한 선택이 종료되었습니다.",
   "Anyone holding the link loses access at once.": "링크를 가진 모든 사람의 접근 권한이 즉시 해제됩니다.",
   "Anyone with access can jump into this chat and send messages directly using their own email and connected tools.": "접근 권한이 있는 누구나 이 채팅에 참여하여 자신의 이메일과 연결된 도구로 직접 메시지를 보낼 수 있습니다.",
   "Anyone with the link can read the transcript, including people outside your team. They can’t branch it, and files are never included.": "팀 외부인을 포함해 링크가 있는 누구나 대화 기록을 읽을 수 있습니다. 분기할 수 없으며 파일은 절대 포함되지 않습니다.",

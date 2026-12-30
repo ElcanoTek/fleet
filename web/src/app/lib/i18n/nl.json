@@ -578,7 +578,7 @@
   "Any time": "Op elk moment",
   "Anyone with an address at {0}": "Iedereen met een adres bij {0}",
   "You changed Private for this email, so you can't also choose not to be asked again: the next email wouldn't have that change.": "Je hebt Privé voor deze e-mail gewijzigd en kunt daarom niet ook kiezen om niet meer gevraagd te worden: de volgende e-mail zou die wijziging niet hebben.",
-  "Emails in this chat ask again before they are sent. An administrator changed the instructions of a patrol here, and that ended the choices you made not to be asked.": "E-mails in deze chat vragen weer om toestemming voordat ze worden verzonden. Een beheerder heeft hier de instructies van een patrouille gewijzigd, en daarmee eindigden je keuzes om niet gevraagd te worden.",
+  "Emails in this chat ask again before they are sent. An administrator changed a patrol here, and that ended the choices you made not to be asked.": "E-mails in deze chat vragen weer om toestemming voordat ze worden verzonden. Een beheerder heeft hier een patrouille gewijzigd, en daarmee eindigden je keuzes om niet gevraagd te worden.",
   "Anyone holding the link loses access at once.": "Iedereen met de link verliest direct de toegang.",
   "Anyone with access can jump into this chat and send messages directly using their own email and connected tools.": "Iedereen met toegang kan deelnemen aan deze chat en direct berichten sturen met zijn eigen e-mailadres en gekoppelde tools.",
   "Anyone with the link can read the transcript, including people outside your team. They can’t branch it, and files are never included.": "Iedereen met de link kan het transcript lezen, ook mensen buiten je team. Ze kunnen het niet vertakken en bestanden worden nooit meegestuurd.",

@@ -578,7 +578,7 @@
   "Any time": "Dowolny czas",
   "Anyone with an address at {0}": "Każdy z adresem w {0}",
   "You changed Private for this email, so you can't also choose not to be asked again: the next email wouldn't have that change.": "Zmieniono opcję Prywatne dla tej wiadomości, więc nie można jednocześnie wybrać, aby nie pytać ponownie: następna wiadomość nie miałaby tej zmiany.",
-  "Emails in this chat ask again before they are sent. An administrator changed the instructions of a patrol here, and that ended the choices you made not to be asked.": "E-maile w tym czacie znowu wymagają potwierdzenia przed wysłaniem. Administrator zmienił tu instrukcje patrolu, co zakończyło Twoje wybory, aby nie pytać.",
+  "Emails in this chat ask again before they are sent. An administrator changed a patrol here, and that ended the choices you made not to be asked.": "E-maile w tym czacie znowu wymagają potwierdzenia przed wysłaniem. Administrator zmienił tu patrol, co zakończyło Twoje wybory, aby nie pytać.",
   "Anyone holding the link loses access at once.": "Każdy, kto ma ten link, natychmiast straci dostęp.",
   "Anyone with access can jump into this chat and send messages directly using their own email and connected tools.": "Każdy z dostępem może dołączyć do tego czatu i wysyłać wiadomości bezpośrednio, korzystając z własnego adresu e-mail i podłączonych narzędzi.",
   "Anyone with the link can read the transcript, including people outside your team. They can’t branch it, and files are never included.": "Każdy, kto ma link, może przeczytać transkrypcję, również osoby spoza Twojego zespołu. Nie mogą jej rozgałęziać, a pliki nigdy nie są dołączane.",

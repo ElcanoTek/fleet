@@ -1,4 +1,4 @@
--- 0233_email_grants: "Don't ask again in this chat for" an email address or
+-- 0231_email_grants: "Don't ask again in this chat for" an email address or
 -- domain (docs/EMAIL-GRANTS.md).
 --
 -- chat.email_grants: one address or domain the chat's owner chose on an email
