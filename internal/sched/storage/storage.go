@@ -550,13 +550,13 @@ func (s *Storage) UpdateTasksStatusBatchCtx(ctx context.Context, taskIDs []uuid.
 // wins over the stale verdict (see db.SettleGatedTask). Returns the number of
 // rows transitioned (0 or 1).
 func (s *Storage) SettleGatedTask(taskID uuid.UUID, observedScheduledFor *time.Time, toStatus models.TaskStatus) (int, error) {
-	return s.db.SettleGatedTask(context.Background(), taskID, observedScheduledFor, toStatus)
+	return s.db.SettleGatedTask(context.Background(), taskID, observedScheduledFor, "", toStatus)
 }
 
 // SettleGatedTaskCtx is SettleGatedTask under ctx (the scheduler's bounded
-// context).
-func (s *Storage) SettleGatedTaskCtx(ctx context.Context, taskID uuid.UUID, observedScheduledFor *time.Time, toStatus models.TaskStatus) (int, error) {
-	return s.db.SettleGatedTask(ctx, taskID, observedScheduledFor, toStatus)
+// context), recording the skip that led to it when skipReason is not empty.
+func (s *Storage) SettleGatedTaskCtx(ctx context.Context, taskID uuid.UUID, observedScheduledFor *time.Time, skipReason string, toStatus models.TaskStatus) (int, error) {
+	return s.db.SettleGatedTask(ctx, taskID, observedScheduledFor, skipReason, toStatus)
 }
 
 // GetPendingTasks gets all pending tasks, sorted by priority.
@@ -2236,10 +2236,10 @@ func (s *Storage) TaskBudgetPrincipals(ctx context.Context, task *models.Task) (
 	return p, nil
 }
 
-// BudgetHeldTasks counts the scheduled tasks a budget holds. See
-// db.BudgetHeldTasks.
-func (s *Storage) BudgetHeldTasks(ctx context.Context, scope, principalID string) (int, error) {
-	return s.db.BudgetHeldTasks(ctx, scope, principalID)
+// BudgetHeldTasks counts the scheduled tasks a budget holds that are due
+// before it opens. See db.BudgetHeldTasks.
+func (s *Storage) BudgetHeldTasks(ctx context.Context, scope, principalID string, opens time.Time) (int, error) {
+	return s.db.BudgetHeldTasks(ctx, scope, principalID, opens)
 }
 
 // ReplayDeadLetteredTask re-enqueues a dead-lettered task (#253) with its own

@@ -155,6 +155,18 @@ func (h *Handlers) HandleWebhookTrigger(w http.ResponseWriter, r *http.Request) 
 	if !authorizedByKey {
 		replayKey = webhooks.HMACReplayKey(body)
 	}
+	// A repeat of a delivery that already ran is answered as one, whatever the
+	// budget says by now: refused, its sender would go on sending it until the
+	// replay window is over and the event ran a second time.
+	switch replayed, err := h.storage.WebhookReplayed(r.Context(), trig.ID, replayKey); {
+	case err != nil:
+		logging.From(r.Context()).Error("webhook trigger dedup lookup error", "slug", safe.LogSafe(slug), "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	case replayed:
+		writeJSON(w, r, http.StatusOK, map[string]string{"status": "duplicate"})
+		return
+	}
 	if h.triggerBudgetRefused(w, r, trig) {
 		return
 	}

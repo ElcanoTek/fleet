@@ -82,6 +82,28 @@ func TestBudgetGate_SkipsRecurringHoldsOneShotAndLetsBothGoOn(t *testing.T) {
 	}
 }
 
+// The last occurrence before a recurring task's end date: skipped, it ends the
+// task, which says why its run never happened.
+func TestBudgetGate_LastOccurrenceEndsWithTheReason(t *testing.T) {
+	t.Parallel()
+	s, store := newTestScheduler(t)
+	id := dueTask(t, store, "ending", "@hourly")
+	if _, err := store.DB().Conn().Exec("UPDATE tasks SET recurrence_until = now() - interval '30 minutes' WHERE id = $1", id); err != nil {
+		t.Fatal(err)
+	}
+	s.SetStartGate(func(context.Context, *models.Task) error {
+		return &budget.ExceededError{Budget: models.Budget{PrincipalID: "alice@example.com"}, WindowEnd: time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)}
+	})
+	s.ProcessScheduledTasks()
+	got := taskNow(t, store, id)
+	if got.Status != models.TaskStatusCancelled || got.CompletedAt == nil {
+		t.Fatalf("task = %s, completed %v; want it ended", got.Status, got.CompletedAt)
+	}
+	if got.SkipCount != 1 || got.LastSkipAt == nil || got.LastSkipReason == nil || !strings.Contains(*got.LastSkipReason, "alice@example.com") {
+		t.Errorf("%d skips at %v, reason %v; want the budget's", got.SkipCount, got.LastSkipAt, got.LastSkipReason)
+	}
+}
+
 // A budget that cannot be read starts nothing and records nothing: the task
 // stays due for the next pass.
 func TestBudgetGate_UnreadableLeavesTheTaskDue(t *testing.T) {

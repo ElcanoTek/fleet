@@ -4369,7 +4369,7 @@ export interface components {
             holding?: {
                 /** @description Chat messages waiting in a queue. */
                 queued_messages: number;
-                /** @description Active patrols and timers whose slots are skipped. */
+                /** @description Active patrols and timers with a run due before the budget opens. */
                 patrols: number;
                 /** @description Scheduled tasks whose runs are skipped or wait. */
                 scheduled_tasks: number;

@@ -83,7 +83,7 @@ func (db *Database) UpsertBudget(ctx context.Context, bc models.BudgetCreate) (*
 			AND $8::text <> budgets.stops)`
 	row := db.conn.QueryRowContext(ctx, `
 		INSERT INTO budgets (scope, principal_id, time_window, soft_usd, hard_usd, soft_tokens, hard_tokens, stops)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE(NULLIF($8::text, ''), '`+models.BudgetStopsEverything+`'))
+		VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE(NULLIF($8::text, ''), $9))
 		ON CONFLICT (scope, principal_id, time_window) DO UPDATE SET
 			soft_usd = EXCLUDED.soft_usd,
 			hard_usd = EXCLUDED.hard_usd,
@@ -96,7 +96,7 @@ func (db *Database) UpsertBudget(ctx context.Context, bc models.BudgetCreate) (*
 			stop_alert_at = CASE WHEN `+sameBounds+` THEN budgets.stop_alert_at END,
 			updated_at = now()
 		RETURNING `+budgetColumns,
-		bc.Scope, bc.PrincipalID, bc.Window, bc.SoftUSD, bc.HardUSD, bc.SoftTokens, bc.HardTokens, bc.Stops)
+		bc.Scope, bc.PrincipalID, bc.Window, bc.SoftUSD, bc.HardUSD, bc.SoftTokens, bc.HardTokens, bc.Stops, models.BudgetStopsEverything)
 	return scanBudget(row)
 }
 
@@ -224,10 +224,10 @@ func (db *Database) MarkBudgetStopAlert(ctx context.Context, id uuid.UUID, windo
 }
 
 // BudgetHeldTasks counts the scheduled tasks an exhausted budget keeps from
-// running: waiting for their time, created by the budget's person or key. A
-// task that is running or waiting for a worker was admitted before the limit
-// and is not counted.
-func (db *Database) BudgetHeldTasks(ctx context.Context, scope, principalID string) (int, error) {
+// running until it opens: due before then, created by the budget's person or
+// key. One due later misses nothing. A task that is running or waiting for a
+// worker was admitted before the limit and is not counted.
+func (db *Database) BudgetHeldTasks(ctx context.Context, scope, principalID string, opens time.Time) (int, error) {
 	where := `t.created_by IN (SELECT id FROM core.users WHERE email = $2)`
 	if scope == models.BudgetScopeKey {
 		where = `t.created_by_key_id = $2`
@@ -235,7 +235,7 @@ func (db *Database) BudgetHeldTasks(ctx context.Context, scope, principalID stri
 	var n int
 	err := db.conn.QueryRowContext(ctx, `
 		SELECT count(*) FROM tasks t
-		 WHERE t.status = $1 AND t.trigger_type = 'cron' AND `+where,
-		string(models.TaskStatusScheduled), principalID).Scan(&n)
+		 WHERE t.status = $1 AND t.trigger_type = 'cron' AND t.scheduled_for < $3 AND `+where,
+		string(models.TaskStatusScheduled), principalID, opens.UTC()).Scan(&n)
 	return n, err
 }

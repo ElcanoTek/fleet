@@ -118,8 +118,13 @@ func TestBudgetHeldTasks(t *testing.T) {
 	alice, bob, key := uuid.New(), uuid.New(), "key-1"
 	seedAccount(t, db, alice, "alice@example.com", "client")
 	seedAccount(t, db, bob, "bob@example.com", "client")
+	now := time.Now().UTC()
+	soon, opens, later := now.Add(time.Hour), now.Add(2*time.Hour), now.Add(3*time.Hour)
 	for _, task := range []models.Task{
 		{Status: models.TaskStatusScheduled, CreatedBy: &alice},
+		// Due once the budget is open again: it misses nothing.
+		{Status: models.TaskStatusScheduled, CreatedBy: &alice, ScheduledFor: &later},
+		{Status: models.TaskStatusScheduled, CreatedBy: &bob, ScheduledFor: &opens},
 		{Status: models.TaskStatusScheduled, CreatedBy: &alice, CreatedByKeyID: &key},
 		{Status: models.TaskStatusRunning, CreatedBy: &alice},
 		{Status: models.TaskStatusScheduled, CreatedBy: &alice, TriggerType: models.TriggerTypeWebhook},
@@ -128,6 +133,9 @@ func TestBudgetHeldTasks(t *testing.T) {
 		task.ID, task.Prompt, task.CreatedAt = uuid.New(), "p", time.Now().UTC()
 		if task.TriggerType == "" {
 			task.TriggerType = models.TriggerTypeCron
+		}
+		if task.ScheduledFor == nil {
+			task.ScheduledFor = &soon
 		}
 		if err := db.AddTask(ctx, &task); err != nil {
 			t.Fatal(err)
@@ -141,7 +149,7 @@ func TestBudgetHeldTasks(t *testing.T) {
 		{models.BudgetScopeUser, "bob@example.com", 1},
 		{models.BudgetScopeKey, key, 1},
 	} {
-		if n, err := db.BudgetHeldTasks(ctx, tc.scope, tc.who); err != nil || n != tc.want {
+		if n, err := db.BudgetHeldTasks(ctx, tc.scope, tc.who, opens); err != nil || n != tc.want {
 			t.Errorf("%s %s holds %d (%v), want %d", tc.scope, tc.who, n, err, tc.want)
 		}
 	}

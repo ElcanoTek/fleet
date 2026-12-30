@@ -223,9 +223,11 @@ func (c BudgetCeilings) EffectiveHard(b Budget) (usd *float64, tokens *int64) {
 type BudgetHolding struct {
 	// QueuedMessages: chat messages waiting in a queue until the budget opens.
 	QueuedMessages int `json:"queued_messages"`
-	// Patrols: active patrols and timers whose slots are skipped meanwhile.
+	// Patrols: active patrols and timers with a run due before the budget
+	// opens, which skips it or, for a timer, waits.
 	Patrols int `json:"patrols"`
-	// ScheduledTasks: scheduled tasks whose runs are skipped or wait.
+	// ScheduledTasks: scheduled tasks due before the budget opens, whose runs
+	// are skipped or wait.
 	ScheduledTasks int `json:"scheduled_tasks"`
 }
 

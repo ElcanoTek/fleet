@@ -893,7 +893,7 @@ func (s *Scheduler) evalAndSettleGate(task *models.Task) {
 func (s *Scheduler) promoteGatedTask(task *models.Task) {
 	ctx, cancel := s.settleCtx()
 	defer cancel()
-	n, err := s.storage.SettleGatedTaskCtx(ctx, task.ID, task.ScheduledFor, models.TaskStatusPending)
+	n, err := s.storage.SettleGatedTaskCtx(ctx, task.ID, task.ScheduledFor, "", models.TaskStatusPending)
 	if err != nil {
 		logging.From(s.ctx).Error("Error promoting gated task", "task_id", task.ID, "err", err)
 		return
@@ -1024,12 +1024,13 @@ func (s *Scheduler) skipOccurrence(task *models.Task, reason, class string) {
 			// reschedule that landed while the gate ran (it may have changed the
 			// recurrence or its end date) invalidates this cancel too.
 			sctx, scancel := s.settleCtx()
-			n, cerr := s.storage.SettleGatedTaskCtx(sctx, task.ID, task.ScheduledFor, models.TaskStatusCancelled)
+			n, cerr := s.storage.SettleGatedTaskCtx(sctx, task.ID, task.ScheduledFor, reason, models.TaskStatusCancelled)
 			scancel()
 			switch {
 			case cerr != nil:
 				logging.From(s.ctx).Error("Error ending recurrence for skipped task", "task_id", task.ID, "err", cerr)
 			case n > 0:
+				metrics.RecordTaskSkipped(class)
 				logging.From(s.ctx).Info("Recurrence for task ended at skip: next tick is past recurrence_until", "task_id", task.ID, "next_tick", computed.Format(time.RFC3339), "recurrence_until", task.RecurrenceUntil.Format(time.RFC3339))
 			default:
 				logging.From(s.ctx).Info("Task changed while its run_if gate ran — stale end-of-recurrence verdict discarded", "task_id", task.ID)

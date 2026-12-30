@@ -200,6 +200,18 @@ func (s *Storage) buildTriggerRun(ctx context.Context, trigger *models.TaskTrigg
 	return run, nil
 }
 
+// WebhookReplayed reports whether this webhook delivery already started its run
+// within webhooks.ReplayWindow, so that a repeat is answered as one before
+// anything that could refuse it is asked. SpawnWebhookRun stays the authority
+// for deliveries that race past this read. An empty replayKey is never a
+// replay.
+func (s *Storage) WebhookReplayed(ctx context.Context, triggerID uuid.UUID, replayKey string) (bool, error) {
+	if replayKey == "" {
+		return false, nil
+	}
+	return s.db.WebhookDeliveryRecorded(ctx, triggerID, replayKey, webhooks.ReplayWindow)
+}
+
 // SpawnWebhookRun creates one fresh run cloned from a webhook trigger's
 // template task, with the rendered prompt substituted (#177). Behavior is
 // unchanged: the spawned run inherits the template's MCP selection (its

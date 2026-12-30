@@ -925,7 +925,7 @@ components:
           description: "What an exhausted budget with stops=everything keeps from starting now. Omitted for any other budget."
           properties:
             queued_messages: { type: integer, description: "Chat messages waiting in a queue." }
-            patrols: { type: integer, description: "Active patrols and timers whose slots are skipped." }
+            patrols: { type: integer, description: "Active patrols and timers with a run due before the budget opens." }
             scheduled_tasks: { type: integer, description: "Scheduled tasks whose runs are skipped or wait." }
           required: [queued_messages, patrols, scheduled_tasks]
         principal_label: { type: string, description: "Names principal_id when the id alone does not: a key budget's key name (a revoked key keeps its name) or, when the key store has no such key_id or no account has a user budget's email, \"(deleted key)\" / \"(deleted account)\" if the key store recorded its deletion or, for a key, a task or task iteration names it as its creating key (with principal_deleted set), and \"(no such key)\" / \"(no account)\" otherwise (with principal_missing set: no deletion of it is known, and it may never have existed). A user budget's email is compared as saved, as the budget gate matches it, so one saved under a live account's email in another form binds to no account and is marked missing. Omitted for a budget saved under a live account's email (the email is the principal) and when the lookup could not run." }

@@ -91,6 +91,14 @@ func TestTriggers_BudgetAtItsLimitStartsNothing(t *testing.T) {
 		if code, _, text := send(); code != http.StatusAccepted || taskCount(t, store) != before+1 {
 			t.Errorf("%s after opening = %d (%s), want the same delivery to run", path, code, text)
 		}
+		// Delivered once more, at the limit again or with the budget
+		// unreadable: it already ran, and a refusal would make the sender
+		// retry it past the replay window.
+		for _, gate.err = range []error{&budget.ExceededError{RetryAfter: time.Minute}, errors.New("down")} {
+			if code, _, text := send(); code != http.StatusOK || !strings.Contains(text, "duplicate") || taskCount(t, store) != before+1 {
+				t.Errorf("%s repeated with %v = %d (%s), want 200 duplicate and no run", path, gate.err, code, text)
+			}
+		}
 	}
 	found := false
 	for _, p := range gate.asked {
