@@ -124,7 +124,7 @@ disk usage was invisible to admins.
 | Endpoint | Method | Gate | Purpose |
 |---|---|---|---|
 | `/admin/storage` | GET | admin | tree byte accounting + largest workspaces + reclaimable counts |
-| `/admin/storage/cleanup` | POST | admin | `{older_than_days, delete_conversations, sweep_files}` → counts + bytes freed |
+| `/admin/storage/cleanup` | POST | admin | `{older_than_days (1 to 36500), delete_conversations, sweep_files}` → counts + bytes freed |
 
 Web proxies live under `web/src/app/api/admin/storage{,/cleanup}` with the
 usual session + CSRF checks; the upstream admin middleware remains the

@@ -6603,7 +6603,7 @@
   "ok\u0004check": "tamam",
   "ok\u0004step": "tamam",
   "old_endpoint, endpoint and keys (auth, p256dh) are required": "old_endpoint, endpoint ve keys (auth, p256dh) gereklidir",
-  "older_than_days must be at least 1": "older_than_days en az 1 olmalıdır",
+  "older_than_days must be between 1 and {0}": "older_than_days 1 ile {0} arasında olmalıdır",
   "on": "açık",
   "on day {0} through {1} of the month": "ayın {0}. ile {1}. günleri arasında",
   "on day-of-month {0}": "ayın {0}. gününde",

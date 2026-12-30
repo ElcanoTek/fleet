@@ -22,6 +22,7 @@ package httpapi
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
@@ -132,10 +133,18 @@ func (s *Server) handleAdminStorage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, r, resp)
 }
 
+// maxStorageCleanupDays is the largest cutoff a storage cleanup accepts:
+// 100 years, which spares everything a deployment can hold. The bound is
+// what keeps the cutoff a real age: past 106751 days, days*24h overflows
+// time.Duration, wraps negative or tiny, and the "older than" line lands
+// in the future or minutes ago, so the cleanup would delete recent work.
+// The web form (StoragePanel.tsx) uses the same number.
+const maxStorageCleanupDays = 36500
+
 type storageCleanupRequest struct {
 	// OlderThanDays is the idle cutoff for both the conversation delete and
-	// the file sweeps. Required, minimum 1 — there is no "wipe everything
-	// right now" setting; recent work is always spared.
+	// the file sweeps. Required, 1 to maxStorageCleanupDays: there is no
+	// "wipe everything right now" setting, recent work is always spared.
 	OlderThanDays int `json:"older_than_days"`
 	// DeleteConversations removes unpinned/unarchived/unshared/non-project
 	// conversations idle past the cutoff (and then their workspace dirs).
@@ -168,8 +177,8 @@ func (s *Server) handleAdminStorageCleanup(w http.ResponseWriter, r *http.Reques
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	if req.OlderThanDays < 1 {
-		http.Error(w, "older_than_days must be at least 1", http.StatusBadRequest)
+	if req.OlderThanDays < 1 || req.OlderThanDays > maxStorageCleanupDays {
+		http.Error(w, fmt.Sprintf("older_than_days must be between 1 and %d", maxStorageCleanupDays), http.StatusBadRequest)
 		return
 	}
 	if !req.DeleteConversations && !req.SweepFiles {

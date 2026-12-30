@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -283,5 +285,65 @@ func TestAdminStorageCleanupKeepsFilesStillInUse(t *testing.T) {
 	}
 	if got.RemovedTempFiles != 1 {
 		t.Errorf("removed_temp_files = %d, want 1 (sidecars are not counted)", got.RemovedTempFiles)
+	}
+}
+
+// TestAdminStorageCleanupRefusesCutoffPastTheMaximum: a cutoff of days times
+// 24 hours past what a time.Duration holds wrapped negative, which moved the
+// cleanup's "older than" line into the future and deleted every unprotected
+// conversation, the one used a moment ago included. The handler refuses a
+// cutoff above maxStorageCleanupDays, deletes nothing, and still accepts the
+// maximum itself.
+func TestAdminStorageCleanupRefusesCutoffPastTheMaximum(t *testing.T) {
+	t.Setenv("FLEET_WORKSPACE_ROOT", t.TempDir())
+	srv, st, _, _ := maintenanceUploadsFixture(t)
+	srv.cfg.DataDir = t.TempDir()
+	ctx := context.Background()
+	const user = "admin-cleanup-cap@example.com"
+	seedUser(t, st, user)
+
+	fresh, err := st.CreateConversation(ctx, user, "in use right now", "victoria", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanup := func(days int) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		body := fmt.Sprintf(`{"older_than_days":%d,"delete_conversations":true,"sweep_files":true}`, days)
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/admin/storage/cleanup", strings.NewReader(body))
+		srv.handleAdminStorageCleanup(rec, req)
+		return rec
+	}
+	stillThere := func() bool {
+		t.Helper()
+		ok, err := st.OwnsConversations(ctx, user, []string{fresh.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+
+	// 106752 is the first day count whose nanoseconds overflow int64;
+	// 110000 is the ticket's example.
+	for _, days := range []int{maxStorageCleanupDays + 1, 106752, 110000, math.MaxInt32} {
+		rec := cleanup(days)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("older_than_days=%d: status %d %q, want 400", days, rec.Code, rec.Body.String())
+		}
+		if !stillThere() {
+			t.Fatalf("older_than_days=%d deleted a conversation updated a moment ago", days)
+		}
+	}
+
+	rec := cleanup(maxStorageCleanupDays)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("older_than_days=%d (the maximum): status %d %q, want 200", maxStorageCleanupDays, rec.Code, rec.Body.String())
+	}
+	var got storageCleanupResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.DeletedConversations != 0 || !stillThere() {
+		t.Errorf("the maximum cutoff deleted %d conversations; the fresh one must stay", got.DeletedConversations)
 	}
 }

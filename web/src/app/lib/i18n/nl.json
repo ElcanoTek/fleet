@@ -6603,7 +6603,7 @@
   "ok\u0004check": "ok",
   "ok\u0004step": "ok",
   "old_endpoint, endpoint and keys (auth, p256dh) are required": "old_endpoint, endpoint en keys (auth, p256dh) zijn vereist",
-  "older_than_days must be at least 1": "older_than_days moet minstens 1 zijn",
+  "older_than_days must be between 1 and {0}": "older_than_days moet tussen 1 en {0} liggen",
   "on": "aan",
   "on day {0} through {1} of the month": "op dag {0} t/m {1} van de maand",
   "on day-of-month {0}": "op dag van de maand {0}",

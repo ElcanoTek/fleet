@@ -6603,7 +6603,7 @@
   "ok\u0004check": "в порядке",
   "ok\u0004step": "выполнен",
   "old_endpoint, endpoint and keys (auth, p256dh) are required": "требуются old_endpoint, endpoint и keys (auth, p256dh)",
-  "older_than_days must be at least 1": "значение older_than_days должно быть не менее 1",
+  "older_than_days must be between 1 and {0}": "значение older_than_days должно быть от 1 до {0}",
   "on": "вкл.",
   "on day {0} through {1} of the month": "с {0}-го по {1}-е число месяца",
   "on day-of-month {0}": "{0}-го числа месяца",
