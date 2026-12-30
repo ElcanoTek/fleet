@@ -454,6 +454,80 @@ describe("ConversationSidebar — the Projects section stays short", () => {
   });
 });
 
+// Projects by the person's own latest activity, told once with a way back.
+describe("ConversationSidebar — the project order changed", () => {
+  const NOTICE = "project-order-notice";
+  const idle = { ...PERSONAL_PROJECT, id: "p-idle", name: "Renamed today", updated_at: 900, created_at: 1 };
+  const busy = { ...PERSONAL_PROJECT, id: "p-busy", name: "In use", updated_at: 20, created_at: 1 };
+  const chat = { id: "c1", title: "Budget", updated_at: 800, project_id: "p-busy" };
+  const names = () =>
+    within(screen.getByTestId("projects-section"))
+      .getAllByRole("button", { name: /^Open project / })
+      .map((b) => b.textContent);
+  const load = async (layout: object | null) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input).startsWith("/api/sidebar")
+          ? new Response(JSON.stringify({ layout, rev: 1 }), { status: 200 })
+          : new Response("{}", { status: 200 }),
+      ),
+    );
+    await act(async () => {
+      await loadSidebar();
+    });
+  };
+  // The notice waits for the role that may save a layout (fetchMe).
+  const show = async (projects: Project[], conversations: object[]) => {
+    const view = renderSidebar({ projects, conversations });
+    await act(async () => {});
+    return view;
+  };
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2027, 0, 10) });
+    window.localStorage.clear();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("says so over the list, and Undo brings the old order back", async () => {
+    await load(null);
+    await show([idle, busy], [chat]);
+    expect(names()).toEqual(["In use", "Renamed today"]);
+    expect(screen.getByTestId(NOTICE)).toHaveTextContent("The projects you used last now come first.");
+    fireEvent.click(within(screen.getByTestId(NOTICE)).getByRole("button", { name: "Undo" }));
+    expect(names()).toEqual(["Renamed today", "In use"]);
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+  });
+
+  it("Got it closes it for good and keeps the order", async () => {
+    await load(null);
+    const view = await show([idle, busy], [chat]);
+    fireEvent.click(screen.getByRole("button", { name: "Got it" }));
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+    view.unmount();
+    await show([idle, busy], [chat]);
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+    expect(names()).toEqual(["In use", "Renamed today"]);
+  });
+
+  it("says nothing when the order is the same, was chosen, or changed long ago", async () => {
+    await load(null);
+    const same = await show([idle], []);
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+    same.unmount();
+    vi.setSystemTime(Date.UTC(2027, 2, 2));
+    const later = await show([idle, busy], [chat]);
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+    later.unmount();
+    vi.setSystemTime(Date.UTC(2027, 0, 10));
+    resetSidebarStoreForTests();
+    await load({ ...BUILTIN_LAYOUT, projects_by_edit: true });
+    await show([idle, busy], [chat]);
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+    expect(names()).toEqual(["Renamed today", "In use"]);
+  });
+});
+
 // "Status on rows" off (docs/SIDEBAR.md): the mark is not drawn; what it
 // says still reaches a screen reader.
 describe("ConversationSidebar — project rows with row statuses turned off", () => {

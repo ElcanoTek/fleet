@@ -470,7 +470,9 @@ export function projectGroups<T extends OrganizableConversation, P extends Proje
   // Saved chat orders by scope; a project's own ("project:<id>") orders its
   // chats (applyChatOrder). Absent: the caller's list order.
   orders?: Readonly<Record<string, readonly string[]>>,
-  viewerEmail = "",
+  // Whose activity orders the projects. Absent: by the project's own
+  // updated_at alone (the "last edited" order Customize still offers).
+  viewerEmail?: string,
 ): ProjectGroup<T, P>[] {
   // One pass over the conversations, not one per project: with every project
   // listed, a per-project filter is O(projects × conversations) on each render.
@@ -481,10 +483,11 @@ export function projectGroups<T extends OrganizableConversation, P extends Proje
     if (list) list.push(c);
     else byProject.set(c.project_id, [c]);
   }
-  const me = viewerEmail.trim().toLowerCase();
+  const me = viewerEmail?.trim().toLowerCase() ?? "";
   const activity = new Map(
     projects.map((p) => {
-      const made = me && p.owner_email?.trim().toLowerCase() === me ? (p.created_at ?? 0) : 0;
+      if (!me) return [p.id, 0];
+      const made = p.owner_email?.trim().toLowerCase() === me ? (p.created_at ?? 0) : 0;
       return [p.id, (byProject.get(p.id) ?? []).reduce((at, c) => Math.max(at, c.updated_at ?? 0), made)];
     }),
   );

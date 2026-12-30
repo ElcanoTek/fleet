@@ -850,6 +850,8 @@ anything.
 - **Group chats by date** turns the **Today**, **Yesterday**, **This week**
   and **Older** headings in Chats on or off, and **Status on rows** does the
   same for the status at the right of each row.
+- **Projects you used last first** orders **Projects** by your own latest
+  activity. Turn it off for the ones edited last first.
 - **Density** is **Comfortable** or **Compact**, as in the short panel.
 
 **Move to the top**, in the menu of a chat, a project or a teammate's chat,
@@ -2129,10 +2131,14 @@ deletes a conversation; chats always stay with their owner.
 ### The project home
 
 The rail lists every project you can see: pinned ones in **Pinned**, the rest
-under **Projects** by when each project was last created or edited (renamed,
-or its settings or sharing changed) — chatting in a project does not move it
-up. **Projects** shows the eight you used last, with **All N projects** for the rest;
-the rail scrolls as one list, so no section scrolls on its own.
+under **Projects**, the ones you used last first: a project moves up when you
+chat in it, and one you just created starts at the top. Teammates' chats do not
+move it, and projects with none of your chats come at the end. To list the
+projects edited last first instead (renamed, or their settings or sharing
+changed), turn off **Projects you used last first** in
+[Customize](#customizing-your-sidebar). **Projects** shows eight, with
+**All N projects** for the rest; the rail scrolls as one list, so no section
+scrolls on its own.
 
 Open a project from the rail to reach its home. Its title carries a pill saying
 who can see it — **Only you** or **Shared with** your team; in a shared project

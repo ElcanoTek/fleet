@@ -64,6 +64,7 @@ import {
 import { useCanCustomize } from "@/app/shared/sidebar/useCanCustomize";
 import { BulkBar } from "./sidebar/BulkBar";
 import { ChatRow } from "./sidebar/ChatRow";
+import { ProjectOrderNotice } from "./sidebar/ProjectOrderNotice";
 import { RetentionNotices } from "./sidebar/RetentionNotices";
 import {
   CONV_DRAG_MIME,
@@ -674,9 +675,18 @@ export function ConversationSidebar({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [projects, railLayout],
   );
+  // Whose activity orders the projects; undefined is the "last edited" order.
+  const orderedFor = railLayout.projects_by_edit ? undefined : userEmail;
   const projectTree = useMemo(
-    () => projectGroups(conversations, listedProjects, Number.POSITIVE_INFINITY, chatOrders, userEmail),
-    [conversations, listedProjects, chatOrders, userEmail],
+    () => projectGroups(conversations, listedProjects, Number.POSITIVE_INFINITY, chatOrders, orderedFor),
+    [conversations, listedProjects, chatOrders, orderedFor],
+  );
+  // The new order put this person's projects somewhere else: say so (once).
+  const projectsMoved = useMemo(
+    () =>
+      orderedFor !== undefined &&
+      projectGroups([], listedProjects).some((g, i) => g.project.id !== projectTree[i]?.project.id),
+    [listedProjects, projectTree, orderedFor],
   );
   const pinnedProjectTree = useMemo(
     () => new Map(projectGroups(conversations, pinnedProjects, Number.POSITIVE_INFINITY, chatOrders).map((g) => [g.project.id, g])),
@@ -685,8 +695,8 @@ export function ConversationSidebar({
     [conversations, projects, railLayout, chatOrders],
   );
   const matchingProjectTree = useMemo(
-    () => (searching ? projectGroups(conversations, matchingProjects, Math.max(matchingProjects.length, 1), chatOrders, userEmail) : []),
-    [searching, conversations, matchingProjects, chatOrders, userEmail],
+    () => (searching ? projectGroups(conversations, matchingProjects, Math.max(matchingProjects.length, 1), chatOrders, orderedFor) : []),
+    [searching, conversations, matchingProjects, chatOrders, orderedFor],
   );
   // The open project (or the open chat's project) is never behind "All N
   // projects": the list opens up to show where the person is.
@@ -1171,6 +1181,13 @@ export function ConversationSidebar({
         )
       ) : (
         <>
+          {projectsMoved && canCustomize ? (
+            <ProjectOrderNotice
+              account={userEmail}
+              now={nowSeconds}
+              onUndo={() => updateSidebarLayout((l) => ({ ...l, projects_by_edit: true }))}
+            />
+          ) : null}
           {shownProjectTree.map(renderProject)}
           {projectTree.length > PROJECTS_SHOWN ? (
             <button

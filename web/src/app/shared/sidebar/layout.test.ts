@@ -121,13 +121,16 @@ describe("normalizeLayout", () => {
     expect(["", "chat"]).toContain(l.home);
   });
 
-  it("keeps the two row options only when they are set", () => {
+  it("keeps the view options only when they are set", () => {
     const plain = normalizeLayout({ version: 1 });
     expect("status_off" in plain).toBe(false);
     expect("dates_off" in plain).toBe(false);
-    const off = normalizeLayout({ version: 1, status_off: true, dates_off: true });
+    expect("projects_by_edit" in plain).toBe(false);
+    const off = normalizeLayout({ version: 1, status_off: true, dates_off: true, projects_by_edit: true });
     expect(off.status_off).toBe(true);
     expect(off.dates_off).toBe(true);
+    expect(off.projects_by_edit).toBe(true);
+    expect(normalizeLayout({ projects_by_edit: "yes" }).projects_by_edit).toBeUndefined();
     expect(normalizeLayout({ status_off: "yes", dates_off: 1 }).status_off).toBeUndefined();
     expect(normalizeLayout({ status_off: "yes", dates_off: 1 }).dates_off).toBeUndefined();
   });
@@ -365,7 +368,7 @@ describe("presets", () => {
   it("pins and the start page stay: a preset moves neither, and restyles nothing", () => {
     let base = addShortcut(BUILTIN_LAYOUT, { kind: "chat", ref: "c1", view: "dashboard" });
     base = setStartPage(base, { kind: "project", ref: "p1" });
-    base = { ...base, compact: true, status_off: true, dates_off: true };
+    base = { ...base, compact: true, status_off: true, dates_off: true, projects_by_edit: true };
     for (const preset of PRESETS) {
       const l = preset.apply(base);
       expect(isStartPage(l, "project", "p1")).toBe(true);
@@ -373,6 +376,7 @@ describe("presets", () => {
       expect(l.compact).toBe(true);
       expect(l.status_off).toBe(true);
       expect(l.dates_off).toBe(true);
+      expect(l.projects_by_edit).toBe(true);
     }
   });
 
