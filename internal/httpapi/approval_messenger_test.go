@@ -467,6 +467,9 @@ func TestSlackMessage_NoApproveWhenNotEverythingIsShown(t *testing.T) {
 		{"plain text with tags", "mcp_mail_send_email", `{"to_email":"a@x","subject":"s","content":"We will <b>not</b> pay","content_type":"text/plain"}`, ""},
 		{"an unknown tag, and no word on whether it is html", "mcp_mail_send_email", `{"to_email":"a@x","subject":"s","content":"We will <not> pay"}`, ""},
 		{"a character by name, and no word on whether it is html", "mcp_mail_send_email", `{"to_email":"a@x","subject":"s","content":"Pay &pound;5"}`, ""},
+		{"numbers on two lines, and no word on whether it is html", "mcp_mail_send_email", `{"to_email":"a@x","subject":"s","content":"Rooms: 2\n100 EUR per night"}`, ""},
+		{"plain text with a tag few senders know", "mcp_mail_send_email", `{"to_email":"a@x","subject":"s","content":"We will <s>not</s> pay","content_type":"text/plain"}`, ""},
+		{"plain text with a word off the page", "mcp_mail_send_email", `{"to_email":"a@x","subject":"s","content":"We will` + strings.Repeat("\u00a0", 300) + `not pay","content_type":"text/plain"}`, ""},
 		{"a word far below the rest", "mcp_mail_send_email", `{"to_email":"a@x","subject":"s","content":"We will pay` + strings.Repeat("\\n", 12) + `not","content_type":"text/plain"}`, ""},
 		{"a word far below the rest in html", "mcp_mail_send_email", `{"to_email":"a@x","subject":"s","content":"<p>We will pay` + strings.Repeat("<br>", 12) + `not</p>","content_type":"text/html"}`, ""},
 		{"a comment, and no word on whether it is html", "mcp_mail_send_email", `{"to_email":"a@x","subject":"s","content":"We will <!-- not --> pay"}`, ""},
@@ -524,7 +527,7 @@ func TestSlackMessage_AnUnknownArgumentIsShownOrStopsApprove(t *testing.T) {
 		"plain email":           {ToolName: "mcp_mail_send_email", ArgsJSON: `{"to_email":"a@x","subject":"s","content":"a"%s}`},
 		"html email":            {ToolName: "mcp_mail_send_email", ArgsJSON: `{"to_email":"a@x","subject":"s","content":"<p>a</p>","content_type":"text/html"%s}`},
 		"email with tags":       {ToolName: "mcp_mail_send_email", ArgsJSON: `{"to_email":"a@x","subject":"s","content":"<p>Hello <b>Ann</b></p>"%s}`},
-		"an address in plain":   {ToolName: "mcp_mail_send_email", ArgsJSON: `{"to_email":"a@x","subject":"s","content":"Ask Ann <ann@x>","content_type":"text/plain"%s}`},
+		"an address in plain":   {ToolName: "mcp_mail_send_email", ArgsJSON: `{"to_email":"a@x","subject":"s","content":"Ask Ann <ann@x> or <https://a.example>\n2\n3","content_type":"text/plain"%s}`},
 		"connector":             {ToolName: "mcp_crm_update_deal", MCPServer: "crm", ArgsJSON: `{"id":7%s}`},
 		"connector with a card": {ToolName: "mcp_crm_update_deal", MCPServer: "crm", CardJSON: card, ArgsJSON: `{"id":7%s}`},
 	} {

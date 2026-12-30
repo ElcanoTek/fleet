@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"golang.org/x/net/html"
 )
@@ -48,16 +49,19 @@ const (
 	// of a longer run can lie outside the page.
 	maxRun = 50
 	// linkEnd marks the end of a link that has its address beside it, until the
-	// text is complete. No mail contains it: HTML reads a zero as U+FFFD.
+	// text is complete. A mail that has one itself is not complete.
 	linkEnd = "\x00"
 )
 
 var (
 	// address is a link's target when it is shown as it is followed.
 	address = regexp.MustCompile(`^(?i:https?://[a-z0-9]|mailto:[a-z0-9])[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%|]*$`)
-	// joined is a link whose words go on after it: with the address between
-	// them, one word or number would read as two.
-	joined = regexp.MustCompile(linkEnd + `[.,;:!?)]*[^\s.,;:!?)]`)
+	// ended is what may follow a link that has its address beside it. Words or
+	// figures that go right on would read as a second word or number.
+	ended = regexp.MustCompile(`^(?:[.,;:!?)\]"'”’»]*(?:$|[\s\pZ])|['’]s(?:$|[^\pL\pN])|[—–]\pL)`)
+	// stretched is so much empty space that a reader may miss what follows it:
+	// ten line breaks, or eight spaces of the kinds that are not folded.
+	stretched = regexp.MustCompile(`(?:\n[\pZ\t\r]*){10}|[\x{a0}\x{1680}\x{2000}-\x{200a}\x{202f}\x{205f}\x{3000}]\pZ{7}`)
 	// rightToLeft holds the blocks Unicode reserves for letters written from
 	// right to left, and its marks for the direction. Which way the numbers
 	// between them run depends on the program that shows them.
@@ -65,6 +69,11 @@ var (
 	// unwritten are elements whose content is not text of the mail.
 	unwritten = []string{"style", "script", "title", "noscript", "textarea", "iframe", "xmp", "noembed", "noframes"}
 )
+
+// unspaced are the scripts whose lines break between letters.
+var unspaced = []*unicode.RangeTable{
+	unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar,
+}
 
 type list struct {
 	ordered bool
@@ -88,6 +97,10 @@ type writer struct {
 	run    int  // letters since the line could last break
 }
 
+// Stretched reports whether text has so much empty space in it that a reader
+// may take what stands before it for all of it.
+func Stretched(text string) bool { return stretched.MatchString(text) }
+
 // FromHTML returns body as text, with the address of every link beside it.
 // complete is true only when the text says all that the mail says and nothing
 // else. The text of an incomplete mail is for recognising it.
@@ -105,7 +118,10 @@ func FromHTML(body string) (text string, complete bool) {
 		case html.ErrorToken:
 			text = w.b.String()
 			w.need(errors.Is(z.Err(), io.EOF) && read == len(body) && len(w.open) == 0)
-			w.need(!joined.MatchString(text) && !rightToLeft.MatchString(text))
+			w.need(!rightToLeft.MatchString(text) && !Stretched(text))
+			for _, after := range strings.Split(text, linkEnd)[1:] {
+				w.need(ended.MatchString(after))
+			}
 			return strings.ReplaceAll(text, linkEnd, ""), w.whole && strings.TrimSpace(text) != ""
 		case html.TextToken:
 			if !skip {
@@ -211,37 +227,41 @@ func (w *writer) marker() {
 	if l.ordered {
 		mark = strconv.Itoa(l.item) + "."
 	}
-	w.put(strings.Repeat("   ", min(len(w.lists), maxLists)-1) + mark)
+	w.put(mark, len(w.lists)-1)
 	w.space = true
 }
 
 // text writes the words of s. Only the spaces HTML folds into one are folded;
 // any other, a hard space too, is written as it is and looks the same there.
 func (w *writer) text(s string) {
-	w.need(!strings.ContainsRune(s, '\r')) // only a character reference leaves one
+	// Browsers draw these in ways of their own. (A line break of a mail is \n
+	// here; \r is one written as a character reference.)
+	w.need(!strings.ContainsAny(s, "\r\f\x00"))
 	for i, word := range strings.FieldsFunc(s, blank) {
 		if i > 0 || blank(rune(s[0])) {
 			w.space = true
 		}
 		// Between the items of a list there are no words.
-		w.need(w.parent() != "ul" && w.parent() != "ol" && w.parent() != "html")
-		w.put(word)
+		w.need(w.parent() != "ul" && w.parent() != "ol")
+		w.put(word, len(w.lists))
 	}
 	if s != "" && blank(rune(s[len(s)-1])) {
 		w.space = true
 	}
 }
 
-func blank(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\f' || r == '\r' }
+func blank(r rune) bool { return r == ' ' || r == '\t' || r == '\n' }
 
-func (w *writer) put(s string) {
+// put writes s, and before it the room asked for: on a new line, that of as many
+// lists as it stands in.
+func (w *writer) put(s string, lists int) {
 	if w.breaks > 0 || w.space {
 		w.run = 0
 	}
 	switch {
 	case w.b.Len() == 0:
 	case w.breaks > 0:
-		w.b.WriteString(strings.Repeat("\n", w.breaks))
+		w.b.WriteString(strings.Repeat("\n", w.breaks) + strings.Repeat("   ", min(lists, maxLists)))
 	case w.space:
 		w.b.WriteByte(' ')
 	}
@@ -252,7 +272,7 @@ func (w *writer) put(s string) {
 	w.b.WriteString(s)
 	for _, c := range s {
 		w.run++
-		if c >= 0x2e80 { // Chinese, Japanese and Korean lines break anywhere
+		if unicode.In(c, unspaced...) {
 			w.run = 0
 		}
 		if w.run > maxRun {

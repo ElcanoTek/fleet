@@ -316,18 +316,15 @@ func (c *messengerContent) arg(key, label, value string) {
 	c.shown[key] = true
 }
 
-// emptyStretch is so much empty space that a reader may take what is above it
-// for the whole email.
-var emptyStretch = regexp.MustCompile(`(?:\n[\pZ\t\r]*){10}`)
-
-// tagStart is what HTML reads as the beginning of a tag or a comment.
-var tagStart = regexp.MustCompile(`<[A-Za-z/!?]`)
-
-// readsOtherwiseAsHTML reports whether words of a plain text would be lost or
-// changed if it were sent as HTML.
-func readsOtherwiseAsHTML(s string) bool {
-	return tagStart.MatchString(s) || html.UnescapeString(s) != s
-}
+var (
+	// tagLike is what some senders take for a tag, and send as HTML, in a body
+	// that says it is plain text. "<ann@client.example>" and "<https://…>" are
+	// not.
+	tagLike = regexp.MustCompile(`<(?:[!/?]|[A-Za-z][A-Za-z0-9-]*[\s/>])`)
+	// readsOtherwise is what HTML would drop or join: whatever begins like a
+	// tag, and two numbers with only a line break between them.
+	readsOtherwise = regexp.MustCompile(`<[A-Za-z/!?]|[0-9][ \t]*[\r\n]\s*[0-9]`)
+)
 
 func (c *messengerContent) email(convID string, args map[string]any, say func(string, ...string) string) {
 	take := func(key, label string, format func(any) string) {
@@ -360,14 +357,15 @@ func (c *messengerContent) email(convID string, args map[string]any, say func(st
 	switch strings.TrimSuffix(kind, ";charset=utf-8") {
 	case "text/html", "html":
 	case "text/plain", "plain":
-		whole = whole && !c.htmlBody
+		whole = whole && !c.htmlBody && !tagLike.MatchString(body)
 	case "":
-		// How it will be sent is not known: as HTML it has to read the same.
-		whole = whole && (c.htmlBody || !readsOtherwiseAsHTML(body))
+		// How it will be sent is not known: sent as HTML it has to have the same
+		// words and numbers.
+		whole = whole && (c.htmlBody || (!readsOtherwise.MatchString(body) && html.UnescapeString(body) == body))
 	default:
 		whole = false // the recipient may read something else than this
 	}
-	if !whole || emptyStretch.MatchString(body) {
+	if !whole || mailtext.Stretched(body) {
 		c.complete = false
 	}
 	c.arg("content", say("body"), body)

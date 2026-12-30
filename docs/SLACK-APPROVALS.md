@@ -142,16 +142,17 @@ while the card still has it.
   it shows that address itself. Lists keep their numbers and bullets. Hard spaces
   stay as they are. A note says that formatting is not shown.
 - **What else takes Approve away from an email:**
-  - ten or more line breaks in a row, or, in HTML, more than 50 letters in a row
-    without a place to break the line: a word after them could be missed;
+  - so much empty space that a reader could miss what follows it: ten line
+    breaks, or eight hard or other special spaces, in a row;
+  - in HTML, more than 50 letters in a row without a place to break the line, and
+    words or figures that go right on after a link;
   - in HTML, letters of a script written from right to left, such as Hebrew and
     Arabic: the order of the numbers between them depends on the program;
-  - text that goes on right after a link, as in `$1` + `0` + `00`;
   - tags in an email that says it is plain text, since some senders send it as
-    HTML all the same;
-  - in an email that does not say which of the two it is, anything that HTML
-    would read as another text, such as `<not>` or `&pound;`. Its line breaks
-    are shown as plain text has them;
+    HTML all the same. An address such as `<ann@client.example>` is no tag;
+  - in an email that does not say which of the two it is, anything HTML would
+    drop, change or join: `<not>`, `&pound;`, or two numbers with only a line
+    break between them. Its other line breaks are shown as plain text has them;
   - a type fleet does not know.
 - **Attachments** are listed by the name the recipient sees and, when it is
   another, the file, with its size while the card waits:
