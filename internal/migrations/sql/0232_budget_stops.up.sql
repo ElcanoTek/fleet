@@ -22,7 +22,8 @@ ALTER TABLE sched.chat_schedule_runs ADD CONSTRAINT chat_schedule_runs_reason_ch
 
 -- A queued chat input a budget holds: the time (Unix seconds) its window ends,
 -- NULL when nothing holds it. The row stays queued and in its place; it is not
--- claimed until fleet finds the budget open again and clears this.
+-- claimed until fleet finds the budget open again and sets this to 0, which
+-- marks a released row that has not run yet.
 ALTER TABLE chat.chat_input_queue ADD COLUMN IF NOT EXISTS budget_held_until BIGINT;
 CREATE INDEX IF NOT EXISTS idx_chat_input_queue_budget_held
     ON chat.chat_input_queue (user_email, position)
