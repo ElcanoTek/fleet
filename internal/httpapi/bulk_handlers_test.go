@@ -145,6 +145,44 @@ func TestBulkDelete_AllMatching(t *testing.T) {
 	}
 }
 
+// TestBulkDelete_AllMatchingKeepsArchived: a chat labelled q4 and then
+// archived is not in the q4 list, so "delete every chat labelled q4" must not
+// delete it either (F-214). It used to: the delete checked only the pin and
+// the project, and archiving always unpins.
+func TestBulkDelete_AllMatchingKeepsArchived(t *testing.T) {
+	t.Parallel()
+
+	s := serverFixture(t)
+	h := s.Routes()
+	st := s.concreteStore(t)
+	seedUser(t, st, "u@x.com")
+	ctx := context.Background()
+
+	active, _ := st.CreateConversation(ctx, "u@x.com", "", "victoria", "", false)
+	archived, _ := st.CreateConversation(ctx, "u@x.com", "", "victoria", "", false)
+	if _, err := st.BulkPatch(ctx, "u@x.com", []string{active.ID, archived.ID}, nil, []string{"q4"}); err != nil {
+		t.Fatalf("seed label: %v", err)
+	}
+	if w := do(t, h, http.MethodPost, "/conversations/"+archived.ID+"/archive",
+		map[string]any{"archived": true}, "u@x.com"); w.Code != http.StatusNoContent {
+		t.Fatalf("archive: status %d: %s", w.Code, w.Body.String())
+	}
+
+	for _, path := range []string{"/conversations?label=q4", "/conversations"} {
+		w := do(t, h, http.MethodDelete, path,
+			map[string]any{"all_matching": true, "confirm": true}, "u@x.com")
+		if w.Code != http.StatusOK {
+			t.Fatalf("DELETE %s: status %d: %s", path, w.Code, w.Body.String())
+		}
+	}
+	if g := do(t, h, http.MethodGet, "/conversations/"+archived.ID, nil, "u@x.com"); g.Code != http.StatusOK {
+		t.Errorf("the archived chat was deleted by all_matching: %d", g.Code)
+	}
+	if g := do(t, h, http.MethodGet, "/conversations/"+active.ID, nil, "u@x.com"); g.Code != http.StatusNotFound {
+		t.Errorf("the active labelled chat survived: %d", g.Code)
+	}
+}
+
 // TestBulkDelete_AllMatchingTakesEveryLabel: the all_matching delete takes
 // the list's label filter. Every label= counts and a chat must carry them
 // all, and an empty label= is dropped, not read as "no filter". The delete

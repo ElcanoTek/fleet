@@ -177,7 +177,8 @@ func (s *Server) presentConversations(list []store.Conversation) {
 // labelFilter is the ?label= filter of the chat list and of the all_matching
 // bulk delete (#258, #279): every label= value, empty ones dropped. A chat
 // must carry every label named; none named is no filter. Both read it here
-// so the delete removes exactly the chats the same filter lists.
+// so the delete removes only chats the same filter lists, and of those only
+// the temporary ones (store.DeleteAllMatching).
 func labelFilter(q url.Values) []string {
 	var labels []string
 	for _, l := range q["label"] {
@@ -204,8 +205,10 @@ func (s *Server) listOrCreateConversations(w http.ResponseWriter, r *http.Reques
 		//     with an optional ?label= query filter, which is the list's:
 		//     repeatable, and a chat must carry every label named
 		//     (labelFilter). Requires confirm:true so an accidental bulk
-		//     wipe can't fire. With no filter this replicates the legacy
-		//     "nuke all unpinned" behavior.
+		//     wipe can't fire. It deletes only temporary chats, keeping what
+		//     "Delete temporary chats" keeps (archived, pinned, project,
+		//     shared, Multiplayer, scheduled), so with no filter it is
+		//     exactly DeleteAllUnpinned.
 		//
 		// A request with neither conversation_ids nor all_matching falls
 		// back to the legacy DeleteAllUnpinned path (back-compat for older

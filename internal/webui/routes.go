@@ -344,7 +344,7 @@ func chatRoutes() []chatRoute {
 		{"POST /api/conversations", fixed("/conversations"), jsonBodyIfAny, textJSON},
 		// The bulk delete's all_matching mode takes its filter from label=
 		// (#279); without it the delete matches every chat the unfiltered
-		// mode does (each unpinned chat of the caller's outside a project).
+		// mode does (each of the caller's temporary chats).
 		{"DELETE /api/conversations", func(r *http.Request) string {
 			return "/conversations" + passThroughQuery(r, "label")
 		}, jsonBodyIfAny, textJSON},

@@ -1778,10 +1778,11 @@ func (s *Store) Delete(ctx context.Context, userEmail, convID string) error {
 
 // temporaryConversationClause is the ONE definition of a temporary
 // conversation: what the retention sweep deletes for inactivity, what the cap
-// evicts, and what "Delete temporary chats" (DeleteAllUnpinned) removes. A
+// evicts, what "Delete temporary chats" (DeleteAllUnpinned) removes, and what
+// the all_matching bulk delete (DeleteAllMatching) may remove. A
 // chat is temporary unless something keeps it: a pin, the archive, a project,
 // a public link, team visibility, Multiplayer, or an armed or paused patrol
-// or timer. One constant, so the three paths cannot disagree — and so a chat
+// or timer. One constant, so these paths cannot disagree — and so a chat
 // the rail does not mark as temporary is never one of them. The web client
 // mirrors it (web/src/app/chat/ui/deleteAllUnpinnedScope.ts).
 const temporaryConversationClause = `pinned = FALSE AND archived_at IS NULL AND deleted_at IS NULL AND share_token IS NULL AND project_id IS NULL` +
@@ -1932,29 +1933,35 @@ func (s *Store) DeleteByIDs(ctx context.Context, userEmail string, ids []string)
 	return int(n), nil
 }
 
-// MatchingConversationIDs lists the user's unpinned live conversations
-// outside a project that carry every one of labels (none: any): what
-// DeleteAllMatching deletes. labels has the list's semantics (ListFilter).
+// MatchingConversationIDs lists the user's TEMPORARY conversations
+// (temporaryConversationClause) that carry every one of labels (none: any):
+// what DeleteAllMatching deletes. labels has the list's semantics
+// (ListFilter).
 func (s *Store) MatchingConversationIDs(ctx context.Context, userEmail string, labels []string) ([]string, error) {
 	return s.queryConversationIDs(ctx,
 		`SELECT id FROM conversations
-		 WHERE user_email = $1 AND pinned = FALSE AND deleted_at IS NULL AND project_id IS NULL
+		 WHERE user_email = $1 AND `+temporaryConversationClause+`
 		   AND ($2::text[] IS NULL OR labels @> $2::text[])`,
 		userEmail, labelsFilterArg(labels))
 }
 
 // DeleteAllMatching removes (or, in soft-delete mode, tombstones) the user's
-// unpinned conversations carrying every one of labels among ids, the set
+// temporary conversations carrying every one of labels among ids, the set
 // MatchingConversationIDs read, and returns the ids it removed. No labels is
-// "no label filter".
+// "no label filter", which makes it exactly DeleteAllUnpinned.
 //
 // The filter is bound as a parameter with an `$n IS NULL` short-circuit so no
 // SQL is concatenated from the input (defense against injection-by-clause).
 //
-// Project conversations are exempt, for the same reason DeleteAllUnpinned
-// exempts them: filing is a "keep" state, and a project chat is not in the
-// list this action clears. Deleting a specific project chat stays possible —
-// through the targeted DeleteByIDs, which the user reaches by selecting it.
+// It keeps what DeleteAllUnpinned and the retention sweep keep, through the
+// same temporaryConversationClause rather than a copy of it: a pinned or
+// archived chat, a project chat, a chat shared by link or with the team, a
+// Multiplayer chat and a chat with an armed or paused patrol or timer. It used
+// to check only the pin and the project, so a confirmed "delete everything
+// labelled q4" removed archived chats the q4 list does not show, and every
+// kind of shared or scheduled chat (F-214). Deleting a specific kept chat
+// stays possible through the targeted DeleteByIDs, which the user reaches by
+// selecting it.
 func (s *Store) DeleteAllMatching(ctx context.Context, userEmail string, labels, ids []string) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -1962,14 +1969,14 @@ func (s *Store) DeleteAllMatching(ctx context.Context, userEmail string, labels,
 	if s.softDelete {
 		return s.queryConversationIDs(ctx,
 			`UPDATE conversations SET deleted_at = NOW(), updated_at = $1
-			 WHERE user_email = $2 AND id = ANY($4) AND pinned = FALSE AND deleted_at IS NULL AND project_id IS NULL
+			 WHERE user_email = $2 AND id = ANY($4) AND `+temporaryConversationClause+`
 			   AND ($3::text[] IS NULL OR labels @> $3::text[])
 			 RETURNING id`,
 			time.Now().Unix(), userEmail, labelsFilterArg(labels), ids)
 	}
 	return s.queryConversationIDs(ctx,
 		`DELETE FROM conversations
-		 WHERE user_email = $1 AND id = ANY($3) AND pinned = FALSE AND deleted_at IS NULL AND project_id IS NULL
+		 WHERE user_email = $1 AND id = ANY($3) AND `+temporaryConversationClause+`
 		   AND ($2::text[] IS NULL OR labels @> $2::text[])
 		 RETURNING id`,
 		userEmail, labelsFilterArg(labels), ids)
