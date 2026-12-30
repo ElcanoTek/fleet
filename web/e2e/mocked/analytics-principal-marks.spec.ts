@@ -235,7 +235,7 @@ for (const lang of ["en", "es", "pt"] as const) {
     ]);
     const budgetRows = page.getByTestId("budget-row");
     await expect(budgetRows).toHaveCount(4);
-    const principals = await budgetRows.evaluateAll((trs) => trs.map((tr) => (tr.querySelectorAll("td")[1]?.textContent ?? "").trim()));
+    const principals = (await budgetRows.getByTestId("budget-principal").allTextContents()).map((s) => s.trim());
     expect(principals).toEqual([
       `${want.deletedKey} · key_gone`,
       `${want.noKey} · key_never`,

@@ -460,11 +460,11 @@ function BudgetsSection() {
           <TableBody>
             {budgets.map((b) => (
               <TableRow key={b.id} data-testid="budget-row">
-                <TableCell>{budgetScopeLabel(b.scope)}</TableCell>
-                <TableCell pinned className="prompt-cell whitespace-normal" title={b.principal_id}>
+                <TableCell data-testid="budget-scope">{budgetScopeLabel(b.scope)}</TableCell>
+                <TableCell pinned className="prompt-cell whitespace-normal" title={b.principal_id} data-testid="budget-principal">
                   {budgetPrincipalName(b)}
                 </TableCell>
-                <TableCell>{budgetWindowLabel(b.window)}</TableCell>
+                <TableCell data-testid="budget-window">{budgetWindowLabel(b.window)}</TableCell>
                 <TableCell data-testid="budget-status">
                   {budgetStateLabel(budgetState(b))}
                   {b.exhausted ? <BudgetHeldWork budget={b} /> : null}

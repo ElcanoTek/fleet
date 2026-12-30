@@ -165,20 +165,16 @@ for (const lang of ["es", "pt"] as const) {
     await page.goto(`/analytics?tab=usage&lang=${lang}`);
     const budgetRows = page.getByTestId("budget-row");
     await expect(budgetRows).toHaveCount(3);
-    const cells = await budgetRows.evaluateAll((trs) =>
-      trs.map((tr) =>
+    // Cells by name, not by place: the table's columns have moved before.
+    const shown = (testId: string) =>
+      budgetRows.getByTestId(testId).evaluateAll((tds) =>
         // The status alone: an exhausted row goes on to say until when.
-        [...tr.querySelectorAll("td")].map((td) =>
-          ((td.dataset.testid === "budget-status" ? td.firstChild?.textContent : td.textContent) ?? "").trim(),
-        ),
-      ),
-    );
-    const column = (index: number) => cells.map((row) => row[index]);
-    expect(column(0)).toEqual([...EXPECTED[lang].scope]);
-    expect(column(2)).toEqual([...EXPECTED[lang].window]);
-    expect(column(3)).toEqual([...EXPECTED[lang].status]);
-    for (const [index, words] of [[0, ENGLISH.scope], [2, ENGLISH.window], [3, ENGLISH.status]] as const) {
-      for (const word of words) expect(column(index)).not.toContain(word);
+        tds.map((td) => ((td.dataset.testid === "budget-status" ? td.firstChild?.textContent : td.textContent) ?? "").trim()),
+      );
+    for (const field of ["scope", "window", "status"] as const) {
+      const words = await shown(`budget-${field}`);
+      expect(words).toEqual([...EXPECTED[lang][field]]);
+      for (const word of ENGLISH[field]) expect(words).not.toContain(word);
     }
     await expect(page.getByTestId("usage-note")).not.toContainText("Cost figures cover");
   });
