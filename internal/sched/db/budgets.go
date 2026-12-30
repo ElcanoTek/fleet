@@ -125,8 +125,8 @@ func (db *Database) ListBudgets(ctx context.Context) ([]models.Budget, error) {
 // the key store no longer has it, and the budgets table does the same for a
 // key whose deletion the key store did not record (one deleted before it kept
 // that record) (#2105 QA). Iterations are never pruned, so the evidence
-// outlives the task. created_by_key_id is not indexed, so this reads each
-// table once for the whole list. The budgets list asks it only about key
+// outlives the task. tasks.created_by_key_id is not indexed, so this reads
+// that table once for the whole list. The budgets list asks it only about key
 // budgets whose key is gone with no recorded deletion, and remembers each
 // answer for the life of the process (handlers.goneKeyEvidence): a key
 // found named stays known to have been a key, and one found unnamed can gain

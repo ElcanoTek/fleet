@@ -25,9 +25,6 @@ ALTER TABLE sched.chat_schedule_runs ADD CONSTRAINT chat_schedule_runs_reason_ch
 -- claimed until fleet finds the budget open again and sets this to 0, which
 -- marks a released row that has not run yet.
 ALTER TABLE chat.chat_input_queue ADD COLUMN IF NOT EXISTS budget_held_until BIGINT;
-CREATE INDEX IF NOT EXISTS idx_chat_input_queue_budget_held
-    ON chat.chat_input_queue (user_email, position)
-    WHERE state = 'queued' AND budget_held_until IS NOT NULL;
 
 -- A budget with "everything" is checked at every chat message, so one
 -- person's or key's spend in a window is read by index instead of by
