@@ -309,24 +309,17 @@ func (e *Enforcer) principalSpend(ctx context.Context, b models.Budget, ws, we t
 	return usd, tokens, nil
 }
 
-// effectiveHard clamps a budget's hard bounds against the live global ceilings:
-// min(budget, ceiling) when both are set, so a budget can never authorize more
-// than the box-wide ceiling permits (fail-safe — the clamp only narrows).
-// Soft bounds are NOT clamped: they only time an alert, never permit work.
+// Ceilings are the live per-run ceilings, which cap every budget's hard limit.
+func (e *Enforcer) Ceilings() models.BudgetCeilings {
+	if e == nil || e.cfg.Ceilings == nil {
+		return models.BudgetCeilings{}
+	}
+	return models.NewBudgetCeilings(e.cfg.Ceilings())
+}
+
+// effectiveHard is a budget's hard bounds under the live ceilings.
 func (e *Enforcer) effectiveHard(b models.Budget) (usd *float64, tokens *int64) {
-	usd, tokens = b.HardUSD, b.HardTokens
-	if e.cfg.Ceilings == nil {
-		return usd, tokens
-	}
-	maxCost, maxTokens := e.cfg.Ceilings()
-	if usd != nil && maxCost > 0 && maxCost < *usd {
-		usd = &maxCost
-	}
-	if tokens != nil && maxTokens > 0 && int64(maxTokens) < *tokens {
-		mt := int64(maxTokens)
-		tokens = &mt
-	}
-	return usd, tokens
+	return e.Ceilings().EffectiveHard(b)
 }
 
 // CheckCreate is the shared task-create gate. It looks up every budget matching
@@ -518,7 +511,7 @@ func (e *Enforcer) maybeSoftAlert(ctx context.Context, b models.Budget, ws time.
 		Name:    fmt.Sprintf("Budget alert: %s %s (%s window)", b.Scope, b.PrincipalID, b.Window),
 		Status:  notify.StatusProgress,
 		CostUSD: fmt.Sprintf("%.4f", spendUSD),
-		Message: softAlertMessage(b, spendUSD, spendTokens),
+		Message: e.softAlertMessage(b, spendUSD, spendTokens),
 		Kind:    notify.KindBudgetAlert,
 	}
 	if b.Scope == models.BudgetScopeUser {
@@ -534,8 +527,8 @@ func (e *Enforcer) maybeSoftAlert(ctx context.Context, b models.Budget, ws time.
 
 // softAlertMessage renders the human line for the soft-crossing notification.
 // It reports both measures — dollars depend on pricing coverage (#289), tokens
-// do not — plus what happens at the hard bound.
-func softAlertMessage(b models.Budget, spendUSD float64, spendTokens int64) string {
+// do not — plus what happens at the hard bound, at the number it applies at.
+func (e *Enforcer) softAlertMessage(b models.Budget, spendUSD float64, spendTokens int64) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "Spend for %s %q in the current %s window has crossed its soft budget: %.4f credits",
 		b.Scope, b.PrincipalID, b.Window, spendUSD)
@@ -547,17 +540,17 @@ func softAlertMessage(b models.Budget, spendUSD float64, spendTokens int64) stri
 		fmt.Fprintf(&sb, " (soft %d)", *b.SoftTokens)
 	}
 	sb.WriteString(".")
-	if b.HardUSD != nil || b.HardTokens != nil {
+	if hardUSD, hardTokens := e.effectiveHard(b); hardUSD != nil || hardTokens != nil {
 		if b.Stops == models.BudgetStopsEverything {
 			sb.WriteString(" New chat messages, patrols, scheduled runs and tasks will be held at the hard bound")
 		} else {
 			sb.WriteString(" New task creation will be refused at the hard bound")
 		}
-		if b.HardUSD != nil {
-			fmt.Fprintf(&sb, " %.2f credits", *b.HardUSD)
+		if hardUSD != nil {
+			fmt.Fprintf(&sb, " %.2f credits", *hardUSD)
 		}
-		if b.HardTokens != nil {
-			fmt.Fprintf(&sb, " %d tokens", *b.HardTokens)
+		if hardTokens != nil {
+			fmt.Fprintf(&sb, " %d tokens", *hardTokens)
 		}
 		sb.WriteString(".")
 	}

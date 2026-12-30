@@ -23,6 +23,7 @@ import (
 // is stored as the account's own (lowercase) email so the budget binds.
 func TestSchedBudgetCreateRequiresExistingPrincipal(t *testing.T) {
 	d := fleetEnv(t)
+	noFleetUnit(t)
 	dataDir := t.TempDir()
 	t.Setenv("FLEET_DATA_DIR", dataDir) // the key store the CLI checks key budgets against
 

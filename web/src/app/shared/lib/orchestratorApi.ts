@@ -201,6 +201,10 @@ export type AdoptionReport = Schemas["AdoptionReport"];
 // alert has fired.
 export type BudgetStatus = Schemas["BudgetStatus"];
 
+// BudgetCeilings: the live per-run ceilings, which also cap every budget. The
+// form warns with them before a limit above one is saved.
+export type BudgetCeilings = Schemas["BudgetCeilings"];
+
 // BudgetCreate is the POST /admin/budgets body. Only user|key scopes exist;
 // anything else (including the legacy project scope) is rejected server-side.
 export type BudgetCreate = Schemas["BudgetCreate"];
@@ -637,7 +641,7 @@ export const orchestratorApi = {
 
   // Per-principal rolling budgets (#601 part 2): admin-only list + upsert/delete.
   budgets: (signal?: AbortSignal) =>
-    request<{ budgets: BudgetStatus[] }>("/admin/budgets", withSignal(signal)),
+    request<{ budgets: BudgetStatus[]; ceilings?: BudgetCeilings }>("/admin/budgets", withSignal(signal)),
   createBudget: (body: BudgetCreate) =>
     request<BudgetStatus>("/admin/budgets", { method: "POST", body: JSON.stringify(body) }),
   deleteBudget: (budgetId: string) =>

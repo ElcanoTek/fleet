@@ -165,9 +165,17 @@ month took 517 ms.
 - **The per-run ceilings also cap a budget.** As before (ADR-0046), a hard
   limit above `FLEET_MAX_COST_USD` or `FLEET_MAX_TOTAL_TOKENS` counts as that
   ceiling. With `everything` this matters more: with the default ceiling of 50
-  credits, a monthly budget of 500 stops all of a person's work at 50. The
-  table shows the ceiling and **clamped from**. An operator who wants larger
-  budgets raises the ceiling.
+  credits, a monthly budget of 500 stops all of a person's work at 50. So that
+  this surprises nobody, the form warns beside the field as soon as the typed
+  limit is above the live ceiling (`GET /admin/budgets` returns the ceilings),
+  with the number that will apply and where to raise it: **Settings → Admin →
+  Features → Per-run cost ceiling** or **Per-run token ceiling**. **Stop
+  everything** on such a budget asks first, with the same words. `fleet sched
+  budget create` prints the warning after it saves; it reads the ceilings from
+  the admin setting, else from the server's environment. The table shows the
+  ceiling and **clamped from**, and every message that names a hard limit names
+  the one that applies. `POST /admin/budgets` itself says nothing: a script
+  compares with the ceilings in the list.
 - **The spend of a task another run created counts towards nobody**, as before:
   it carries no account or key. Its start is checked against the budget of
   whoever began the chain, but what it spends does not add to that budget.

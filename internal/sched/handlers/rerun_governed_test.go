@@ -113,6 +113,8 @@ func (refusingBudgetGate) CheckUnattended(context.Context, models.BudgetPrincipa
 
 func (refusingBudgetGate) Statuses(context.Context) ([]models.BudgetStatus, error) { return nil, nil }
 
+func (refusingBudgetGate) Ceilings() models.BudgetCeilings { return models.BudgetCeilings{} }
+
 // TestRerunCloneRunIfPrivilegeBoundary locks rerun/clone to the SAME run_if
 // rule the edit path enforces. Before the fix rerunOrClone applied the run_if
 // override and inserted without ever consulting requireAdminForRunIf, so any

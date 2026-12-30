@@ -42,6 +42,8 @@ type BudgetGate interface {
 	CheckUnattended(ctx context.Context, p models.BudgetPrincipals) error
 	// Statuses evaluates every configured budget with live window spend.
 	Statuses(ctx context.Context) ([]models.BudgetStatus, error)
+	// Ceilings are the live per-run ceilings that cap every budget.
+	Ceilings() models.BudgetCeilings
 }
 
 // SetBudgetGate wires the budget enforcement seam. Call before serving traffic.
@@ -128,8 +130,9 @@ func writeBudgetRefusal(w http.ResponseWriter, err error) {
 
 // ListBudgets handles GET /admin/budgets: every configured budget with its
 // live current-window evaluation (spend from the persisted metering, effective
-// hard bounds after the global-ceiling clamp, soft-alert state), and a label
-// naming each principal whose id alone does not (labelBudgetPrincipals).
+// hard bounds after the global-ceiling clamp, soft-alert state), a label naming
+// each principal whose id alone does not (labelBudgetPrincipals), and the
+// ceilings themselves, so the form can warn before a limit above them is saved.
 func (h *Handlers) ListBudgets(w http.ResponseWriter, r *http.Request) {
 	if !h.principalFromRequest(r).hasPermission(models.PermissionAdmin) {
 		writeError(w, http.StatusForbidden, "Admin access required")
@@ -137,9 +140,11 @@ func (h *Handlers) ListBudgets(w http.ResponseWriter, r *http.Request) {
 	}
 	var (
 		statuses []models.BudgetStatus
+		ceilings models.BudgetCeilings
 		err      error
 	)
 	if h.budgetGate != nil {
+		ceilings = h.budgetGate.Ceilings()
 		statuses, err = h.budgetGate.Statuses(r.Context())
 	} else {
 		// No gate wired (enforcement off): still list the raw configuration so
@@ -158,7 +163,7 @@ func (h *Handlers) ListBudgets(w http.ResponseWriter, r *http.Request) {
 		statuses = []models.BudgetStatus{}
 	}
 	h.labelBudgetPrincipals(r.Context(), statuses)
-	writeJSON(w, r, http.StatusOK, map[string]any{"budgets": statuses})
+	writeJSON(w, r, http.StatusOK, map[string]any{"budgets": statuses, "ceilings": ceilings})
 }
 
 // UpsertBudget handles POST /admin/budgets: create or replace the budget for

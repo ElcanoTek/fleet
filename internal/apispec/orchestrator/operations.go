@@ -1309,7 +1309,9 @@ var Operations = map[string]apispec.Operation{
 		Description: "Every configured budget plus its current-window evaluation — spend " +
 			"recomputed from the persisted metering (the part-1 usage read model), " +
 			"the effective hard bounds after the fail-safe clamp against the live " +
-			"global ceilings (#286), and whether this window's soft alert fired. " +
+			"global ceilings (#286), and whether this window's soft alert fired; " +
+			"and those ceilings, so a client can warn before it saves a hard bound " +
+			"above them. " +
 			"Admin-only; like /admin/usage the gate is enforced in-handler on the " +
 			"admin permission so both the admin API key and an admin-role dashboard" +
 			" session are accepted (#458).",
@@ -1320,8 +1322,9 @@ var Operations = map[string]apispec.Operation{
 				Type: "object",
 				Properties: []apispec.Property{
 					apispec.Prop("budgets", apispec.ArrayOf(apispec.Ref("BudgetStatus"))),
+					apispec.Prop("ceilings", apispec.Ref("BudgetCeilings")),
 				},
-				Required: []string{"budgets"},
+				Required: []string{"budgets", "ceilings"},
 			})),
 			apispec.RefResponse("403", "Error"),
 			apispec.RefResponse("500", "Error"),

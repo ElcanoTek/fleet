@@ -582,6 +582,65 @@ describe("UsagePanel (#601)", () => {
     );
   });
 
+  // The per-run ceilings cap every budget. Whoever sets a limit above one is
+  // told before saving, at the number that will apply and with the place to
+  // raise it, in words that follow what the budget stops.
+  it("warns beside a hard limit above the server's ceiling, before saving", async () => {
+    mockReport(report({}));
+    budgets.mockResolvedValue({ budgets: [], ceilings: { max_cost_usd: 50, max_total_tokens: 10_000_000 } });
+    render(<UsagePanel />);
+    await screen.findByTestId("budget-create-form");
+    await screen.findByTestId("budgets-empty");
+    const credits = screen.getByLabelText("Hard credit bound");
+    const warning = screen.getByTestId("budget-cap-credits");
+    fireEvent.change(credits, { target: { value: "50" } });
+    expect(warning.textContent).toBe("");
+    fireEvent.change(credits, { target: { value: "500" } });
+    expect(warning.textContent).toBe(
+      "This server caps every budget at 50.00 credits, so this one would stop the person's chats, patrols and runs at 50.00 credits in each window. An administrator can raise the cap: Settings → Admin → Features → Per-run cost ceiling.",
+    );
+    expect(credits.getAttribute("aria-describedby")).toBe(warning.id);
+    expect(createBudget).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Budget scope"), { target: { value: "key" } });
+    expect(warning.textContent).toContain("stop the key's new tasks and runs at 50.00 credits");
+    fireEvent.change(screen.getByLabelText("Hard limit stops"), { target: { value: "new_tasks" } });
+    expect(warning.textContent).toContain("refuse new tasks at 50.00 credits");
+
+    const tokens = screen.getByTestId("budget-cap-tokens");
+    expect(tokens.textContent).toBe("");
+    fireEvent.change(screen.getByLabelText("Hard token bound"), { target: { value: "20000000" } });
+    expect(tokens.textContent).toMatch(/refuse new tasks at 10,000,000 tokens .*Per-run token ceiling\.$/);
+  });
+
+  it("does not warn when the server has no ceiling", async () => {
+    mockReport(report({}));
+    budgets.mockResolvedValue({ budgets: [], ceilings: {} });
+    render(<UsagePanel />);
+    await screen.findByTestId("budgets-empty");
+    fireEvent.change(screen.getByLabelText("Hard credit bound"), { target: { value: "500" } });
+    expect(screen.getByTestId("budget-cap-credits").textContent).toBe("");
+  });
+
+  // Widening a budget that a ceiling caps would stop someone's work at a
+  // number nobody typed, so that one asks first and names it.
+  it("Stop everything on a capped budget asks first, with the number that applies", async () => {
+    mockReport(report({}));
+    const capped: BudgetStatus = { id: "b1", scope: "user", principal_id: "alice@example.com", window: "month", hard_usd: 500, effective_hard_usd: 50, stops: "new_tasks", exhausted: false, spend_usd: 0, spend_tokens: 0, soft_alerted: false, window_start: "2026-08-01T00:00:00Z", window_end: "2026-09-01T00:00:00Z", created_at: "2026-08-01T00:00:00Z", updated_at: "2026-08-01T00:00:00Z" };
+    budgets.mockResolvedValue({ budgets: [capped], ceilings: { max_cost_usd: 50 } });
+    render(<UsagePanel />);
+    fireEvent.click(await screen.findByTestId("budget-stop-everything"));
+    const dialog = screen.getByRole("dialog", { name: "Stop everything" });
+    expect(dialog.textContent).toContain("stop the person's chats, patrols and runs at 50.00 credits in each window");
+    expect(createBudget).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(createBudget).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("budget-stop-everything"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Stop everything" }));
+    await waitFor(() => expect(createBudget).toHaveBeenCalledWith(expect.objectContaining({ hard_usd: 500, stops: "everything" })));
+  });
+
   // Saving a limit over a budget that exists must not widen it unasked.
   it("the form starts from what an existing budget stops", async () => {
     mockReport(report({}));

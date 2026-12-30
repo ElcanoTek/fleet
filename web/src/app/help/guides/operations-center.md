@@ -421,8 +421,10 @@ the same person or key and window replaces the old one and re-arms its alert.
 - A hard bound never goes above the deployment's per-run ceilings (**Per-run
   cost ceiling** and **Per-run token ceiling** under **Settings → Admin →
   Features**), even though those cap a single run and a budget covers a whole
-  window. When it would, the table shows that ceiling, then yours after
-  **clamped from**.
+  window. If you type a higher one, a warning under the field says at which
+  number the budget will really stop work, and the table shows that number, then
+  yours after **clamped from**. **Stop everything** on such a budget asks you to
+  confirm first. An administrator who wants larger budgets raises the ceiling.
 
 Each budget's **Status** is **ok**, **alerted** (this window's soft alert has
 gone out) or **exhausted** (hard bound reached). An exhausted budget also says

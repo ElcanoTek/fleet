@@ -172,7 +172,7 @@ export interface paths {
         };
         /**
          * List per-principal rolling budgets with their live window spend (#601 part 2).
-         * @description Every configured budget plus its current-window evaluation — spend recomputed from the persisted metering (the part-1 usage read model), the effective hard bounds after the fail-safe clamp against the live global ceilings (#286), and whether this window's soft alert fired. Admin-only; like /admin/usage the gate is enforced in-handler on the admin permission so both the admin API key and an admin-role dashboard session are accepted (#458).
+         * @description Every configured budget plus its current-window evaluation — spend recomputed from the persisted metering (the part-1 usage read model), the effective hard bounds after the fail-safe clamp against the live global ceilings (#286), and whether this window's soft alert fired; and those ceilings, so a client can warn before it saves a hard bound above them. Admin-only; like /admin/usage the gate is enforced in-handler on the admin permission so both the admin API key and an admin-role dashboard session are accepted (#458).
          */
         get: {
             parameters: {
@@ -191,6 +191,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             budgets: components["schemas"]["BudgetStatus"][];
+                            ceilings: components["schemas"]["BudgetCeilings"];
                         };
                     };
                 };
@@ -4316,6 +4317,11 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @description The live per-run ceilings (FLEET_MAX_COST_USD, FLEET_MAX_TOTAL_TOKENS, or their admin settings). They also cap every budget: a hard bound above one applies at the ceiling. A ceiling that is off is omitted. */
+        BudgetCeilings: {
+            max_cost_usd?: number;
+            max_total_tokens?: number;
         };
         /** @description One GET /admin/budgets row (#601 part 2): the configured budget plus its live evaluation — current window [start, end), spend recomputed from the persisted metering, the EFFECTIVE hard bounds after the fail-safe clamp against the live global ceilings (#286; a budget can only narrow FLEET_MAX_COST_USD / FLEET_MAX_TOTAL_TOKENS, never exceed them), and whether this window's soft alert has fired. */
         BudgetStatus: {

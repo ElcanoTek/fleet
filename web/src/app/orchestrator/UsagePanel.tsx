@@ -46,6 +46,7 @@ import {
   type UsageMeasure,
 } from "./usageBars";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
+import { ConfirmDialog } from "@/app/shared/ui/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -328,6 +329,8 @@ function BudgetsSection() {
       b.principal_id.toLowerCase() === principal.trim().toLowerCase(),
   );
   const budgetStops: BudgetStops = stops || existing?.stops || "everything";
+  // A budget above a per-run ceiling whose "Stop everything" waits for a yes.
+  const [confirming, setConfirming] = useState<BudgetStatus | null>(null);
 
   const submit = async () => {
     if (saving) return;
@@ -487,7 +490,7 @@ function BudgetsSection() {
                         data-testid="budget-stop-everything"
                         title={tr("Also stop chat messages, patrols and scheduled runs at this limit")}
                         disabled={widening !== ""}
-                        onClick={() => void stopEverything(b)}
+                        onClick={() => (budgetCaps(b).length > 0 ? setConfirming(b) : void stopEverything(b))}
                       >
                         {widening === b.id ? tr("Saving…") : tr("Stop everything")}
                       </Button>
@@ -570,17 +573,28 @@ function BudgetsSection() {
             onChange={(e) => setSoftUsd(e.target.value)}
           />
           <label htmlFor="budgetHardUsd">{tr("Hard credits")}</label>
-          <Input
-            id="budgetHardUsd"
-            type="number"
-            min={0}
-            step="0.01"
-            inputMode="decimal"
-            aria-label={tr("Hard credit bound")}
-            placeholder={tr("optional")}
-            value={hardUsd}
-            onChange={(e) => setHardUsd(e.target.value)}
-          />
+          <div className="min-w-0">
+            <Input
+              id="budgetHardUsd"
+              type="number"
+              min={0}
+              step="0.01"
+              inputMode="decimal"
+              aria-label={tr("Hard credit bound")}
+              aria-describedby="budgetHardUsdCap"
+              placeholder={tr("optional")}
+              value={hardUsd}
+              onChange={(e) => setHardUsd(e.target.value)}
+            />
+            <BudgetCapWarning
+              id="budgetHardUsdCap"
+              measure="credits"
+              limit={hardUsd}
+              cap={data?.ceilings?.max_cost_usd}
+              scope={scope}
+              stops={budgetStops}
+            />
+          </div>
           <label htmlFor="budgetSoftTokens">{tr("Soft tokens")}</label>
           <Input
             id="budgetSoftTokens"
@@ -594,17 +608,28 @@ function BudgetsSection() {
             onChange={(e) => setSoftTokens(e.target.value)}
           />
           <label htmlFor="budgetHardTokens">{tr("Hard tokens")}</label>
-          <Input
-            id="budgetHardTokens"
-            type="number"
-            min={0}
-            step={1}
-            inputMode="numeric"
-            aria-label={tr("Hard token bound")}
-            placeholder={tr("optional")}
-            value={hardTokens}
-            onChange={(e) => setHardTokens(e.target.value)}
-          />
+          <div className="min-w-0">
+            <Input
+              id="budgetHardTokens"
+              type="number"
+              min={0}
+              step={1}
+              inputMode="numeric"
+              aria-label={tr("Hard token bound")}
+              aria-describedby="budgetHardTokensCap"
+              placeholder={tr("optional")}
+              value={hardTokens}
+              onChange={(e) => setHardTokens(e.target.value)}
+            />
+            <BudgetCapWarning
+              id="budgetHardTokensCap"
+              measure="tokens"
+              limit={hardTokens}
+              cap={data?.ceilings?.max_total_tokens}
+              scope={scope}
+              stops={budgetStops}
+            />
+          </div>
           <label htmlFor="budgetStops">{tr("Hard limit stops")}</label>
           <NativeSelect
             id="budgetStops"
@@ -633,6 +658,75 @@ function BudgetsSection() {
       <p className="usage-note">
         {tr("A soft bound fires one alert per window; a hard bound stops new work until the window rolls over. Hard bounds never exceed the live global ceilings. Credit bounds cover only priced runs (see the note above) — zero-rated / included models (free: true or a zero pricing override) accrue 0 credits toward credit bounds while counting 100% of tokens toward token bounds.")}
       </p>
+      <ConfirmDialog
+        open={confirming !== null}
+        title={tr("Stop everything")}
+        message={confirming ? budgetCaps(confirming).map((c) => capSentence(c, confirming.scope, "everything")).join(" ") : ""}
+        confirmLabel={tr("Stop everything")}
+        onCancel={() => setConfirming(null)}
+        onConfirm={() => {
+          if (confirming) void stopEverything(confirming);
+          setConfirming(null);
+        }}
+      />
+    </div>
+  );
+}
+
+type BudgetCap = { measure: "credits" | "tokens"; cap: number };
+
+// budgetCaps: the hard limits of a saved budget that apply at a ceiling.
+function budgetCaps(b: BudgetStatus): BudgetCap[] {
+  const caps: BudgetCap[] = [];
+  if (b.hard_usd !== undefined && b.effective_hard_usd !== undefined && b.effective_hard_usd < b.hard_usd) {
+    caps.push({ measure: "credits", cap: b.effective_hard_usd });
+  }
+  if (b.hard_tokens !== undefined && b.effective_hard_tokens !== undefined && b.effective_hard_tokens < b.hard_tokens) {
+    caps.push({ measure: "tokens", cap: b.effective_hard_tokens });
+  }
+  return caps;
+}
+
+// capSentence says at which number a budget above this server's per-run
+// ceiling will really apply, and where that ceiling is set (docs/BUDGETS.md).
+function capSentence({ measure, cap }: BudgetCap, scope: BudgetStatus["scope"], stops: BudgetStops): string {
+  // never-one: the token ceiling is at least 10,000.
+  const at = measure === "credits" ? formatCredits(cap) : tr("{0} tokens", [formatNumber(cap)]);
+  const setting = measure === "credits" ? tr("Per-run cost ceiling") : tr("Per-run token ceiling");
+  const place = tr("Settings → Admin → Features → {0}", [setting]);
+  if (stops === "new_tasks") {
+    return tr("This server caps every budget at {0}, so this one would refuse new tasks at {0} in each window. An administrator can raise the cap: {1}.", [at, place]);
+  }
+  if (scope === "key") {
+    return tr("This server caps every budget at {0}, so this one would stop the key's new tasks and runs at {0} in each window. An administrator can raise the cap: {1}.", [at, place]);
+  }
+  return tr("This server caps every budget at {0}, so this one would stop the person's chats, patrols and runs at {0} in each window. An administrator can raise the cap: {1}.", [at, place]);
+}
+
+// BudgetCapWarning is that sentence under a limit being typed, while it is
+// above the ceiling. The live region is always there, so it is read out.
+function BudgetCapWarning({
+  id,
+  measure,
+  limit,
+  cap,
+  scope,
+  stops,
+}: {
+  id: string;
+  measure: BudgetCap["measure"];
+  limit: string;
+  cap: number | undefined;
+  scope: BudgetStatus["scope"];
+  stops: BudgetStops;
+}) {
+  return (
+    <div id={id} role="status" data-testid={`budget-cap-${measure}`}>
+      {cap !== undefined && Number.parseFloat(limit) > cap ? (
+        <p className="mb-0 mt-1 text-xs leading-[1.5] text-[var(--color-warning-text)]">
+          {capSentence({ measure, cap }, scope, stops)}
+        </p>
+      ) : null}
     </div>
   );
 }

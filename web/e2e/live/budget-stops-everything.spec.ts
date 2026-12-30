@@ -216,6 +216,27 @@ test.describe("live budget that stops everything", () => {
       await saveBudget(page, 2);
       const list = (await (await page.request.get("/api/orchestrator/admin/budgets")).json()) as { budgets: { stops: string }[] };
       expect(list.budgets.map((b) => b.stops)).toEqual(["new_tasks"]);
+
+      // A limit above the server's per-run ceiling (50 credits by default)
+      // says so before it is saved, and widening such a budget asks first.
+      await dropBudgets(page);
+      const capped = await page.request.post("/api/orchestrator/admin/budgets", {
+        headers: origin(page),
+        data: { scope: "user", principal_id: creds.email, window: "month", hard_usd: 500, stops: "new_tasks" },
+      });
+      expect(capped.ok(), await capped.text()).toBe(true);
+      const saved = () => dbRows(`SELECT hard_usd::float8, stops FROM sched.budgets WHERE principal_id = :'e';`, { e: creds.email });
+      await page.goto("/analytics");
+      await page.getByRole("tab", { name: "Spend & Budgets" }).click();
+      await page.getByLabel("Hard credit bound").fill("500");
+      await expect(page.getByTestId("budget-cap-credits")).toContainText("stop the person's chats, patrols and runs at 50.00 credits in each window");
+      await page.getByTestId("budget-stop-everything").click();
+      const confirm = page.getByRole("dialog", { name: "Stop everything" });
+      await expect(confirm).toContainText("at 50.00 credits in each window");
+      expect(saved()).toEqual([["500", "new_tasks"]]);
+      await confirm.getByRole("button", { name: "Stop everything" }).click();
+      await expect(page.getByTestId("budget-stops")).toHaveText("Everything");
+      expect(saved()).toEqual([["500", "everything"]]);
     } finally {
       await dropBudgets(page);
     }

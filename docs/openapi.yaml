@@ -879,6 +879,15 @@ components:
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
       required: [id, scope, principal_id, window, stops, created_at, updated_at]
+    BudgetCeilings:
+      type: object
+      description: >-
+        The live per-run ceilings (FLEET_MAX_COST_USD, FLEET_MAX_TOTAL_TOKENS,
+        or their admin settings). They also cap every budget: a hard bound
+        above one applies at the ceiling. A ceiling that is off is omitted.
+      properties:
+        max_cost_usd: { type: number }
+        max_total_tokens: { type: integer }
     BudgetStatus:
       type: object
       description: >-
@@ -1011,7 +1020,7 @@ paths:
   /admin/budgets:
     get:
       summary: "List per-principal rolling budgets with their live window spend (#601 part 2)."
-      description: "Every configured budget plus its current-window evaluation — spend recomputed from the persisted metering (the part-1 usage read model), the effective hard bounds after the fail-safe clamp against the live global ceilings (#286), and whether this window's soft alert fired. Admin-only; like /admin/usage the gate is enforced in-handler on the admin permission so both the admin API key and an admin-role dashboard session are accepted (#458)."
+      description: "Every configured budget plus its current-window evaluation — spend recomputed from the persisted metering (the part-1 usage read model), the effective hard bounds after the fail-safe clamp against the live global ceilings (#286), and whether this window's soft alert fired; and those ceilings, so a client can warn before it saves a hard bound above them. Admin-only; like /admin/usage the gate is enforced in-handler on the admin permission so both the admin API key and an admin-role dashboard session are accepted (#458)."
       security:
         - adminApiKey: []
         - elcanoAuthCookie: []
@@ -1028,8 +1037,11 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/BudgetStatus"
+                  ceilings:
+                    $ref: "#/components/schemas/BudgetCeilings"
                 required:
                   - budgets
+                  - ceilings
         "403":
           $ref: "#/components/responses/Error"
         "500":

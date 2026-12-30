@@ -183,6 +183,41 @@ type BudgetStatus struct {
 	PrincipalMissing bool   `json:"principal_missing,omitempty"`
 }
 
+// BudgetCeilings are the live per-run ceilings, which also cap every budget's
+// hard limit (ADR-0046): what the budget form warns with before a limit above
+// them is saved. Absent: there is no such ceiling.
+type BudgetCeilings struct {
+	MaxCostUSD     *float64 `json:"max_cost_usd,omitempty"`
+	MaxTotalTokens *int64   `json:"max_total_tokens,omitempty"`
+}
+
+// NewBudgetCeilings reads the settings' form, where 0 is no ceiling.
+func NewBudgetCeilings(maxCostUSD float64, maxTotalTokens int) BudgetCeilings {
+	var c BudgetCeilings
+	if maxCostUSD > 0 {
+		c.MaxCostUSD = &maxCostUSD
+	}
+	if maxTotalTokens > 0 {
+		t := int64(maxTotalTokens)
+		c.MaxTotalTokens = &t
+	}
+	return c
+}
+
+// EffectiveHard is b's hard limits as they apply: each the smaller of the
+// saved one and its ceiling, so a budget never authorizes more than the
+// box-wide ceiling permits. Soft limits only time an alert and are not capped.
+func (c BudgetCeilings) EffectiveHard(b Budget) (usd *float64, tokens *int64) {
+	usd, tokens = b.HardUSD, b.HardTokens
+	if usd != nil && c.MaxCostUSD != nil && *c.MaxCostUSD < *usd {
+		usd = c.MaxCostUSD
+	}
+	if tokens != nil && c.MaxTotalTokens != nil && *c.MaxTotalTokens < *tokens {
+		tokens = c.MaxTotalTokens
+	}
+	return usd, tokens
+}
+
 // BudgetHolding counts the work an exhausted "everything" budget keeps from
 // starting. Work already running is not in it: a budget never cuts that off.
 type BudgetHolding struct {

@@ -177,3 +177,45 @@ func TestStatuses_HoldingOnlyForAnExhaustedEverythingBudget(t *testing.T) {
 		t.Errorf("an open budget is not exhausted: %+v", got[2])
 	}
 }
+
+// A budget above a per-run ceiling applies at the ceiling, and every message
+// that names a hard limit names that one: a person told "500" while their work
+// stops at 50 would not know why.
+func TestMessages_NameTheLimitThatApplies(t *testing.T) {
+	now := time.Date(2026, 7, 2, 12, 0, 0, 0, time.UTC)
+	tokens := int64(77777)
+	b := models.Budget{ID: uuid.New(), Scope: models.BudgetScopeUser, PrincipalID: "alice@example.com", Window: models.BudgetWindowMonth,
+		SoftUSD: f64(1), HardUSD: f64(500), HardTokens: &tokens, Stops: models.BudgetStopsEverything}
+	notifier := &fakeNotifier{}
+	store := &fakeStore{budgets: []models.Budget{b}, taskUsage: []models.UsageBucket{taskSpend("alice@example.com", 60, 9000)}}
+	e := New(Config{Store: store, Notifier: notifier, SyncNotify: true, Now: func() time.Time { return now },
+		Ceilings: func() (float64, int) { return 50, 8888 }})
+	if c := e.Ceilings(); c.MaxCostUSD == nil || *c.MaxCostUSD != 50 || c.MaxTotalTokens == nil || *c.MaxTotalTokens != 8888 {
+		t.Errorf("Ceilings() = %+v, want 50 and 8888", c)
+	}
+
+	err := e.CheckUnattended(context.Background(), models.BudgetPrincipals{User: "alice@example.com"})
+	var x *ExceededError
+	if !errors.As(err, &x) {
+		t.Fatalf("want ExceededError at the ceiling, got %v", err)
+	}
+	if len(notifier.events) != 2 {
+		t.Fatalf("%d messages, want the soft alert and the limit-reached one", len(notifier.events))
+	}
+	texts := map[string]string{"refusal": x.Error(), "skip reason": x.SkipReason(), "limit reached": notifier.events[1].Message, "soft alert": notifier.events[0].Message}
+	for name, text := range texts {
+		if strings.Contains(text, "500") || strings.Contains(text, "77777") {
+			t.Errorf("%s names the saved limit: %s", name, text)
+		}
+	}
+	for _, name := range []string{"refusal", "soft alert"} {
+		if !strings.Contains(texts[name], "50.00") || !strings.Contains(texts[name], "8888") {
+			t.Errorf("%s does not name the limit that applies: %s", name, texts[name])
+		}
+	}
+
+	// No ceiling, no cap.
+	if c := models.NewBudgetCeilings(0, 0); c.MaxCostUSD != nil || c.MaxTotalTokens != nil {
+		t.Errorf("a ceiling that is off = %+v, want none", c)
+	}
+}

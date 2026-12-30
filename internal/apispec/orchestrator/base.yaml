@@ -879,6 +879,15 @@ components:
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
       required: [id, scope, principal_id, window, stops, created_at, updated_at]
+    BudgetCeilings:
+      type: object
+      description: >-
+        The live per-run ceilings (FLEET_MAX_COST_USD, FLEET_MAX_TOTAL_TOKENS,
+        or their admin settings). They also cap every budget: a hard bound
+        above one applies at the ceiling. A ceiling that is off is omitted.
+      properties:
+        max_cost_usd: { type: number }
+        max_total_tokens: { type: integer }
     BudgetStatus:
       type: object
       description: >-
