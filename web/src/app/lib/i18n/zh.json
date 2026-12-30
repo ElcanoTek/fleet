@@ -7874,5 +7874,7 @@
   "Get told when one of your patrols or timers fails, needs attention or is paused: with a browser notification if you turned those on, and by email if this server sends email. The Patrols page shows it either way.": "当您的某个巡检或定时器失败、需要关注或被暂停时收到提醒：如果您开启了浏览器通知，则通过浏览器通知；如果此服务器可发送邮件，则通过电子邮件。无论如何，巡检页面都会显示。",
   "Patrol alerts": "巡检提醒",
   "Couldn't save your patrol alert preference.": "无法保存您的巡检提醒偏好设置。",
-  "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "您的某个巡检或定时器失败、需要关注或被暂停。此提醒还会说明原因。"
+  "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "您的某个巡检或定时器失败、需要关注或被暂停。此提醒还会说明原因。",
+  "muted is required": "muted 为必填项",
+  "too many patrols": "巡检过多"
 }

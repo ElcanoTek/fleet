@@ -7874,5 +7874,7 @@
   "Get told when one of your patrols or timers fails, needs attention or is paused: with a browser notification if you turned those on, and by email if this server sends email. The Patrols page shows it either way.": "パトロールやタイマーが失敗したとき、対応が必要なとき、一時停止されたときにお知らせします。ブラウザ通知をオンにしている場合はブラウザ通知で、このサーバーがメールを送信できる場合はメールで届きます。いずれの場合もパトロールページに表示されます。",
   "Patrol alerts": "パトロールアラート",
   "Couldn't save your patrol alert preference.": "パトロールアラートの設定を保存できませんでした。",
-  "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "パトロールまたはタイマーが失敗した、対応が必要になった、または一時停止された。このアラートには理由も表示されます。"
+  "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "パトロールまたはタイマーが失敗した、対応が必要になった、または一時停止された。このアラートには理由も表示されます。",
+  "muted is required": "muted は必須です",
+  "too many patrols": "パトロールが多すぎます"
 }

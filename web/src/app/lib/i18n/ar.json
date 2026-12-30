@@ -7874,5 +7874,7 @@
   "Get told when one of your patrols or timers fails, needs attention or is paused: with a browser notification if you turned those on, and by email if this server sends email. The Patrols page shows it either way.": "تلقَّ تنبيهًا عندما تفشل إحدى دورياتك أو أحد مؤقّتاتك أو تحتاج إلى انتباه أو تتوقف مؤقتًا: بإشعار في المتصفح إذا كنت قد فعّلته، وبالبريد الإلكتروني إذا كان هذا الخادم يرسل البريد. تعرض صفحة الدوريات ذلك في كل الأحوال.",
   "Patrol alerts": "تنبيهات الدوريات",
   "Couldn't save your patrol alert preference.": "تعذّر حفظ تفضيل تنبيهات الدوريات لديك.",
-  "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "تفشل إحدى دورياتك أو أحد مؤقّتاتك أو تحتاج إلى انتباه أو تتوقف مؤقتًا. يذكر هذا التنبيه السبب أيضًا."
+  "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "تفشل إحدى دورياتك أو أحد مؤقّتاتك أو تحتاج إلى انتباه أو تتوقف مؤقتًا. يذكر هذا التنبيه السبب أيضًا.",
+  "muted is required": "muted مطلوب",
+  "too many patrols": "عدد الدوريات كبير جدًا"
 }

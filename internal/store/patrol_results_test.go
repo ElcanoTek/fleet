@@ -130,14 +130,15 @@ func (f *patrolFixture) schedule() ChatSchedule {
 	return list[0]
 }
 
-func (f *patrolFixture) result(inputID string) (result, cause, alert string) {
+func (f *patrolFixture) result(inputID string) string {
 	f.t.Helper()
+	var result string
 	if err := f.s.db.QueryRowContext(f.ctx,
-		`SELECT result, cause, alert FROM `+patrolResultsTable+` WHERE input_id = $1`, inputID,
-	).Scan(&result, &cause, &alert); err != nil {
+		`SELECT result FROM `+patrolResultsTable+` WHERE input_id = $1`, inputID,
+	).Scan(&result); err != nil {
 		f.t.Fatal(err)
 	}
-	return result, cause, alert
+	return result
 }
 
 func (f *patrolFixture) setStatus(status string) {
@@ -225,7 +226,7 @@ func TestPatrolResult_RestartIsNotAFailure(t *testing.T) {
 	if n, err := f.s.InterruptRunningPatrolRuns(f.ctx); err != nil || n != 1 {
 		t.Fatalf("interrupted = %d, %v", n, err)
 	}
-	if res, _, _ := f.result(ref.InputID); res != "interrupted" {
+	if res := f.result(ref.InputID); res != "interrupted" {
 		t.Fatalf("result after a restart = %q", res)
 	}
 	if sc := f.schedule(); sc.Status != "active" || sc.FailedRuns != 2 {
@@ -235,11 +236,11 @@ func TestPatrolResult_RestartIsNotAFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	turnID := f.start(true)
-	if res, _, _ := f.result(ref.InputID); res != "running" {
+	if res := f.result(ref.InputID); res != "running" {
 		t.Fatalf("result of the run started again = %q", res)
 	}
 	f.finish(ref, turnID, runGood)
-	if res, _, _ := f.result(ref.InputID); res != "succeeded" {
+	if res := f.result(ref.InputID); res != "succeeded" {
 		t.Fatalf("its result = %q", res)
 	}
 }

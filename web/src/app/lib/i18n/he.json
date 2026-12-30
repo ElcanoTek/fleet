@@ -7874,5 +7874,7 @@
   "Get told when one of your patrols or timers fails, needs attention or is paused: with a browser notification if you turned those on, and by email if this server sends email. The Patrols page shows it either way.": "קבלו עדכון כשאחד הסיורים או הטיימרים שלכם נכשל, דורש תשומת לב או מושהה: בהתראת דפדפן, אם הפעלתם אותן, ובאימייל, אם השרת הזה שולח אימיילים. דף הסיורים מציג זאת בכל מקרה.",
   "Patrol alerts": "התראות סיורים",
   "Couldn't save your patrol alert preference.": "לא ניתן לשמור את העדפת התראות הסיורים שלך.",
-  "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "אחד הסיורים או הטיימרים שלכם נכשל, דורש תשומת לב או מושהה. ההתראה הזאת מציינת גם את הסיבה."
+  "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "אחד הסיורים או הטיימרים שלכם נכשל, דורש תשומת לב או מושהה. ההתראה הזאת מציינת גם את הסיבה.",
+  "muted is required": "muted הוא שדה חובה",
+  "too many patrols": "יותר מדי סיורים"
 }

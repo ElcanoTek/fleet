@@ -7874,5 +7874,7 @@
   "Get told when one of your patrols or timers fails, needs attention or is paused: with a browser notification if you turned those on, and by email if this server sends email. The Patrols page shows it either way.": "Sie werden informiert, wenn eine Ihrer Patrouillen oder einer Ihrer Timer fehlschlägt, Aufmerksamkeit braucht oder pausiert wird: per Browser-Benachrichtigung, wenn Sie diese eingeschaltet haben, und per E-Mail, wenn dieser Server E-Mails versendet. Auf der Seite Patrols steht es in jedem Fall.",
   "Patrol alerts": "Patrouillen-Benachrichtigungen",
   "Couldn't save your patrol alert preference.": "Ihre Einstellung für Patrouillen-Benachrichtigungen konnte nicht gespeichert werden.",
-  "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "Eine Ihrer Patrouillen oder einer Ihrer Timer schlägt fehl, braucht Aufmerksamkeit oder wird pausiert. Diese Benachrichtigung nennt auch den Grund."
+  "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "Eine Ihrer Patrouillen oder einer Ihrer Timer schlägt fehl, braucht Aufmerksamkeit oder wird pausiert. Diese Benachrichtigung nennt auch den Grund.",
+  "muted is required": "muted ist erforderlich",
+  "too many patrols": "zu viele Patrouillen"
 }

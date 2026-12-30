@@ -7874,5 +7874,7 @@
   "Get told when one of your patrols or timers fails, needs attention or is paused: with a browser notification if you turned those on, and by email if this server sends email. The Patrols page shows it either way.": "जब आपका कोई पैट्रोल या टाइमर विफल हो, उस पर ध्यान देने की ज़रूरत हो या उसे रोका जाए, तो सूचना पाएँ: ब्राउज़र सूचना से, यदि आपने उन्हें चालू किया है, और ईमेल से, यदि यह सर्वर ईमेल भेजता है। पैट्रोल पेज इसे हर हाल में दिखाता है।",
   "Patrol alerts": "पैट्रोल अलर्ट",
   "Couldn't save your patrol alert preference.": "आपकी पैट्रोल अलर्ट प्राथमिकता सहेजी नहीं जा सकी।",
-  "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "आपका कोई पैट्रोल या टाइमर विफल होता है, उस पर ध्यान देने की ज़रूरत होती है या उसे रोका जाता है। इस अलर्ट में कारण भी बताया जाता है।"
+  "One of your patrols or timers fails, needs attention or is paused. This alert also gives the reason.": "आपका कोई पैट्रोल या टाइमर विफल होता है, उस पर ध्यान देने की ज़रूरत होती है या उसे रोका जाता है। इस अलर्ट में कारण भी बताया जाता है।",
+  "muted is required": "muted आवश्यक है",
+  "too many patrols": "बहुत अधिक पैट्रोल"
 }
