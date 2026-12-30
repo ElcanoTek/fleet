@@ -27,6 +27,19 @@ func (s *Server) DeliverChatScheduleFire(ctx context.Context, fire models.ChatSc
 	if s == nil || s.store == nil || s.shuttingDown.Load() || UpdateDrainActive() {
 		return models.ChatScheduleDelivery{Outcome: models.ChatScheduleDeferred}, nil
 	}
+	// A person pressing Run now is told on the spot; a slot is not watched.
+	check := s.checkBudgetUnattended
+	if fire.Trigger == models.ChatScheduleTriggerManual {
+		check = s.checkBudgetStart
+	}
+	exceeded, err := check(ctx, fire.UserEmail)
+	if err != nil {
+		// Unreadable: the fire stays in flight and is tried again shortly.
+		return models.ChatScheduleDelivery{}, err
+	}
+	if exceeded != nil {
+		fire.BudgetOpensAt = exceeded.WindowEnd.Unix()
+	}
 	return s.store.DeliverChatScheduleFire(ctx, fire, maxPendingInputs)
 }
 
@@ -59,6 +72,7 @@ func (s *Server) KickQueuedChatScheduleTurns(ctx context.Context) {
 	// Admin requests `fleet chats` recorded on the host (ADR-0115) ride the
 	// same pass: it is the running server's regular look at the database.
 	s.ExecuteAdminRequests(ctx)
+	s.releaseBudgetHolds(ctx)
 	if ql, ok := s.store.(interface {
 		ListQueuedPatrolConversations(context.Context) ([]string, error)
 	}); ok {
@@ -739,6 +753,10 @@ func (s *Server) handleScheduleRunNow(w http.ResponseWriter, r *http.Request, us
 		return
 	}
 	delivery, err := s.chatSchedules.RunChatScheduleNow(r.Context(), scheduleID)
+	if errors.Is(err, models.ErrChatScheduleBudget) {
+		writeBudgetReached(w, r, user, "", time.Unix(delivery.OpensAt, 0), budgetRefusedRunNow)
+		return
+	}
 	if err != nil {
 		writeScheduleError(w, r, err)
 		return

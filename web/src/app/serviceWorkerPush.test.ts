@@ -137,6 +137,7 @@ describe("sw.js push", () => {
     ["✗ Task failed: ", "✗ Falha na tarefa: "],
     ["⚠ Blocked: ", "⚠ Bloqueada: "],
     ["⚠ Budget alert: ", "⚠ Alerta de orçamento: "],
+    ["⏸ Budget limit reached: ", "⏸ Limite do orçamento atingido: "],
     ["✎ Progress note: ", "✎ Nota de progresso: "],
     ["⏸ Waiting for your answer: ", "⏸ Aguardando sua resposta: "],
     ["⚠ Approval needed: ", "⚠ É necessária aprovação: "],

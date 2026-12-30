@@ -1309,7 +1309,9 @@ var Operations = map[string]apispec.Operation{
 		Description: "Every configured budget plus its current-window evaluation — spend " +
 			"recomputed from the persisted metering (the part-1 usage read model), " +
 			"the effective hard bounds after the fail-safe clamp against the live " +
-			"global ceilings (#286), and whether this window's soft alert fired. " +
+			"global ceilings (#286), and whether this window's soft alert fired; " +
+			"and those ceilings, so a client can warn before it saves a hard bound " +
+			"above them. " +
 			"Admin-only; like /admin/usage the gate is enforced in-handler on the " +
 			"admin permission so both the admin API key and an admin-role dashboard" +
 			" session are accepted (#458).",
@@ -1320,8 +1322,9 @@ var Operations = map[string]apispec.Operation{
 				Type: "object",
 				Properties: []apispec.Property{
 					apispec.Prop("budgets", apispec.ArrayOf(apispec.Ref("BudgetStatus"))),
+					apispec.Prop("ceilings", apispec.Ref("BudgetCeilings")),
 				},
-				Required: []string{"budgets"},
+				Required: []string{"budgets", "ceilings"},
 			})),
 			apispec.RefResponse("403", "Error"),
 			apispec.RefResponse("500", "Error"),
@@ -1331,11 +1334,15 @@ var Operations = map[string]apispec.Operation{
 		Summary: "Create or replace a per-principal rolling budget (#601 part 2).",
 		Description: "Upserts on (scope, principal_id, window) — one budget per principal " +
 			"per window kind — and resets the once-per-window soft-alert marker so " +
-			"an edited budget re-arms its alert. Enforcement applies at every " +
-			"task-create path (POST /tasks, POST /tasks/batch, chat schedule_task):" +
-			" at a soft bound one notify alert fires per window crossing; at a hard" +
-			" bound new task creation is refused with 402 until the window rolls " +
-			"over. Budgets only narrow the live global FLEET_MAX_COST_USD / " +
+			"an edited budget re-arms its alert. At a soft bound one notify alert " +
+			"fires per window crossing. At a hard bound every task-create path " +
+			"(POST /tasks, POST /tasks/batch, chat schedule_task) is refused with " +
+			"402 until the window rolls over, and, with stops set to everything, " +
+			"no other work of the principal starts either: chat messages, patrols " +
+			"and timers, runs of recurring and scheduled tasks, runs that webhook " +
+			"or email triggers and other runs start. Work already running is not " +
+			"cut off. stops omitted means everything for a new budget and no " +
+			"change for an existing one. Budgets only narrow the live global FLEET_MAX_COST_USD / " +
 			"FLEET_MAX_TOTAL_TOKENS ceilings, never exceed them. Admin-only " +
 			"(in-handler admin gate, #458).",
 		Security:    adminKeyOrSession,
@@ -1723,6 +1730,7 @@ var Operations = map[string]apispec.Operation{
 			))),
 			apispec.RefResponse("400", "Error"),
 			apispec.RefResponse("401", "Error"),
+			apispec.OK("402", "The budget the run would be on stops everything and is at its limit; Retry-After names the window rollover. No run, and the delivery is not recorded, so sending it again later starts one.", apispec.JSON(apispec.Ref("ErrorResponse"))),
 			apispec.RefResponse("403", "Error"),
 		},
 	},
@@ -1759,6 +1767,7 @@ var Operations = map[string]apispec.Operation{
 			))),
 			apispec.RefResponse("400", "Error"),
 			apispec.RefResponse("401", "Error"),
+			apispec.OK("402", "The budget the run would be on stops everything and is at its limit; Retry-After names the window rollover. No run, and the delivery is not recorded, so sending it again later starts one.", apispec.JSON(apispec.Ref("ErrorResponse"))),
 			apispec.RefResponse("403", "Error"),
 			apispec.RefResponse("413", "Error"),
 		},

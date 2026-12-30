@@ -65,6 +65,11 @@ type Options struct {
 	// nil disables the tool entirely (it is never registered) — the secure default.
 	// Production wires the sched storage; *storage.Storage satisfies the seam.
 	TaskEnqueuer tools.TaskEnqueuer
+	// StartGate refuses work the budget of a task's person or key holds
+	// (docs/BUDGETS.md). A run asks it before it creates a follow-up task;
+	// never about itself, since a run already going is not cut off. nil = no
+	// gate.
+	StartGate func(ctx context.Context, task *models.Task) error
 
 	// PersonaPolicies is the per-persona tool allowlist (Gate-4, #294), keyed by
 	// persona basename, translated from the bundle manifest's personas: block.
@@ -178,6 +183,7 @@ type Runner struct {
 
 	iterationStore IterationStore
 	taskEnqueuer   tools.TaskEnqueuer
+	startGate      func(ctx context.Context, task *models.Task) error
 
 	// personaPolicies is the per-persona tool allowlist (Gate-4, #294), keyed by
 	// persona basename. nil/empty = no narrowing. Resolved per task at dispatch.
@@ -241,6 +247,7 @@ func New(opts Options) *Runner {
 		protocolsDir:         opts.ProtocolsDir,
 		iterationStore:       opts.IterationStore,
 		taskEnqueuer:         opts.TaskEnqueuer,
+		startGate:            opts.StartGate,
 		personaPolicies:      opts.PersonaPolicies,
 		remoteMCP:            opts.RemoteMCP,
 		ownerEmail:           opts.OwnerEmail,
@@ -347,6 +354,10 @@ func (r *Runner) maybeAppendCreateTaskTool(ctx context.Context, base []fantasy.A
 		return base
 	}
 	counter := &atomic.Int32{}
+	var budgetGate func(context.Context) error
+	if r.startGate != nil {
+		budgetGate = func(ctx context.Context) error { return r.startGate(ctx, task) }
+	}
 	out := append(append([]fantasy.AgentTool{}, base...),
 		tools.NewCreateTaskTool(tools.CreateTaskConfig{
 			Enqueuer:        r.taskEnqueuer,
@@ -358,6 +369,7 @@ func (r *Runner) maybeAppendCreateTaskTool(ctx context.Context, base []fantasy.A
 			ParentPrivateEmails: task.PrivateEmails,
 			RecurringAllowed:    task.AllowRecurringTaskCreation,
 			MaxCreations:        tools.DefaultMaxTaskCreations,
+			BudgetGate:          budgetGate,
 			Counter:             counter,
 		}))
 	logging.From(ctx).Info("scheduled task: create_task tool enabled", "task_id", task.ID, "recurring", task.AllowRecurringTaskCreation)

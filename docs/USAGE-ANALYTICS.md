@@ -801,6 +801,10 @@ plus a trailing `TOTAL` row. Same admin gate + `group_by`/`from`/`to` params as 
 
 # Part 2 — per-principal rolling budgets with alerts
 
+> A budget now also says what its hard limit stops: new tasks only, as this
+> part describes, or everything the person starts, chats, patrols and recurring
+> runs included. [BUDGETS.md](BUDGETS.md) is about that choice.
+
 ## What shipped
 
 ### The budget model (one table, all scopes)
@@ -840,7 +844,8 @@ curl -X POST "$FLEET/admin/budgets" -H "X-API-Key: $ADMIN_KEY" \
   calendar month), so enforcement and the usage report agree.
 - Spend is **never accumulated on the budget row**. Every check recomputes the
   principal's current-window spend from the part-1 aggregations
-  (`Storage.TaskUsage` + the chat `turn_metrics` seam) — no second accounting
+  (`Storage.TaskUsage` + the chat `turn_metrics` seam, read for one principal
+  by index: `PrincipalTaskSpend`, `PrincipalChatSpend`) — no second accounting
   path exists to drift. Both meters outlive what they describe, so deleting a
   task or a chat, or a retention sweep, never lowers a principal's window
   spend (part 1, "Task usage survives task deletion"). Budget principals are
@@ -849,8 +854,9 @@ curl -X POST "$FLEET/admin/budgets" -H "X-API-Key: $ADMIN_KEY" \
 
 ### Enforcement — one gate, every create path
 
-`internal/sched/budget.Enforcer.CheckCreate` is the single shared gate,
-mirroring the `priorityCapError` shared-helper discipline:
+`internal/sched/budget.Enforcer.CheckCreate` is the single shared gate for
+creating tasks (work that starts otherwise asks the same Enforcer,
+[BUDGETS.md](BUDGETS.md)), mirroring the `priorityCapError` shared-helper discipline:
 
 | Create path | Where the gate runs | Principals |
 |---|---|---|
@@ -951,11 +957,9 @@ mirroring the `priorityCapError` shared-helper discipline:
   project budget waits until tasks actually have a project dimension.
 - **Admin-key submissions are not budget-gated.** The admin API key carries
   neither a user nor a scoped key — it is the box operator, whose bound is the
-  global ceiling. Likewise the in-process spawn paths (`create_task` from a
-  running task, webhook/email trigger spawns, a recurring task's next
-  occurrence) are not gated — a deliberate deferral; the three issue-named
-  create paths are, and rerun/clone, A2A and import were gated later through
-  the same helper (table above).
+  global ceiling. The in-process spawn paths (`create_task` from a running
+  task, webhook/email trigger spawns, a recurring task's next occurrence) are
+  gated only by a budget that stops everything ([BUDGETS.md](BUDGETS.md)).
 - **A key budget counts task spend only.** Chat turns have no API-key
   dimension (they all fall in the empty `key` bucket), so a key budget's
   spend is the tasks created with that key; a user budget counts both chat
@@ -984,11 +988,11 @@ mirroring the `priorityCapError` shared-helper discipline:
   user's bucket and budget like any other task; a requester with no enabled
   account falls through to the unattributed bucket. (Before #980 every
   chat-scheduled task was unattributed.)
-- **Enforcement is at task-create, not run-start.** A task admitted under the
-  window's remaining budget may still run (and cost) after the window rolls
+- **A budget for new tasks only is enforced at task-create, not run-start.** A
+  task admitted under the window's remaining budget may still run (and cost) after the window rolls
   over or the budget is exhausted by concurrent work; the per-run global
-  ceilings bound each run as before. The issue's "and/or at run-start" option
-  is deferred.
+  ceilings bound each run as before. A budget that stops everything is also
+  asked when a scheduled run is due.
 - **The global-ceiling clamp compares a per-run ceiling to a per-window
   bound.** `FLEET_MAX_COST_USD` / `FLEET_MAX_TOTAL_TOKENS` cap a single run in
   the runtime; the budget gate additionally treats them as an upper bound on
@@ -999,12 +1003,13 @@ mirroring the `priorityCapError` shared-helper discipline:
 
 ## Deferred (deliberately, part 2)
 
-- Project-scope enforcement (above), run-start enforcement, and gating the
-  in-process spawn paths (rerun/clone have since been gated).
+- Project-scope enforcement (above).
 - Slack (or other) alert channels — the alert rides the existing notify
   pipeline; new channels belong to that seam.
 - Per-budget alert recipients: alerts go to the deployment-wide
   email/webhook channels (plus Web Push to the user for user-scope budgets).
+  The limit-reached message of a budget that stops everything also goes to the
+  person by email.
 
 # Part 3 — the adoption view (exec per-user audit)
 

@@ -235,6 +235,14 @@ type Server struct {
 	// and claim the FIFO head before the sweep has cancelled it. The sweep
 	// re-kicks the drain when it finishes.
 	stopSweeps map[string]int
+	// queueDrains holds the conversations whose queue is being drained right
+	// now, from before the claim until the claimed input's turn is registered
+	// or the input is back in the queue. In that window the input is in
+	// neither place another drain looks (a queued row, a running turn), so a
+	// second drain would claim the input behind it, and whichever launch was
+	// quicker would run first (maybeDrainQueue). In memory on purpose: it ends
+	// with the process, and one process serves the chats.
+	queueDrains map[string]*queueDrain
 	// stopSweepGens counts the Stop scope=all sweeps begun per conversation.
 	// A queue drain reads it when it decides a claimed row is post-Stop
 	// (stopGateForRow) and registerTurnGated refuses when it has moved: a
@@ -312,6 +320,9 @@ type Server struct {
 	push *webpush.Service
 	// mailer emails one person; nil or not set up = no email (patrol_alerts.go).
 	mailer personMailer
+	// budgetGate says whether a person's budget lets new work start
+	// (budget_gate.go); nil = nothing is gated.
+	budgetGate BudgetGate
 
 	// approvalAlertCooldown deduplicates burst direct-MCP approval alerts
 	// (docs/APPROVAL-ALERTS.md). Zero-value safe for struct-literal tests.
@@ -732,6 +743,13 @@ func WithLLMProvidersChanged(fn func(context.Context) error) Option {
 // up, those alerts are not emailed.
 func WithPersonMailer(m personMailer) Option {
 	return func(s *Server) { s.mailer = m }
+}
+
+// WithBudgetGate injects the check that a person's budget lets new work start
+// (docs/BUDGETS.md): the one *budget.Enforcer the task paths use. Without it
+// nothing in chat is gated.
+func WithBudgetGate(g BudgetGate) Option {
+	return func(s *Server) { s.budgetGate = g }
 }
 
 // WithPush injects the browser Web Push sender (#292). Omit it (or pass nil)

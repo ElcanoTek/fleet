@@ -5,7 +5,9 @@
 - **Deciders:** fleet maintainers
 - **Related:** [ADR-0045](0045-remove-node-name-scopes.md) (the same "an
   authority that enforces nothing is worse than no authority" argument, applied
-  to node-name scopes)
+  to node-name scopes); extended by
+  [ADR-0134](0134-a-budget-can-stop-everything.md) (the same gate asked before
+  chat turns, patrols and recurring runs)
 
 ## Context
 

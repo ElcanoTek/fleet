@@ -142,6 +142,9 @@ type chatRequest struct {
 	// autoSubmitted: the server's countdown submitted this show_ui card, not
 	// a person (store.UIAutoSubmitClientInputPrefix). Server-set only.
 	autoSubmitted bool
+	// behindHeld: the sender has inputs in this chat that a budget held, so
+	// this one goes behind them (goBehindHeld). Server-set only.
+	behindHeld bool
 	// webUI: a signed-in person's browser sent it (fromWebUI), not an API key
 	// or another client. Server-set only.
 	webUI bool
@@ -466,6 +469,9 @@ func (s *Server) postChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		unlockFirst = unlock
+		if s.refuseForBudget(w, r, user) {
+			return
+		}
 		persona := strings.TrimSpace(req.Persona)
 		if persona == "" {
 			persona = s.cfg.PersonaDefault
@@ -532,11 +538,11 @@ func (s *Server) postChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Busy path (#785): a running turn means this submission QUEUES — never an
-	// implicit cancel. The row is durable before the 202 acknowledgement;
+	// Busy path (#785): a running turn, or one about to start from the queue,
+	// means this submission QUEUES — never an implicit cancel. The row is durable before the 202 acknowledgement;
 	// steer-mode rows are additionally offered to the running turn's next
 	// step boundary. Explicit /cancel remains the only Stop.
-	if entry, ok := s.getInflight(conv.ID); ok && entry.IsRunning() {
+	if s.mustQueue(conv.ID, req) {
 		s.handleBusySubmit(w, r, user, conv, req, nil)
 		return
 	}
@@ -615,6 +621,14 @@ func (s *Server) resolveExistingChatConversation(w http.ResponseWriter, r *http.
 	}
 	unlockFirst = s.lockUserScopedKey(user, *req)
 	if s.replayAcceptedInput(w, r, user, conv.ID, *req) {
+		return nil, unlockFirst, false
+	}
+	// After the replay, which only reads back an input already accepted, and
+	// before anything about the chat changes.
+	if s.refuseForBudget(w, r, user) {
+		return nil, unlockFirst, false
+	}
+	if req.behindHeld, ok = s.goBehindHeld(w, r, user, conv.ID); !ok {
 		return nil, unlockFirst, false
 	}
 	baseModel := strings.TrimSpace(req.BaseModel)

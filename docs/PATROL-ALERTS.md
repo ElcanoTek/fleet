@@ -45,7 +45,8 @@ the queue for as long as that takes. It is not cancelled, does not count and
 alerts nobody.
 
 **A skipped slot has no result.** No turn ran, so it neither counts nor
-resets. A new reason to skip a slot needs nothing here.
+resets. A new reason to skip a slot needs nothing here: a slot skipped because
+the person's budget is at its limit ([BUDGETS.md](BUDGETS.md)) is one.
 
 ## The cause
 

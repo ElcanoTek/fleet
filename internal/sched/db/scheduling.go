@@ -69,16 +69,24 @@ func (db *Database) UpdateTasksStatusBatch(ctx context.Context, taskIDs []uuid.U
 // DeleteOldHistory) select on completed_at IS NOT NULL — so a recurrence
 // ended at its gate used to leave a cancelled row that was never pruned and
 // showed no completion time anywhere.
-func (db *Database) SettleGatedTask(ctx context.Context, taskID uuid.UUID, observedScheduledFor *time.Time, toStatus models.TaskStatus) (int, error) {
+//
+// skipReason, when not empty, records the skip that led here as RecordSkip
+// would. A recurrence that ends because its last occurrence was skipped reads
+// just "cancelled" without it, with nothing to say that run never happened.
+func (db *Database) SettleGatedTask(ctx context.Context, taskID uuid.UUID, observedScheduledFor *time.Time, skipReason string, toStatus models.TaskStatus) (int, error) {
 	res, err := db.conn.ExecContext(ctx, `
 		UPDATE tasks SET status = $1,
-		    completed_at = CASE WHEN $5 THEN COALESCE(completed_at, NOW()) ELSE completed_at END
+		    completed_at = CASE WHEN $5 THEN COALESCE(completed_at, NOW()) ELSE completed_at END,
+		    skip_count = CASE WHEN $6::text <> '' THEN skip_count + 1 ELSE skip_count END,
+		    last_skip_at = CASE WHEN $6::text <> '' THEN NOW() ELSE last_skip_at END,
+		    last_skip_reason = CASE WHEN $6::text <> '' THEN $6::text ELSE last_skip_reason END
 		WHERE id = $2 AND status = $3 AND scheduled_for IS NOT DISTINCT FROM $4`,
 		string(toStatus),
 		taskID,
 		string(models.TaskStatusScheduled),
 		observedScheduledFor,
 		toStatus.IsTerminal(),
+		skipReason,
 	)
 	if err != nil {
 		return 0, err

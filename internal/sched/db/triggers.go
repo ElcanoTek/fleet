@@ -231,6 +231,20 @@ func (db *Database) RecordWebhookDeliveryTx(ctx context.Context, tx *sql.Tx, ev 
 	return true, nil
 }
 
+// WebhookDeliveryRecorded reports whether RecordWebhookDeliveryTx would find
+// this delivery a replay: recorded on the trigger within window. It only
+// reads, so a delivery that starts now is still settled by the record itself.
+func (db *Database) WebhookDeliveryRecorded(ctx context.Context, triggerID uuid.UUID, idempotencyKey string, window time.Duration) (bool, error) {
+	var recorded bool
+	err := db.conn.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM trigger_events
+			 WHERE trigger_id = $1 AND idempotency_key = $2
+			   AND created_at >= now() - $3::bigint * interval '1 microsecond')`,
+		triggerID, idempotencyKey, window.Microseconds()).Scan(&recorded)
+	return recorded, err
+}
+
 // GetTriggerEventByRunID returns the inbound event a given run answers, or
 // sql.ErrNoRows when the run did not originate from a trigger event. Used by the
 // reply-back path to recover the original sender + message-id.

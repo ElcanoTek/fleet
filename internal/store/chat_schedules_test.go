@@ -1391,3 +1391,39 @@ func TestChatScheduleFullHistory(t *testing.T) {
 		t.Fatalf("list = %+v, %v", list, err)
 	}
 }
+
+// A slot whose person's budget is at its limit is skipped with that reason,
+// even while another of their patrol turns waits; Run now is refused. Neither
+// queues anything (docs/BUDGETS.md).
+func TestDeliverChatScheduleFire_Budget(t *testing.T) {
+	t.Parallel()
+	s, dsn := newTestStoreDSN(t)
+	ctx := context.Background()
+	convID := seedConvAndTurn(t, s, "t1")
+	sc, err := s.CreateChatSchedule(ctx, ChatScheduleInput{ConversationID: convID, UserEmail: "u@example.com", Title: "P", Prompt: "Check.", CronExpr: "0 9 * * *"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sd := openSchedOn(t, dsn)
+	at := time.Unix(sc.NextRunAt+1, 0).UTC()
+	fires, err := sd.ClaimDueChatSchedules(ctx, at, time.Minute, 25, nil)
+	if err != nil || len(fires) != 1 {
+		t.Fatalf("claim = %+v, %v", fires, err)
+	}
+	f := fires[0]
+	f.BudgetOpensAt = at.Add(time.Hour).Unix()
+	f.Trigger = models.ChatScheduleTriggerManual
+	d, err := s.DeliverChatScheduleFire(ctx, f, 20)
+	if err != nil || d.Outcome != models.ChatScheduleRejected || d.Reason != models.ChatScheduleBusyBudget || d.OpensAt != f.BudgetOpensAt {
+		t.Errorf("Run now = %+v, %v; want rejected for the budget", d, err)
+	}
+	f.Trigger = models.ChatScheduleTriggerSchedule
+	enqueue(t, s, convID, "waiting", "an earlier run", InputModePatrol)
+	d, err = s.DeliverChatScheduleFire(ctx, f, 20)
+	if err != nil || d.Outcome != models.ChatScheduleBusy || d.Reason != models.ChatScheduleBusyBudget || d.OpensAt != f.BudgetOpensAt {
+		t.Errorf("slot = %+v, %v; want busy for the budget", d, err)
+	}
+	if rows, err := s.ListQueuedInputs(ctx, "u@example.com", convID); err != nil || len(rows) != 1 {
+		t.Errorf("%d rows queued (%v), want only the one that was", len(rows), err)
+	}
+}

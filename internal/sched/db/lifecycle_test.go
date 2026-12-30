@@ -491,7 +491,7 @@ func TestLifecycleDBWriterMatrix(t *testing.T) {
 			for _, s := range models.AllTaskStatuses {
 				// Same scheduled_for the rows were seeded with: the reschedule
 				// compare passes, so status is the deciding clause.
-				if _, err := d.SettleGatedTask(ctx, rows[s].id, &sf, target); err != nil {
+				if _, err := d.SettleGatedTask(ctx, rows[s].id, &sf, "", target); err != nil {
 					t.Fatalf("settle %s: %v", s, err)
 				}
 			}

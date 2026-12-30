@@ -8,7 +8,7 @@ import {
   type BudgetState,
 } from "@/app/lib/i18n/ownedLabels";
 import { localizeServerMessage } from "@/app/lib/i18n/errors";
-import { formatFixed, tCount, formatNumber } from "@/app/lib/i18n";
+import { formatDate, formatFixed, tCount, formatNumber } from "@/app/lib/i18n";
 import { rich } from "@/app/lib/i18n/rich";
 import { getLanguage } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
@@ -46,6 +46,7 @@ import {
   type UsageMeasure,
 } from "./usageBars";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
+import { ConfirmDialog } from "@/app/shared/ui/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -87,6 +88,8 @@ const GROUP_OPTIONS: { value: UsageGroupBy; label: string }[] = [
   { value: "day", label: tr("Day") },
   { value: "week", label: tr("Week") },
 ];
+
+type BudgetStops = BudgetStatus["stops"];
 
 const compact = new Intl.NumberFormat(getLanguage(), { notation: "compact", maximumFractionDigits: 1 });
 const plain = new Intl.NumberFormat(getLanguage());
@@ -283,8 +286,8 @@ function usePreviousPeriod(report: UsageReport | null): PreviousUsage | null {
   }, [key, data]);
 }
 
-// BudgetsSection — per-principal rolling budgets (#601 part 2) that gate task
-// creation over this same metering. Create/delete live here (and on
+// BudgetsSection — per-principal rolling budgets (#601 part 2) over this same
+// metering, and what each one's hard limit stops (docs/BUDGETS.md). Create/delete live here (and on
 // `fleet sched budget`); leftover project-scope rows still list but cannot
 // be created.
 function BudgetsSection() {
@@ -305,13 +308,29 @@ function BudgetsSection() {
   const [hardUsd, setHardUsd] = usePageMemory<string>("budgets.hardUsd", "");
   const [softTokens, setSoftTokens] = usePageMemory<string>("budgets.softTokens", "");
   const [hardTokens, setHardTokens] = usePageMemory<string>("budgets.hardTokens", "");
+  // "" until the person picks: the form then shows what an omitted choice
+  // means, everything for a new budget and the saved one for a budget that
+  // exists (budgetStops below).
+  const [stops, setStops] = usePageMemory<BudgetStops | "">("budgets.stops", "");
   const [saving, setSaving] = usePageMemory<boolean>("budgets.saving", false);
+  // The budget being switched to stop everything, by id ("" for none).
+  const [widening, setWidening] = usePageMemory<string>("budgets.widening", "");
   // The budget being deleted, by id ("" for none).
   const [deleting, setDeleting] = usePageMemory<string>("budgets.deleting", "");
   const [formError, setFormError] = useState<string | null>(null);
   // A save or delete that lands after its panel closed still updates the
   // list: the panel open by then reads it again.
   const readAfterWrite = useReadAfterWrite("budgets.list", reload);
+
+  const existing = data?.budgets.find(
+    (b) =>
+      b.scope === scope &&
+      b.window === windowKind &&
+      b.principal_id.toLowerCase() === principal.trim().toLowerCase(),
+  );
+  const budgetStops: BudgetStops = stops || existing?.stops || "everything";
+  // A budget above a per-run ceiling whose "Stop everything" waits for a yes.
+  const [widenAsk, setWidenAsk] = useState<BudgetStatus | null>(null);
 
   const submit = async () => {
     if (saving) return;
@@ -329,6 +348,9 @@ function BudgetsSection() {
     if (hardUsd.trim() && Number.isFinite(hu)) body.hard_usd = hu;
     if (softTokens.trim() && Number.isFinite(st)) body.soft_tokens = st;
     if (hardTokens.trim() && Number.isFinite(ht)) body.hard_tokens = ht;
+    // With the list unread nothing says whether this budget exists; left out,
+    // the server keeps what it has.
+    if (stops || data) body.stops = budgetStops;
     if (!body.principal_id) {
       setFormError(tr("Principal is required (user email or API key id)."));
       return;
@@ -345,7 +367,7 @@ function BudgetsSection() {
     // What this save sent. The form can change while the request is out (and
     // the panel can close and open again, keeping its draft), so a field is
     // cleared afterwards only if it still holds what was sent.
-    const sent = { principal, softUsd, hardUsd, softTokens, hardTokens };
+    const sent = { principal, softUsd, hardUsd, softTokens, hardTokens, stops };
     const clearIfSent = (was: string) => (current: string) => (current === was ? "" : current);
     setSaving(true);
     try {
@@ -355,11 +377,36 @@ function BudgetsSection() {
       setHardUsd(clearIfSent(sent.hardUsd));
       setSoftTokens(clearIfSent(sent.softTokens));
       setHardTokens(clearIfSent(sent.hardTokens));
+      setStops((current) => (current === sent.stops ? "" : current));
       await readAfterWrite();
     } catch (err) {
       setFormError(errorMessage(err, tr("Failed to save budget")));
     } finally {
       setSaving(false);
+    }
+  };
+
+  // Saves the same budget again with only this changed.
+  const stopEverything = async (b: BudgetStatus) => {
+    if (widening || (b.scope !== "user" && b.scope !== "key")) return;
+    setFormError(null);
+    setWidening(b.id);
+    try {
+      await orchestratorApi.createBudget({
+        scope: b.scope,
+        principal_id: b.principal_id,
+        window: b.window,
+        soft_usd: b.soft_usd,
+        hard_usd: b.hard_usd,
+        soft_tokens: b.soft_tokens,
+        hard_tokens: b.hard_tokens,
+        stops: "everything",
+      });
+      await readAfterWrite();
+    } catch (err) {
+      setFormError(errorMessage(err, tr("Failed to save budget")));
+    } finally {
+      setWidening("");
     }
   };
 
@@ -388,7 +435,7 @@ function BudgetsSection() {
       <h3 className="usage-subheading">{tr("Budgets")}</h3>
       {budgets.length === 0 ? (
         <p className="usage-note" data-testid="budgets-empty">
-          {tr("No budgets configured. A per-principal rolling budget (soft alert / hard refusal per day, week, or month) refuses new task creation when the window is exhausted.")}
+          {tr("No budgets yet. A budget limits what one person or API key spends per day, week or month: a soft limit sends an alert, and a hard limit stops new work until the window ends.")}
         </p>
       ) : (
         <Table
@@ -402,21 +449,53 @@ function BudgetsSection() {
               <TableHead>{tr("Scope")}</TableHead>
               <TableHead pinned>{tr("Principal")}</TableHead>
               <TableHead>{tr("Window")}</TableHead>
+              <TableHead>{tr("Status")}</TableHead>
+              <TableHead>{tr("Hard limit stops")}</TableHead>
               <TableHead>{tr("Spend")}</TableHead>
               <TableHead>{tr("Soft / hard (credits)")}</TableHead>
               <TableHead>{tr("Soft / hard (tokens)")}</TableHead>
-              <TableHead>{tr("Status")}</TableHead>
               <TableHead>{tr("Actions")}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {budgets.map((b) => (
               <TableRow key={b.id} data-testid="budget-row">
-                <TableCell>{budgetScopeLabel(b.scope)}</TableCell>
-                <TableCell pinned className="prompt-cell whitespace-normal" title={b.principal_id}>
+                <TableCell data-testid="budget-scope">{budgetScopeLabel(b.scope)}</TableCell>
+                <TableCell pinned className="prompt-cell whitespace-normal" title={b.principal_id} data-testid="budget-principal">
                   {budgetPrincipalName(b)}
                 </TableCell>
-                <TableCell>{budgetWindowLabel(b.window)}</TableCell>
+                <TableCell data-testid="budget-window">{budgetWindowLabel(b.window)}</TableCell>
+                <TableCell data-testid="budget-status">
+                  {budgetStateLabel(budgetState(b))}
+                  {b.exhausted ? <BudgetHeldWork budget={b} /> : null}
+                </TableCell>
+                <TableCell data-testid="budget-stops">
+                  {b.hard_usd === undefined && b.hard_tokens === undefined ? (
+                    "—"
+                  ) : b.stops === "everything" ? (
+                    tr("Everything")
+                  ) : (
+                    <>
+                      <span className="block">{tr("New tasks only")}</span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="btn btn-secondary mt-1"
+                        data-testid="budget-stop-everything"
+                        title={
+                          b.scope === "key"
+                            ? tr("Also stop the key's scheduled runs and triggers at this limit")
+                            : tr("Also stop chat messages, patrols and scheduled runs at this limit")
+                        }
+                        disabled={widening !== ""}
+                        onClick={() => (budgetCaps(b).length > 0 ? setWidenAsk(b) : void stopEverything(b))}
+                      >
+                        {widening === b.id ? tr("Saving…") : tr("Stop everything")}
+                      </Button>
+                    </>
+                  )}
+                </TableCell>
                 <TableCell>
                   {formatCredits(b.spend_usd)} · {tr("{0} tok", [compact.format(b.spend_tokens)])}
                 </TableCell>
@@ -426,7 +505,6 @@ function BudgetsSection() {
                     compact.format(v),
                   )}
                 </TableCell>
-                <TableCell>{budgetStateLabel(budgetState(b))}</TableCell>
                 <TableCell>
                   <Button
                     type="button"
@@ -499,17 +577,28 @@ function BudgetsSection() {
             onChange={(e) => setSoftUsd(e.target.value)}
           />
           <label htmlFor="budgetHardUsd">{tr("Hard credits")}</label>
-          <Input
-            id="budgetHardUsd"
-            type="number"
-            min={0}
-            step="0.01"
-            inputMode="decimal"
-            aria-label={tr("Hard credit bound")}
-            placeholder={tr("optional")}
-            value={hardUsd}
-            onChange={(e) => setHardUsd(e.target.value)}
-          />
+          <div className="min-w-0">
+            <Input
+              id="budgetHardUsd"
+              type="number"
+              min={0}
+              step="0.01"
+              inputMode="decimal"
+              aria-label={tr("Hard credit bound")}
+              aria-describedby="budgetHardUsdCap"
+              placeholder={tr("optional")}
+              value={hardUsd}
+              onChange={(e) => setHardUsd(e.target.value)}
+            />
+            <BudgetCapWarning
+              id="budgetHardUsdCap"
+              measure="credits"
+              limit={hardUsd}
+              cap={data?.ceilings?.max_cost_usd}
+              scope={scope}
+              stops={budgetStops}
+            />
+          </div>
           <label htmlFor="budgetSoftTokens">{tr("Soft tokens")}</label>
           <Input
             id="budgetSoftTokens"
@@ -523,18 +612,42 @@ function BudgetsSection() {
             onChange={(e) => setSoftTokens(e.target.value)}
           />
           <label htmlFor="budgetHardTokens">{tr("Hard tokens")}</label>
-          <Input
-            id="budgetHardTokens"
-            type="number"
-            min={0}
-            step={1}
-            inputMode="numeric"
-            aria-label={tr("Hard token bound")}
-            placeholder={tr("optional")}
-            value={hardTokens}
-            onChange={(e) => setHardTokens(e.target.value)}
-          />
+          <div className="min-w-0">
+            <Input
+              id="budgetHardTokens"
+              type="number"
+              min={0}
+              step={1}
+              inputMode="numeric"
+              aria-label={tr("Hard token bound")}
+              aria-describedby="budgetHardTokensCap"
+              placeholder={tr("optional")}
+              value={hardTokens}
+              onChange={(e) => setHardTokens(e.target.value)}
+            />
+            <BudgetCapWarning
+              id="budgetHardTokensCap"
+              measure="tokens"
+              limit={hardTokens}
+              cap={data?.ceilings?.max_total_tokens}
+              scope={scope}
+              stops={budgetStops}
+            />
+          </div>
+          <label htmlFor="budgetStops">{tr("Hard limit stops")}</label>
+          <NativeSelect
+            id="budgetStops"
+            aria-describedby="budgetStopsHint"
+            value={budgetStops}
+            onChange={(e) => setStops(e.target.value as BudgetStops)}
+          >
+            <NativeSelectOption value="everything">{tr("Everything")}</NativeSelectOption>
+            <NativeSelectOption value="new_tasks">{tr("New tasks only")}</NativeSelectOption>
+          </NativeSelect>
         </div>
+        <p id="budgetStopsHint" className="usage-note" data-testid="budget-stops-hint">
+          {stopsHint(scope, budgetStops)}
+        </p>
         {formError ? (
           <div className="validation-error" role="alert" data-testid="budget-form-error">
             {formError}
@@ -545,9 +658,128 @@ function BudgetsSection() {
         </Button>
       </form>
       <p className="usage-note">
-        {tr("A soft bound fires one alert per window; a hard bound refuses new task creation until the window rolls over. Hard bounds never exceed the live global ceilings. Credit bounds cover only priced runs (see the note above) — zero-rated / included models (free: true or a zero pricing override) accrue 0 credits toward credit bounds while counting 100% of tokens toward token bounds.")}
+        {tr("A soft bound fires one alert per window; a hard bound stops new work until the window rolls over. Hard bounds never exceed the live global ceilings. Credit bounds cover only priced runs (see the note above) — zero-rated / included models (free: true or a zero pricing override) accrue 0 credits toward credit bounds while counting 100% of tokens toward token bounds.")}
       </p>
+      <ConfirmDialog
+        open={widenAsk !== null}
+        title={tr("Stop everything")}
+        message={widenAsk ? budgetCaps(widenAsk).map((c) => capSentence(c, widenAsk.scope, "everything")).join(" ") : ""}
+        confirmLabel={tr("Stop everything")}
+        onCancel={() => setWidenAsk(null)}
+        onConfirm={() => {
+          if (widenAsk) void stopEverything(widenAsk);
+          setWidenAsk(null);
+        }}
+      />
     </div>
+  );
+}
+
+// stopsHint says what a budget's hard limit stops. A key's budget never holds
+// chat or patrols: those run on a person's account, not on a key.
+function stopsHint(scope: BudgetStatus["scope"], stops: BudgetStops): string {
+  if (stops === "everything") {
+    return scope === "key"
+      ? tr("At the hard limit, the key's new tasks, scheduled runs and triggers do not start until the window ends or you raise the limit. Work already running is not cut off.")
+      : tr("At the hard limit, new chat messages, patrols, scheduled runs and new tasks do not start until the window ends or you raise the limit. Work already running is not cut off.");
+  }
+  return scope === "key"
+    ? tr("At the hard limit, only the creation of new tasks is refused. The key's scheduled runs and triggers go on.")
+    : tr("At the hard limit, only the creation of new tasks is refused. Chat, patrols and scheduled runs go on.");
+}
+
+type BudgetCap = { measure: "credits" | "tokens"; cap: number };
+
+// budgetCaps: the hard limits of a saved budget that apply at a ceiling.
+function budgetCaps(b: BudgetStatus): BudgetCap[] {
+  const caps: BudgetCap[] = [];
+  if (b.hard_usd !== undefined && b.effective_hard_usd !== undefined && b.effective_hard_usd < b.hard_usd) {
+    caps.push({ measure: "credits", cap: b.effective_hard_usd });
+  }
+  if (b.hard_tokens !== undefined && b.effective_hard_tokens !== undefined && b.effective_hard_tokens < b.hard_tokens) {
+    caps.push({ measure: "tokens", cap: b.effective_hard_tokens });
+  }
+  return caps;
+}
+
+// capSentence says at which number a budget above this server's per-run
+// ceiling will really apply, and where that ceiling is set (docs/BUDGETS.md).
+function capSentence({ measure, cap }: BudgetCap, scope: BudgetStatus["scope"], stops: BudgetStops): string {
+  // never-one: the token ceiling is at least 10,000.
+  const at = measure === "credits" ? formatCredits(cap) : tr("{0} tokens", [formatNumber(cap)]);
+  const setting = measure === "credits" ? tr("Per-run cost ceiling") : tr("Per-run token ceiling");
+  const place = tr("Settings → Admin → Features → {0}", [setting]);
+  if (stops === "new_tasks") {
+    return tr("This server caps every budget at {0}, so this one would refuse new tasks at {0} in each window. An administrator can raise the cap: {1}.", [at, place]);
+  }
+  if (scope === "key") {
+    return tr("This server caps every budget at {0}, so this one would stop the key's new tasks and runs at {0} in each window. An administrator can raise the cap: {1}.", [at, place]);
+  }
+  return tr("This server caps every budget at {0}, so this one would stop the person's chats, patrols and runs at {0} in each window. An administrator can raise the cap: {1}.", [at, place]);
+}
+
+// BudgetCapWarning is that sentence under a limit being typed, while it is
+// above the ceiling. The live region is always there, so it is read out.
+function BudgetCapWarning({
+  id,
+  measure,
+  limit,
+  cap,
+  scope,
+  stops,
+}: {
+  id: string;
+  measure: BudgetCap["measure"];
+  limit: string;
+  cap: number | undefined;
+  scope: BudgetStatus["scope"];
+  stops: BudgetStops;
+}) {
+  return (
+    <div id={id} role="status" data-testid={`budget-cap-${measure}`}>
+      {cap !== undefined && Number.parseFloat(limit) > cap ? (
+        <p className="mb-0 mt-1 text-xs leading-[1.5] text-[var(--color-warning-text)]">
+          {capSentence({ measure, cap }, scope, stops)}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+// BudgetHeldWork says what a budget at its hard limit is stopping now, and
+// until when.
+function BudgetHeldWork({ budget: b }: { budget: BudgetStatus }) {
+  const until = formatDate(new Date(b.window_end), { dateStyle: "medium", timeStyle: "short" });
+  if (b.stops !== "everything") {
+    return (
+      <span className="block text-xs text-[var(--color-text-secondary)]" data-testid="budget-held">
+        {tr("New tasks are refused until {0}", [until])}
+      </span>
+    );
+  }
+  const h = b.holding;
+  const held = h
+    ? [
+        h.queued_messages > 0
+          ? tCount(h.queued_messages, "{0} chat message waiting", "{0} chat messages waiting", [formatNumber(h.queued_messages)])
+          : "",
+        h.patrols > 0
+          ? tCount(h.patrols, "{0} patrol or timer skipping its runs", "{0} patrols and timers skipping their runs", [formatNumber(h.patrols)])
+          : "",
+        h.scheduled_tasks > 0
+          ? tCount(h.scheduled_tasks, "{0} scheduled task not starting", "{0} scheduled tasks not starting", [formatNumber(h.scheduled_tasks)])
+          : "",
+      ].filter(Boolean)
+    : [];
+  return (
+    <span className="block text-xs text-[var(--color-text-secondary)]" data-testid="budget-held">
+      <span className="block">{tr("No new work starts until {0}", [until])}</span>
+      {held.map((line) => (
+        <span key={line} className="block">
+          {line}
+        </span>
+      ))}
+    </span>
   );
 }
 

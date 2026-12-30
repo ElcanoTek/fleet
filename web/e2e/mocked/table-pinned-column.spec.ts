@@ -107,6 +107,8 @@ function budgets(names: Names) {
     soft_tokens: 50_000_000,
     hard_tokens: 100_000_000,
     soft_alerted: false,
+    stops: "new_tasks",
+    exhausted: false,
   };
   return {
     budgets: [

@@ -137,7 +137,7 @@ import { isPendingKey, PENDING_CONV_KEY, realConvId } from "./workspaceHref";
 import { DialogShell } from "@/app/shared/ui/DialogShell";
 import { StatusChip } from "@/app/shared/ui/StatusChip";
 import { Icon } from "./Icon";
-import { QueuedInputs } from "./QueuedInputs";
+import { budgetHolds, QueuedInputs } from "./QueuedInputs";
 import { RunningTurnBar } from "./RunningTurnBar";
 import { sentRunningTurn } from "./transcriptRows";
 import {
@@ -192,6 +192,9 @@ const ADMIN_NOTE_POLL_MS = 60_000;
 // tenth of the shortest patrol cadence (5 minutes) for one small read per
 // open, visible chat. A tab shown again reads at once.
 export const SCHEDULE_POLL_MS = 30_000;
+// How often an open chat with messages a budget holds looks whether they went
+// on. The scheduler lets them go on its own pass, so this need not be faster.
+const BUDGET_HOLD_POLL_MS = 30_000;
 
 /** How often an idle, visible chat asks whether it moved on without this tab
  * (catchUp): a teammate's turn in a Multiplayer chat, where people wait for
@@ -865,6 +868,7 @@ export function ChatExperience({
     setPendingAttachments,
     setAttachmentError,
     setPromptForKey,
+    restorePromptForKey,
     setPendingAttachmentsForKey,
     setAttachmentErrorForKey,
     markConvUploading,
@@ -6902,6 +6906,7 @@ export function ChatExperience({
     loadCatalogModels,
     nextPendingKey,
     setPromptForKey,
+    restorePromptForKey,
     setPendingAttachmentsForKey,
     setAttachmentErrorForKey,
     markConvUploading,
@@ -7053,6 +7058,9 @@ export function ChatExperience({
     refreshQueue,
     removeQueuedInput,
     sendNowQueuedInput,
+    budgetNotices,
+    dismissBudgetNotice,
+    followQueueDrain,
     liveTurns,
     finishTurn,
     followApprovalResume,
@@ -7066,6 +7074,25 @@ export function ChatExperience({
     (isActiveConversationOwner || sentRunningTurn(messages, userEmail))
       ? activeConversationId
       : null;
+  // Messages a budget holds in the open chat (docs/BUDGETS.md) go on by
+  // themselves once it opens, days later perhaps, and nothing tells an idle
+  // chat so: look now and then while the page shows any, and follow the turn
+  // the first one starts.
+  const heldQueueConvId =
+    activeConversationId && (queuedInputs.get(activeConversationId) ?? []).some(budgetHolds)
+      ? activeConversationId
+      : null;
+  const heldQueuePollRef = useRef<(convId: string) => void>(() => {});
+  useLayoutEffect(() => {
+    heldQueuePollRef.current = (convId) =>
+      void refreshQueue(convId).then((items) => {
+        if (items && !items.some(budgetHolds)) void followQueueDrain(convId, { unseen: true });
+      });
+  });
+  useEffect(() => {
+    if (!heldQueueConvId) return;
+    return startVisibleInterval(() => heldQueuePollRef.current(heldQueueConvId), BUDGET_HOLD_POLL_MS);
+  }, [heldQueueConvId]);
   useLayoutEffect(() => {
     reattachToConvRef.current = reattachToConv;
     followOpenReplyRef.current = followOpenReply;
@@ -10303,6 +10330,8 @@ export function ChatExperience({
                 onChangeApprovalMode={isActiveConversationOwner ? requestApprovalModeChange : undefined}
                 isConversationOwner={isActiveConversationOwner}
                 isStreaming={isStreaming}
+                budgetNotice={budgetNotices.get(currentConvKey) ?? null}
+                onDismissBudgetNotice={() => dismissBudgetNotice(currentConvKey)}
                 isUploadingAttachments={isUploadingAttachments}
                 isDraggingOver={isDraggingOver}
                 setIsDraggingOver={setIsDraggingOver}

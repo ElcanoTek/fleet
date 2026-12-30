@@ -37,6 +37,20 @@ describe("queuedInputStatus", () => {
   });
 });
 
+// docs/BUDGETS.md: a held row says why it waits and until when.
+describe("a row the sender's budget holds", () => {
+  const held = row({ mode: "queued", budget_held_until: Date.UTC(2030, 0, 2, 12) / 1000 });
+  it("says so instead of when it runs", () => {
+    expect(queuedInputStatus(held, "Victoria")).toMatch(/^Budget limit reached: waits until .*2030/);
+    expect(queuedInputStatus(row({ mode: "queued", budget_held_until: 0 }), "Victoria")).toBe("Runs after this answer");
+  });
+  it("can still be removed", () => {
+    render(<QueuedInputs items={[held]} onRemove={() => {}} onSendNow={async () => undefined} assistantName="Victoria" />);
+    expect(screen.getByRole("status")).toHaveTextContent("Budget limit reached");
+    expect(screen.getByRole("button", { name: /remove/i })).toBeInTheDocument();
+  });
+});
+
 describe("QueuedInputs Send now", () => {
   it("shows Sending now… at once, then what the server answered", async () => {
     let answer: (v: SendNowInterrupt) => void = () => {};

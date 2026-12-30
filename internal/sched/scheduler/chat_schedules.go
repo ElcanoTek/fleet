@@ -133,8 +133,11 @@ func (s *Scheduler) RunChatScheduleNow(ctx context.Context, scheduleID string) (
 		return d, models.ErrChatScheduleFiring
 	case models.ChatScheduleRejected:
 		// Refused for good (the fire has ended): say why, never run it later.
-		if d.Reason == "queue_full" {
+		switch d.Reason {
+		case models.ChatScheduleBusyQueueFull:
 			return d, models.ErrChatScheduleQueueFull
+		case models.ChatScheduleBusyBudget:
+			return d, models.ErrChatScheduleBudget
 		}
 		return d, fmt.Errorf("%w: %s", models.ErrChatScheduleNotRunnable, d.Reason)
 	case models.ChatScheduleQueued, models.ChatScheduleBusy, models.ChatScheduleGone,

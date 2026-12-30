@@ -727,6 +727,12 @@ func TestBudgetNeverExceedsGlobalCeiling(t *testing.T) {
 		t.Fatalf("budget above global ceiling: got %d, want 402 (%s)", w.Code, w.Body.String())
 	}
 
+	// The list gives the live ceilings, for the form's warning; one that is
+	// off is left out.
+	if w := env.do(t, "GET", "/admin/budgets", "", "test-admin-key"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"ceilings":{"max_cost_usd":3}`) {
+		t.Errorf("GET /admin/budgets = %d %s, want the live ceilings", w.Code, w.Body.String())
+	}
+
 	// Hot-reload raising the global (#286): read live, the budget's own bound
 	// governs again and $5 < $1000 admits.
 	env.ceilUSD = 5000

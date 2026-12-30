@@ -168,6 +168,10 @@ func (h *Handlers) HandleEmailTrigger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if h.triggerBudgetRefused(w, r, trig) {
+		return
+	}
+
 	// The security default: an email-spawned run inherits the template's
 	// write-capable connectors ONLY when the template opted in.
 	inheritConnectors := false

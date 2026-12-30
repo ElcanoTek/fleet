@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -10,6 +11,7 @@ import (
 	"charm.land/fantasy"
 	"github.com/google/uuid"
 
+	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 )
@@ -84,11 +86,30 @@ type CreateTaskConfig struct {
 	RecurringAllowed bool
 	// MaxCreations is the per-run spawn cap (0 falls back to DefaultMaxTaskCreations).
 	MaxCreations int
+	// BudgetGate is asked before a follow-up is created: the budget of the
+	// person or key the creating task runs for may be holding new work
+	// (docs/BUDGETS.md). A non-nil error refuses the call; what the run is told
+	// is budgetGateSentence's, never the error's own text. nil = no gate wired.
+	BudgetGate func(ctx context.Context) error
 	// Counter is the shared per-run spawn counter. The tool atomically increments
 	// it and refuses once MaxCreations is reached. A nil Counter is treated as a
 	// fresh per-run counter (the tool allocates one), so a misconfigured wiring
 	// fails closed at the cap rather than allowing unbounded spawns.
 	Counter *atomic.Int32
+}
+
+// budgetGateSentence is what a run is told when its budget keeps it from
+// creating a follow-up. The refusal's own error states the exact spend and
+// limit, and a failed check can carry a database error: neither belongs in a
+// transcript, so a budget at its limit gives its skip reason (whose, and when
+// it opens) and anything else one fixed sentence, with the cause in the log.
+func budgetGateSentence(ctx context.Context, taskID uuid.UUID, err error) string {
+	var held interface{ SkipReason() string }
+	if errors.As(err, &held) {
+		return held.SkipReason()
+	}
+	logging.From(ctx).Error("create_task: budget check failed", "task_id", taskID, "err", err)
+	return "its budget could not be checked"
 }
 
 // CreateTaskParams is the agent-facing input schema for create_task.
@@ -216,6 +237,14 @@ func NewCreateTaskTool(cfg CreateTaskConfig) fantasy.AgentTool {
 			}
 			if recurrence != "" {
 				tc.Recurrence = recurrence
+			}
+
+			if cfg.BudgetGate != nil {
+				if err := cfg.BudgetGate(ctx); err != nil {
+					counter.Add(-1)
+					return fantasy.NewTextErrorResponse(fmt.Sprintf(
+						"create_task: the follow-up task was not created: %s. Do not try again in this run; say in your answer what was left undone.", budgetGateSentence(ctx, cfg.CreatingTaskID, err))), nil
+				}
 			}
 
 			id, status, nextRunAt, err := cfg.Enqueuer.EnqueueTask(ctx, tc)

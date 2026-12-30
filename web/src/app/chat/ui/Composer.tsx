@@ -26,6 +26,8 @@ import { menuPeekHeight, menuShiftLeft } from "./menuPeek";
 import { FinishTurnButton } from "./RunningTurnBar";
 import { Icon } from "./Icon";
 import { ComposerCapacityNotice } from "./ComposerCapacityNotice";
+import { ComposerBudgetNotice } from "./ComposerBudgetNotice";
+import type { BudgetRefusal } from "@/app/shared/lib/budgetRefusal";
 import { PatrolHiddenHint } from "./PatrolBanner";
 import { ShareGlyph, TeamGlyph } from "./ShareGlyphs";
 import {
@@ -193,6 +195,9 @@ export type ComposerProps = {
 
   // Turn / upload gating
   isStreaming: boolean;
+  /** Why the last send was refused, when the sender's budget was the reason. */
+  budgetNotice?: BudgetRefusal | null;
+  onDismissBudgetNotice?: () => void;
   isUploadingAttachments: boolean;
 
   // Drag-and-drop attach
@@ -360,6 +365,8 @@ export function Composer({
   onChangeApprovalMode,
   isConversationOwner = true,
   isStreaming,
+  budgetNotice,
+  onDismissBudgetNotice,
   isUploadingAttachments,
   isDraggingOver,
   setIsDraggingOver,
@@ -722,6 +729,7 @@ export function Composer({
         {/* Every agent busy: a message sent now may be turned away. Drawn
                   only then, under the sealed strip when there is one. */}
         <ComposerCapacityNotice isStreaming={isStreaming} atTop={!sealed} />
+        <ComposerBudgetNotice refusal={budgetNotice ?? null} atTop={!sealed} onDismiss={onDismissBudgetNotice} />
         {/* Skill "/" autocomplete popover (#513). Anchored above the
                   composer like the persona/model dropdowns and reusing their
                   visual language. Rows complete to "/name " (via keyboard
