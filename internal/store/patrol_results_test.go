@@ -789,6 +789,17 @@ func TestUserPatrolRunPending(t *testing.T) {
 	if f.finish(ref, turnID, runStopped); pending() {
 		t.Fatal("a stopped run is still pending")
 	}
+	// One still in the queue is pending too.
+	next := models.ChatScheduleFire{ScheduleID: f.id, RunNumber: 2, Trigger: models.ChatScheduleTriggerSchedule, FireID: uuid.NewString()}
+	if _, _, err := f.s.EnqueueInput(f.ctx, InputQueueRow{
+		ID: uuid.NewString(), ConversationID: f.conv, UserEmail: patrolOwner, ClientInputID: ChatScheduleInputKey(next),
+		Message: "run", Attachments: "[]", Mode: InputModePatrol,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !pending() {
+		t.Fatal("a queued run is not pending")
+	}
 }
 
 // A chat given to someone else says nothing to them about how its patrols went
