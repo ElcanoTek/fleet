@@ -64,6 +64,14 @@ func TestBudgetHold_KeepsPlaceAndReleasesPerChat(t *testing.T) {
 	if err != nil || len(holds) != 2 || holds[0].ConversationID != a || holds[0].Until != until+60 || holds[1].ConversationID != b {
 		t.Fatalf("holds = %+v, %v; want chat a then b, both until %d", holds, err, until+60)
 	}
+	releaseOneChat(t, s, user, a, b)
+}
+
+// releaseOneChat releases a of the two chats with held inputs and claims them
+// in order; b stays held.
+func releaseOneChat(t *testing.T, s *Store, user, a, b string) {
+	t.Helper()
+	ctx := context.Background()
 	if n, err := s.ReleaseBudgetHold(ctx, user, a); err != nil || n != 2 {
 		t.Fatalf("release = %d, %v; want 2", n, err)
 	}

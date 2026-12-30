@@ -40,14 +40,19 @@ func newSwitchGate(closed ...string) *switchGate {
 }
 
 func (g *switchGate) open(who string) { g.mu.Lock(); delete(g.closed, who); g.mu.Unlock() }
-func (g *switchGate) close(who string) {
-	g.closeUntil(who, time.Now().Add(time.Hour).Truncate(time.Second))
+
+// closeAlice puts Alice's budget at its limit for an hour.
+func (g *switchGate) closeAlice() {
+	g.closeUntil(budgetAlice, time.Now().Add(time.Hour).Truncate(time.Second))
 }
+
 func (g *switchGate) fail(err error) { g.mu.Lock(); g.err = err; g.mu.Unlock() }
-func (g *switchGate) opensAt(who string) int64 {
+
+// aliceOpensAt is when her budget opens, as the server reports it.
+func (g *switchGate) aliceOpensAt() int64 {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.closed[who].Unix()
+	return g.closed[budgetAlice].Unix()
 }
 
 func (g *switchGate) closeUntil(who string, at time.Time) {
@@ -122,11 +127,11 @@ func holdOne(t *testing.T, s *Server, eng *gatedEngine, g *switchGate, convID, m
 	if w := postChatJSON(t, s, user, map[string]any{"message": message, "conversation_id": convID, "input_id": "in-" + message}); w.Code != http.StatusAccepted {
 		t.Fatalf("queue %s: %d %s", message, w.Code, w.Body.String())
 	}
-	g.close(user)
+	g.closeAlice()
 	eng.release <- struct{}{}
 	waitFor(t, message+" to be held", func() bool {
 		rows := queuedRows(t, s, user, convID)
-		return len(rows) == 1 && rows[0].BudgetHeldUntil == g.opensAt(user)
+		return len(rows) == 1 && rows[0].BudgetHeldUntil == g.aliceOpensAt()
 	})
 }
 
@@ -142,7 +147,7 @@ func TestBudget_RefusesBeforeAnythingChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g.close(budgetAlice)
+	g.closeAlice()
 
 	refused := func(what string, w *httptest.ResponseRecorder) {
 		t.Helper()
@@ -153,7 +158,7 @@ func TestBudget_RefusesBeforeAnythingChanges(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != http.StatusPaymentRequired {
 			t.Fatalf("%s = %d %s, want 402 with a JSON body", what, w.Code, w.Body.String())
 		}
-		if body.Code != "budget_reached" || body.Person != budgetAlice || body.Window != "day" || body.OpensAt != g.opensAt(budgetAlice) || body.Error == "" {
+		if body.Code != "budget_reached" || body.Person != budgetAlice || body.Window != "day" || body.OpensAt != g.aliceOpensAt() || body.Error == "" {
 			t.Errorf("%s body = %+v", what, body)
 		}
 		if w.Header().Get("Retry-After") == "" {
@@ -230,7 +235,7 @@ func TestBudget_QueuedMessageIsHeldNotLost(t *testing.T) {
 		} `json:"items"`
 	}
 	w := do(t, h, http.MethodGet, "/conversations/"+conv+"/queue", nil, budgetAlice)
-	if err := json.Unmarshal(w.Body.Bytes(), &snap); err != nil || len(snap.Items) != 1 || snap.Items[0].Held != g.opensAt(budgetAlice) {
+	if err := json.Unmarshal(w.Body.Bytes(), &snap); err != nil || len(snap.Items) != 1 || snap.Items[0].Held != g.aliceOpensAt() {
 		t.Errorf("queue snapshot = %s", w.Body.String())
 	}
 	if w := do(t, h, http.MethodPost, "/conversations/"+conv+"/queue/"+row.ID+"/send-now", nil, budgetAlice); w.Code != http.StatusPaymentRequired {
@@ -318,7 +323,7 @@ func holdTwo(t *testing.T, s *Server, eng *gatedEngine, g *switchGate, convID st
 			t.Fatalf("queue %s: %d %s", m, w.Code, w.Body.String())
 		}
 	}
-	g.close(budgetAlice)
+	g.closeAlice()
 	eng.release <- struct{}{}
 	waitFor(t, "both to be held", func() bool {
 		rows := queuedRows(t, s, budgetAlice, convID)
@@ -477,7 +482,7 @@ func TestBudget_MultiplayerUsesTheSendersBudget(t *testing.T) {
 			t.Fatalf("queue %s = %d %s", id, w.Code, w.Body.String())
 		}
 	}
-	g.close(mpOwner)
+	g.closeUntil(mpOwner, time.Now().Add(time.Hour))
 	eng.release <- struct{}{}
 	<-eng.started // the participant's queued message
 	eng.release <- struct{}{}
@@ -534,7 +539,7 @@ func TestBudget_ApprovedCallRunsAndItsFollowUpWaits(t *testing.T) {
 	}
 	waitFor(t, "the follow-up to be held", func() bool {
 		rows := queuedRows(t, h.s, resumeTestUser, conv.ID)
-		return len(rows) == 1 && rows[0].BudgetHeldUntil == g.opensAt(resumeTestUser)
+		return len(rows) == 1 && rows[0].BudgetHeldUntil == g.aliceOpensAt()
 	})
 	if n := len(h.rec.requests()); n != 0 {
 		t.Fatalf("%d model requests at the limit", n)
@@ -568,7 +573,7 @@ func TestBudget_RunNowIsRefused(t *testing.T) {
 		OpensAt int64 `json:"opens_at"`
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &body)
-	if w.Code != http.StatusPaymentRequired || body.Code != "budget_reached" || body.OpensAt != g.opensAt(budgetAlice) {
+	if w.Code != http.StatusPaymentRequired || body.Code != "budget_reached" || body.OpensAt != g.aliceOpensAt() {
 		t.Errorf("Run now = %d %s", w.Code, w.Body.String())
 	}
 	st.mu.Lock()

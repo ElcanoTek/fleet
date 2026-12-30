@@ -17,10 +17,10 @@ import (
 // (docs/BUDGETS.md). The budget form warns about that before saving; these
 // helpers let `fleet sched budget create` say the same.
 
-const (
-	costCeilingPlace  = "\"Per-run cost ceiling\" in Settings → Admin → Features, or FLEET_MAX_COST_USD"
-	tokenCeilingPlace = "\"Per-run token ceiling\" in Settings → Admin → Features, or FLEET_MAX_TOTAL_TOKENS"
-)
+// ceilingPlace says where a ceiling is raised.
+func ceilingPlace(setting, env string) string {
+	return fmt.Sprintf("%q in Settings → Admin → Features, or %s", setting, env)
+}
 
 // ceilingReading is the per-run ceilings the server is configured with, as far
 // as this command could read them. Only a number that was read is ever named:
@@ -161,17 +161,17 @@ func warnBudgetCeilings(w io.Writer, b models.Budget, c ceilingReading) {
 	if b.HardUSD != nil {
 		switch {
 		case !c.costRead:
-			unread = append(unread, costCeilingPlace)
+			unread = append(unread, ceilingPlace("Per-run cost ceiling", "FLEET_MAX_COST_USD"))
 		case *usd < *b.HardUSD:
-			warn(fmt.Sprintf("%.2f credits", *usd), fmt.Sprintf("%.2f", *b.HardUSD), costCeilingPlace)
+			warn(fmt.Sprintf("%.2f credits", *usd), fmt.Sprintf("%.2f", *b.HardUSD), ceilingPlace("Per-run cost ceiling", "FLEET_MAX_COST_USD"))
 		}
 	}
 	if b.HardTokens != nil {
 		switch {
 		case !c.tokensRead:
-			unread = append(unread, tokenCeilingPlace)
+			unread = append(unread, ceilingPlace("Per-run token ceiling", "FLEET_MAX_TOTAL_TOKENS"))
 		case *tokens < *b.HardTokens:
-			warn(fmt.Sprintf("%d tokens", *tokens), strconv.FormatInt(*b.HardTokens, 10), tokenCeilingPlace)
+			warn(fmt.Sprintf("%d tokens", *tokens), strconv.FormatInt(*b.HardTokens, 10), ceilingPlace("Per-run token ceiling", "FLEET_MAX_TOTAL_TOKENS"))
 		}
 	}
 	if len(unread) > 0 {
