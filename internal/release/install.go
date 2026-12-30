@@ -115,9 +115,15 @@ type InstallOptions struct {
 	// versions fleet.prev ran on, or a database it cannot read, is refused
 	// before anything changes. It cannot be combined with MigrateDown.
 	WithoutSchemaCheck bool
-	Restarter          Restarter
-	Prober             Prober
-	Log                io.Writer
+	// Bundle, when set, takes the client bundle back with the binary (see
+	// Bundle). BundleBefore is the record of the state before this update,
+	// which moved the bundle before it called Install; without one the bundle
+	// is left as it is. Rollback uses the record kept with fleet.prev.
+	Bundle       Bundle
+	BundleBefore []byte
+	Restarter    Restarter
+	Prober       Prober
+	Log          io.Writer
 }
 
 // InstallResult says what happened.
@@ -133,6 +139,10 @@ type InstallResult struct {
 	// UndoneMigrations lists the database migrations a rollback undid so
 	// fleet.prev could run on the database, newest first.
 	UndoneMigrations []int
+	// swapped: the new binary was the live one at some point (it always is
+	// when Unchanged). Until then a failed install leaves the running service
+	// alone, and only the bundle has to go back.
+	swapped bool
 }
 
 // ErrRolledBack wraps a failed install that was rolled back successfully: the
@@ -176,8 +186,27 @@ func (o *InstallOptions) logf(format string, a ...any) {
 //     fleet.prev would refuse the database, so the new binary goes back and is
 //     restarted instead, and the error wraps ErrKeptNew.
 //
+// With BundleBefore set, every outcome that leaves the previous binary live
+// also puts the client bundle back (ADR-0139): in step 6 after the migrations
+// and before fleet.prev starts, and at once when the install stops before step
+// 4. A reinstall (step 1) that is not ready gets the old bundle back too, and
+// is restarted on it (ErrBundleRolledBack).
+//
 // Every refusal before step 4 changed nothing and wraps ErrNothingChanged.
 func Install(ctx context.Context, o InstallOptions) (InstallResult, error) {
+	if o.Bundle != nil && len(o.BundleBefore) > 0 {
+		o.BundleBefore = o.Bundle.Left(ctx, o.BundleBefore, nil)
+	}
+	res, err := o.install(ctx)
+	if err != nil && !res.swapped {
+		rbCtx, cancel := o.rollbackContext(ctx)
+		defer cancel()
+		o.restoreBundle(rbCtx, o.BundleBefore)
+	}
+	return res, err
+}
+
+func (o InstallOptions) install(ctx context.Context) (InstallResult, error) {
 	res := InstallResult{Live: filepath.Join(o.InstallDir, liveName)}
 	// Every return before the swap below changed nothing.
 	unchanged := func(err error) error {
@@ -212,18 +241,31 @@ func Install(ctx context.Context, o InstallOptions) (InstallResult, error) {
 		return res, unchanged(err)
 	}
 	if same {
-		res.Unchanged = true
+		res.Unchanged, res.swapped = true, true
 		if _, err := os.Stat(prev); err == nil {
 			res.Previous = prev
 		}
 		o.logf("%s already is this binary — nothing to swap; %s left as it was", live, prev)
 		if o.NoRestart {
+			o.keepBundleRecord(ctx)
 			return res, nil
 		}
 		if err := restartAndProbe(ctx, o); err != nil {
+			if !o.NoRollback {
+				rbCtx, cancel := o.rollbackContext(ctx)
+				defer cancel()
+				if o.restoreBundle(rbCtx, o.BundleBefore) {
+					o.keepBundleRecord(rbCtx)
+					if rerr := restartAndProbe(rbCtx, o); rerr != nil {
+						return res, fmt.Errorf("%w; the client bundle was put back to what it was, but the service is not ready either: %w", err, rerr)
+					}
+					return res, fmt.Errorf("%w: %w", ErrBundleRolledBack, err)
+				}
+			}
 			return res, fmt.Errorf("%w (the live binary already was this release, so there is nothing to roll back to here — see `fleet release rollback`)", err)
 		}
 		res.Restarted = true
+		o.keepBundleRecord(ctx)
 		return res, nil
 	}
 
@@ -257,6 +299,9 @@ func Install(ctx context.Context, o InstallOptions) (InstallResult, error) {
 		}
 		res.Previous = prev
 		o.saveSchemaRecord(before, beforeKnown)
+		if o.Bundle != nil {
+			o.saveBundleRecord(o.BundleBefore)
+		}
 	}
 	if err := renameIntoLive(staging, live); err != nil {
 		_ = os.Remove(staging)
@@ -264,8 +309,12 @@ func Install(ctx context.Context, o InstallOptions) (InstallResult, error) {
 		// live binary, which itself is unchanged and still running.
 		return res, fmt.Errorf("swap in the new binary: %w (the live binary is unchanged and still running; %s was replaced by a link to it)", err, prev)
 	}
+	res.swapped = true
 	syncDir(o.InstallDir)
 	o.logf("installed %s (previous kept as %s)", live, prev)
+	if res.Previous != "" {
+		o.settleBundle(ctx, o.BundleBefore)
+	}
 	if o.NoRestart {
 		return res, nil
 	}
@@ -331,6 +380,10 @@ func Install(ctx context.Context, o InstallOptions) (InstallResult, error) {
 			return o.keepNew(rbCtx, res, gateErr, err)
 		}
 	}
+	// Last before the start: the migrations are undone, and fleet.prev is the
+	// live binary, which is what puts the generic bundle back.
+	o.restoreBundle(rbCtx, o.BundleBefore)
+	o.settleBundle(rbCtx, o.BundleBefore)
 	if err := restartAndProbe(rbCtx, o); err != nil {
 		return res, fmt.Errorf("%w; rolled back to %s, but it did not become ready either: %w", gateErr, prev, err)
 	}
@@ -361,6 +414,9 @@ func (o *InstallOptions) rollbackContext(ctx context.Context) (context.Context, 
 			budget = 90 * time.Second
 		}
 		budget += 7 * time.Minute
+		if o.Bundle != nil {
+			budget += bundleBudget
+		}
 	}
 	return context.WithTimeout(context.WithoutCancel(ctx), budget)
 }
@@ -448,6 +504,14 @@ func Rollback(ctx context.Context, o InstallOptions) error {
 			prevName, filepath.Join(o.InstallDir, schemaRecordName), prevName, prevName, prevName, prevName, prev))
 	}
 
+	bundleThen := readBundleRecord(o.InstallDir)
+	var bundleNow []byte
+	if o.Bundle != nil && bundleThen != nil {
+		// Before the service stops: it is what a second rollback returns to.
+		if bundleNow, err = o.Bundle.Capture(rbCtx, bundleThen); err != nil {
+			o.logf("warning: could not record the client bundle this release ran with, so rolling forward again will leave the bundle alone: %v", err)
+		}
+	}
 	if needDown {
 		if err := o.stopForSchema(rbCtx); err != nil {
 			if _, ok := o.Restarter.(StopStarter); !ok {
@@ -474,6 +538,14 @@ func Rollback(ctx context.Context, o InstallOptions) error {
 			return o.restartLive(rbCtx, fmt.Errorf("%w — the swap was undone", err))
 		}
 		o.logf("undid %s %s: the database is at version %d", plural.Word(len(undone), "migration", "migrations"), joinVersions(undone), downTo)
+	}
+	switch {
+	case o.Bundle == nil:
+	case bundleThen == nil:
+		o.logf("no record of the client bundle %s ran with (%s): the bundle is left as it is", liveName, bundleRecordName)
+	default:
+		o.restoreBundle(rbCtx, bundleThen)
+		o.settleBundle(rbCtx, bundleNow)
 	}
 	if o.NoRestart {
 		return nil

@@ -155,3 +155,53 @@ func TestCommandRunsOnlyFleetsSubcommands(t *testing.T) {
 		t.Error("empty dir: want an error")
 	}
 }
+
+// TestMove: the three ways back, and that a local edit in the way is kept.
+func TestMove(t *testing.T) {
+	repo := fixtureRepo(t)
+	ctx := context.Background()
+	at := func(ref string) string {
+		out, err := Output(ctx, repo, "rev-parse", ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	branch, err := Output(ctx, repo, "symbolic-ref", "--short", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	main, first := strings.TrimSpace(string(branch)), at("HEAD")
+	file := filepath.Join(repo, "moved.txt")
+	if err := os.WriteFile(file, []byte("new\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run(t, repo, "add", "moved.txt")
+	run(t, repo, "commit", "-q", "-m", "second")
+	second := at("HEAD")
+
+	if err := os.WriteFile(file, []byte("edited\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Move(ctx, repo, first, "", true); err == nil {
+		t.Fatal("Move went over a local edit")
+	}
+	if b, _ := os.ReadFile(file); string(b) != "edited\n" || at("HEAD") != second {
+		t.Fatalf("after a refused Move: %q at %s", b, at("HEAD"))
+	}
+	if err := os.WriteFile(file, []byte("new\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Move(ctx, repo, first, "", true); err != nil || at("refs/heads/"+main) != first {
+		t.Fatalf("keepBranch: %v, branch at %s, want %s", err, at("refs/heads/"+main), first)
+	}
+	if err := Move(ctx, repo, second, "", false); err != nil || at("HEAD") != second || at("refs/heads/"+main) != first {
+		t.Fatalf("detach: %v, HEAD %s, branch %s", err, at("HEAD"), at("refs/heads/"+main))
+	}
+	if err := Move(ctx, repo, first, main, false); err != nil || at("HEAD") != first {
+		t.Fatalf("branch: %v, HEAD %s", err, at("HEAD"))
+	}
+	if err := Move(ctx, repo, "--force", "", false); !errors.Is(err, ErrRefused) {
+		t.Fatalf("an option as commit: %v, want ErrRefused", err)
+	}
+}

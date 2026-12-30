@@ -2,8 +2,8 @@
 //
 // fleet runs git host-side only in checkouts the operator owns: the fleet
 // checkout (`fleet update --check`, which also fetches) and the client-bundle
-// checkout (its freshness check and the residue note). Nothing fleet runs can
-// write them. hostgit keeps the operator's credential helpers, ssh command and
+// checkout (its freshness check, the residue note, and the rollback that takes
+// it back to the commit before an update). Nothing the agent runs can write them. hostgit keeps the operator's credential helpers, ssh command and
 // transports there, and turns off what a read-only check has no use for:
 // hooks (scripts and hooks defined in configuration), core.fsmonitor, pagers,
 // editors, submodule recursion and background maintenance.
@@ -118,8 +118,15 @@ func command(ctx context.Context, dir string, args ...string) (*exec.Cmd, error)
 	if len(args) == 0 || !subcommands[args[0]] {
 		return nil, fmt.Errorf("hostgit: git %q: %w", strings.Join(args, " "), ErrRefused)
 	}
-	full := make([]string, 0, 3+2*len(commonConfig)+len(args))
-	full = append(full, "--no-pager", "-C", dir)
+	return build(ctx, dir, args), nil
+}
+
+// build is the hardened git command itself.
+func build(ctx context.Context, dir string, args []string) *exec.Cmd {
+	full := make([]string, 0, 5+2*len(commonConfig)+len(args))
+	// The checkout belongs to the service user and root runs this; the caller
+	// vouches for dir (package doc), as scripts/lib/git.sh does for the update.
+	full = append(full, "--no-pager", "-C", dir, "-c", "safe.directory="+dir)
 	for _, kv := range commonConfig {
 		full = append(full, "-c", kv)
 	}
@@ -128,7 +135,31 @@ func command(ctx context.Context, dir string, args ...string) (*exec.Cmd, error)
 	cmd := exec.CommandContext(ctx, gitBinary, full...)
 	cmd.Env = environ([]string{"GIT_EDITOR=:", "GIT_SEQUENCE_EDITOR=:"})
 	cmd.WaitDelay = waitDelay
-	return cmd, nil
+	return cmd
+}
+
+// Move takes the checkout at dir to commit: the one write fleet makes there, a
+// rollback returning the client bundle to where an update found it (ADR-0139).
+// With branch it checks that branch out; with keepBranch it moves the branch
+// (or detached HEAD) that is checked out; else it detaches at commit. None of
+// them overwrites a local edit: git refuses instead.
+func Move(ctx context.Context, dir, commit, branch string, keepBranch bool) error {
+	if strings.TrimSpace(dir) == "" || commit == "" || strings.HasPrefix(commit, "-") || strings.HasPrefix(branch, "-") {
+		return fmt.Errorf("hostgit: move %q to %q %q: %w", dir, commit, branch, ErrRefused)
+	}
+	args := []string{"checkout", "--quiet", "--detach", commit}
+	switch {
+	case keepBranch:
+		args = []string{"reset", "--quiet", "--keep", commit}
+	case branch != "":
+		args = []string{"checkout", "--quiet", branch, "--"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, MaxDuration)
+	defer cancel()
+	if out, err := build(ctx, dir, args).CombinedOutput(); err != nil {
+		return fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // Output runs command, bounded by MaxDuration, and returns its stdout. On a

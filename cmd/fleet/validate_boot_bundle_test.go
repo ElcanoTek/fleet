@@ -34,7 +34,7 @@ func runBootBundleProcess(t *testing.T, manifest, envFile string, shell ...strin
 	if err := os.WriteFile(env, []byte("FLEET_DATA_DIR="+dataDir+"\n"+envFile), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	stubs := t.TempDir() // no systemd unit: the box is the env file alone
+	stubs := t.TempDir()                                                                                          // no systemd unit: the box is the env file alone
 	if err := os.WriteFile(filepath.Join(stubs, "systemctl"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil { //nolint:gosec // a test stub
 		t.Fatal(err)
 	}
