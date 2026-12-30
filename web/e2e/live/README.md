@@ -11,11 +11,14 @@ is genuine. The product owner dislikes mocked-only tests; this is the answer.
 | Podman sandbox (`bash`, `run_python`) | ✅ | per-turn container, hardened rootless flags |
 | Browser tier (SPA + `/api`, `internal/webui`) | ✅ | `vite build`, embedded in the fleet binary, served on `:$WEB_PORT` |
 | **LLM** | ❌ **STUBBED** | the wire-compatible fake `cmd/fake-llm`, reached via `OPENROUTER_BASE_URL` |
+| **Outgoing mail** | ❌ **STUBBED** | `cmd/fake-mail`, a stdio MCP server the boot script adds to the run's bundle: it writes each email, with its attachments, to `$E2E_ENV_FILE.mail.jsonl` |
 
-Only the LLM is replaced — by a fake that speaks the OpenRouter chat-completions
-wire format (SSE streaming + assistant `tool_calls`). The real fantasy provider,
+Only the LLM and outgoing mail are replaced. The fake LLM speaks the OpenRouter
+chat-completions wire format (SSE streaming + assistant `tool_calls`). The real fantasy provider,
 SSE parser, tool loop, scheduler and sandbox all run unchanged. Specs steer the
-fake deterministically by embedding a `[[scenario:NAME]]` marker in the prompt.
+fake deterministically by embedding a `[[scenario:NAME]]` marker in the prompt; a
+`[[quote:TEXT]]` marker makes it repeat the earlier line that holds TEXT, to
+check what the model was sent.
 
 ## Run it locally
 
@@ -49,6 +52,7 @@ trap. It is also what `playwright.config.ts` launches as the live `webServer`.
 | `scheduled-task.spec.ts` | a task created in the orchestrator UI is leased by the **real worker pool** and run to `success` through the same sandbox (the fake calls `confirm_audit` to clear scheduled-mode enforcement); logs are retrievable. |
 | `cross-view.spec.ts` | one real session navigates `/chat` ↔ `/orchestrator` without re-login (the single middleware gates both). |
 | `chat-approval.spec.ts` | a plain message gets the fake's reply over real SSE, still there when the conversation is reopened after a reload; a staged `git push` (scenario `approval-card`) shows the real shell-command approval card, and **Approve & run** runs it in the **real sandbox** and the card shows its output. `make verify-live` runs it by default. |
+| `edit-email.spec.ts` | an email staged with an attachment is edited on its card (after a refusal by fleet's own check and one by the connector's) and the run's mail connector (`cmd/fake-mail`) gets exactly the edited email with the original file; the reloaded card and the model's next context say it was edited. Also: a draft survives another chat, **Cancel edit** sends the staged email, a card declined in another tab sends nothing and says the changes were not sent, and a designed email at phone width. |
 | `open-chat-catch-up.spec.ts` | one person, two browsers: a turn sent, and an approval card answered, in one show up in the other when its tab is returned to; a return with nothing new does not read the chat again. With `FLEET_SSE_BUFFER_DURATION=1s make verify-live FLOW=open-chat-catch-up` it first waits until the server has dropped the turn from memory. |
 | `turn-lifecycle.spec.ts` | `write_file` → `bash` → `view_file` share one **sandbox** workspace both ways (the file tools run through the sandbox FileOp seam, #784); **Stop** ends a stalled turn server-side, so a follow-up message gets its reply instead of queuing; a provider that rejects the request (HTTP 400) fails the turn visibly instead of spinning. |
 

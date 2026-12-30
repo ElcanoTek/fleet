@@ -80,6 +80,7 @@ const NOUNS = {
   persona: { es: "m", pt: "m" }, // perfil
   personas: { es: "m.pl", pt: "m.pl" },
   prompt: { es: "f", pt: "f" }, // instrucción, instrução
+  email: { es: "m", pt: "m" }, // correo, email
   prompts: { es: "f.pl", pt: "f.pl" },
   seat: { es: "f", pt: "f" }, // cuenta, conta (a connector login)
   server: { es: "m", pt: "m" }, // servidor

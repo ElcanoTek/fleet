@@ -232,6 +232,7 @@ var accountColumns = map[string]accountColumnRule{
 	"chat.shared_files.updated_by":                        {kind: "kept", why: "who last wrote a file of the workspace's shared library: a label that grants nothing"},
 	"chat.account_events.actor":                           {kind: "kept", why: "the account-events outbox records what happened and who did it; nothing reads it as an account's state"},
 	"chat.account_events.email":                           {kind: "kept", why: "the account-events outbox (legacy/chat/067) records what happened; nothing reads it as an account's state"},
+	"chat.approvals.email_edit_json":                      {kind: "kept", why: "the edited recipients, subject and body of an email, beside the staged call in the same approval row, which goes with its user_email; it names whom the email went to and grants nothing"},
 	"chat.approvals.mcp_account":                          {kind: "kept", why: "a connector account label inside an approval row, which goes with its user_email"},
 	"chat.conversation_branch_origins.source_owner_email": {kind: "kept", why: "provenance shown on another person's branch of a chat; it grants nothing"},
 	"chat.escalation_events.user_email":                   {kind: "kept", why: "a per-turn signal in a chat's history: it goes with its conversation (ON DELETE CASCADE); in a teammate's chat it is that chat's history"},

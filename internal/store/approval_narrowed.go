@@ -95,9 +95,15 @@ const ApprovalRecoveryOutcome = "Execution outcome unknown after server restart.
 // the outcome line is shorter than the tool-text floor that room leaves, so
 // this text stays within every limit the deployment can be set to (pinned by
 // httpapi's TestApprovalRecoveryText_FitsTheMinimumOutputLimit).
-func ApprovalRecoveryText(narrowedJSON string, stopRequested bool) string {
+func ApprovalRecoveryText(narrowedJSON, emailEditJSON string, stopRequested bool) string {
 	text := ApprovalRecoveryOutcome
 	if note := narrowingNoteFor(narrowedJSON); note != "" {
+		text += "\n\n" + note
+	}
+	// An email the person edited: the recorded tool call holds the staged
+	// one. The line names the changed fields only, never their values, which
+	// no output rule has looked at here.
+	if note := emailEditNoteFor(emailEditJSON); note != "" {
 		text += "\n\n" + note
 	}
 	if stopRequested {

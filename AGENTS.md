@@ -296,7 +296,7 @@ the push run on `main` and the scheduled runs give a tree-wide verdict. See
 The top-level tree: `cmd/` (the
 one `fleet` binary — `fleet serve` runs the server, every other verb is the
 operator CLI (the `fleet-admin` shim was removed in ADR-0060); plus the
-`fleet-bench`, `fake-llm`, `sandbox-probe` and `web-e2e-server` harness binaries), `internal/` (`agentcore` the one run loop, `sandbox`,
+`fleet-bench`, `fake-llm`, `fake-mail`, `sandbox-probe` and `web-e2e-server` harness binaries), `internal/` (`agentcore` the one run loop, `sandbox`,
 `mcp`, `creds`, `clientconfig`, `store`, `sched`, `httpapi`, `webui` the
 browser gateway, `websession`, …), `web/` (the Vite + React SPA the binary
 embeds: `/chat`, `/patrols`, `/orchestrator`, `/settings`, `/admin`, `/help`), `deploy/` (the

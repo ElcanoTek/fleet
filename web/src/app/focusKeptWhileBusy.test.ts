@@ -42,8 +42,9 @@ import { BUSY } from "@/test/busyWords";
 const APP_DIR = join(import.meta.dirname ?? __dirname);
 
 // Elements that keep the focus themselves (Flag's Button and Switch, and the
-// settings atoms and memory rows that render them).
-const KEEPS_FOCUS = new Set(["Button", "Switch", "SetSwitch", "InlineConfirmButton", "RevealButton", "MemoryProposalRow", "PrefRow"]);
+// settings atoms and memory rows that render them; the email card's Edit
+// button is on the hook).
+const KEEPS_FOCUS = new Set(["Button", "Switch", "SetSwitch", "InlineConfirmButton", "RevealButton", "MemoryProposalRow", "PrefRow", "EditEmailButton"]);
 
 
 // path (relative to src/app) → how many raw controls it disables while busy,

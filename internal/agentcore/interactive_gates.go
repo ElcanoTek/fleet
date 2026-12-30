@@ -266,7 +266,7 @@ func (o *orchestrationState) checkChatPatrolSafety(toolName, toolCallID, rawInpu
 	if !IsGatedChatPatrolCall(rawInput) {
 		return false, ""
 	}
-	if hasUnresolvedToolPlaceholder(rawInput) {
+	if HasUnresolvedToolPlaceholder(rawInput) {
 		return true, "chat_patrol argument contains an unresolved ${tool:...} placeholder. The agent runtime does NOT substitute that syntax; paste the actual value into the tool arguments instead."
 	}
 	o.mu.Lock()
@@ -474,7 +474,7 @@ func (o *orchestrationState) checkPreviewEmailSafety(toolName, toolCallID, rawIn
 	if toolName != toolNamePreviewEmail {
 		return false, ""
 	}
-	if hasUnresolvedToolPlaceholder(rawInput) {
+	if HasUnresolvedToolPlaceholder(rawInput) {
 		return true, "preview_email argument contains an unresolved ${tool:…} placeholder. The agent runtime does NOT substitute that syntax; paste the actual value into the tool arguments instead."
 	}
 	o.mu.Lock()
@@ -507,7 +507,7 @@ func (o *orchestrationState) checkScheduleTaskSafety(toolName, toolCallID, rawIn
 	if toolName != toolNameScheduleTask {
 		return false, ""
 	}
-	if hasUnresolvedToolPlaceholder(rawInput) {
+	if HasUnresolvedToolPlaceholder(rawInput) {
 		return true, "schedule_task argument contains an unresolved ${tool:…} placeholder. The agent runtime does NOT substitute that syntax; paste the actual value into the tool arguments instead."
 	}
 	o.mu.Lock()
@@ -566,7 +566,7 @@ func (o *orchestrationState) checkManageTasksSafety(toolName, toolCallID, rawInp
 	if toolName != toolNameManageTasks {
 		return false, ""
 	}
-	if hasUnresolvedToolPlaceholder(rawInput) {
+	if HasUnresolvedToolPlaceholder(rawInput) {
 		return true, "manage_tasks argument contains an unresolved ${tool:…} placeholder. The agent runtime does NOT substitute that syntax; paste the actual value into the tool arguments instead."
 	}
 	if tools.IsManageTasksShow(rawInput) {

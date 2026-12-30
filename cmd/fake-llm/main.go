@@ -59,6 +59,14 @@ func registerLiveScenarios(s *fakellm.Server) {
 		fakellm.TextStep("FAKELLM_APPROVAL_STAGED: the push is waiting for your approval."),
 	}})
 
+	// edit-email: an email with an attachment, staged on its card
+	// (edit-email.spec.ts edits it there). turn 0 → write the file, turn 1 →
+	// send_email on the run's mail connector (cmd/fake-mail), turn 2 → text.
+	s.Scenario("edit-email", emailScenario(`"content":"Hi Alice,\n\nThe report is atached.\n\nSam","content_type":"text/plain"`))
+	// edit-email-html: the same with a designed HTML body, whose text the card
+	// does not offer to edit.
+	s.Scenario("edit-email-html", emailScenario(`"content":"<table style=\"width:100%\"><tr><td style=\"color:#223\">The report is attached.</td></tr></table>","content_type":"text/html"`))
+
 	s.Scenario("tool-loop", fakellm.Scenario{Steps: []fakellm.Step{
 		fakellm.BashStep("call_bash_1", "echo FAKELLM_BASH_OK"),
 		fakellm.PythonStep("call_py_1", "print('FAKELLM_PY_RESULT', 6 * 7)"),
@@ -204,6 +212,18 @@ func registerLiveScenarios(s *fakellm.Server) {
 	s.SetDefault(fakellm.Scenario{Steps: []fakellm.Step{
 		fakellm.TextStep("fake-llm reply (no scenario marker matched)."),
 	}})
+}
+
+// emailScenario stages one email with a file attached; body is its content and
+// content_type arguments.
+func emailScenario(body string) fakellm.Scenario {
+	return fakellm.Scenario{Steps: []fakellm.Step{
+		fakellm.ToolStep(fakellm.ToolCall{ID: "call_mail_file", Name: "write_file",
+			Arguments: `{"path":"report.csv","content":"region,total\nnorth,42\n"}`}),
+		fakellm.ToolStep(fakellm.ToolCall{ID: "call_mail_send", Name: "mcp_fakemail_send_email",
+			Arguments: `{"to_email":"alcie@client.example","cc_emails":["sam@client.example"],"subject":"Wekly report",` + body + `,"attachments":["report.csv"]}`}),
+		fakellm.TextStep("FAKELLM_EMAIL_STAGED: the email is waiting for your approval."),
+	}}
 }
 
 // approvalCardCommand is the approval-card scenario's bash command.

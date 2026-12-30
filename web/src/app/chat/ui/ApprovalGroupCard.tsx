@@ -21,6 +21,11 @@ import { t as tr, tCount } from "@/app/lib/i18n";
 // ticked values under `narrow`), and a call with every row unticked is
 // declined.
 //
+// An email call offers Edit… (docs/APPROVAL-EMAIL-EDIT.md), which opens its
+// own card with the form: an edit is one email's, so the group never sends
+// one. While a checked call has unsent changes, Approve all is off, because it
+// would send the staged email in their place.
+//
 // The countdown is the earliest deadline among the calls. Each call keeps its
 // own seat badge. Once decided, a call leaves the group and shows its own
 // outcome card (running, applied, declined …), so the executing and resolved
@@ -49,6 +54,7 @@ import { ApprovalCardDetails, ApprovalReadableBody } from "./ApprovalReadableCar
 import { conversationApiPath } from "@/app/lib/conversationApiUrl";
 import { earliestExpiry } from "./approvalGroups";
 import { ConnectorNamesContext } from "./approvalToolLabel";
+import { beginEmailDraft, parseEmailEdit, setEmailDraft, useUnsentEmailDrafts } from "./emailEdit";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 
 type GroupResult = {
@@ -141,6 +147,7 @@ export function ApprovalGroupCard({
   // A checked call with every row unticked is declined, like an unchecked one.
   const goes = (a: Approval) => !unchecked.has(a.id) && approvedOf(a)?.length !== 0;
   const checkedIds = approvals.filter(goes).map((a) => a.id);
+  const unsentEdits = useUnsentEmailDrafts(checkedIds);
   const uncheckedIds = approvals.filter((a) => !goes(a)).map((a) => a.id);
   const narrow: Record<string, string[]> = {};
   // The argument each narrowed card showed: the server refuses a narrowing of
@@ -249,10 +256,13 @@ export function ApprovalGroupCard({
             resultText: r.result.result_text,
             narrowed: parseApprovalNarrowed(r.result.narrowed),
             privateChoice: parsePrivateChoice(r.result.private_choice),
+            emailEdit: parseEmailEdit(r.result.email_edit),
             stoppable: r.result.stoppable === true || approval.stoppable,
             stopping: r.result.stopping === true || undefined,
           });
         } else {
+          // Declined from here, by this person: their draft goes with it.
+          if (r.decision === "decline") setEmailDraft(approval.id, undefined);
           onResolved({
             ...approval,
             status: next,
@@ -261,6 +271,7 @@ export function ApprovalGroupCard({
             executing: false,
             narrowed: parseApprovalNarrowed(r.result.narrowed),
             privateChoice: parsePrivateChoice(r.result.private_choice),
+            emailEdit: parseEmailEdit(r.result.email_edit),
             // A stop recorded while the group request waited (docs/APPROVAL-STOP.md).
             stopped: r.result.stopped === true || undefined,
           });
@@ -388,6 +399,21 @@ export function ApprovalGroupCard({
                     {tr("Private: don't save to the Outbox")}
                   </label>
                 ) : null}
+                {a.emailEditable ? (
+                  <button
+                    type="button"
+                    data-testid="approval-group-edit"
+                    className="mt-1 text-[0.72rem] underline text-[var(--color-card-text-muted)] hover:text-[var(--color-text-primary)] disabled:opacity-50"
+                    disabled={disabled}
+                    aria-label={tr("Edit {0}", [rowTitle(a, names)])}
+                    onClick={() => {
+                      if (a.emailEditable) beginEmailDraft(a.id, a.emailEditable);
+                      onOneAtATime();
+                    }}
+                  >
+                    {tr("Edit…")}
+                  </button>
+                ) : null}
                 <div className="mt-1">
                   <ApprovalSeatBadge server={a.mcpServer} account={a.mcpAccount} action="run" />
                 </div>
@@ -403,7 +429,7 @@ export function ApprovalGroupCard({
             type="button"
             data-testid="approval-group-approve"
             className="rounded-[var(--radius-md)] bg-[var(--color-primary-fill)] px-3 py-1.5 text-[0.75rem] font-medium text-[var(--color-on-primary-fill)] transition enabled:hover:bg-[var(--color-primary-fill-hover)] disabled:opacity-50"
-            disabled={disabled || checkedIds.length === 0}
+            disabled={disabled || checkedIds.length === 0 || unsentEdits > 0}
             onClick={() => void decide(checkedIds, uncheckedIds, narrow, narrowArgs)}
           >
             {submitting === "approve" ? tr("Running…") : tr("Approve all ({0})", [checkedIds.length])}
@@ -427,6 +453,11 @@ export function ApprovalGroupCard({
             {submitting === "cancel" ? tr("Cancelling…") : tr("Cancel all")}
           </button>
         </div>
+        {unsentEdits > 0 ? (
+          <p role="status" className="text-[0.72rem] text-[var(--color-text-secondary)]" data-testid="approval-group-unsent-edits">
+            {tr("An email here has changes you have not sent. Use One at a time to send it or cancel the edit.")}
+          </p>
+        ) : null}
         {uncheckedIds.length > 0 && checkedIds.length > 0 ? (
           <p className="text-[0.72rem] text-[var(--color-card-text-muted)]" data-testid="approval-group-unchecked-note">
             {tCount(uncheckedIds.length, "The unchecked action is declined.", "The {0} unchecked actions are declined.")}

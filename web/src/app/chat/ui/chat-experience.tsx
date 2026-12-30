@@ -84,6 +84,7 @@ import {
   type MemoryProposal,
   type Message,
 } from "./history";
+import { parseEmailEditable } from "./emailEdit";
 import { type ModelPrices } from "@/app/shared/lib/modelCost";
 import {
   mcpAccountOverrides,
@@ -3554,6 +3555,8 @@ export function ChatExperience({
           narrowable?: unknown;
           stoppable?: boolean;
           private_option?: boolean;
+          email_editable?: unknown;
+          frozen_args?: unknown;
         }>;
         resolved_approvals?: Array<{
           approval_id: string;
@@ -3576,6 +3579,7 @@ export function ChatExperience({
           progress?: unknown;
           narrowed?: unknown;
           private_choice?: unknown;
+          email_edit?: unknown;
           stoppable?: boolean;
           stopping?: boolean;
           stopped?: boolean;
@@ -3824,6 +3828,7 @@ export function ChatExperience({
           narrowable: parseApprovalNarrowable(p.narrowable),
           stoppable: p.stoppable === true || undefined,
           privateOption: p.private_option === true || undefined,
+          emailEditable: parseEmailEditable(p.email_editable, p.frozen_args),
         })),
       ];
       const memoryCards: MemoryProposal[] = pendingMemoryProposals.map((p) => ({

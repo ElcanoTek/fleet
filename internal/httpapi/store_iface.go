@@ -313,6 +313,10 @@ type chatStore interface {
 	// ClaimApprovalPrivate approves a pending outbound email card, writing
 	// the person's Private choice in the same claim.
 	ClaimApprovalPrivate(ctx context.Context, userEmail, approvalID, resultText string, private bool) (bool, error)
+	// ClaimApprovalEmailEdited approves a pending outbound email card the
+	// person edited, writing the edits and their Private choice (nil = none
+	// made) in the same claim (docs/APPROVAL-EMAIL-EDIT.md).
+	ClaimApprovalEmailEdited(ctx context.Context, userEmail, approvalID, resultText, emailEditJSON string, private *bool) (bool, error)
 	// MarkApprovalStopRequested records, once, that the person pressed Stop
 	// on a still-executing call (docs/APPROVAL-STOP.md).
 	MarkApprovalStopRequested(ctx context.Context, userEmail, approvalID string) (bool, error)

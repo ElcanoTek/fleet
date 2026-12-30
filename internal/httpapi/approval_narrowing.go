@@ -295,8 +295,13 @@ func requestedNarrowing(a *store.Approval, req approvalRequest) (*approvalNarrow
 // approved. On a won narrowed claim it sets a.NarrowedJSON (execution reads
 // it) and logs the audit line. An outbound email card's Private choice
 // (private, checked by checkRequestedPrivate) is written by its own claim the
-// same way and set on a.PrivateChoice; an email card is never narrowable.
-func (s *Server) claimApproved(ctx context.Context, user, convID string, a *store.Approval, n *approvalNarrowing, private *bool) (bool, error) {
+// same way and set on a.PrivateChoice; an email card is never narrowable. An
+// email the person edited (edit) is claimed with its edits and that choice
+// together (approval_email_edit.go).
+func (s *Server) claimApproved(ctx context.Context, user, convID string, a *store.Approval, n *approvalNarrowing, edit *store.ApprovalEmailEdit, private *bool) (bool, error) {
+	if edit != nil {
+		return s.claimApprovedEmailEdit(ctx, user, convID, a, edit, private)
+	}
 	if private != nil {
 		return s.claimApprovedPrivate(ctx, user, convID, a, *private)
 	}
@@ -391,6 +396,12 @@ func approvalExecutionArgs(a *store.Approval) (map[string]any, *approvalNarrowin
 	var args map[string]any
 	if err := decodeJSONNumbers([]byte(a.ArgsJSON), &args); err != nil {
 		return nil, nil, fmt.Errorf("parse args: %w", err)
+	}
+	if a.EmailEditJSON != "" {
+		// An email the person edited on its card: the staged arguments with
+		// the edited ones laid over them, or nothing at all.
+		args, err := applyEmailEdit(a)
+		return args, nil, err
 	}
 	if a.NarrowedJSON == "" {
 		return args, nil, nil

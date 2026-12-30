@@ -152,6 +152,7 @@ func (s *Server) formatPendingApprovalCards(pending []store.Approval, id string,
 	// Shape pending approvals the same way tool.approval_required
 	// events do, so the frontend reuses its render path.
 	approvals := make([]map[string]any, 0, len(pending))
+	emailCatalog := s.emailEditCatalog()
 	for _, a := range pending {
 		if approvalIndex {
 			approvals = append(approvals, map[string]any{"approval_id": a.ID})
@@ -180,6 +181,8 @@ func (s *Server) formatPendingApprovalCards(pending []store.Approval, id string,
 		withApprovalGroup(card, &a)
 		// The argument frozen at staging that the person may narrow.
 		withApprovalNarrowable(card, &a)
+		// What the person may edit on an outbound email.
+		withApprovalEmailEditable(card, &a, emailCatalog)
 		approvals = append(approvals, card)
 	}
 	return approvals
@@ -452,6 +455,7 @@ func (s *Server) handleConversationApprovalGetWithMode(w http.ResponseWriter, r 
 			card = approvalRequiredEvent(a, a.ArgsJSON, convID, false, s.emailLogoPath())
 		}
 		applyCallNoSessionFlag(card, a.ToolName, a.ArgsJSON, isAutonomousConv)
+		withApprovalEmailEditable(card, a, s.emailEditCatalog())
 		pending = append(pending, card)
 	} else {
 		card := s.approvalClientState(a)
