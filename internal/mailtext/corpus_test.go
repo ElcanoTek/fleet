@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -48,7 +49,7 @@ func (c *corpus) tag(name, content string) string {
 	some("text-align:center", "text-align:right")
 	some("text-decoration:none", "text-decoration:underline")
 	some("font-family:Georgia, 'Times New Roman', serif", "font-family:monospace")
-	if strings.Contains(" p div h1 h2 h3 ul ol li blockquote pre table tr td th hr ", " "+name+" ") {
+	if slices.Contains(blocks, name) {
 		some("margin:0", "margin:0 auto", "margin: 0 0 60px 0", "margin-left:2pt", "margin-top:0")
 		some("padding:0", "padding:4px 60px", "padding-top:12px")
 	}
@@ -154,7 +155,7 @@ func TestCorpus(t *testing.T) {
 		}
 		return complete
 	}
-	fixed := []string{letter}
+	fixed := append(make([]string, 0, 1+len(readRight)), letter)
 	for _, tc := range readRight {
 		fixed = append(fixed, tc.body)
 	}
@@ -163,7 +164,7 @@ func TestCorpus(t *testing.T) {
 			t.Errorf("incomplete: %s", body)
 		}
 	}
-	c := &corpus{r: rand.New(rand.NewPCG(2539, 1))} //nolint:gosec // the same letters every time
+	c := &corpus{r: rand.New(rand.NewPCG(2539, 1))} // the same letters every time
 	left := 0
 	for i := range 500 {
 		body := c.blocks(0)

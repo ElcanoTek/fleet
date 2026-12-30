@@ -1065,7 +1065,7 @@ func TestSlackMessage_OneUnreadableChatDoesNotHoldTheOthers(t *testing.T) {
 	t.Parallel()
 	f := newSlackFixture(t)
 	f.link(slackOwner, "U00OWNER")
-	var chats []string
+	chats := make([]string, 0, 3)
 	for range 3 {
 		conv, err := f.st.CreateConversation(context.Background(), slackOwner, "Budget chat", "victoria", "m1", false)
 		if err != nil {

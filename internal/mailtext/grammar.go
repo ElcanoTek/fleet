@@ -167,44 +167,46 @@ const attributeForm = `\s+[a-zA-Z-]+=(?:"[^"]*"|'[^']*'|[\w.:/#%-]+)`
 
 // read takes in n's attributes; false when one is not in the grammar.
 func (n *node) read(attrs []html.Attribute, standard bool) bool {
-	ok, style := true, ""
+	ok := true
 	got := map[string]string{}
 	for _, a := range attrs {
 		got[a.Key] = a.Val
 	}
-	for key, v := range got {
-		switch {
-		case n.tag == "meta":
-			ok = ok && (key == "charset" && strings.EqualFold(v, "utf-8") && len(got) == 1 ||
-				(key == "name" || key == "content") && got["name"] == "viewport" && isViewport(got["content"]) && len(got) == 2)
-		case key == "style":
-			style = v
-		case key == "lang":
-			ok = ok && isLang(v)
-		case key == "dir":
-			ok = ok && v == "ltr"
-		case key == "href" && n.tag == "a":
-			n.href = strings.TrimSpace(v)
-			ok = ok && isAddress(v)
-		case key == "target" && n.tag == "a":
-			ok = ok && v == "_blank"
-		case key == "rel" && n.tag == "a":
-			ok = ok && isRel(v)
-		case key == "scope" && (n.tag == "th" || n.tag == "td"):
-			ok = ok && isScope(v)
-		case key == "role" && isTablePart(n.tag):
-			ok = ok && v == "presentation"
-		case (key == "border" || key == "cellpadding" || key == "cellspacing") && n.tag == "table":
-			ok = ok && isSpacing(v)
-		default:
-			ok = false
-		}
+	if n.tag == "meta" {
+		return len(got) == 1 && strings.EqualFold(got["charset"], "utf-8") ||
+			len(got) == 2 && got["name"] == "viewport" && isViewport(got["content"])
 	}
+	for key, v := range got {
+		ok = ok && (key == "style" || n.takes(key, v))
+	}
+	n.href = strings.TrimSpace(got["href"])
 	n.numbered = n.tag == "ol"
 	if n.tag == "table" && !standard {
 		n.px = min(n.px, 16) // without a doctype a table starts again at 16
 	}
-	return n.style(style) && ok
+	return n.style(got["style"]) && ok
+}
+
+func (n *node) takes(key, v string) bool {
+	switch key {
+	case "lang":
+		return isLang(v)
+	case "dir":
+		return v == "ltr"
+	case "href":
+		return n.tag == "a" && isAddress(v)
+	case "target":
+		return n.tag == "a" && v == "_blank"
+	case "rel":
+		return n.tag == "a" && isRel(v)
+	case "scope":
+		return (n.tag == "th" || n.tag == "td") && isScope(v)
+	case "role":
+		return isTablePart(n.tag) && v == "presentation"
+	case "border", "cellpadding", "cellspacing":
+		return n.tag == "table" && isSpacing(v)
+	}
+	return false
 }
 
 // ── Styles ───────────────────────────────────────────────────────────────

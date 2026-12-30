@@ -171,14 +171,15 @@ func (s *Server) messengerCard(ch messenger.Channel, a *store.Approval, in messe
 			return v
 		}
 	}
-	if waiting && !messengerCanApprove(a) {
+	switch {
+	case waiting && !messengerCanApprove(a):
 		notes = append(notes, say("needs_fleet"))
 		if v := finish(full, false, notes...); content.complete && ch.Fits(v.msg) {
 			return v
 		}
-	} else if waiting {
+	case waiting:
 		notes = append(notes, say("partial"))
-	} else if content.complete {
+	case content.complete:
 		notes = append(notes, say("shortened"))
 	}
 	short := full
