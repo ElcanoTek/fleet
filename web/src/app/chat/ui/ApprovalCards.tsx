@@ -650,7 +650,7 @@ export function ApprovalCard({
       <>
         {approval.emailGrantHeld ? <EmailGrantHeld /> : null}
         {grantChoices ? (
-          <EmailGrantPicker choices={grantChoices} pick={grantPick} onPick={setGrantPick} disabled={submitting !== null} />
+          <EmailGrantPicker choices={grantChoices} pick={grantPick} onPick={(pick) => submitting === null && setGrantPick(pick)} />
         ) : grantPossible ? (
           <EmailGrantNotWithPrivate />
         ) : null}

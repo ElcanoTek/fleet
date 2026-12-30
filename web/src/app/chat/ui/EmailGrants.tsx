@@ -55,12 +55,10 @@ export function EmailGrantPicker({
   choices,
   pick,
   onPick,
-  disabled,
 }: {
   choices: NonNullable<ReturnType<typeof emailGrantChoices>>;
   pick: EmailGrantPick;
   onPick: (pick: EmailGrantPick) => void;
-  disabled: boolean;
 }) {
   const id = useId();
   const on = pickedEmailGrant(choices, pick) !== undefined;
@@ -72,7 +70,6 @@ export function EmailGrantPicker({
           id={id}
           data-testid="email-grant-on"
           checked={on}
-          disabled={disabled}
           onCheckedChange={(v) => onPick(v === true ? options[0] : "off")}
         />
         <Label htmlFor={id} className="text-[0.75rem] font-normal text-[var(--color-text-secondary)]">
@@ -84,7 +81,6 @@ export function EmailGrantPicker({
           <RadioGroup
             value={pick}
             onValueChange={(v) => onPick(v as EmailGrantPick)}
-            disabled={disabled}
             aria-label={tr("Don't ask again in this chat for these recipients")}
             className="gap-1.5"
           >
