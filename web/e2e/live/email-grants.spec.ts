@@ -39,6 +39,9 @@ async function idle(page: Page, id: string) {
   await expect
     .poll(async () => ((await (await page.request.get(`/api/conversations/${id}/inflight`)).json()) as { inflight: boolean }).inflight, { timeout: 60_000 })
     .toBe(false);
+  // The tab hears of the end a moment later. A message typed before that is
+  // sent as an addition to a turn the server has already ended.
+  await expect(page.getByRole("button", { name: "Stop generating" })).toHaveCount(0);
 }
 
 /** The finished reply gains its action row, which moves the card: a press in

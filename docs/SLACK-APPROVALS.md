@@ -116,7 +116,7 @@ and follow it when Settings is opened in another one.
 
 | Card | Message | Approve |
 |---|---|---|
-| Email with its text in the call | To, Cc, Bcc, From, subject, the whole body, the names of the attachments, every other argument | yes, for plain text and for a plain letter in HTML |
+| Email with its text in the call | To, Cc, Bcc, From, subject, the whole body, the names of the attachments, every other argument | yes, for plain text and for HTML without any styling |
 | Shell command | the whole command and every other argument | yes |
 | Connector call | the readable card when the connector provides one, and always every argument by name | yes |
 | Any of these that does not fit | the start of it, and a note | no |
@@ -128,44 +128,31 @@ on it, by fleet's label or by its own name, or there is no Approve. The buttons
 carry a fingerprint of the call they were drawn for, and a press counts only
 while the card still has it.
 
-- **HTML emails** are shown as text. Approve is there only for a plain letter:
-  words in paragraphs, headings, lists, links and simple tables, dark letters on
-  the white they come on, with ordinary fonts, sizes and spacing. fleet does not
-  work out how a design would look. It accepts a short list of tags, attributes
-  and style values (`internal/mailtext/grammar.go`), and one thing outside it
-  takes Approve away. So an email with a colour behind the text, a picture, a
-  button, a style sheet, a `class`, struck-out words, raised or lowered letters,
-  pale letters such as `#999`, a comment or a tag left open is approved in fleet.
-  Most designed newsletters are of that kind, and so is a table with a shaded
-  head.
-- **Empty space can mislead too**, so it is added up over everything between two
-  words, and between a word and the edge of the page (`internal/mailtext/mailtext.go`).
-  Approve goes away when there is
-  - more than 160 px on the two sides of a word together, more than 200 px or
-    three breaks, lines or empty blocks between two words, or more than three
-    hard spaces;
-  - less than 8 px of padding between two cells of a row (12 px without a line
-    between them, and more for large letters), too little between a word and a
-    line that stands beside it, a cell in such a row with a line break or a block in it, or a table or a
-    word that is wider than an 800 px page;
-  - less room than one letter's height with a line between the cells, or one and a
-    half without, in a table that is too wide for one line on a phone: there the
-    cells stand beside each other as columns;
-  - less than 18 px or more than 60 px for the markers of a list, or no room for
-    its longest number;
-  - a word smaller than 0.8 or larger than 1.25 times its paragraph.
-- **How a letter reads in Slack.** A link has its address beside it. Only one
-  that shows its own address, with a space or a line end on both sides, stands
-  alone. The cells of a table row are separated by `|`, and an empty one is `—`.
-  A hard space is a space; any other special space takes Approve away. A note
-  says that formatting is not shown.
-- **An email that does not say whether it is HTML** and contains tags or comments
-  comes without Approve, and so does one of a type fleet does not know.
-- **How this is tested.** `web/e2e/live/mail-text.spec.ts` makes thousands of
-  letters at random from more than the grammar allows, lays out the ones fleet
-  accepts in Chromium, 360 and 800 px wide, and compares the whole text and
-  measures room, sizes and overlaps. Other mail programs are not measured; where
-  they are known to differ (no doctype), both ways have to pass.
+- **HTML emails** are shown as text. Approve is there only when nothing in the
+  email says how it looks: paragraphs, line breaks, bold, italics, headings
+  (`h1` to `h4`), lists and links, and no attribute but a link's address
+  (`internal/mailtext`). Every mail program draws those the same way, so the
+  words and their order are the ones in the message. A style, a class, a colour,
+  a font, a table, a picture, a comment, a doctype or any other tag takes Approve
+  away, and so does a tag that is not closed. Most designed emails and every
+  email with a table are approved in fleet. There is no list of harmless styles
+  on purpose: earlier versions had one, and reviews kept finding emails that kept
+  to it and still misled.
+- **How an HTML email reads in Slack.** A link has its address beside it, unless
+  it shows that address itself. Lists keep their numbers and bullets. Hard spaces
+  stay as they are. A note says that formatting is not shown.
+- **What else takes Approve away from an email:**
+  - ten or more line breaks in a row, or, in HTML, more than 50 letters in a row
+    without a place to break the line: a word after them could be missed;
+  - in HTML, letters of a script written from right to left, such as Hebrew and
+    Arabic: the order of the numbers between them depends on the program;
+  - text that goes on right after a link, as in `$1` + `0` + `00`;
+  - tags in an email that says it is plain text, since some senders send it as
+    HTML all the same;
+  - in an email that does not say which of the two it is, anything that HTML
+    would read as another text, such as `<not>` or `&pound;`. Its line breaks
+    are shown as plain text has them;
+  - a type fleet does not know.
 - **Attachments** are listed by the name the recipient sees and, when it is
   another, the file, with its size while the card waits:
   `Invoice.pdf (hr/salaries.xlsx, 12.4 KB)`. **What is in a file is neither shown
@@ -249,8 +236,8 @@ message.
 
 - `internal/messenger` is the contract between approvals and a chat app, and
   the message texts in 18 languages. `internal/slackapp` is Slack and knows
-  nothing about approvals. `internal/mailtext` turns an HTML letter into text;
-  `web/e2e/live/mail-text.spec.ts` compares a few hundred with what Chromium shows.
+  nothing about approvals. `internal/mailtext` turns an unstyled HTML email
+  into text.
   `internal/httpapi/approval_messenger*.go` decides who gets what and what a
   press does. A second app is another
   `messenger.Channel`.

@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"html"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -315,6 +316,19 @@ func (c *messengerContent) arg(key, label, value string) {
 	c.shown[key] = true
 }
 
+// emptyStretch is so much empty space that a reader may take what is above it
+// for the whole email.
+var emptyStretch = regexp.MustCompile(`(?:\n[\pZ\t\r]*){10}`)
+
+// tagStart is what HTML reads as the beginning of a tag or a comment.
+var tagStart = regexp.MustCompile(`<[A-Za-z/!?]`)
+
+// readsOtherwiseAsHTML reports whether words of a plain text would be lost or
+// changed if it were sent as HTML.
+func readsOtherwiseAsHTML(s string) bool {
+	return tagStart.MatchString(s) || html.UnescapeString(s) != s
+}
+
 func (c *messengerContent) email(convID string, args map[string]any, say func(string, ...string) string) {
 	take := func(key, label string, format func(any) string) {
 		if v, ok := args[key]; ok {
@@ -336,21 +350,24 @@ func (c *messengerContent) email(convID string, args map[string]any, say func(st
 	if args["content_type"] == nil {
 		kind = ""
 	}
-	kind = strings.TrimSuffix(kind, ";charset=utf-8")
-	switch {
-	case strings.HasPrefix(kind, "text/html") || kind == "html" || (kind == "" && (mailtext.HasMarkup(body) || sniffContentType(body) == "text/html")):
-		c.htmlBody = true
-		text, whole := mailtext.FromHTML(body)
-		// With markup and no kind it is not known how it will be sent.
-		if !whole || text == "" || (kind != "text/html" && kind != "html") {
-			c.complete = false
-		}
-		body = text
-	case kind == "text/plain" || kind == "plain":
-	case kind == "":
+	format, _ := emailBodyFormat(kind, body)
+	c.htmlBody = format == emailBodyHTML
+	whole := true
+	if c.htmlBody {
+		// One that has tags and says it is plain text may go out as either.
+		body, whole = mailtext.FromHTML(body)
+	}
+	switch strings.TrimSuffix(kind, ";charset=utf-8") {
+	case "text/html", "html":
+	case "text/plain", "plain":
+		whole = whole && !c.htmlBody
+	case "":
+		// How it will be sent is not known: as HTML it has to read the same.
+		whole = whole && (c.htmlBody || !readsOtherwiseAsHTML(body))
 	default:
-		// A kind fleet does not know: the recipient may read something else than
-		// this.
+		whole = false // the recipient may read something else than this
+	}
+	if !whole || emptyStretch.MatchString(body) {
 		c.complete = false
 	}
 	c.arg("content", say("body"), body)
