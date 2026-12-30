@@ -368,38 +368,6 @@ Three things affect when a patrol or timer runs:
   delay again when you resume it: a 2-hour timer paused with 30 minutes left
   runs 2 hours after you resume it.
 
-#### When a patrol goes wrong
-
-A run **fails** when it ends in an error, reaches its time or cost limit, or
-cannot start. It finishes **with a problem** when it had to go without a
-connector you need to sign in to again. Skipping a run, pressing **Stop**, a
-waiting approval card and a server restart are not failures.
-
-You are told once, on the first bad run after a good one, not on every run:
-
-- **On the Patrols page and in the Patrol bar**, always: a red or amber dot and
-  the reason, with **Sign in again** when a connector needs
-  it. **Patrols** in the sidebar shows how many need attention until you look
-  at them.
-- **As a browser notification**, if you turned those on.
-- **By email**, if your deployment sends email. These are in English.
-
-The notification and the email say which patrol and the reason in one short
-sentence, never what the run wrote. **Settings → General → Patrol alerts**
-turns both off; it is there when your deployment can send either.
-
-After **3 failed runs in a row** Fleet pauses a recurring patrol and tells you
-once more. The Patrol bar then says why, beside **Resume** (a hidden bar comes
-back for this). When the runs fail for a reason that usually passes, such as
-the AI model not answering, Fleet waits until they have failed for 6 hours, so
-a short outage does not pause a patrol that runs every few minutes. A failed
-**Run now** tells you but does not count towards the pause. Fix the cause,
-press **Resume**, and the count starts again. A timer runs once, so it can tell
-you that it failed, but there is nothing to pause.
-
-A run that finishes counts as a good one even when the assistant's answer says
-it could not find something, so read what it writes now and then.
-
 Click the clock (or open **More options** → **Patrol & schedule**, at any
 width) to open **Patrols & timers**, which lists every patrol and timer
 in the chat with **Run now** and **Pause / Resume**. Expand one to change the
@@ -444,6 +412,38 @@ A patrol runs as the chat's persona, so a persona of your own — a digital twin
 say — can keep watch for you: press **Start patrol** on one of its suggested
 patrols in **Settings → Personas** (see
 [Your own personas and digital twin](#your-own-personas-and-digital-twin)).
+
+### When a patrol goes wrong
+
+A run **fails** when it ends in an error, reaches its time or cost limit, or
+cannot start. It finishes **with a problem** when it had to go without a
+connector you need to sign in to again. Skipping a run, pressing **Stop**, a
+waiting approval card and a server restart are not failures.
+
+You are told once, on the first bad run after a good one, not on every run:
+
+- **On the Patrols page and in the Patrol bar**, always: a red or amber dot and
+  the reason, with **Sign in again** when a connector needs
+  it. **Patrols** in the sidebar shows how many need attention until you look
+  at them.
+- **As a browser notification**, if you turned those on.
+- **By email**, if your deployment sends email. These are in English.
+
+The notification and the email say which patrol and the reason in one short
+sentence, never what the run wrote. **Settings → General → Patrol alerts**
+turns both off; it is there when your deployment can send either.
+
+After **3 failed runs in a row** Fleet pauses a recurring patrol and tells you
+once more. The Patrol bar then says why, beside **Resume** (a hidden bar comes
+back for this). When the runs fail for a reason that usually passes, such as
+the AI model not answering, Fleet waits until they have failed for 6 hours, so
+a short outage does not pause a patrol that runs every few minutes. A failed
+**Run now** tells you but does not count towards the pause. Fix the cause,
+press **Resume**, and the count starts again. A timer runs once, so it can tell
+you that it failed, but there is nothing to pause.
+
+A run that finishes counts as a good one even when the assistant's answer says
+it could not find something, so read what it writes now and then.
 
 ### What a patrol run rereads
 
