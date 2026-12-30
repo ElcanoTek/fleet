@@ -401,12 +401,23 @@ the same person or key and window replaces the old one and re-arms its alert.
   bound. The alert uses the deployment's notifications (email or webhook,
   when your operator set them up) and, for a user budget, reaches the person
   as a browser notification if they turned those on (see the Chat guide).
-- At the **hard** bound, new background tasks for that person or key are
-  refused until the window rolls over: creating one, **Run now** on an
-  existing task (it starts a fresh copy) and scheduling one from a chat. Chat
-  itself, patrols included, is not stopped. A task already created still
-  runs, and runs that start without anyone creating them, such as the next
-  run of a recurring task, are not checked.
+- At the **hard** bound, new work stops until the window ends or you raise the
+  bound. **Hard limit stops** says which work:
+  - **Everything** (what a new budget does unless you choose otherwise): that
+    person's new chat messages, patrols, timers, scheduled and recurring runs,
+    runs that a webhook or email starts, and new tasks. For an API key, the
+    tasks created with it and their runs. A message is refused and stays in the
+    composer; a queued one waits; a patrol or recurring task skips that run and
+    goes on at its next time; a timer or one-time task waits and then runs.
+  - **New tasks only**: creating a task, **Run now** on an existing task (it
+    starts a fresh copy) and scheduling one from a chat. Chat, patrols and
+    tasks that already exist go on. Budgets from before this choice existed
+    work this way; **Stop everything** beside one changes it.
+
+  Work that is already running is never cut off, so spending can end a little
+  above the bound. Reading, stopping, approving and declining always work. By
+  default the person gets one message per window when the bound first holds
+  something they are not watching.
 - A hard bound never goes above the deployment's per-run ceilings (**Per-run
   cost ceiling** and **Per-run token ceiling** under **Settings → Admin →
   Features**), even though those cap a single run and a budget covers a whole
@@ -414,7 +425,9 @@ the same person or key and window replaces the old one and re-arms its alert.
   **clamped from**.
 
 Each budget's **Status** is **ok**, **alerted** (this window's soft alert has
-gone out) or **exhausted** (hard bound reached). **Delete** removes it at once.
+gone out) or **exhausted** (hard bound reached). An exhausted budget also says
+until when, and, if it stops everything, what is waiting or skipped now.
+**Delete** removes it at once, and what it held goes on.
 
 ## 3. What a task is made of
 

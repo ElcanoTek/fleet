@@ -3,6 +3,7 @@ package admincli
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -79,10 +80,29 @@ func TestSchedBudgetCreateRequiresExistingPrincipal(t *testing.T) {
 	}
 	principals := map[string]bool{}
 	for _, b := range got {
+		if b.Stops != models.BudgetStopsEverything {
+			t.Errorf("%s stops %q, want everything when --stops is left out", b.PrincipalID, b.Stops)
+		}
 		principals[b.PrincipalID] = true
 	}
 	if len(got) != 2 || !principals["alice@budget.test"] || !principals[key.KeyID] {
 		t.Fatalf("saved principals = %v, want alice@budget.test and %s", principals, key.KeyID)
+	}
+
+	// --stops narrows it, saving again without the flag keeps that, and an
+	// unknown value is refused.
+	base := []string{"--scope", "key", "--principal", key.KeyID, "--window", "day", "--hard-usd", "2"}
+	for _, step := range []struct {
+		extra []string
+		code  int
+	}{{[]string{"--stops", "new_tasks"}, 0}, {nil, 0}, {[]string{"--stops", "chat"}, 2}} {
+		if code := schedBudgetCreate(append(slices.Clone(base), step.extra...)); code != step.code {
+			t.Errorf("%v: exit %d, want %d", step.extra, code, step.code)
+		}
+		saved, err := sched.BudgetsFor(ctx, "", key.KeyID)
+		if err != nil || len(saved) != 1 || saved[0].Stops != models.BudgetStopsNewTasks {
+			t.Errorf("after %v: %+v, %v; want new_tasks", step.extra, saved, err)
+		}
 	}
 }
 

@@ -738,7 +738,9 @@ you are using, even while the tab is in the background. By default you get one
 when a task you created finishes, when an action in one of your chats needs your
 approval, and, if your account has a usage budget, when you try to create a
 task while your spending is past its soft limit (**⚠ Budget alert**: it is
-checked then, not the moment spending crosses the limit). You also get one when
+checked then, not the moment spending crosses the limit), and once when
+[your budget's limit](#when-your-budget-reaches-its-limit) first holds
+something you are not watching. You also get one when
 [a patrol goes wrong](#when-a-patrol-goes-wrong), and
 [Cards that ask for a decision](#6-cards-that-ask-for-a-decision) describes the
 others. The browser asks for permission the first time. An alert shows only a
@@ -2627,6 +2629,7 @@ row below.
 | Nothing at all for a while | A model that reasons before it writes can be silent for a minute or more, and that is not a fault. By default the platform gives a model about a minute and a quarter to start. If it still has not started, you will see **Retrying** while the platform tries again by itself, and your deployment may try a backup model after that — which usually just answers, with nothing more for you to do. If the last attempt also never starts, a card says the model did not start responding. Retry from the card, or pick a different model. |
 | **Turn failed** | The turn did not complete. The reply or the banner says why when it can. On the latest turn, or a message of yours that never reached the server, **Retry** resends it; it is not offered when that turn was a patrol run, an automatic continue, a message from an administrator or a teammate's message in a Multiplayer chat, so send a new message instead. If it fails the same way twice, change something: the model, the ask, or the attachment. |
 | *"The workspace is at capacity right now"* | Every agent this workspace can run at once is busy, usually because several scheduled tasks start at the same time. The indicator above your account menu is red when this is the case, and a strip along the top of the message box says so. Wait a minute and send the message again. If it happens often, ask whoever owns the scheduled tasks to start them at different times. |
+| *"The budget of … has reached its limit"* | Your administrator gave you a spending limit and it is used up. Nothing was sent, and your text is still in the message box. See [below](#when-your-budget-reaches-its-limit). |
 | **Out of credits** | The deployment's API key has run out of credits or reached its spend limit. Top up the API key, or use **Contact licensing@elcanotek.com** on the card to add credits, then press **Retry**. |
 | Reply seems to stop | On a phone that locked, or a laptop that slept, the screen can lose the connection while the assistant keeps working. Wait a few seconds after the connection is back: the page re-checks by itself and either resumes the live stream or drops in the finished reply. If the turn had already failed while you were away, the page says what went wrong and offers **Retry** — or **Pick a different model**, when that is what the turn needed. After a long outage those checks space themselves out, so clicking back into the tab prompts one straight away. Refresh only if it is still stuck after that. The work was never lost either way. |
 | A notice at the top: **… was updated** | A newer version of the app has been released since this page loaded. Press **Reload** when it suits you, or dismiss the notice with **×**. It never reloads the page by itself. The same notice appears on every page of the app, and also when the app is added to an iPhone or iPad Home Screen, where there is no reload button of its own. |
@@ -2648,6 +2651,33 @@ including what every tool returned, so nothing needs re-describing and there is
 no option to forget. (**Include the agent's work** is offered on the two
 readable formats, which leave it out by default; Raw data does not show the
 checkbox because it never omits anything.)
+
+### When your budget reaches its limit
+
+An administrator can give a person a budget per day, week or month. If yours
+stops everything at its limit, then until it opens again:
+
+- A new message is not sent. It stays in the message box, and the line above it
+  says whose budget it is and when it opens. **Edit** and **Retry** leave the
+  chat as it was.
+- A message already waiting in the queue keeps its place and says until when it
+  waits. You can still remove it.
+- Your patrols skip their runs, and **Recent runs** says **Skipped: the budget
+  had reached its limit**. That does not count as a failure. A timer waits.
+- Your scheduled tasks do not start.
+
+A reply that is already being written is finished. You can still read, press
+**Stop**, approve and decline: an approved action runs, and the assistant's next
+reply waits.
+
+When the budget opens, or an administrator raises the limit, waiting messages,
+timers and patrols go on by themselves, one chat at a time. A message that was
+not sent is yours to send again. You are told once per window when the limit
+first holds something you are not watching: by email if your deployment sends
+email, and as a browser notification if you turned those on.
+
+In a Multiplayer chat each message counts towards the budget of the person who
+sent it, so one person's limit does not stop the others.
 
 ## 12. Working conventions
 

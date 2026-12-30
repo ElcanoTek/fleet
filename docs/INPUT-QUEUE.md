@@ -332,6 +332,14 @@ queries additionally order by `created_at, id`, so databases upgraded from the
 pre-index schema retain deterministic behavior while migration 046 normalizes
 any legacy ties.
 
+**A row a budget holds.** When a row is about to run and its sender's budget
+is at its limit ([BUDGETS.md](BUDGETS.md)), it goes back to its place marked
+with `budget_held_until`, with the sender's other rows in that chat. The drain
+passes over held rows, so another participant's go on. The scheduler's pass
+releases them once the budget opens. **Send now** on a held row asks the budget
+again; removing it always works. A new message is not queued at the limit: it
+is refused with 402 and stays in the composer.
+
 ## Getting a drained turn onto the screen
 
 The drain is server-side and the client is not subscribed to it: the finishing

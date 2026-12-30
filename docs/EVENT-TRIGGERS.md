@@ -24,6 +24,11 @@ signed message and DNS). Each accepted email spawns one governed run cloned from
 the trigger's template task — the same one-shot run the webhook path spawns, going
 through the same `agentcore.Run` governed loop.
 
+A trigger whose template belongs to a person or key with a budget that stops
+everything, at its limit, answers **402** with `Retry-After` and records
+nothing, so the same message sent again later runs ([BUDGETS.md](BUDGETS.md)).
+The webhook trigger does the same.
+
 ### Normalized payload
 
 ```json

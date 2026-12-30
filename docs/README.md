@@ -305,6 +305,7 @@ above fails otherwise.
 - [`CHAT-CLIPBOARD-FORMATTING.md`](CHAT-CLIPBOARD-FORMATTING.md) — Chat clipboard formatting: stripping background highlight and theme CSS on copy, rich reply Copy with plain-text fallback
 - [`CHAT-EXPORT.md`](CHAT-EXPORT.md) — Downloading a chat
 - [`CHAT-PATROLS.md`](CHAT-PATROLS.md) — In-Chat Patrols & Timers (`chat_patrol`); a waiting approval card does not hold a scheduled run, and the run is told which cards are waiting ([ADR-0120](adr/0120-a-waiting-approval-card-does-not-hold-a-scheduled-run.md))
+- [`BUDGETS.md`](BUDGETS.md) — budgets whose hard limit also stops chats, patrols and recurring runs: what is refused, held or skipped, how it goes on, and how far spend can pass the limit
 - [`PATROL-ALERTS.md`](PATROL-ALERTS.md) — how each patrol run ended, the alert to its person when runs start going wrong (app, browser notification, email), and the pause after three failures in a row
 - [`PATROL-COST-CONTROLS.md`](PATROL-COST-CONTROLS.md) — what a chat patrol is sent when it wakes after an hour or more: the carry-forward record or shortened old results, the per-patrol `full_history` opt-out, the calibrated size estimate, and summaries that reuse the prompt cache
 - [`CHAT-TRANSFER.md`](CHAT-TRANSFER.md) — Transferring a chat, with its dashboard and patrols, to another person
