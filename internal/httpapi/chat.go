@@ -145,6 +145,12 @@ type chatRequest struct {
 	// behindHeld: the sender has inputs in this chat that a budget held, so
 	// this one goes behind them (goBehindHeld). Server-set only.
 	behindHeld bool
+	// webUI: a signed-in person's browser sent it (fromWebUI), not an API key
+	// or another client. Server-set only.
+	webUI bool
+	// resumeGrantsApply, on a resume: the turns it carries on could use the
+	// chat's email grants (store.InputQueueRow.GrantsApply). Server-set only.
+	resumeGrantsApply bool
 }
 
 // typedByUser reports a turn whose message a signed-in person wrote for the
@@ -422,7 +428,7 @@ func (s *Server) postChat(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	req.showsAutoSaveNotice = clientShowsAutoSaveNotice(r)
+	req.showsAutoSaveNotice, req.webUI = clientShowsAutoSaveNotice(r), fromWebUI(r)
 	// Judged without U+0000, which the stored text loses: a message of nothing
 	// but 0x00 bytes is empty.
 	if strings.TrimSpace(pgtext.Content(req.Message)) == "" {
@@ -829,6 +835,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, user string, 
 		return true
 	}
 	steer := newSteerMailbox(s.store, user, conv.ID, "", nil)
+	steer.emailGrants.Store(req.mayUseEmailGrants())
 	steer.owner = conv.UserEmail
 	if !s.revalidateMultiplayerTurnAccess(reqCtx, user, conv, steer, queued, releaseSlot, fail) {
 		return true
@@ -1507,6 +1514,9 @@ func (s *Server) runTurnAsync(
 	turnCtx, turnPersona, personaLayer, turnStager, availableOptional, senderEmail, injectedContext := s.prepareTurnExecutionContext(
 		turnCtx, conv, user, inputKind, userInput, injectedContext, buf, commits.hasCommittedUser,
 	)
+	if steer != nil { // a webhook turn has none: it asks about every email
+		turnStager.mayUseEmailGrants = steer.emailGrants.Load
+	}
 	// The model the turn runs on, kept for its spend row: conv.Model can be
 	// changed for the chat's next turn while this one runs.
 	turnModel := conv.Model

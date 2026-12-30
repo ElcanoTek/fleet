@@ -61,7 +61,9 @@ high-consequence gates.
      carrying out an administrator's message, or a resume continuing one, is
      not the owner's patrol even in a chat that has one
      (`isPatrolOrPatrolResume`, ADR-0115), so its email to the owner stages a
-     card too.
+     card too. In every mode, an email whose recipients the owner chose not to
+     be asked about in this chat goes without one too
+     ([`EMAIL-GRANTS.md`](EMAIL-GRANTS.md)).
    - **Auto-approve (`auto`)**: applies to executable critical tools eligible
      for session pre-approval (`SessionApprovalAllowed(toolName)`), emitting
      `tool.auto_resolved` (`via: "conversation_auto_approve"`).
@@ -98,7 +100,8 @@ high-consequence gates.
        (for example, destructive resource-deletion or external vendor-messaging
        tools declared by a deployment bundle).
      - External outbound messages and shared email templates: non-self
-       `send_email` / `send_template_email`, `save_email_template` /
+       `send_email` (unless every recipient is allowed in this chat,
+       [`EMAIL-GRANTS.md`](EMAIL-GRANTS.md)) and `send_template_email`, `save_email_template` /
        `delete_email_template`, and Microsoft 365
        mail/chat/channel/calendar/sharing/rules/batch tools.
      - Privilege-persistence & untrusted-server floor: `schedule_task`,

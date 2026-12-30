@@ -45,6 +45,9 @@
 //
 // An "[[quote:TEXT]]" marker answers with the earlier line of the conversation
 // that holds TEXT, so a spec can check what the model was sent.
+//
+// An "[[mail:ADDRESSES]]" marker sends one email per message that carries it,
+// so a spec can have the same chat email different people, turn after turn.
 package fakellm
 
 import (
@@ -156,6 +159,14 @@ var echoMarker = regexp.MustCompile(`\[\[echo:([^\]]+)\]\]`)
 // outcome, say). The reply starts with FAKELLM_QUOTE, so it cannot be mistaken
 // for the same text elsewhere on the page.
 var quoteMarker = regexp.MustCompile(`\[\[quote:([^\]]+)\]\]`)
+
+// mailMarker matches "[[mail:to]]" or "[[mail:to cc:copy]]", with commas
+// between addresses, and with " odd" at the end for a subject that has a line
+// break in it. The turn whose message carries it calls send_email on the
+// live suite's mail connector (cmd/fake-mail) once, then answers with
+// FAKELLM_MAIL_DONE; a turn after it that carries none (fleet's own turn after
+// an approval) only answers.
+var mailMarker = regexp.MustCompile(`\[\[mail:([^\] ]+)(?: cc:([^\] ]+))?( odd)?\]\]`)
 
 // Server is the configured fake. It is safe for concurrent use.
 type Server struct {
@@ -317,6 +328,10 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	name, sc := s.selectScenario(req.Messages)
+	turn := assistantTurns(req.Messages)
+	if mail, ok := mailScenario(req.Messages); ok && req.Stream { // not the chat's title
+		name, sc, turn = "__mail__", mail, 0
+	}
 	s.mu.Lock()
 	s.hits[name]++
 	if len(req.Tools) > 0 {
@@ -333,7 +348,6 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 
-	turn := assistantTurns(req.Messages)
 	step := stepForTurn(sc, turn)
 	if !req.Stream && sc.NonStreaming != nil {
 		step = *sc.NonStreaming
@@ -435,6 +449,40 @@ func quoteText(msgs []chatMessage) (string, bool) {
 		return found, true
 	}
 	return "", false
+}
+
+// mailScenario is what a mailMarker asks for next: the email while nothing has
+// followed the message that carries it, and the closing text from then on.
+func mailScenario(msgs []chatMessage) (Scenario, bool) {
+	var mt []string
+	asked := 0
+	last := false
+	for i, m := range msgs {
+		found := mailMarker.FindStringSubmatch(contentText(m.Content))
+		switch {
+		case m.Role == "user" && found != nil:
+			mt, asked, last = found, i, true
+		case m.Role != "system":
+			last = false
+		}
+	}
+	if mt == nil {
+		return Scenario{}, false
+	}
+	if !last {
+		return Scenario{Steps: []Step{TextStep("FAKELLM_MAIL_DONE")}}, true
+	}
+	args := map[string]any{"to_email": mt[1], "subject": "Weekly numbers", "content": "Hello,\n\nAll went well this week."}
+	if mt[2] != "" {
+		args["cc_emails"] = strings.Split(mt[2], ",")
+	}
+	if mt[3] != "" {
+		args["subject"] = "Weekly numbers\r\nBcc: eve@else.example"
+	}
+	raw, _ := json.Marshal(args)
+	return Scenario{Steps: []Step{ToolStep(ToolCall{
+		ID: fmt.Sprintf("call_mail_%d", asked), Name: "mcp_fakemail_send_email", Arguments: string(raw),
+	})}}, true
 }
 
 func (s *Server) defaultScenario() Scenario {

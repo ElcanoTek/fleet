@@ -1,0 +1,218 @@
+[
+  {
+    "text": "ann@client.example",
+    "address": "ann@client.example"
+  },
+  {
+    "text": " Ann.B+x@CLIENT.example ",
+    "address": "ann.b+x@client.example"
+  },
+  {
+    "text": "o'neil@mail.client.co.uk",
+    "address": "o'neil@mail.client.co.uk"
+  },
+  {
+    "text": "a@b-c.example",
+    "address": "a@b-c.example"
+  },
+  {
+    "text": "ann@client.example.",
+    "address": ""
+  },
+  {
+    "text": "Ann <ann@client.example>",
+    "address": ""
+  },
+  {
+    "text": "<ann@client.example>",
+    "address": ""
+  },
+  {
+    "text": "\"ann\"@client.example",
+    "address": ""
+  },
+  {
+    "text": "ann@client.example(x)",
+    "address": ""
+  },
+  {
+    "text": "ann@@client.example",
+    "address": ""
+  },
+  {
+    "text": "ann@evil.example@client.x",
+    "address": ""
+  },
+  {
+    "text": "ann client@x.example",
+    "address": ""
+  },
+  {
+    "text": "ann@client",
+    "address": ""
+  },
+  {
+    "text": "ann@.example",
+    "address": ""
+  },
+  {
+    "text": "ann@client..example",
+    "address": ""
+  },
+  {
+    "text": "ann@-client.example",
+    "address": ""
+  },
+  {
+    "text": "ann@[192.0.2.1]",
+    "address": ""
+  },
+  {
+    "text": "ann@192.0.2.1",
+    "address": ""
+  },
+  {
+    "text": "ann@xn--clent-l1a.example",
+    "address": ""
+  },
+  {
+    "text": "ann@cli\u0435nt.example",
+    "address": ""
+  },
+  {
+    "text": "\u00e4nn@client.example",
+    "address": ""
+  },
+  {
+    "text": "ann@client.example\n",
+    "address": ""
+  },
+  {
+    "text": "ann@client.example\u200b",
+    "address": ""
+  },
+  {
+    "text": "\tann@client.example",
+    "address": ""
+  },
+  {
+    "text": ".ann@client.example",
+    "address": ""
+  },
+  {
+    "text": "a..b@client.example",
+    "address": ""
+  },
+  {
+    "text": "mailto:ann@client.example",
+    "address": ""
+  },
+  {
+    "text": "@client.example",
+    "address": ""
+  },
+  {
+    "text": "ann",
+    "address": ""
+  },
+  {
+    "text": "",
+    "address": ""
+  },
+  {
+    "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@client.example",
+    "address": ""
+  },
+  {
+    "text": "a_b-c+d.e'f@client.example",
+    "address": "a_b-c+d.e'f@client.example"
+  },
+  {
+    "text": "=?utf-8?q?ann?=@client.example",
+    "address": ""
+  },
+  {
+    "text": "eve%evil.example@client.example",
+    "address": ""
+  },
+  {
+    "text": "evil.example!eve@client.example",
+    "address": ""
+  },
+  {
+    "text": "a=b@client.example",
+    "address": ""
+  },
+  {
+    "text": "a/b@client.example",
+    "address": ""
+  },
+  {
+    "text": "ann#1@client.example",
+    "address": ""
+  },
+  {
+    "text": "a&b@client.example",
+    "address": ""
+  },
+  {
+    "text": "{ann}@client.example",
+    "address": ""
+  },
+  {
+    "text": "a|b@client.example",
+    "address": ""
+  },
+  {
+    "text": "ann`@client.example",
+    "address": ""
+  },
+  {
+    "text": "$ann@client.example",
+    "address": ""
+  },
+  {
+    "text": "~ann@client.example",
+    "address": ""
+  },
+  {
+    "text": "a*@client.example",
+    "address": ""
+  },
+  {
+    "text": "a^b@client.example",
+    "address": ""
+  },
+  {
+    "text": "ann.@client.example",
+    "address": ""
+  },
+  {
+    "text": "ann@client.123",
+    "address": ""
+  },
+  {
+    "text": "ann@ab--cd.example",
+    "address": ""
+  },
+  {
+    "text": "ann@client-.example",
+    "address": ""
+  },
+  {
+    "text": "ann@client_x.example",
+    "address": ""
+  },
+  {
+    "text": "ann@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example",
+    "address": ""
+  },
+  {
+    "text": "ann\u00a0@client.example",
+    "address": ""
+  },
+  {
+    "text": "ann@client.example\u202e",
+    "address": ""
+  }
+]

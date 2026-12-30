@@ -390,7 +390,9 @@ leaves durable receipt cards in the transcript (external emails/chats/invites,
 scheduled-task and patrol schedule changes, destructive storage or permission
 changes, bundle-blocked actions in `agent_policy.critical_tool_autonomous_blocked`,
 and `git push` still ask, and only turns triggered by the conversation owner use
-Auto-approve or Autonomous).
+Auto-approve or Autonomous). If the patrol emails the same people each time, you
+can [stop being asked about them](#stop-being-asked-about-the-same-recipients) the
+first time its card appears.
 If a patrol turn does stage an approval card, the card stays open for 24 hours
 by default (never less for a patrol, and a conversation or workspace can extend
 it up to 7 days) and automatically resumes the patrol turn as soon as you
@@ -1724,7 +1726,9 @@ system outside the conversation. Your administrator can tell you. The card of
 an action that ran without asking is a receipt, not a decision, whatever kind
 of card it is: it is marked with a notebook icon, and its title says the action
 ran without asking ("Enable MCP connector · ran without asking"; an email to
-yourself reads **Email sent without asking**). The card appears as the action
+yourself, or to people you
+[chose not to be asked about](#stop-being-asked-about-the-same-recipients), reads
+**Email sent without asking**). The card appears as the action
 starts, so until it finishes the card says it is still running (an email to
 yourself reads **Sending without asking…**, another action "… · running
 without asking"), with no ✓, and then what became of it. The card of an action that ran
@@ -1758,12 +1762,56 @@ The sender and the attachments stay the same.
   not when you reload or close the page. If the card times out, or is decided
   in another window first, your changes are not sent; the card says so and keeps
   your text there to copy.
-- An edit is for that one email. It does not change later ones.
+- An edit is for that one email. It does not change later ones, unless you also
+  tick [**Don't ask again**](#stop-being-asked-about-the-same-recipients).
 
 The card then shows the email as it was sent, marked **Edited**, with the
 replaced parts under **Original email**. The assistant is told what you
 changed. An email without **Edit…** cannot be edited on its card in your
 workspace.
+
+### Stop being asked about the same recipients
+
+When a chat keeps writing to the same people, such as a patrol that sends a client
+its weekly numbers, you can stop answering the same card. On a **Send this
+email?** card in a chat you own, tick **Don't ask again in this chat for these
+recipients** and choose:
+
+- **Only** the addresses on this email. This is what it starts from.
+- **Anyone with an address at** their domain, such as `client.example`. Addresses
+  where anyone can get one, such as Gmail, Outlook, Google Groups or a private relay,
+  can only be allowed one by one. Fleet does not know every such service, so choose a
+  domain only when it belongs to the client.
+
+Then press **Send**. If you edited the recipients, the choice is about the ones
+you wrote. If you change **Private** on the card, the box is not there: the next
+email would not have that change. From then on, emails in this chat that go only to them, or to you, are
+sent without a card, in every approval mode.
+
+- The card comes back for anything else: one more recipient, also in Cc, Bcc or
+  the reply address; another domain, a subdomain or a look-alike; a name written
+  beside the address; another sender or email account; a template; or anything
+  unusual in the email, such as a line break in the subject.
+- Up to 20 emails in 24 hours go this way in one chat. After that the card comes
+  back and says why.
+- Each one leaves a card, **Email sent without asking**, with the email and the
+  address or domain that allowed it.
+- It works for messages you send here and for your own patrols in this chat. In a
+  Multiplayer chat, emails from other people's turns still ask, and so do turns
+  started by an administrator, a webhook, an API key or the terminal.
+- Only you can turn it on, by pressing **Send** here with the box ticked. The
+  assistant cannot do it for you.
+
+To be asked again, press **Remove**: on such a card, in the chat's **Patrols &
+timers**, on the [Patrols page](#the-patrols-page) when you expand the patrol, or
+under **Settings → General → Emails sent without asking**, which lists every chat.
+It also ends when the chat gets a new owner or is deleted, when your account is
+disabled, and when an administrator changes the instructions or the name of a patrol
+in the chat. After an administrator's change the chat shows a line that says so. A
+copy or branch of the chat starts without it.
+
+If a card has no such box, the choice is not possible for that email or your
+workspace keeps it to a decision each time.
 
 ### Two gentler cards
 

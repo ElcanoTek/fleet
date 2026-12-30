@@ -18,7 +18,8 @@ chat-completions wire format (SSE streaming + assistant `tool_calls`). The real 
 SSE parser, tool loop, scheduler and sandbox all run unchanged. Specs steer the
 fake deterministically by embedding a `[[scenario:NAME]]` marker in the prompt; a
 `[[quote:TEXT]]` marker makes it repeat the earlier line that holds TEXT, to
-check what the model was sent.
+check what the model was sent; a `[[mail:ADDRESSES]]` marker makes the turn send
+one email to them.
 
 ## Run it locally
 
@@ -53,6 +54,7 @@ trap. It is also what `playwright.config.ts` launches as the live `webServer`.
 | `cross-view.spec.ts` | one real session navigates `/chat` ↔ `/orchestrator` without re-login (the single middleware gates both). |
 | `chat-approval.spec.ts` | a plain message gets the fake's reply over real SSE, still there when the conversation is reopened after a reload; a staged `git push` (scenario `approval-card`) shows the real shell-command approval card, and **Approve & run** runs it in the **real sandbox** and the card shows its output. `make verify-live` runs it by default. |
 | `edit-email.spec.ts` | an email staged with an attachment is edited on its card (after a refusal by fleet's own check and one by the connector's) and the run's mail connector (`cmd/fake-mail`) gets exactly the edited email with the original file; the reloaded card and the model's next context say it was edited. Also: a draft survives another chat, **Cancel edit** sends the staged email, a card declined in another tab sends nothing and says the changes were not sent, and a designed email at phone width. |
+| `email-grants.spec.ts` | a patrol's email asks once; with **Don't ask again** its next run sends with no card and leaves the receipt, while a second recipient, a Cc outside, a look-alike domain, a line break in the subject, a subdomain and a removed grant each bring the card back. The number of emails `cmd/fake-mail` was given is checked at every step. Also at phone width: a domain allowed for an edited recipient, the Settings list and removing on the receipt. |
 | `open-chat-catch-up.spec.ts` | one person, two browsers: a turn sent, and an approval card answered, in one show up in the other when its tab is returned to; a return with nothing new does not read the chat again. With `FLEET_SSE_BUFFER_DURATION=1s make verify-live FLOW=open-chat-catch-up` it first waits until the server has dropped the turn from memory. |
 | `patrol-alerts.spec.ts` | the **real scheduler** fires a patrol whose model refuses (scenario `provider-switch`, switched with `PUT /_fake/provider-switch?up=true\|false`): the result and its one alert in Postgres, the emails a local SMTP server received, the red dot and the sidebar's count, the pause after the third failure, **Resume**, and a good run that turns it green. Each run is brought forward by setting its due time in the database (`liveDb.ts`), not by waiting. |
 | `budget-stops-everything.spec.ts` | a budget that stops everything, at its limit ([BUDGETS.md](../../../docs/BUDGETS.md)): a chat message refused with its text kept in the composer, a queued one held (scenario `slow-reply`), a patrol slot and a recurring task skipped with the reason, one email, what the Budgets page says is held, another person not affected; raising the limit lets each go on, and a budget for new tasks only leaves chat alone. |

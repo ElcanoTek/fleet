@@ -44,7 +44,7 @@ func waitingCard(t *testing.T, s *Store, convID, user, tool string, expiresAt in
 		t.Fatalf("CreateApproval: %v", err)
 	}
 	if arm {
-		if ok, err := s.ArmApprovalResume(ctx, user, a.ID, false); err != nil || !ok {
+		if ok, err := s.ArmApprovalResume(ctx, user, a.ID, false, false); err != nil || !ok {
 			t.Fatalf("ArmApprovalResume = %t, %v", ok, err)
 		}
 	}

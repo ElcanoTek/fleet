@@ -349,6 +349,13 @@ func (s *Store) AdminSetChatSchedulePrompt(ctx context.Context, in AdminChatSche
 			return before, after, err
 		}
 	}
+	// "Don't ask again" was the owner's word about their own patrol. Its title
+	// is part of what every run is told (ChatPatrolInputText), so a new one ends
+	// it like a new prompt. Nothing else in that text is an administrator's to
+	// change: AdminSetChatScheduleCron and AdminSetChatScheduleStatus leave it.
+	if err := s.endEmailGrantsByAdminTx(ctx, tx, convID); err != nil {
+		return before, after, err
+	}
 	// Runs already delivered into the chat's queue are counted, not written:
 	// the drain gives each the definition as it is when it launches it
 	// (RefreshClaimedPatrolInput), and a write here would hold their locks
