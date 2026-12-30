@@ -204,6 +204,7 @@ func TestBudget_UnreadableRefusesChat(t *testing.T) {
 	g.fail(errors.New("down"))
 	s, eng := budgetServer(t, g)
 	conv := budgetChat(t, s, budgetAlice)
+	eng.release <- struct{}{} // a turn started by mistake ends, and is counted
 	w := postChatJSON(t, s, budgetAlice, map[string]any{"message": "hi", "conversation_id": conv})
 	var body struct{ Code string }
 	_ = json.Unmarshal(w.Body.Bytes(), &body)
@@ -484,7 +485,11 @@ func TestBudget_MultiplayerUsesTheSendersBudget(t *testing.T) {
 	}
 	g.closeUntil(mpOwner, time.Now().Add(time.Hour))
 	eng.release <- struct{}{}
-	<-eng.started // the participant's queued message
+	select {
+	case <-eng.started: // the participant's queued message
+	case <-time.After(15 * time.Second):
+		t.Fatalf("the participant's own message did not run: %+v", queuedRows(t, s, mpOwner, conv.ID))
+	}
 	eng.release <- struct{}{}
 	waitFor(t, "only the owner's message to be left, held", func() bool {
 		rows := queuedRows(t, s, mpOwner, conv.ID)
