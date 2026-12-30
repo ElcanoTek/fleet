@@ -48,13 +48,18 @@ func toArgs(to string) string {
 // of an approval that carried them does.
 func allowEmails(t *testing.T, st *store.Store, convID, tool string, entries ...emailgrant.Entry) {
 	t.Helper()
+	allowEmailsOf(t, st, grantUser, convID, tool, entries...)
+}
+
+func allowEmailsOf(t *testing.T, st *store.Store, user, convID, tool string, entries ...emailgrant.Entry) {
+	t.Helper()
 	ctx := context.Background()
 	seat := store.ApprovalSeat{Server: strings.TrimSuffix(strings.TrimPrefix(tool, "mcp_"), "_send_email")}
-	a, err := st.CreateApproval(ctx, convID, grantUser, tool, "call-grant", toArgs("x@client.example"), 0, seat)
+	a, err := st.CreateApproval(ctx, convID, user, tool, "call-grant", toArgs("x@client.example"), 0, seat)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ok, err := st.ClaimApprovalWithEmailGrant(ctx, grantUser, a.ID, approvalExecutingSentinel, "", nil, store.EmailGrantChoice{Entries: entries})
+	ok, err := st.ClaimApprovalWithEmailGrant(ctx, user, a.ID, approvalExecutingSentinel, "", nil, store.EmailGrantChoice{Entries: entries})
 	if err != nil || !ok {
 		t.Fatalf("grant: %v %v", ok, err)
 	}
@@ -181,6 +186,75 @@ func TestEmailGrant_OnlyTheOwnersOwnTurns(t *testing.T) {
 				t.Fatal("no turn ran")
 			}
 			s.activeTurns.Wait()
+		})
+	}
+}
+
+// emailingEngine has the model email someone before its reply.
+type emailingEngine struct {
+	turnEngine
+	stage func(*approvalStager) (string, error)
+	got   chan string
+}
+
+func (e *emailingEngine) RunTurn(ctx context.Context, in TurnInput, sink agent.EventSink) (*TurnResult, error) {
+	a := in.ApprovalStager.(*approvalStager)
+	a.BindTurnMCPScope(agent.TurnMCPScope{Broker: &validatorLogBroker{}, Catalog: grantCatalog()})
+	got, err := e.stage(a)
+	if err != nil {
+		got = "error: " + err.Error()
+	}
+	e.got <- got
+	return e.turnEngine.RunTurn(ctx, in, sink)
+}
+
+// A patrol run's result is about its turn (docs/PATROL-ALERTS.md), whatever
+// became of its email: one that went without a card, went and failed, waits on
+// a card or was refused leaves a run that finished, counts as no failure and
+// alerts nobody.
+func TestEmailGrant_APatrolRunKeepsItsResult(t *testing.T) {
+	args := toArgs("ann@client.example")
+	for _, tc := range []struct {
+		name    string
+		goes    bool
+		pending int
+		stage   func(*approvalStager) (string, error)
+	}{
+		{name: "sent", goes: true, stage: func(a *approvalStager) (string, error) {
+			got, err := a.Stage(grantTool, "call-1", args)
+			a.RecordActionResult(grantTool, "call-1", args, `{"status_code":202}`, agentcore.ActionSucceeded)
+			return got, err
+		}},
+		{name: "failed at the email service", goes: true, stage: func(a *approvalStager) (string, error) {
+			got, err := a.Stage(grantTool, "call-1", args)
+			a.RecordActionResult(grantTool, "call-1", args, `{"error":"no"}`, agentcore.ActionFailed)
+			return got, err
+		}},
+		{name: "needs a card", pending: 1, stage: func(a *approvalStager) (string, error) {
+			return a.Stage(grantTool, "call-1", toArgs("bob@else.example"))
+		}},
+		{name: "refused", stage: func(a *approvalStager) (string, error) {
+			a.sessionRegistry = NewSessionApprovalRegistry()
+			a.sessionRegistry.RegisterForUser(a.conversationID, resumeTestUser, grantTool, SessionApprovalPolicy{Mode: "deny"})
+			return a.Stage(grantTool, "call-1", args)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newPatrolAlertHarness(t, "Send the client the numbers.")
+			allowEmailsOf(t, h.s.concreteStore(t), resumeTestUser, h.sched.ConversationID, grantTool, address("ann@client.example"))
+			eng := &emailingEngine{turnEngine: h.s.agent, stage: tc.stage, got: make(chan string, 4)}
+			h.s.agent = eng
+			sc := h.slot()
+			if got := <-eng.got; (got == agentcore.RecordedSentinel) != tc.goes || strings.HasPrefix(got, "error") {
+				t.Errorf("Stage = %q, want it to go: %v", got, tc.goes)
+			}
+			if sc.LastResult != "succeeded" || sc.LastCause != "" || sc.FailedRuns != 0 || sc.AlertUnseen || len(h.allEmails()) != 0 {
+				t.Errorf("the run reads %+v with %d alerts", sc, len(h.mail.all()))
+			}
+			cards, err := h.s.store.ListPendingApprovals(context.Background(), resumeTestUser, sc.ConversationID)
+			if err != nil || len(cards) != tc.pending {
+				t.Errorf("%d cards wait, %v; want %d", len(cards), err, tc.pending)
+			}
 		})
 	}
 }
