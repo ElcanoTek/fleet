@@ -52,6 +52,9 @@ CREATE TABLE IF NOT EXISTS chat.approval_messages (
     can_reject      BOOLEAN NOT NULL DEFAULT FALSE,
     -- sha256 of the request the message shows; an Approve is for that only.
     shown_sha256    TEXT    NOT NULL DEFAULT '',
+    -- the message carries something of the request or its chat, which has to go
+    -- when the chat is locked down or closed to the person.
+    shows_content   BOOLEAN NOT NULL DEFAULT FALSE,
     -- the app refused the full content: send only the link.
     link_only       BOOLEAN NOT NULL DEFAULT FALSE,
     -- why the last click decided nothing, shown on the message.

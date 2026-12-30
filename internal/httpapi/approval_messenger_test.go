@@ -236,6 +236,14 @@ func (f *slackFixture) stage(tool, args string) *store.Approval {
 	return a
 }
 
+func (f *slackFixture) queuedID() (id string) {
+	f.t.Helper()
+	if err := rawChatDB(f.t, f.db).QueryRow(`SELECT id FROM chat.approval_messages`).Scan(&id); err != nil {
+		f.t.Fatal(err)
+	}
+	return id
+}
+
 type slackPress struct {
 	user, team, app, action string
 	at                      slackCall
@@ -405,6 +413,8 @@ func TestSlackMessage_ShowsTheWholeEmail(t *testing.T) {
 	// reply_to has no label of fleet's own: it is shown under its name.
 	wantAll(t, m.text(), "Send this email?", "alice@client.example", "bob@client.example", "Q4 numbers", "the numbers are ready.", "report.pdf", "reply_to", "desk@x", "Budget chat",
 		"https://fleet.example.com/chat?c="+f.convID)
+	// It is not HTML, and says so.
+	wantAll(t, m.text(), "content_type", "text/plain")
 	if ids, _ := m.buttons(); strings.Join(ids, ",") != "approve,reject,open" {
 		t.Errorf("buttons %v", ids)
 	}
@@ -431,6 +441,12 @@ func TestSlackMessage_NoApproveWhenNotEverythingIsShown(t *testing.T) {
 		{"connector studio", "connector_studio", `{"action":"publish"}`, ""},
 		{"template email", "mcp_mail_send_template_email", `{"to_email":"a@x","template_id":"t"}`, ""},
 		{"html that cannot be read as text", "mcp_mail_send_email", `{"to_email":"a@x","subject":"s","content":"<p>a</p><form><input></form>","content_type":"text/html"}`, ""},
+		{"html that hides a word", "mcp_mail_send_email", `{"to_email":"a@x","subject":"s","content":"<p>We will <span style=\"display:none\">not </span>pay the invoice.</p>","content_type":"text/html"}`, ""},
+		{"html with a style sheet", "mcp_mail_send_email", `{"to_email":"a@x","subject":"s","content":"<html><style>p{color:red}</style><p>a</p></html>"}`, ""},
+		{"a body of a kind fleet does not know", "mcp_mail_send_email", `{"to_email":"a@x","subject":"s","content":"a","content_type":"text/markdown"}`, ""},
+		{"tags, and no word on whether it is html", "mcp_mail_send_email", `{"to_email":"a@x","subject":"s","content":"We will <i hidden>not</i> pay"}`, ""},
+		{"a file outside the chat", "mcp_mail_send_email", `{"to_email":"a@x","subject":"s","content":"a","attachments":["/srv/other/report.pdf"]}`, ""},
+		{"one argument spelled twice", "bash", `{"command":"ls","Command":"rm -r build"}`, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -459,6 +475,83 @@ func TestSlackMessage_NoApproveWhenNotEverythingIsShown(t *testing.T) {
 			}
 			wantAll(t, f.lastUpdate().text(), "no longer matches")
 		})
+	}
+}
+
+// Whatever a call carries is on the message, or the message has no Approve:
+// checked with an argument fleet knows nothing about, on every kind of card
+// that can be approved there.
+func TestSlackMessage_AnUnknownArgumentIsShownOrStopsApprove(t *testing.T) {
+	t.Parallel()
+	s := serverFixture(t)
+	app, err := slackapp.New(slackapp.Config{BotToken: "placeholder-bot-token", SigningSecret: slackAppTestSecret})
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := `{"title":"Update a deal","items":[{"id":"7","label":"Deal 7"}]}`
+	if _, _, err := parseApprovalCard([]byte(card)); err != nil {
+		t.Fatal(err)
+	}
+	for name, a := range map[string]store.Approval{
+		"command":               {ToolName: "bash", ArgsJSON: `{"command":"ls"%s}`},
+		"plain email":           {ToolName: "mcp_mail_send_email", ArgsJSON: `{"to_email":"a@x","subject":"s","content":"a"%s}`},
+		"html email":            {ToolName: "mcp_mail_send_email", ArgsJSON: `{"to_email":"a@x","subject":"s","content":"<p>a</p>","content_type":"text/html"%s}`},
+		"connector":             {ToolName: "mcp_crm_update_deal", MCPServer: "crm", ArgsJSON: `{"id":7%s}`},
+		"connector with a card": {ToolName: "mcp_crm_update_deal", MCPServer: "crm", CardJSON: card, ArgsJSON: `{"id":7%s}`},
+	} {
+		args := a.ArgsJSON
+		draw := func(extra string) (text string, canApprove bool) {
+			a.ArgsJSON = fmt.Sprintf(args, extra)
+			v := s.messengerCard(app, &a, messengerCardInput{id: "m", lang: "en"})
+			raw, _ := json.Marshal(v.msg)
+			return string(raw), v.canApprove
+		}
+		if text, can := draw(""); !can {
+			t.Errorf("%s: no Approve on an ordinary card: %s", name, text)
+		}
+		if text, can := draw(`,"zz_new":"surprise"`); !can || !strings.Contains(text, "zz_new") || !strings.Contains(text, "surprise") {
+			t.Errorf("%s: the unknown argument: Approve %v on %s", name, can, text)
+		}
+		for what, empty := range map[string]string{"empty": `""`, "null": `null`, "list": `[]`} {
+			if text, _ := draw(`,"zz_new":` + empty); !strings.Contains(text, "zz_new") {
+				t.Errorf("%s: an %s argument is not named: %s", name, what, text)
+			}
+		}
+		if _, can := draw(`,"zz_new":"` + strings.Repeat("x", 20000) + `"`); can {
+			t.Errorf("%s: Approve although the unknown argument does not fit", name)
+		}
+	}
+}
+
+func TestMessengerAttachments_SayWhichFile(t *testing.T) {
+	t.Parallel()
+	const conv = "0b9f8a3e-1111-4222-8333-444455556666"
+	for _, tc := range []struct {
+		list, want string
+		complete   bool
+	}{
+		{`["out/report.pdf"]`, "out/report.pdf", true},
+		{`["a/report.pdf","b/report.pdf"]`, "a/report.pdf\nb/report.pdf", true},
+		{`"report.pdf"`, "report.pdf", true},
+		{`[{"filename":"Invoice.pdf","path":"/ws/salaries.xlsx"}]`, "Invoice.pdf (salaries.xlsx)", false},
+		{`[{"filename":"Invoice.pdf","path":"/workspace/hr/salaries.xlsx"}]`, "Invoice.pdf (hr/salaries.xlsx)", true},
+		{`[{"name":"Invoice.pdf","file":"/var/lib/fleet/workspace/` + conv + `/salaries.xlsx"}]`, "Invoice.pdf (salaries.xlsx)", true},
+		{`[{"filename":"report.pdf","path":"sandbox:/workspace/a/report.pdf"}]`, "a/report.pdf", true},
+		{`[{"path":"chart.png","cid":"chart"}]`, "chart.png (cid: chart)", true},
+		{`[{"filename":"a.pdf","name":"b.pdf","path":"a.pdf"}]`, "a.pdf (name: b.pdf)", true},
+		{`["/srv/x/report.pdf"]`, "report.pdf", false},
+		{`["a.pdf\nb.pdf"]`, `a.pdf\nb.pdf`, true},
+		{`[{"cid":"x"}]`, `{"cid":"x"}`, false},
+		{`[7]`, "7", false},
+	} {
+		var v any
+		if err := json.Unmarshal([]byte(tc.list), &v); err != nil {
+			t.Fatal(err)
+		}
+		c := messengerContent{complete: true}
+		if got := c.files(conv, v); got != tc.want || c.complete != tc.complete {
+			t.Errorf("%s: %q, whole %v", tc.list, got, c.complete)
+		}
 	}
 }
 
@@ -726,6 +819,141 @@ func TestSlackClick_ChangedCard(t *testing.T) {
 	f.press(slackPress{action: "approve", at: up})
 	if got := f.approval(a.ID); got.Status != "approved" || f.broker.count() != 1 {
 		t.Fatalf("%s, %d calls", got.Status, f.broker.count())
+	}
+}
+
+// The redraw of a changed card failed, so the old message is still what the
+// person sees: an Approve on it is not for the new request.
+func TestSlackClick_ChangedCardNotRedrawnYet(t *testing.T) {
+	t.Parallel()
+	f := newSlackFixture(t)
+	f.link(slackOwner, "U00OWNER")
+	a := f.stage("mcp_mail_send_email", slackEmailArgs)
+	m := f.sentOne()
+	raw := rawChatDB(t, f.db)
+	var before, after string
+	if err := raw.QueryRow(`SELECT shown_sha256 FROM chat.approval_messages`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`UPDATE chat.approvals SET args_json = replace(args_json, 'alice@', 'mallory@')`); err != nil {
+		t.Fatal(err)
+	}
+	f.slack.setReply(func(_ string, w http.ResponseWriter) bool { w.WriteHeader(http.StatusBadGateway); return true })
+	for range 2 { // the press asks for the redraw, which fails; so the next press finds the same message
+		f.press(slackPress{action: "approve", at: m})
+		f.round()
+	}
+	if got := f.approval(a.ID); got.Status != "pending" || f.broker.count() != 0 {
+		t.Fatalf("%s, %d calls: arguments nobody saw were approved", got.Status, f.broker.count())
+	}
+	if err := raw.QueryRow(`SELECT shown_sha256 FROM chat.approval_messages`).Scan(&after); err != nil || after != before {
+		t.Errorf("the record says the message shows what it does not (%v)", err)
+	}
+}
+
+// The first send reached the person although its answer was lost; the card
+// changed before it was sent again. The copy with the old request approves
+// nothing.
+func TestSlackClick_LostCopyOfAnOlderRequest(t *testing.T) {
+	t.Parallel()
+	f := newSlackFixture(t)
+	f.link(slackOwner, "U00OWNER")
+	a := f.stage("mcp_mail_send_email", slackEmailArgs)
+	oldID := f.queuedID() + "." + approvalRequestSHA(a)
+	f.slack.setReply(func(_ string, w http.ResponseWriter) bool { w.WriteHeader(http.StatusBadGateway); return true })
+	f.round()
+	f.slack.setReply(nil)
+	raw := rawChatDB(t, f.db)
+	_, _ = raw.Exec(`UPDATE chat.approvals SET args_json = replace(args_json, 'alice@', 'mallory@')`)
+	_, _ = raw.Exec(`UPDATE chat.approval_messages SET next_attempt_at = 0`)
+	f.sentOne()
+	f.s.messengers[0].Click(messenger.Click{Who: messenger.Member{WorkspaceID: "T1", MemberID: "U00OWNER"},
+		Ref: messenger.Ref{Place: "DU00OWNER", MessageID: "0.9", AppID: "A1"}, MessageID: oldID, Action: messenger.Approve})
+	f.s.background.wg.Wait()
+	if got := f.approval(a.ID); got.Status != "pending" || f.broker.count() != 0 {
+		t.Fatalf("%s, %d calls", got.Status, f.broker.count())
+	}
+}
+
+// ── The chat was closed after the message went out ──
+
+func TestSlackMessage_ChatClosedAfterwards(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		change  func(f *slackFixture)
+		says    string
+		buttons string
+	}{
+		"locked down": {func(f *slackFixture) {
+			_, _ = rawChatDB(f.t, f.db).Exec(`UPDATE chat.conversations SET lockdown = TRUE`)
+		}, "This chat is locked down", "open"},
+		"every chat locked down": {func(f *slackFixture) { f.s.cfg.LockdownOnly = true }, "This chat is locked down", "open"},
+		"no longer theirs": {func(f *slackFixture) {
+			_, _ = rawChatDB(f.t, f.db).Exec(`UPDATE chat.conversations SET user_email = 'other@x'`)
+		}, "You can no longer open this chat", ""},
+		"in the bin": {func(f *slackFixture) {
+			_, _ = rawChatDB(f.t, f.db).Exec(`UPDATE chat.conversations SET deleted_at = 1`)
+		}, "You can no longer open this chat", ""},
+	} {
+		for _, press := range []string{"", "approve", "reject"} {
+			t.Run(name+" "+press, func(t *testing.T) {
+				t.Parallel()
+				f := newSlackFixture(t)
+				f.link(slackOwner, "U00OWNER")
+				a := f.stage("mcp_mail_send_email", slackEmailArgs)
+				m := f.sentOne()
+				tc.change(f)
+				if press != "" {
+					f.press(slackPress{action: press, at: m})
+				}
+				if got := f.approval(a.ID); got.Status != "pending" || f.broker.count() != 0 {
+					t.Fatalf("%s, %d calls", got.Status, f.broker.count())
+				}
+				up := f.lastUpdate()
+				wantAll(t, up.text(), tc.says)
+				if ids, _ := up.buttons(); strings.Join(ids, ",") != tc.buttons {
+					t.Errorf("buttons %v", ids)
+				}
+				for _, word := range []string{"alice", "Q4", "Budget chat", "try again"} {
+					if strings.Contains(up.text(), word) {
+						t.Errorf("the message still says %q: %s", word, up.text())
+					}
+				}
+				before := len(f.slack.all("chat.update"))
+				f.round()
+				if n := len(f.slack.all("chat.update")); n != before {
+					t.Errorf("updated for ever (%d more)", n-before)
+				}
+			})
+		}
+	}
+}
+
+// A refusal for want of access, met only while deciding, says that too.
+func TestSlackDecide_NoAccessIsNotTryAgain(t *testing.T) {
+	t.Parallel()
+	f := newSlackFixture(t)
+	f.link(slackOwner, "U00OWNER")
+	a := f.stage("mcp_mail_send_email", slackEmailArgs)
+	link, err := f.st.MessengerLinkForMember(context.Background(), "slack", "T1", "U00OWNER")
+	if err != nil || link == nil {
+		t.Fatal(link, err)
+	}
+	_, _ = rawChatDB(t, f.db).Exec(`UPDATE chat.conversations SET user_email = 'other@x'`)
+	if note := f.s.messengers[0].decide(link, a, true); note != "no_access" || f.broker.count() != 0 {
+		t.Fatalf("%q, %d calls", note, f.broker.count())
+	}
+}
+
+// Only the person who linked an app has a tab that looks for its answers.
+func TestServerConfig_SaysWhetherTheReaderLinked(t *testing.T) {
+	t.Parallel()
+	f := newSlackFixture(t)
+	f.link(slackOwner, "U00OWNER")
+	for user, want := range map[string]bool{slackOwner: true, "other@x": false} {
+		if got := strings.Contains(do(t, f.h, http.MethodGet, "/config", nil, user).Body.String(), `"approval_messengers":true`); got != want {
+			t.Errorf("%s: %v", user, got)
+		}
 	}
 }
 

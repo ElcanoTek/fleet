@@ -130,7 +130,7 @@ type Click struct {
 // plain text: a Channel escapes them all, so no value can become a link, a
 // mention, a button or a heading.
 type Message struct {
-	// ID comes back in a Click on any of the buttons.
+	// ID comes back, as it is, in a Click on any of the buttons.
 	ID string
 	// Title is one line; Notice is the same thing for a notification, without
 	// any of the request's content.

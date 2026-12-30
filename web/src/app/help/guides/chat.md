@@ -1641,9 +1641,12 @@ sends you a direct message when a card waits for you, with **Approve**,
 
 - The message shows the whole request, such as the full text of an email, and
   stays in your Slack history. Formatting and images in an email are not shown.
-- **Approve** is missing when the request does not fit, or when the card has
-  choices Slack cannot show, such as rows to untick or a schedule. Open the chat
-  to approve those.
+- **Approve** is missing when the message cannot show all of the request, or when
+  the card has choices Slack cannot show, such as rows to untick or a schedule.
+  A long email is one case, and so is an email with its own design, such as a
+  newsletter. Open the chat to approve those.
+- The **Private** box of an email is only in the chat. Approve the email there
+  if you want to change it.
 - For a chat in **Lockdown** the message only says that something is waiting.
 - A press counts for that one action, never for the rest of the chat. If the
   card was already answered or has expired, the message says so and nothing runs.

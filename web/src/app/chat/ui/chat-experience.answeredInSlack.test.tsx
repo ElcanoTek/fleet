@@ -19,8 +19,8 @@ vi.mock("@tanstack/react-virtual", () => ({
 }));
 
 // docs/SLACK-APPROVALS.md: a card on screen may be answered outside every
-// browser once a chat app is connected, so an open tab looks for that.
-function mockBackend(connected: boolean) {
+// browser once the reader has linked a chat app, so an open tab looks for that.
+function mockBackend(linked: boolean) {
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
   const conv: ConversationSummary = {
     id: "conv-a", title: "Mail", persona: "assistant", model: "vendor/one", pinned: false, updated_at: 1767225600,
@@ -41,7 +41,7 @@ function mockBackend(connected: boolean) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = withoutHistoryWindow(String(input));
     if (init?.method && init.method !== "GET") return json({}, 500);
-    if (url === "/api/server-config") return json({ approval_messengers: connected });
+    if (url === "/api/server-config") return json({ approval_messengers: linked });
     if (url === "/api/conversations") return json({ conversations: [conv] });
     if (url === "/api/conversations?archived=true") return json({ conversations: [] });
     if (url === "/api/personas") return json({ personas: ["assistant"], default: "assistant" });
@@ -80,8 +80,8 @@ afterEach(() => {
 });
 
 describe("a card answered in Slack while its chat is open", () => {
-  async function openAndAnswer(connected: boolean, status: string) {
-    const server = mockBackend(connected);
+  async function openAndAnswer(linked: boolean, status: string) {
+    const server = mockBackend(linked);
     render(<ChatExperience initialUserEmail="user@example.com" />);
     expect(await screen.findByRole("button", { name: "Approve & run" })).toBeInTheDocument();
     expect(screen.queryByTestId("approval-decided-via")).toBeNull();
@@ -98,7 +98,7 @@ describe("a card answered in Slack while its chat is open", () => {
     },
   );
 
-  it("is not looked for when no chat app is connected", async () => {
+  it("is not looked for when the reader has linked no chat app", async () => {
     await openAndAnswer(false, "approved");
     expect(screen.queryByTestId("approval-decided-via")).toBeNull();
   });

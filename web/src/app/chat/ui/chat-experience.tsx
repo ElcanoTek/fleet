@@ -431,8 +431,8 @@ export type ServerConfig = {
   teamChatsSharedByDefault?: boolean;
   autonomousAccepted?: boolean;
   autonomousPolicyVersion?: number;
-  // A chat app is connected (docs/SLACK-APPROVALS.md), so a card on screen can
-  // be answered outside every browser.
+  // The reader has linked a chat app (docs/SLACK-APPROVALS.md), so a card on
+  // screen can be answered outside every browser.
   approvalMessengers?: boolean;
 };
 
@@ -8279,8 +8279,8 @@ export function ChatExperience({
   // While the open conversation is idle and the tab is visible, watch for
   // turns this tab did not start (catchUp): a patrol's, and in a
   // Multiplayer chat another person's. Multiplayer was missing here (QA
-  // #2101): a teammate's message showed only after a reload. With a chat app
-  // connected, a card on screen that waits or runs is watched too: it may be
+  // #2101): a teammate's message showed only after a reload. For a reader who
+  // linked a chat app, a card on screen that waits is watched too: it may be
   // answered there (docs/SLACK-APPROVALS.md).
   const activeIsMultiplayer = Boolean(activeConversation?.multiplayer);
   const answerableElsewhere = useMemo(

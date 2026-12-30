@@ -14,7 +14,8 @@ package httpapi
 //     sends, made as the linked account, through the same middleware and
 //     decideApproval, always for this one call (scope "once").
 //   - Only what is shown can be approved. The message records a fingerprint of
-//     the call it showed in full; an Approve on anything else is refused.
+//     the call it showed in full, and its buttons carry the same one; an
+//     Approve on anything else is refused.
 
 import (
 	"context"
@@ -61,6 +62,8 @@ type approvalMessengerStore interface {
 	DeleteMessengerLinkForMember(ctx context.Context, channel, workspaceID, memberID string) (bool, error)
 	EnqueueApprovalMessages(ctx context.Context, channel, workspaceID, approvalID string, minAge time.Duration) (int64, error)
 	DueApprovalMessages(ctx context.Context, channel string, limit int) ([]store.ApprovalMessage, error)
+	ApprovalMessagesToRecheck(ctx context.Context, channel string, lockdownOnly bool) ([]store.ApprovalMessageAccess, error)
+	RedrawApprovalMessage(ctx context.Context, id string) error
 	GetApprovalMessage(ctx context.Context, id string) (*store.ApprovalMessage, error)
 	ClearApprovalMessageDirty(ctx context.Context, id string) error
 	SaveApprovalMessage(ctx context.Context, m store.ApprovalMessage) error
@@ -185,6 +188,9 @@ func (m *approvalMessenger) round(ctx context.Context) {
 	if _, err := st.EnqueueApprovalMessages(ctx, m.ch.Name(), ws.ID, "", messengerCatchUpAge); err != nil && ctx.Err() == nil {
 		log.Warn("approval messenger: queue failed", "channel", m.ch.Name(), "err", err)
 	}
+	if err := m.recheckAccess(ctx); err != nil && ctx.Err() == nil {
+		log.Warn("approval messenger: access check failed", "channel", m.ch.Name(), "err", err)
+	}
 	// Bounded: what is still due after this waits for the next tick.
 	for range 5 {
 		due, err := st.DueApprovalMessages(ctx, m.ch.Name(), messengerBatch)
@@ -217,6 +223,28 @@ func (m *approvalMessenger) round(ctx context.Context) {
 			log.Warn("approval messenger: prune failed", "channel", m.ch.Name(), "err", err)
 		}
 	}
+}
+
+// recheckAccess asks for a redraw of the messages whose chat was locked down,
+// or closed to the person, after they were sent.
+func (m *approvalMessenger) recheckAccess(ctx context.Context) error {
+	list, err := m.store().ApprovalMessagesToRecheck(ctx, m.ch.Name(), m.s.lockdownApplies(false))
+	if err != nil {
+		return err
+	}
+	for _, msg := range list {
+		conv, err := m.s.getOwnedOrMultiplayerConversation(ctx, msg.UserEmail, msg.ConversationID)
+		if err != nil {
+			return err
+		}
+		if conv != nil && !m.s.lockdownApplies(conv.Lockdown) {
+			continue
+		}
+		if err := m.store().RedrawApprovalMessage(ctx, msg.ID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (m *approvalMessenger) problem(ctx context.Context, e *messenger.Error) {
@@ -256,13 +284,23 @@ func (m *approvalMessenger) sync(ctx context.Context, msg store.ApprovalMessage)
 		m.retry(ctx, msg, &messenger.Error{Kind: messenger.Temporary, Code: "store"})
 		return
 	}
+	if msg.State == store.ApprovalMessageQueued && view.noAccess {
+		msg.State = store.ApprovalMessageClosed // the chat was closed to them before it went out
+		m.save(ctx, msg)
+		return
+	}
+	// What the message will show, once the app has it. Until then the record
+	// keeps to what the person has in front of them.
+	drawn := msg
+	drawn.CanApprove, drawn.CanReject, drawn.ShowsContent = view.canApprove, view.canReject, view.showsContent
 	if waiting {
-		msg.CanApprove, msg.CanReject, msg.ShownSHA256 = view.canApprove, view.canReject, approvalRequestSHA(a)
+		drawn.ShownSHA256 = approvalRequestSHA(a)
 	}
 	ref := messenger.Ref{Place: msg.Place, MessageID: msg.MessageRef, AppID: msg.AppID}
 	if msg.State == store.ApprovalMessageQueued {
 		// Written first: if the answer to the send is lost, a click on the
 		// message that did arrive still finds what it showed.
+		msg = drawn
 		if !m.save(ctx, msg) {
 			return
 		}
@@ -276,6 +314,7 @@ func (m *approvalMessenger) sync(ctx context.Context, msg store.ApprovalMessage)
 		}
 		return
 	}
+	msg = drawn
 	msg.Place, msg.MessageRef, msg.AppID = ref.Place, ref.MessageID, ref.AppID
 	msg.State, msg.Attempts, msg.NextAttempt = next, 0, 0
 	m.save(ctx, msg)
@@ -341,21 +380,18 @@ func (m *approvalMessenger) view(ctx context.Context, msg store.ApprovalMessage,
 		}
 		return messengerView{msg: messenger.Message{ID: msg.ID, Title: say("title_hidden"), Notice: say("notice"), Outcome: say(key)}}, store.ApprovalMessageClosed, nil
 	}
-	in := messengerCardInput{id: msg.ID, lang: msg.Language, linkOnly: msg.LinkOnly}
-	if u := m.s.approvalAlertChatURL(a.ConversationID); strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://") {
-		in.openURL = u
-	}
 	conv, err := m.s.getOwnedOrMultiplayerConversation(ctx, a.UserEmail, a.ConversationID)
 	if err != nil {
 		return messengerView{}, "", err
 	}
-	// A chat that cannot be read is treated as locked down.
-	in.lockdown = conv == nil || m.s.lockdownApplies(conv.Lockdown)
-	if conv != nil {
-		in.chatTitle = conv.Title
+	in := messengerCardInput{id: msg.ID, lang: msg.Language, linkOnly: msg.LinkOnly}
+	if u := m.s.approvalAlertChatURL(a.ConversationID); strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://") {
+		in.openURL = u
 	}
 	next := store.ApprovalMessageOpen
 	if a.Status == "pending" {
+		// The buttons say which request they were drawn for.
+		in.id += "." + approvalRequestSHA(a)
 		in.noteKey = msg.Note
 	} else {
 		var key string
@@ -368,6 +404,14 @@ func (m *approvalMessenger) view(ctx context.Context, msg store.ApprovalMessage,
 		}
 		in.outcome = say(key, "where", where)
 	}
+	if conv == nil {
+		// Deleted, or no longer shared with them: no content, no buttons.
+		if in.outcome == "" {
+			in.outcome = say("no_access")
+		}
+		return messengerView{noAccess: true, msg: messenger.Message{ID: msg.ID, Title: say("title_hidden"), Notice: say("notice"), Outcome: in.outcome}}, next, nil
+	}
+	in.lockdown, in.chatTitle = m.s.lockdownApplies(conv.Lockdown), conv.Title
 	return m.s.messengerCard(m.ch, a, in), next, nil
 }
 
@@ -426,7 +470,8 @@ func (m *approvalMessenger) Click(c messenger.Click) bool {
 // redrawn from its card, so whatever happened, the person sees it.
 func (m *approvalMessenger) click(ctx context.Context, c messenger.Click) error {
 	st, name, log := m.store(), m.ch.Name(), logging.From(ctx)
-	msg, err := st.GetApprovalMessage(ctx, c.MessageID)
+	id, drawnFor, _ := strings.Cut(c.MessageID, ".")
+	msg, err := st.GetApprovalMessage(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -459,11 +504,20 @@ func (m *approvalMessenger) click(ctx context.Context, c messenger.Click) error 
 	if a == nil || a.Status != "pending" {
 		return st.MarkApprovalMessageDirty(ctx, msg.ID, "")
 	}
+	// The message may be older than the lockdown, or than the person's leaving
+	// the chat: then it is not an answer any more, whatever it still shows.
+	conv, err := m.s.getOwnedOrMultiplayerConversation(ctx, link.UserEmail, a.ConversationID)
+	if err != nil {
+		return err
+	}
+	if conv == nil || m.s.lockdownApplies(conv.Lockdown) {
+		return st.MarkApprovalMessageDirty(ctx, msg.ID, "")
+	}
 	allowed := msg.CanReject
 	if c.Action == messenger.Approve {
 		allowed = msg.CanApprove && messengerCanApprove(a)
 	}
-	if !allowed || approvalRequestSHA(a) != msg.ShownSHA256 {
+	if sha := approvalRequestSHA(a); !allowed || sha != msg.ShownSHA256 || sha != drawnFor {
 		return st.MarkApprovalMessageDirty(ctx, msg.ID, "changed")
 	}
 	// Show "running" while a long call runs, rather than live buttons.
@@ -500,6 +554,8 @@ func (m *approvalMessenger) decide(link *store.MessengerLink, a *store.Approval,
 		return ""
 	case strings.Contains(rec.head, `"read_only"`):
 		return "read_only"
+	case rec.status == http.StatusForbidden || rec.status == http.StatusNotFound:
+		return "no_access"
 	default:
 		logging.From(ctx).Warn("approval messenger: the decision was refused", "channel", m.ch.Name(), "status", rec.status, "approval_id", safe.LogSafe(a.ID))
 		return "try_again"

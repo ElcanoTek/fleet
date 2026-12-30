@@ -50,6 +50,20 @@ func (m *approvalMessenger) status(ctx context.Context, user string) (approvalMe
 	return out, nil
 }
 
+// linkedToMessenger reports whether user has linked any connected chat app. A
+// failed read is a no: it only decides whether an open chat looks for answers.
+func (s *Server) linkedToMessenger(ctx context.Context, user string) bool {
+	for _, m := range s.messengers {
+		if m.store() == nil {
+			continue
+		}
+		if link, err := m.store().MessengerLinkForAccount(ctx, m.ch.Name(), user); err == nil && link != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // handleApprovalMessengers serves GET /approval-messengers: the connected chat
 // apps, [] when there is none (the settings row is then not shown).
 func (s *Server) handleApprovalMessengers(w http.ResponseWriter, r *http.Request) {

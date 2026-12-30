@@ -80,6 +80,14 @@ The single-box Caddyfile and the Helm chart already pass `/webhooks/*` through.
 If a firewall in front of fleet only admits known addresses, it has to admit
 Slack's requests to the two paths above.
 
+Both names also cover their old `CUTLASS_` and `CHAT_` spellings: fleet keeps all
+of them out of connector processes, so a connector in your bundle cannot use a
+variable of any of these names for its own Slack credentials.
+
+When fleet connects, or connects again after a break, it announces the cards
+that were staged in the last hour. An older one waits in fleet without a
+message.
+
 To turn it off, remove both values and restart. Messages already sent keep
 their last look, and their buttons then do nothing.
 
@@ -108,28 +116,45 @@ and follow it when Settings is opened in another one.
 
 | Card | Message | Approve |
 |---|---|---|
-| Email with its text in the call | To, Cc, Bcc, From, subject, the whole body, attachment names, every other argument | yes |
+| Email with its text in the call | To, Cc, Bcc, From, subject, the whole body, the attachments, every other argument | yes, when the text says all the email will |
 | Shell command | the whole command and every other argument | yes |
 | Connector call | the readable card when the connector provides one, and always every argument by name | yes |
 | Any of these that does not fit | the start of it, and a note | no |
 | A list to narrow, a group of cards, a schedule, connector suggestions, connector building, a browser session, a template email | what there is to show, and a note | no |
 | Any card in a locked-down chat | that something waits, and a link | no, and no Reject |
 
-Approve is only offered on a message that shows the whole call. fleet records a
-fingerprint of the call it showed, and a press counts only while the card still
-has it.
+Approve is only offered on a message that shows the whole call: every argument is
+on it, by fleet's label or by its own name, or there is no Approve. The buttons
+carry a fingerprint of the call they were drawn for, and a press counts only
+while the card still has it.
 
-- **HTML emails** are shown as text: every word, with the address of each link
-  and image beside it, and a note that formatting is not shown. Words the
-  design hides are shown. A body with something text cannot show (a form, a
-  script, an embedded page, words only Outlook displays) comes without Approve.
+- **HTML emails** are shown as text, with the address of each link and image
+  beside it and a note that formatting is not shown. Approve is there only when
+  the text says all that the email will, which is decided by a list of what is
+  known to be harmless (`internal/mailtext/allow.go`): ordinary structure and
+  formatting, colours and sizes that can be read. Everything else takes Approve
+  away. That includes any style sheet or `<style>` element, conditional comments
+  for Outlook, pictures inside the email, background pictures, right-to-left
+  marks (`dir`), forms, scripts, and any tag, attribute or CSS property that is
+  not on the list. Many designed newsletters use one of these, so expect to
+  approve those in fleet. Words the design would hide are shown in place, as in
+  `We will [hidden: not] pay`, and struck-out words as `[crossed out: 500]`.
+- **An email that does not say whether it is HTML** and contains tags comes
+  without Approve, and so does one of a type fleet does not know.
+- **Attachments** are listed by the name the recipient sees and, when it is
+  another, the file: `Invoice.pdf (hr/salaries.xlsx)`. A file outside the chat's
+  workspace takes Approve away.
+- **The Private box** of an email card is not in Slack. An email approved there
+  goes out as the assistant asked: privately only if the call says so, which the
+  message then shows as `private`. To choose, approve it in fleet.
 - **Limits.** Slack takes 50 blocks of at most 3,000 characters. fleet also
   keeps the whole message under 12,000 characters, because Slack refuses larger
   ones although it documents no total. That is about 9,000 characters of email.
 - **Text is text.** `&`, `<` and `>` are escaped and values are sent as plain
   text, so nothing in a request can become a link, a mention, bold text or a
   button. Characters that are invisible or reverse the reading order are
-  spelled out.
+  spelled out, such as `\u200b`, except the joiners that a script or an emoji is
+  written with.
 - The notification and the lock screen only say that something waits.
 - Previews of an email and the offer to switch to a stronger model send no
   message: neither waits for a decision.
@@ -146,7 +171,13 @@ has it.
    read-only, and the card must be theirs, still waiting and not expired. A
    press never creates a standing approval.
 4. The approval records `decided_via = slack`, and the card in fleet says
-   **Approved in Slack**. An open chat shows it within about five seconds.
+   **Approved in Slack**. A chat that is open in fleet shows it within about five
+   seconds, for a person who has linked Slack.
+
+If the chat is locked down after the message went out, or the person can no
+longer open it (it was deleted, or they left it), a press decides nothing. fleet
+also takes the content and the buttons off such a message by itself, within
+seconds.
 
 A second press, or a press on an old message, changes nothing and brings the
 message up to date.
@@ -174,8 +205,9 @@ message.
 
 - `internal/messenger` is the contract between approvals and a chat app, and
   the message texts in 18 languages. `internal/slackapp` is Slack and knows
-  nothing about approvals. `internal/httpapi/approval_messenger*.go` decides
-  who gets what and what a press does. A second app is another
+  nothing about approvals. `internal/mailtext` turns an HTML email into text.
+  `internal/httpapi/approval_messenger*.go` decides who gets what and what a
+  press does. A second app is another
   `messenger.Channel`.
 - Tables `chat.messenger_links`, `chat.messenger_link_codes` (hashes only) and
   `chat.approval_messages` (no content, only the fingerprint; settled rows go
@@ -190,7 +222,7 @@ message.
 - **The request leaves fleet.** The text of an email or a command is stored in
   the person's Slack history under your workspace's retention rules. fleet
   removes the buttons later, not the text (except after unlinking, or when the
-  chat was deleted while the card waited).
+  chat was locked down, deleted or closed to the person while the card waited).
 - Whoever can use a person's Slack session can answer their approvals.
 - One workspace per fleet. Organization-wide installs are not supported.
 

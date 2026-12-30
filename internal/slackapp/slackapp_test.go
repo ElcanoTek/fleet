@@ -195,6 +195,26 @@ func TestRenderEscapesEveryValue(t *testing.T) {
 	}
 }
 
+func TestVisibleSpellsOutWhatIsNotSeen(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"rm\r -rf x": `rm\u000d -rf x`, "a\r\nb": "a\nb", "a\n\tb": "a\n\tb", "a\r": `a\u000d`, "a\x00\x7fb": `a\u0000\u007fb`,
+		"a\u00adb": `a\u00adb`, "a\u034fb": `a\u034fb`, "a\u115fb": `a\u115fb`, "a\u180eb": `a\u180eb`, "a\u200bb": `a\u200bb`,
+		"a\u2028b": `a\u2028b`, "a\u2062b": `a\u2062b`, "a\u206ab": `a\u206ab`, "a\u2800b": `a\u2800b`, "a\u202eb": `a\u202eb`,
+		"a\u3164b": `a\u3164b`, "a\uffa0b": `a\uffa0b`, "a\U000e0041b": `a\ue0041b`, "a\U000e0100b": `a\ue0100b`, "a\ufe01b": `a\ufe01b`,
+		// Joiners and the emoji mark: only where they do something.
+		"a\u200cb": `a\u200cb`, "a\u200db": `a\u200db`, "a\ufe0fb": `a\ufe0fb`, "1\ufe0f": `1\ufe0f`, "\u2800\ufe0f": `\u2800\ufe0f`,
+		"می\u200cخواهم": "می\u200cخواهم", "می\u200c x": `می\u200c x`, "क्\u200dष": "क्\u200dष", "ന്\u200d": "ന്\u200d",
+		"\u2764\ufe0f": "\u2764\ufe0f", "\u2764\ufe0f\ufe0f": "\u2764\ufe0f" + `\ufe0f`, "1\ufe0f\u20e3": "1\ufe0f\u20e3",
+		"👩\u200d💻": "👩\u200d💻", "👩🏽\u200d💻": "👩🏽\u200d💻", "🏳\ufe0f\u200d🌈": "🏳\ufe0f\u200d🌈", "👩\u200dx": `👩\u200dx`,
+		"\u0600\u0661": "\u0600\u0661", "café naïve 中文 שלום": "café naïve 中文 שלום",
+	} {
+		if got := visible(in); got != want {
+			t.Errorf("visible(%+q) = %+q, want %+q", in, got, want)
+		}
+	}
+}
+
 // The whole value is there however it is cut, and the cuts respect Slack's
 // limits.
 func TestRenderKeepsTheWholeValue(t *testing.T) {

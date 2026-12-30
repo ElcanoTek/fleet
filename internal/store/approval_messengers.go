@@ -267,13 +267,15 @@ type ApprovalMessage struct {
 	CanApprove  bool
 	CanReject   bool
 	ShownSHA256 string
-	LinkOnly    bool
-	Note        string
-	Dirty       bool
-	IsCopy      bool
-	Attempts    int
-	NextAttempt int64
-	CreatedAt   int64
+	// ShowsContent: the message as last sent carries something of the request.
+	ShowsContent bool
+	LinkOnly     bool
+	Note         string
+	Dirty        bool
+	IsCopy       bool
+	Attempts     int
+	NextAttempt  int64
+	CreatedAt    int64
 
 	// UserEmail is the linked account, filled by DueApprovalMessages only
 	// while the link is live and the card is that account's own.
@@ -284,12 +286,12 @@ type ApprovalMessage struct {
 }
 
 const approvalMessageCols = `m.id, m.channel, m.approval_id, m.workspace_id, m.member_id, m.language, m.state, m.place,
-	m.message_ref, m.app_id, m.can_approve, m.can_reject, m.shown_sha256, m.link_only, m.note, m.dirty, m.is_copy,
+	m.message_ref, m.app_id, m.can_approve, m.can_reject, m.shown_sha256, m.shows_content, m.link_only, m.note, m.dirty, m.is_copy,
 	m.attempts, m.next_attempt_at, m.created_at`
 
 func (m *ApprovalMessage) scanDest() []any {
 	return []any{&m.ID, &m.Channel, &m.ApprovalID, &m.WorkspaceID, &m.MemberID, &m.Language, &m.State, &m.Place,
-		&m.MessageRef, &m.AppID, &m.CanApprove, &m.CanReject, &m.ShownSHA256, &m.LinkOnly, &m.Note, &m.Dirty, &m.IsCopy,
+		&m.MessageRef, &m.AppID, &m.CanApprove, &m.CanReject, &m.ShownSHA256, &m.ShowsContent, &m.LinkOnly, &m.Note, &m.Dirty, &m.IsCopy,
 		&m.Attempts, &m.NextAttempt, &m.CreatedAt}
 }
 
@@ -360,6 +362,50 @@ func (s *Store) DueApprovalMessages(ctx context.Context, channel string, limit i
 	return out, rows.Err()
 }
 
+// ApprovalMessageAccess names a message with content, whose content it is and
+// who it was sent to.
+type ApprovalMessageAccess struct {
+	ID             string
+	UserEmail      string
+	ConversationID string
+}
+
+// ApprovalMessagesToRecheck returns the messages that still carry content
+// although the chat may have been locked down, or closed to the person, since:
+// all of them when every chat is locked down (lockdownOnly), otherwise those
+// about a chat that is not simply the person's own, open one. Whether the
+// person may still open it is the caller's to ask.
+func (s *Store) ApprovalMessagesToRecheck(ctx context.Context, channel string, lockdownOnly bool) ([]ApprovalMessageAccess, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT m.id, a.user_email, a.conversation_id
+		  FROM chat.approval_messages m
+		  JOIN chat.approvals a ON a.id = m.approval_id
+		  LEFT JOIN chat.conversations c ON c.id = a.conversation_id
+		 WHERE m.channel = $1 AND m.state IN ('open', 'running') AND m.shows_content AND NOT m.dirty
+		   AND ($2 OR c.id IS NULL OR c.lockdown OR c.deleted_at IS NOT NULL OR c.user_email <> a.user_email)`,
+		channel, lockdownOnly)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []ApprovalMessageAccess
+	for rows.Next() {
+		var m ApprovalMessageAccess
+		if err := rows.Scan(&m.ID, &m.UserEmail, &m.ConversationID); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// RedrawApprovalMessage asks for a message to be shown again. Unlike a click
+// (MarkApprovalMessageDirty) it keeps the note and any wait the app asked for.
+func (s *Store) RedrawApprovalMessage(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE chat.approval_messages SET dirty = TRUE WHERE id = $1`, id)
+	return err
+}
+
 // GetApprovalMessage returns one message record, or nil.
 func (s *Store) GetApprovalMessage(ctx context.Context, id string) (*ApprovalMessage, error) {
 	var m ApprovalMessage
@@ -390,10 +436,10 @@ func (s *Store) SaveApprovalMessage(ctx context.Context, m ApprovalMessage) erro
 		UPDATE chat.approval_messages
 		   SET state = $2, place = $3, message_ref = $4, app_id = $5, can_approve = $6, can_reject = $7,
 		       shown_sha256 = $8, link_only = $9, attempts = $10, next_attempt_at = $11, updated_at = $12,
-		       dirty = dirty OR $13
+		       dirty = dirty OR $13, shows_content = $14
 		 WHERE id = $1`,
 		m.ID, m.State, m.Place, m.MessageRef, m.AppID, m.CanApprove, m.CanReject,
-		m.ShownSHA256, m.LinkOnly, m.Attempts, m.NextAttempt, time.Now().Unix(), m.Dirty)
+		m.ShownSHA256, m.LinkOnly, m.Attempts, m.NextAttempt, time.Now().Unix(), m.Dirty, m.ShowsContent)
 	return err
 }
 
@@ -419,11 +465,11 @@ func (s *Store) AddApprovalMessageCopy(ctx context.Context, of *ApprovalMessage,
 	now := time.Now().Unix()
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO chat.approval_messages (id, channel, approval_id, workspace_id, member_id, language, state, place, message_ref, app_id,
-		                                    can_approve, can_reject, shown_sha256, link_only, dirty, is_copy, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, 'open', $7, $8, $9, $10, $11, $12, $13, TRUE, TRUE, $14, $14)
+		                                    can_approve, can_reject, shown_sha256, link_only, dirty, is_copy, created_at, updated_at, shows_content)
+		VALUES ($1, $2, $3, $4, $5, $6, 'open', $7, $8, $9, $10, $11, $12, $13, TRUE, TRUE, $14, $14, $15)
 		ON CONFLICT (channel, place, message_ref) WHERE is_copy DO UPDATE SET dirty = TRUE, next_attempt_at = 0, attempts = 0`,
 		uuid.NewString(), m.Channel, m.ApprovalID, m.WorkspaceID, m.MemberID, m.Language, place, messageRef, m.AppID,
-		m.CanApprove, m.CanReject, m.ShownSHA256, m.LinkOnly, now)
+		m.CanApprove, m.CanReject, m.ShownSHA256, m.LinkOnly, now, m.ShowsContent)
 	return err
 }
 

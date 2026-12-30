@@ -10,12 +10,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"path"
+	"regexp"
 	"sort"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
+	"github.com/ElcanoTek/fleet/internal/mailtext"
 	"github.com/ElcanoTek/fleet/internal/messenger"
 	"github.com/ElcanoTek/fleet/internal/store"
 	"github.com/ElcanoTek/fleet/internal/tools"
@@ -65,6 +66,10 @@ type messengerView struct {
 	msg        messenger.Message
 	canApprove bool
 	canReject  bool
+	// showsContent: something of the request, or of its chat, is in msg.
+	showsContent bool
+	// noAccess: the person can no longer open the chat.
+	noAccess bool
 }
 
 // messengerCardInput is what a rendering depends on besides the card itself.
@@ -89,7 +94,7 @@ func (s *Server) messengerCard(ch messenger.Channel, a *store.Approval, in messe
 	waiting := in.outcome == ""
 	base := messenger.Message{ID: in.id, Title: say("title_hidden"), Notice: say("notice"), Outcome: in.outcome}
 	finish := func(m messenger.Message, canApprove bool, notes ...string) messengerView {
-		v := messengerView{canApprove: waiting && canApprove, canReject: waiting}
+		v := messengerView{canApprove: waiting && canApprove, canReject: waiting, showsContent: len(m.Fields) > 0}
 		m.Notes = append(m.Notes, notes...)
 		if in.asAsked {
 			m.Notes = append(m.Notes, say("as_asked"))
@@ -184,14 +189,16 @@ func clipRunes(s string, n int) string {
 type messengerContent struct {
 	title  string
 	fields []messenger.Field
+	shown  map[string]bool // the call's arguments that are in fields
 	// complete: every argument of the call is in fields.
 	complete bool
 	htmlBody bool
 }
 
-// cardContent lists what the call will do. Every argument appears: those fleet
-// has words for under its own label, the rest under their own name, so nothing
-// is approved that is not on the message.
+// cardContent lists what the call will do. Every argument of the call has to
+// appear, those fleet has words for under its own label and the rest under
+// their own name: c.arg is the only way to mark one as shown, and one that is
+// not marked makes the content incomplete, which takes Approve away.
 func cardContent(a *store.Approval, say func(string, ...string) string) messengerContent {
 	var c messengerContent
 	frozen := frozenApprovalArgs(a.ArgsJSON)
@@ -200,18 +207,16 @@ func cardContent(a *store.Approval, say func(string, ...string) string) messenge
 	label := formatApprovalAlertToolLabel(a.ToolName, a.MCPServer)
 	c.title = say("title_action", "tool", label)
 
-	used := map[string]bool{}
-	add := func(name, value string) { c.fields = append(c.fields, messenger.Field{Label: name, Value: value}) }
+	c.shown = map[string]bool{}
 	switch {
 	case a.ToolName == "bash":
 		c.title = say("title_command")
 		if cmd, ok := args["command"].(string); ok {
-			add(say("command"), cmd)
-			used["command"] = true
+			c.arg("command", say("command"), cmd)
 		}
 	case tools.IsEmailToolName(a.ToolName):
 		c.title = say("title_email")
-		c.email(args, used, say, add)
+		c.email(a.ConversationID, args, say)
 	default:
 		if a.CardJSON != "" {
 			c.describerCard(a.CardJSON)
@@ -219,31 +224,50 @@ func cardContent(a *store.Approval, say func(string, ...string) string) messenge
 	}
 	keys := make([]string, 0, len(args))
 	for k := range args {
-		if !used[k] {
+		if !c.shown[k] {
 			keys = append(keys, k)
 		}
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		add(k, argText(args[k]))
+		c.arg(k, k, argText(args[k]))
+	}
+	folded := map[string]bool{}
+	for k := range args {
+		// Two spellings of one name: which of them the tool reads is not ours
+		// to say.
+		if f := strings.ToLower(k); folded[f] {
+			c.complete = false
+		} else {
+			folded[f] = true
+		}
+		if !c.shown[k] {
+			c.complete = false
+		}
 	}
 	if a.MCPAccount != "" {
-		add(say("runs_as"), a.MCPAccount)
+		c.field(say("runs_as"), a.MCPAccount)
 	}
 	return c
 }
 
-func (c *messengerContent) email(args map[string]any, used map[string]bool, say func(string, ...string) string, add func(string, string)) {
+func (c *messengerContent) field(label, value string) {
+	c.fields = append(c.fields, messenger.Field{Label: label, Value: value})
+}
+
+// arg shows the call's argument key. An empty one is shown too, as a dash.
+func (c *messengerContent) arg(key, label, value string) {
+	c.field(label, value)
+	c.shown[key] = true
+}
+
+func (c *messengerContent) email(convID string, args map[string]any, say func(string, ...string) string) {
 	take := func(key, label string, format func(any) string) {
-		v, ok := args[key]
-		if !ok {
-			return
-		}
-		used[key] = true
-		if text := format(v); strings.TrimSpace(text) != "" {
-			add(say(label), text)
+		if v, ok := args[key]; ok {
+			c.arg(key, say(label), format(v))
 		}
 	}
+	files := func(v any) string { return c.files(convID, v) }
 	take("to_email", "to", listText)
 	take("cc_emails", "cc", listText)
 	take("bcc_emails", "bcc", listText)
@@ -254,28 +278,114 @@ func (c *messengerContent) email(args map[string]any, used map[string]bool, say 
 		c.complete = false // staging refuses such an email; say so if one appears
 		return
 	}
-	used["content"] = true
-	kind, _ := args["content_type"].(string)
-	kind = strings.ToLower(strings.TrimSpace(kind))
-	if kind == "text/html" || kind == "html" || (kind == "" && sniffContentType(body) == "text/html") {
-		used["content_type"] = true
+	kind := strings.ToLower(strings.ReplaceAll(argText(args["content_type"]), " ", ""))
+	if args["content_type"] == nil {
+		kind = ""
+	}
+	kind = strings.TrimSuffix(kind, ";charset=utf-8")
+	switch {
+	case strings.HasPrefix(kind, "text/html") || kind == "html" || (kind == "" && sniffContentType(body) == "text/html"):
 		c.htmlBody = true
-		text, whole := emailHTMLText(body)
-		if !whole || text == "" {
+		text, whole := mailtext.FromHTML(body, mailtext.Words{Hidden: say("hidden"), Struck: say("struck")})
+		if !whole || text == "" || (kind != "" && kind != "text/html" && kind != "html") {
 			c.complete = false
 		}
 		body = text
-	} else if kind == "" || kind == "text/plain" {
-		used["content_type"] = true
+	case kind == "text/plain" || kind == "plain":
+	case kind == "" && !mailtext.HasMarkup(body):
+	default:
+		// Not said, or a kind fleet does not know: the recipient may read
+		// something else than this.
+		c.complete = false
 	}
-	add(say("body"), body)
-	take("attachments", "attachments", c.fileNames)
-	take("inline_attachments", "inline_images", c.fileNames)
+	c.arg("content", say("body"), body)
+	take("attachments", "attachments", files)
+	take("inline_attachments", "inline_images", files)
 }
 
-// fileNames lists attachments by the name the recipient will see. An entry it
-// cannot name makes the message incomplete.
-func (c *messengerContent) fileNames(v any) string {
+// workspacePath matches the front of a path in the sandbox's own workspace.
+var workspacePath = regexp.MustCompile(`^/workspace/+`)
+
+// attachmentPath is an attachment's path as the message may show it, like the
+// card's (displayAttachmentPath in the web's ApprovalCards.tsx): relative to
+// the chat's workspace. Any other absolute path is where the server keeps its
+// files: only the name is shown, and whole is false.
+func attachmentPath(convID, p string) (shown string, whole bool) {
+	abs := p
+	for _, scheme := range []string{"file:", "sandbox:"} {
+		if len(abs) >= len(scheme) && strings.EqualFold(abs[:len(scheme)], scheme) {
+			abs = "/" + strings.TrimLeft(abs[len(scheme):], "/")
+			break
+		}
+	}
+	if !strings.HasPrefix(abs, "/") {
+		return p, true
+	}
+	rel, ok := "", false
+	if convID != "" {
+		_, rel, ok = strings.Cut(abs, "/"+convID+"/")
+	}
+	if !ok {
+		rel = workspacePath.ReplaceAllString(abs, "")
+	}
+	if rel != "" && !strings.HasPrefix(rel, "/") {
+		return rel, true
+	}
+	return abs[strings.LastIndex(strings.TrimRight(abs, "/"), "/")+1:], false
+}
+
+// file is one attachment in a line: the name the recipient sees, the file it
+// is when that is not the same, and whatever else the entry says.
+func (c *messengerContent) file(convID string, item any) string {
+	entry, ok := item.(map[string]any)
+	if s, isText := item.(string); isText {
+		entry, ok = map[string]any{"path": s}, true
+	}
+	taken := map[string]bool{}
+	take := func(keys ...string) string {
+		for _, k := range keys {
+			if s, _ := entry[k].(string); strings.TrimSpace(s) != "" {
+				taken[k] = true
+				return strings.TrimSpace(s)
+			}
+		}
+		return ""
+	}
+	file, name := take("path", "file"), take("filename", "name")
+	if !ok || (file == "" && name == "") {
+		c.complete = false
+		return argText(item)
+	}
+	var more []string
+	if file != "" {
+		shown, whole := attachmentPath(convID, file)
+		if !whole {
+			c.complete = false
+		}
+		if name == "" || name == shown[strings.LastIndex(shown, "/")+1:] {
+			name = shown
+		} else {
+			more = append(more, shown)
+		}
+	}
+	keys := make([]string, 0, len(entry))
+	for k := range entry {
+		if !taken[k] {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		more = append(more, k+": "+argText(entry[k]))
+	}
+	if len(more) > 0 {
+		name += " (" + strings.Join(more, ", ") + ")"
+	}
+	return name
+}
+
+// files lists attachments one to a line.
+func (c *messengerContent) files(convID string, v any) string {
 	list, ok := v.([]any)
 	if !ok {
 		if v == nil {
@@ -283,22 +393,12 @@ func (c *messengerContent) fileNames(v any) string {
 		}
 		list = []any{v}
 	}
-	names := make([]string, 0, len(list))
+	lines := make([]string, 0, len(list))
 	for _, item := range list {
-		name := ""
-		switch t := item.(type) {
-		case string:
-			name = t
-		case map[string]any:
-			name = firstString(t, "filename", "name", "file_path", "path")
-		}
-		if name = path.Base(strings.ReplaceAll(strings.TrimSpace(name), "\\", "/")); name == "" || name == "." || name == "/" {
-			c.complete = false
-			name = argText(item)
-		}
-		names = append(names, name)
+		// A line break in a name would look like one more file.
+		lines = append(lines, strings.NewReplacer("\n", `\n`, "\r", `\r`).Replace(c.file(convID, item)))
 	}
-	return strings.Join(names, "\n")
+	return strings.Join(lines, "\n")
 }
 
 // describerCard adds the readable card the bundle's describer made of the call
@@ -308,7 +408,7 @@ func (c *messengerContent) describerCard(raw string) {
 	if err != nil {
 		return // the arguments below are the call
 	}
-	add := func(name, value string) { c.fields = append(c.fields, messenger.Field{Label: name, Value: value}) }
+	add := c.field
 	// The title of the message stays fleet's own and names the tool.
 	add(card.Title, strings.TrimSpace(card.Subtitle+"\n"+card.Footer))
 	for _, it := range card.Items {

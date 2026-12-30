@@ -26,9 +26,13 @@ on a copy of the request in somebody else's product.
    (`messenger`) carries the id of the account that was linked, like a user API
    key, so a later account at the same address is refused.
 3. **Approve only what is shown whole.** The kinds of card that may be approved
-   there are named one by one, and the message must hold every argument. fleet
-   keeps a fingerprint of what it showed and checks it at the press.
-4. **A locked-down chat sends no content**, and is decided in fleet.
+   there are named one by one, and the message must hold every argument. An HTML
+   email counts as shown only when all of its markup is on a list of what text
+   represents faithfully: a list of tricks to refuse would always miss one. fleet
+   keeps a fingerprint of what it showed, puts it in the buttons, and checks it
+   at the press.
+4. **A locked-down chat sends no content**, and is decided in fleet. One that is
+   locked down later loses the content and the buttons it sent.
 5. **The database is the queue.** Staging writes a row and returns. One worker
    sends, and compares sent messages with their cards, so every way a card can
    be settled reaches the app without knowing about it.
