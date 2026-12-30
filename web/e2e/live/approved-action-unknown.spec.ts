@@ -39,6 +39,9 @@ test.describe("live: an approved action with no answer", () => {
     test.setTimeout(180_000);
     await login();
   });
+  // Signing in wipes the chats: auth.spec.ts, which runs after this file,
+  // expects to land on an empty composer.
+  test.afterEach(({ login }) => login());
 
   test("it may have taken effect: the card says so, nothing runs again, and the assistant is told to look", async ({ page }) => {
     const before = (await sentMail(page.request)).length;
