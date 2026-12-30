@@ -19,7 +19,8 @@ title in bold. Opening the chat clears it.
   chat is opened, when a reply finishes in it, and on coming back to the tab.
   The page compares the mark's last message row with how far its transcript
   goes, so the older copy Chat draws first on a return clears nothing. A project's
-  page or a teammate's read-only chat covering it does not count. The client
+  page or a teammate's read-only chat covering it does not count, nor, on a
+  phone, the board of dashboard view. The client
   sends the finish time it saw, so a reply that ended later keeps its mark.
 - **Where it shows.** On the chat's row wherever that is (Chats, Pinned, a
   project, search results, the top of the sidebar), on every page with the
@@ -29,6 +30,10 @@ title in bold. Opening the chat clears it.
   then Ready, then everything else a row can say. **Status on rows** in
   Customize turns the mark off, bold title included; the sentence still reaches
   a screen reader.
+- **Told once, with a way back.** The first time a mark shows, a line over the
+  lists says what it is, with **Undo** and **Got it** (`ChangeNotice`, until
+  2027-03-01). Undo, or **Ready on finished replies** in Customize
+  (`ready_off`), turns off this mark alone.
 
 ## How it works
 

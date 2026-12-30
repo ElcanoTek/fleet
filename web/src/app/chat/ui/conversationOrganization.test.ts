@@ -245,6 +245,27 @@ describe("project grouping (#509 follow-up)", () => {
     expect(groups[1].chats).toEqual([]);
   });
 
+  it("projects come in the order of the viewer's own latest activity", () => {
+    const ME = "me@example.com";
+    const p = (id: string, updated_at: number, owner_email: string, created_at: number) => ({ ...proj(id, updated_at), owner_email, created_at });
+    const projects = [
+      p("renamed-today", 900, ME, 10),
+      p("busy", 20, "lead@example.com", 20),
+      p("just-made", 500, "Me@Example.com", 500),
+      p("team-idle-old", 100, "lead@example.com", 100),
+      p("team-idle-new", 950, "lead@example.com", 940),
+      { ...p("pinned", 1, ME, 1), pinned: true },
+    ];
+    const chats = [
+      { ...conv({ title: "old", project_id: "busy" }), updated_at: 30 },
+      { ...conv({ title: "new", project_id: "busy" }), updated_at: 600 },
+      { ...conv({ title: "x", project_id: "renamed-today" }), updated_at: 40 },
+    ];
+    expect(projectGroups(chats, projects, undefined, undefined, ME).map((g) => g.project.id)).toEqual([
+      "pinned", "busy", "just-made", "renamed-today", "team-idle-new", "team-idle-old",
+    ]);
+  });
+
   it("pinned projects sort first in place and always make the cut", () => {
     const projects = [
       proj("recent-a", 9),

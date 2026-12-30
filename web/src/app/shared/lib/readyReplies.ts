@@ -15,6 +15,8 @@ import { startVisibleInterval } from "@/app/shared/lib/visibleInterval";
 /** When the reply finished (unix ms), and its last stored message row. */
 export type ReadyReply = { at: number; lastId: number };
 export type ReadyReplies = ReadonlyMap<string, ReadyReply>;
+/** What a sidebar with the mark turned off (`ready_off`) draws. */
+export const NO_READY_REPLIES: ReadyReplies = new Map();
 
 export const READY_REPLIES_POLL_MS = 15_000;
 /** A read that has not answered by then fails, so it cannot hold up the next. */

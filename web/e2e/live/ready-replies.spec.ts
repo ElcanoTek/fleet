@@ -61,4 +61,30 @@ test.describe("live ready replies", () => {
     const res = await page.request.get("/api/ready-replies");
     expect(await res.json()).toEqual({ ready: {} });
   });
+
+  test("on a phone, a reply behind the board stays Ready until Chat is shown", async ({ page, login }) => {
+    test.setTimeout(90_000);
+    await login();
+    await send(page, "hello");
+    await expect(page.getByRole("region", { name: "Conversation" })).toContainText(/reply/i, { timeout: 30_000 });
+    const id = await onlyChatId(page);
+    const marks = async () =>
+      Object.keys(((await (await page.request.get("/api/ready-replies")).json()) as { ready: object }).ready);
+    await expect.poll(marks).toEqual([]);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/chat?c=${id}&view=dashboard`);
+    const pane = (name: string) => page.getByRole("button", { name, exact: true });
+    await pane("Chat").click();
+    await send(page, "take your time [[scenario:slow-reply]]");
+    await expect(page.getByRole("button", { name: "Stop generating" })).toBeVisible({ timeout: 15_000 });
+    await pane("Board").click();
+    await expect.poll(marks, { timeout: 40_000 }).toEqual([id]);
+    await page.waitForTimeout(1_500); // the page has had its read of the marks
+    expect(await marks()).toEqual([id]);
+
+    await pane("Chat").click();
+    await expect(page.getByRole("region", { name: "Conversation" })).toContainText("FAKELLM_SLOW_REPLY_DONE");
+    await expect.poll(marks).toEqual([]);
+  });
 });

@@ -76,6 +76,10 @@ export type SidebarLayout = {
   status_off?: boolean;
   /** The Chats list is one run, not grouped under Today, Yesterday, This week, Older. */
   dates_off?: boolean;
+  /** Projects by when each was last edited, not by the person's own latest activity. */
+  projects_by_edit?: boolean;
+  /** No Ready mark on chats whose reply finished while the person was elsewhere. */
+  ready_off?: boolean;
 };
 
 export const MAX_ITEMS = 60;
@@ -245,6 +249,8 @@ export function normalizeLayout(raw: unknown): SidebarLayout {
   if (r.separate_lists === true) layout.separate_lists = true;
   if (r.status_off === true) layout.status_off = true;
   if (r.dates_off === true) layout.dates_off = true;
+  if (r.projects_by_edit === true) layout.projects_by_edit = true;
+  if (r.ready_off === true) layout.ready_off = true;
   layout.home = validHome(layout, typeof r.home === "string" ? r.home : "");
   return layout;
 }
@@ -556,6 +562,8 @@ function arrange(
     compact: layout.compact || undefined,
     status_off: layout.status_off || undefined,
     dates_off: layout.dates_off || undefined,
+    projects_by_edit: layout.projects_by_edit || undefined,
+    ready_off: layout.ready_off || undefined,
   };
   return normalizeLayout(next);
 }

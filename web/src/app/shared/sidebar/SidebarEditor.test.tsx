@@ -272,6 +272,26 @@ describe("Customize — Lists", () => {
     fireEvent.click(dates);
     expect(latest.dates_off).toBeUndefined();
   });
+
+  it("marks finished replies Ready, with a switch", () => {
+    render(<Editor start={BUILTIN_LAYOUT} />);
+    const ready = screen.getByRole("switch", { name: "Ready on finished replies" });
+    expect(ready).toBeChecked();
+    fireEvent.click(ready);
+    expect(latest.ready_off).toBe(true);
+    fireEvent.click(ready);
+    expect(latest.ready_off).toBeUndefined();
+  });
+
+  it("lists the projects used last first, with a switch back to the last edited", () => {
+    render(<Editor start={BUILTIN_LAYOUT} />);
+    const order = screen.getByRole("switch", { name: "Projects you used last first" });
+    expect(order).toBeChecked();
+    fireEvent.click(order);
+    expect(latest.projects_by_edit).toBe(true);
+    fireEvent.click(order);
+    expect(latest.projects_by_edit).toBeUndefined();
+  });
 });
 
 describe("Customize — Density", () => {

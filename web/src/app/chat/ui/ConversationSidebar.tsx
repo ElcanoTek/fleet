@@ -50,7 +50,7 @@ import { isTemporaryChat } from "./deleteAllUnpinnedScope";
 import { expiresInDays, retentionPolicy, useNowSeconds } from "./chatRetention";
 import { TeamGlyph } from "./ShareGlyphs";
 import { ChatReorderList, ReorderDoneButton } from "./ChatReorderList";
-import { useReadyReplies } from "@/app/shared/lib/readyReplies";
+import { NO_READY_REPLIES, useReadyReplies } from "@/app/shared/lib/readyReplies";
 import { RowStatus, describeRowStatus, rowIsUnread, type RowStatusInput } from "@/app/shared/sidebar/RowStatus";
 import { openPatrolWizard } from "@/app/launchpad/patrolWizard";
 import { sectionOf, topItems, updateSection, type SectionId } from "@/app/shared/sidebar/layout";
@@ -65,6 +65,7 @@ import {
 import { useCanCustomize } from "@/app/shared/sidebar/useCanCustomize";
 import { BulkBar } from "./sidebar/BulkBar";
 import { ChatRow } from "./sidebar/ChatRow";
+import { ChangeNotice } from "./sidebar/ChangeNotice";
 import { RetentionNotices } from "./sidebar/RetentionNotices";
 import {
   CONV_DRAG_MIME,
@@ -376,7 +377,7 @@ export function ConversationSidebar({
   }
   // Each project starts collapsed and remembers its expansion for the page.
   const [expandedProjects, setExpandedProjects] = useState<Set<string>>(new Set());
-  // "All N projects": the section lists the most recently updated few until asked.
+  // "All N projects": the section lists the few the person used last until asked.
   const [showAllProjects, setShowAllProjects] = useState(false);
   // Whose chats the Chats list shows (the chips over it).
   const [scope, setScope] = useState<ChatScope>("all");
@@ -560,7 +561,8 @@ export function ConversationSidebar({
     isTemporary(c) ? expiresInDays(c.updated_at, retention, nowSeconds) : null;
   // What a row says for itself, most pressing first (RowStatus).
   const showStatus = !railLayout.status_off;
-  const readyReplies = useReadyReplies();
+  const allReady = useReadyReplies();
+  const readyReplies = railLayout.ready_off ? NO_READY_REPLIES : allReady;
   const rowStatus = (c: ConversationSummary, own: boolean): RowStatusInput => {
     const patrol = isPatrol(c.id) ? patrolInfo.get(c.id) : undefined;
     return {
@@ -677,9 +679,18 @@ export function ConversationSidebar({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [projects, railLayout],
   );
+  // Whose activity orders the projects; undefined is the "last edited" order.
+  const orderedFor = railLayout.projects_by_edit ? undefined : userEmail;
   const projectTree = useMemo(
-    () => projectGroups(conversations, listedProjects, Number.POSITIVE_INFINITY, chatOrders),
-    [conversations, listedProjects, chatOrders],
+    () => projectGroups(conversations, listedProjects, Number.POSITIVE_INFINITY, chatOrders, orderedFor),
+    [conversations, listedProjects, chatOrders, orderedFor],
+  );
+  // The new order put this person's projects somewhere else: say so (once).
+  const projectsMoved = useMemo(
+    () =>
+      orderedFor !== undefined &&
+      projectGroups([], listedProjects).some((g, i) => g.project.id !== projectTree[i]?.project.id),
+    [listedProjects, projectTree, orderedFor],
   );
   const pinnedProjectTree = useMemo(
     () => new Map(projectGroups(conversations, pinnedProjects, Number.POSITIVE_INFINITY, chatOrders).map((g) => [g.project.id, g])),
@@ -688,8 +699,8 @@ export function ConversationSidebar({
     [conversations, projects, railLayout, chatOrders],
   );
   const matchingProjectTree = useMemo(
-    () => (searching ? projectGroups(conversations, matchingProjects, Math.max(matchingProjects.length, 1), chatOrders) : []),
-    [searching, conversations, matchingProjects, chatOrders],
+    () => (searching ? projectGroups(conversations, matchingProjects, Math.max(matchingProjects.length, 1), chatOrders, orderedFor) : []),
+    [searching, conversations, matchingProjects, chatOrders, orderedFor],
   );
   // The open project (or the open chat's project) is never behind "All N
   // projects": the list opens up to show where the person is.
@@ -1196,6 +1207,15 @@ export function ConversationSidebar({
         )
       ) : (
         <>
+          {projectsMoved && canCustomize ? (
+            <ChangeNotice
+              id="project-order"
+              text={tr("The projects you used last now come first.")}
+              account={userEmail}
+              now={nowSeconds}
+              onUndo={() => updateSidebarLayout((l) => ({ ...l, projects_by_edit: true }))}
+            />
+          ) : null}
           {shownProjectTree.map(renderProject)}
           {projectTree.length > PROJECTS_SHOWN ? (
             <button
@@ -2031,7 +2051,18 @@ export function ConversationSidebar({
               </>
             )
           ) : (
-            railLayout.sections.map((s) => sectionNodes[s.id])
+            <>
+              {readyReplies.size > 0 && showStatus && canCustomize ? (
+                <ChangeNotice
+                  id="ready-mark"
+                  text={tr("New: Ready marks a chat whose reply finished while you were elsewhere.")}
+                  account={userEmail}
+                  now={nowSeconds}
+                  onUndo={() => updateSidebarLayout((l) => ({ ...l, ready_off: true }))}
+                />
+              ) : null}
+              {railLayout.sections.map((s) => sectionNodes[s.id])}
+            </>
           )}
         </div>
       </NavRail>

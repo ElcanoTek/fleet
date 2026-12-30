@@ -205,9 +205,17 @@ a team share".
 
 The chat rail's **Projects** section lists **every** project the viewer can
 see (`projectGroups` in `web/src/app/chat/ui/conversationOrganization.ts`),
-pinned first, then by the project's own `updated_at` — set on create and on
-`UpdateProject` (rename, instructions, sharing), **not** by chat activity in
-the project, so a busy older project does not rise. Each project is an
+pinned first, then by the viewer's **own latest activity** in each: their
+newest chat there or, for a project they own, when they created it (so a new
+project is at the top before it has a chat). Projects they have done nothing
+in come last, by the project's own `updated_at` (set on create and on
+`UpdateProject`: rename, instructions, sharing). A teammate's chats never move
+a project in anyone else's list. It used to be `updated_at` alone, so a busy
+older project sank out of the first eight while an idle one that had been
+renamed rose. People whose list changed are told once over it
+(`ChangeNotice`, until 2027-03-01), with **Undo**; Customize keeps the
+same choice as **Projects you used last first** (`projects_by_edit` in the
+layout, off by default). Each project is an
 expandable group holding the viewer's chats filed in it.
 
 - **Its own scroller.** The section scrolls independently, capped at `30vh`,

@@ -5,7 +5,7 @@ import { Link } from "@/app/lib/Link";
 import { navItemClass, railIconClass, RailLabel } from "@/app/shared/ui/railStyles";
 import { writeDashboardView } from "@/app/chat/ui/dashboard/prefs";
 import { useNowSeconds } from "@/app/chat/ui/chatRetention";
-import { useReadyReplies } from "@/app/shared/lib/readyReplies";
+import { NO_READY_REPLIES, useReadyReplies } from "@/app/shared/lib/readyReplies";
 import {
   defaultIcon,
   itemName,
@@ -85,7 +85,8 @@ export function RailNav({
   const hasPatrolsItem = items.some((i) => i.kind === "builtin" && i.id === "patrols");
   const patrolList = usePatrols(hasChatShortcuts || hasPatrolsItem);
   const patrols = patrolsByConversation(patrolList);
-  const ready = useReadyReplies();
+  const allReady = useReadyReplies();
+  const ready = layout.ready_off ? NO_READY_REPLIES : allReady;
   // The caller's own patrols that went wrong since they last looked
   // (docs/PATROL-ALERTS.md). Being on the page is looking.
   const patrolAlerts =

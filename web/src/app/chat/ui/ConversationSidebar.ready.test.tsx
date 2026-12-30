@@ -8,6 +8,11 @@ import { _resetReadyRepliesForTests } from "@/app/shared/lib/readyReplies";
 import { BUILTIN_LAYOUT, keepAtTop } from "@/app/shared/sidebar/layout";
 import { loadSidebar, resetSidebarStoreForTests } from "@/app/shared/sidebar/store";
 
+// The notice waits for the role that may save a layout (docs/SIDEBAR.md).
+vi.mock("@/app/shared/lib/account", () => ({
+  fetchMe: () => Promise.resolve({ email: "me@example.com", role: "member", team_id: "", admin: false }),
+}));
+
 // The "Ready" mark where the person looks for it (docs/READY-REPLIES.md): on
 // the chat's row, and on the project that hides the chat while it is folded.
 
@@ -63,7 +68,7 @@ beforeEach(() => {
     vi.fn(async (url: string) =>
       new Response(JSON.stringify(String(url) === "/api/ready-replies"
         ? { ready: Object.fromEntries(Object.entries(ready).map(([id, at]) => [id, { finished_at: at, last_message_id: 1 }])) }
-        : String(url) === "/api/sidebar" && layout
+        : String(url) === "/api/sidebar"
           ? { layout, rev: 1 }
           : {}), { status: 200 }),
     ),
@@ -135,5 +140,53 @@ describe("the Ready mark", () => {
     expect(within(project()).getByText("Dell")).not.toHaveClass("font-semibold");
     expect(within(screen.getByTestId("rail-shortcut-row")).getByText(/^Reply finished: /)).toHaveClass("sr-only");
     expect(within(project()).getByText("1 chat has a reply you have not opened")).toHaveClass("sr-only");
+  });
+});
+
+describe("the Ready mark, when it is new", () => {
+  const NOTICE = "ready-mark-notice";
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2027, 0, 10) });
+    window.localStorage.clear();
+  });
+  afterEach(() => vi.useRealTimers());
+  const show = async () => {
+    await act(async () => void (await loadSidebar()));
+    await renderSidebar([chat("a"), chat("b")]);
+  };
+
+  it("is explained the first time one shows, and Undo turns off that mark alone", async () => {
+    ready = { a: 1 };
+    await show();
+    const notice = screen.getByTestId(NOTICE);
+    expect(notice).toHaveTextContent("New: Ready marks a chat whose reply finished while you were elsewhere.");
+    fireEvent.click(within(notice).getByRole("button", { name: "Undo" }));
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+    expect(statusOf(row("a"))).toBeNull();
+    expect(within(row("a")).getByText("Chat a")).not.toHaveClass("font-semibold");
+    expect(within(row("a")).getByRole("button", { name: "Chat a" })).not.toHaveAccessibleDescription(/Reply finished/);
+  });
+
+  it("Got it keeps the mark and closes the notice for good", async () => {
+    ready = { a: 1 };
+    await show();
+    fireEvent.click(screen.getByRole("button", { name: "Got it" }));
+    expect(statusOf(row("a"))).toBe("ready");
+    cleanup();
+    await show();
+    expect(statusOf(row("a"))).toBe("ready");
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+  });
+
+  it("says nothing while no chat is marked, or no status is drawn", async () => {
+    await show();
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+    cleanup();
+    resetSidebarStoreForTests();
+    _resetReadyRepliesForTests();
+    ready = { a: 1 };
+    layout = { ...BUILTIN_LAYOUT, status_off: true };
+    await show();
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
   });
 });

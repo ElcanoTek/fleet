@@ -312,6 +312,7 @@ import {
 } from "./useTurnStream";
 import { readChatSession, writeChatSession } from "./chatSessionStore";
 import { takeChatHandoff, type ChatHandoff } from "@/app/shared/sidebar/chatHandoff";
+import { useOnePaneScreen } from "./useNarrowScreen";
 import { rememberSidebarLibrary } from "@/app/shared/sidebar/useSidebarLibrary";
 import { markPatrolsSeen, patrolsChanged } from "@/app/shared/sidebar/targets";
 import { boardManifest } from "./dashboard/board";
@@ -6057,7 +6058,10 @@ export function ChatExperience({
   const shareDialogOpen = shareDialog !== null;
   const projectHomeOpen = projectHome !== null;
   // The chat on screen is looked at, so it is never "Ready" (docs/READY-REPLIES.md).
-  useSeeOpenReply(projectHomeOpen || teamChatView ? null : activeConversationId);
+  // On a phone, dashboard view shows either the board or the transcript.
+  const onePane = useOnePaneScreen();
+  const boardCoversChat = dashboardActive && dashboardPane === "board" && onePane;
+  useSeeOpenReply(projectHomeOpen || teamChatView || boardCoversChat ? null : activeConversationId);
   const outputShares = useOutputShareStates({
     conversationId: activeConversationId,
     enabled: activeTeamShared,
