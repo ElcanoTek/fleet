@@ -159,6 +159,24 @@ describe("editing an email on its card", () => {
 });
 
 describe("a draft that was not sent", () => {
+  it("shows a field the call carries twice, both copies, and does not offer it", () => {
+    renderCard({
+      summary: { ...summary, copies: [{ name: "cc", text: "old@client.example" }, { name: "text_content", text: "Hi Alcie" }, { name: 1 }] },
+      emailEditable: parseEmailEditable(
+        { fields: ["to", "subject"], to: ["alcie@client.example"], subject: "Wekly numbers", body_locked: "copied", copied: ["cc", "from"] },
+        { args: {} },
+      ),
+    });
+    const copies = screen.getByTestId("email-copies");
+    expect(copies.textContent).toContain("ccold@client.example");
+    expect(copies.textContent).toContain("text_contentHi Alcie");
+    openEdit();
+    expect(screen.getByTestId("email-edit-cc-locked").textContent).toContain("Cc: This email names these recipients a second time");
+    expect(screen.getByTestId("email-edit-body-locked").textContent).toContain("carries its text a second time");
+    expect(screen.queryByRole("textbox", { name: "Cc:" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Body:" })).toBeNull();
+  });
+
   it("stays on the card when the email was decided elsewhere first", async () => {
     answer({ status: "rejected", email_edit_applied: false });
     const onResolved = vi.fn();
@@ -236,6 +254,24 @@ describe("a settled email that was edited", () => {
     expect(original.textContent).not.toContain("Wekly numbers");
   });
 
+  it("reads the provider's answer as an unedited one does", () => {
+    const row = { approval_id: "ap_1", tool: "mcp_ses_outbound_send_email", summary, status: "approved" as const, is_err: false, email_edit: { subject: "S" } };
+    const show = (result_text: string) =>
+      render(<ApprovalCard approval={hydrateResolvedApproval({ ...row, result_text })} conversationId="conv_1" onResolved={vi.fn()} />);
+    const rejected = show('{"status_code":401,"error":"sender not verified"}');
+    expect(screen.getByText("Not sent")).toBeTruthy();
+    expect(screen.getByTestId("email-send-detail").textContent).toBe("sender not verified");
+    rejected.unmount();
+    show('{"status_code":202,"message_id":"m-1"}');
+    expect(screen.getByText("Queued for delivery")).toBeTruthy();
+    expect(screen.getByText("m-1")).toBeTruthy();
+  });
+
+  it("says that Stop was pressed on it", () => {
+    render(<ApprovalCard approval={card({ status: "approved", stopped: true, resultText: "{}" })} conversationId="conv_1" onResolved={vi.fn()} />);
+    expect(screen.getByTestId("approval-stopped").textContent).toContain("You pressed Stop");
+  });
+
   it("keeps its mark when a poll settles a send that was still running", () => {
     const row = { approval_id: "ap_1", status: "approved" as const, is_err: false };
     const running = card({ executing: true, emailEdit: { subject: "Weekly numbers" } });
@@ -274,7 +310,7 @@ describe("a template email", () => {
 
 describe("grouped emails", () => {
   const group = (onOneAtATime = vi.fn(), onResolved = vi.fn()) => {
-    render(
+    const { unmount } = render(
       <ApprovalGroupCard
         groupId="11111111-1111-4111-8111-111111111111"
         approvals={[card(), card({ id: "ap_2" })]}
@@ -283,8 +319,21 @@ describe("grouped emails", () => {
         onOneAtATime={onOneAtATime}
       />,
     );
-    return { onOneAtATime, onResolved };
+    return { onOneAtATime, onResolved, unmount };
   };
+
+  it("Edit moves the focus to the first field of the card it opens, once", () => {
+    const { unmount } = group();
+    fireEvent.click(screen.getAllByTestId("approval-group-edit")[1]);
+    unmount();
+    const own = renderCard({ id: "ap_2" });
+    expect(document.activeElement).toBe(field("To:"));
+    // Scrolled away and back: the form is there, the focus stays where it is.
+    own.unmount();
+    renderCard({ id: "ap_2" });
+    expect(field("To:")).toBeTruthy();
+    expect(document.activeElement).toBe(document.body);
+  });
 
   it("Edit opens that email's own card", () => {
     const { onOneAtATime } = group();

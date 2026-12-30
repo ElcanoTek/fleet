@@ -70,7 +70,11 @@ func renderConversationMarkdown(conv *store.Conversation, history []agent.Histor
 			case c.IsErr:
 				errMark = " ⚠ error"
 			}
-			fmt.Fprintf(&b, "\n**Output%s:**\n```\n%s\n```\n\n---\n", errMark, c.Text)
+			if store.EditedEmailResult(c) {
+				// The input above is the email as the assistant wrote it.
+				errMark += " (a person edited this email before approving it)"
+			}
+			fmt.Fprintf(&b, "\n**Output%s:**\n```\n%s\n```\n\n---\n", errMark, store.PersonToolResultText(c))
 		case agent.EntryTypeNotice:
 			var c agent.NoticeContent
 			if json.Unmarshal(e.Content, &c) != nil || strings.TrimSpace(c.Text) == "" {

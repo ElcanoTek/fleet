@@ -136,8 +136,12 @@ func renderConversationHTML(conv *store.Conversation, history []agent.HistoryEnt
 			if c.Name != "" {
 				label += ": " + c.Name
 			}
+			if store.EditedEmailResult(c) {
+				// The input above is the email as the assistant wrote it.
+				label += " (a person edited this email before approving it)"
+			}
 			fmt.Fprintf(&b, "<details class=\"trail\">\n<summary>%s</summary>\n<pre>%s</pre>\n</details>\n",
-				html.EscapeString(label), html.EscapeString(c.Text))
+				html.EscapeString(label), html.EscapeString(store.PersonToolResultText(c)))
 		case "summary":
 			var c agent.SummaryContent
 			if json.Unmarshal(e.Content, &c) != nil {

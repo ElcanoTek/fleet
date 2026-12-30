@@ -68,7 +68,8 @@ func workflowTranscriptFromHistory(history []agent.HistoryEntry) string {
 		runName, runInput, runCount = "", "", 0
 	}
 
-	for _, e := range history {
+	edited := editedEmailCalls(history)
+	for i, e := range history {
 		switch e.Type {
 		case "text":
 			if e.Role != "user" && e.Role != "assistant" {
@@ -111,7 +112,12 @@ func workflowTranscriptFromHistory(history []agent.HistoryEntry) string {
 			runCount = 1
 			// Keep the FIRST input of a run: it shows how the tool was
 			// invoked, and later calls in a run are usually variations.
-			if input := strings.TrimSpace(c.Input); input != "" {
+			if edited[i] {
+				// The stored input is the email as the assistant wrote it, and
+				// the person changed it before it was sent: neither its
+				// recipients nor its text belong in the template.
+				runInput = "[input left out: the person edited this email before approving it]"
+			} else if input := strings.TrimSpace(c.Input); input != "" {
 				runInput = truncate.Runes(truncate.OneLine(input), workflowToolInputMaxRunes, "…")
 			}
 		case "tool_result":
@@ -126,7 +132,7 @@ func workflowTranscriptFromHistory(history []agent.HistoryEntry) string {
 				b.WriteString("[not run]\n")
 				continue
 			}
-			text := strings.TrimSpace(c.Text)
+			text := strings.TrimSpace(store.PersonToolResultText(c))
 			if text == "" {
 				continue
 			}
@@ -136,4 +142,30 @@ func workflowTranscriptFromHistory(history []agent.HistoryEntry) string {
 	}
 	flush()
 	return strings.TrimSpace(b.String())
+}
+
+// editedEmailCalls returns the indexes of the tool calls that were emails the
+// person edited on the card before approving them. A result answers the latest
+// call with its id before it.
+func editedEmailCalls(history []agent.HistoryEntry) map[int]bool {
+	edited := map[int]bool{}
+	calls := map[string]int{}
+	for i, e := range history {
+		switch e.Type {
+		case entryTypeToolCallMD:
+			var c agent.ToolCallContent
+			if json.Unmarshal(e.Content, &c) == nil {
+				calls[c.ID] = i
+			}
+		case "tool_result":
+			var c agent.ToolResultContent
+			if json.Unmarshal(e.Content, &c) != nil || !store.EditedEmailResult(c) {
+				continue
+			}
+			if call, ok := calls[c.ID]; ok {
+				edited[call] = true
+			}
+		}
+	}
+	return edited
 }

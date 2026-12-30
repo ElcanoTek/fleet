@@ -482,6 +482,10 @@ type Approval struct {
 	// at staging by SetApprovalNarrowableArg (migration 079,
 	// docs/APPROVAL-NARROWING.md). Empty = the card approves its call whole.
 	NarrowableArg string
+	// EmailEditableJSON is what the person may edit on this email card, frozen
+	// at staging by SetApprovalEmailEditable (migration 0231,
+	// docs/APPROVAL-EMAIL-EDIT.md). "" = nothing.
+	EmailEditableJSON string
 	// PrivateChoice is the Private box of an outbound email card as the
 	// person approved it (migration 0214), written by ClaimApprovalPrivate in
 	// the claim itself: true keeps the email out of the team Outbox, false
@@ -514,7 +518,7 @@ const approvalCols = `id, conversation_id, user_email, tool_name, args_json, sta
 	COALESCE(mcp_server, ''), COALESCE(mcp_account, ''),
 	is_err, COALESCE(card_json, ''), resume_state, COALESCE(group_id, ''), COALESCE(progress_json, ''),
 	COALESCE(result_card_json, ''), COALESCE(narrowed_json, ''), COALESCE(stop_requested_at, 0), COALESCE(narrowable_arg, ''),
-	private_choice, admin_email, COALESCE(email_edit_json, '')`
+	private_choice, admin_email, COALESCE(email_edit_json, ''), COALESCE(email_editable_json, '')`
 
 // scanApproval scans one row selected with approvalCols.
 func scanApproval(row rowScanner) (Approval, error) {
@@ -523,7 +527,7 @@ func scanApproval(row rowScanner) (Approval, error) {
 	err := row.Scan(&a.ID, &a.ConversationID, &a.UserEmail, &a.ToolName,
 		&a.ArgsJSON, &a.Status, &a.ResultText, &a.CreatedAt, &a.ResolvedAt, &a.ToolCallID, &a.ExpiresAt,
 		&a.MCPServer, &a.MCPAccount, &a.IsErr, &a.CardJSON, &a.ResumeState, &a.GroupID, &a.ProgressJSON, &a.ResultCardJSON,
-		&a.NarrowedJSON, &a.StopRequestedAt, &a.NarrowableArg, &private, &a.AdminEmail, &a.EmailEditJSON)
+		&a.NarrowedJSON, &a.StopRequestedAt, &a.NarrowableArg, &private, &a.AdminEmail, &a.EmailEditJSON, &a.EmailEditableJSON)
 	if private.Valid {
 		a.PrivateChoice = &private.Bool
 	}
@@ -715,7 +719,11 @@ func (s *Store) RecoverStrandedApprovals(ctx context.Context) (int64, error) {
 			callID = a.ID
 		}
 		text := ApprovalRecoveryText(a.NarrowedJSON, a.EmailEditJSON, a.StopRequestedAt > 0)
-		payload, err := json.Marshal(map[string]any{"id": callID, "name": a.ToolName, "text": text, "is_err": true})
+		payloadMap := map[string]any{"id": callID, "name": a.ToolName, "text": text, "is_err": true}
+		if text != outcome {
+			payloadMap["fleet_notes"] = true
+		}
+		payload, err := json.Marshal(payloadMap)
 		if err != nil {
 			return 0, err
 		}
@@ -810,10 +818,10 @@ func (s *Store) SetApprovalCard(ctx context.Context, userEmail, approvalID, card
 
 // setPendingApprovalColumn writes one staging-time column on a still-pending
 // approval the user owns, and reports whether a row was updated. column is
-// one of the constant names its three callers pass, never request input.
+// one of the constant names its callers pass, never request input.
 func (s *Store) setPendingApprovalColumn(ctx context.Context, column, userEmail, approvalID, value string) (bool, error) {
 	res, err := s.db.ExecContext(ctx,
-		//nolint:gosec // G202: column is a constant from SetApprovalCard/SetApprovalNarrowableArg/SetApprovalGroup; every value is a bound placeholder.
+		//nolint:gosec // G202: column is a constant from SetApprovalCard/SetApprovalNarrowableArg/SetApprovalEmailEditable/SetApprovalGroup; every value is a bound placeholder.
 		`UPDATE approvals SET `+column+` = $1 WHERE id = $2 AND user_email = $3 AND status = 'pending'`,
 		value, approvalID, userEmail)
 	if err != nil {
@@ -828,6 +836,13 @@ func (s *Store) setPendingApprovalColumn(ctx context.Context, column, userEmail,
 // reports whether a row was updated.
 func (s *Store) SetApprovalNarrowableArg(ctx context.Context, userEmail, approvalID, arg string) (bool, error) {
 	return s.setPendingApprovalColumn(ctx, "narrowable_arg", userEmail, approvalID, arg)
+}
+
+// SetApprovalEmailEditable freezes, at staging, what a person may edit on a
+// still-pending email approval the user owns (migration 0231). It reports
+// whether a row was updated.
+func (s *Store) SetApprovalEmailEditable(ctx context.Context, userEmail, approvalID, editableJSON string) (bool, error) {
+	return s.setPendingApprovalColumn(ctx, "email_editable_json", userEmail, approvalID, editableJSON)
 }
 
 // SetApprovalGroup records the approval group a still-pending approval the
@@ -1370,12 +1385,16 @@ func (s *Store) SetApprovalResult(ctx context.Context, userEmail, approvalID, re
 	}
 	defer func() { _ = tx.Rollback() }()
 	var convID, tool, callID string
+	// Fleet's own lines follow the result of a call the person narrowed,
+	// edited or stopped, and of no other.
+	var noted bool
 	err = tx.QueryRowContext(ctx,
 		`UPDATE approvals SET result_text = $1, is_err = $2
 		 WHERE id = $3 AND user_email = $4 AND status <> 'pending'
-		 RETURNING conversation_id, tool_name, COALESCE(NULLIF(tool_call_id, ''), id)`,
+		 RETURNING conversation_id, tool_name, COALESCE(NULLIF(tool_call_id, ''), id),
+		           COALESCE(narrowed_json, '') <> '' OR COALESCE(email_edit_json, '') <> '' OR COALESCE(stop_requested_at, 0) > 0`,
 		resultText, isErr, approvalID, userEmail,
-	).Scan(&convID, &tool, &callID)
+	).Scan(&convID, &tool, &callID, &noted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -1385,6 +1404,9 @@ func (s *Store) SetApprovalResult(ctx context.Context, userEmail, approvalID, re
 	payloadMap := map[string]any{"id": callID, "name": tool, "text": resultText, "is_err": isErr}
 	if sender := strings.TrimSpace(userEmail); sender != "" {
 		payloadMap["sender_email"] = sender
+	}
+	if noted {
+		payloadMap["fleet_notes"] = true
 	}
 	payload, err := json.Marshal(payloadMap)
 	if err != nil {

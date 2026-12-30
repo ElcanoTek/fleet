@@ -846,38 +846,55 @@ func (a *approvalStager) recordAutonomousAction(toolName, toolCallID, callInput,
 	return nil
 }
 
-var allowedSelfOwnerEmailKeys = map[string]bool{
-	"to":                    true,
-	"to_email":              true,
-	"cc":                    true,
-	"bcc":                   true,
-	"cc_email":              true,
-	"cc_emails":             true,
-	"bcc_email":             true,
-	"bcc_emails":            true,
-	"reply_to":              true,
-	"reply_to_email":        true,
-	"from":                  true,
-	"from_email":            true,
-	"from_name":             true,
-	"sender":                true,
-	"subject":               true,
-	"content":               true,
-	"content_file":          true,
-	"content_type":          true,
-	"html":                  true,
-	"html_content":          true,
-	"text":                  true,
-	"text_content":          true,
-	"plain_text":            true,
-	"body":                  true,
-	"attachments":           true,
-	"inline_attachments":    true,
-	"template_id":           true,
-	"template":              true,
-	"template_data":         true,
-	"dynamic_template_data": true,
-	"variables":             true,
+// emailArgRole says what an argument of an email call holds.
+type emailArgRole uint8
+
+const (
+	emailArgOther emailArgRole = iota + 1
+	emailArgTo
+	emailArgCc
+	emailArgBcc
+	emailArgSubject
+	emailArgBody
+)
+
+// allowedSelfOwnerEmailKeys are the argument names fleet knows on an email
+// call, each with what it holds. isSelfAddressedOwnerEmail refuses a call with
+// any other name; the email card's edit reads the same list to find a second
+// copy of a field (emailCopies), so a name added here needs its role
+// (TestEmailArgRoles).
+var allowedSelfOwnerEmailKeys = map[string]emailArgRole{
+	"to":                    emailArgTo,
+	"to_email":              emailArgTo,
+	"cc":                    emailArgCc,
+	"bcc":                   emailArgBcc,
+	"cc_email":              emailArgCc,
+	"cc_emails":             emailArgCc,
+	"bcc_email":             emailArgBcc,
+	"bcc_emails":            emailArgBcc,
+	"reply_to":              emailArgOther,
+	"reply_to_email":        emailArgOther,
+	"from":                  emailArgOther,
+	"from_email":            emailArgOther,
+	"from_name":             emailArgOther,
+	"sender":                emailArgOther,
+	"subject":               emailArgSubject,
+	"content":               emailArgBody,
+	"content_file":          emailArgBody,
+	"content_type":          emailArgOther,
+	"html":                  emailArgBody,
+	"html_content":          emailArgBody,
+	"text":                  emailArgBody,
+	"text_content":          emailArgBody,
+	"plain_text":            emailArgBody,
+	"body":                  emailArgBody,
+	"attachments":           emailArgOther,
+	"inline_attachments":    emailArgOther,
+	"template_id":           emailArgOther,
+	"template":              emailArgOther,
+	"template_data":         emailArgOther,
+	"dynamic_template_data": emailArgOther,
+	"variables":             emailArgOther,
 }
 
 func matchesExclusiveOwnerRecipient(raw any, ownerEmail string) bool {
@@ -966,7 +983,7 @@ func (a *approvalStager) isSelfAddressedOwnerEmail(toolName, rawInput string) bo
 	// exactly the values checked here.
 	seenKeys := make(map[string]bool, len(in.args))
 	for _, arg := range in.args {
-		if seenKeys[arg.name] || !allowedSelfOwnerEmailKeys[arg.name] {
+		if seenKeys[arg.name] || allowedSelfOwnerEmailKeys[arg.name] == 0 {
 			return false
 		}
 		seenKeys[arg.name] = true
@@ -1531,6 +1548,7 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 			approval.NarrowableArg = arg
 		}
 	}
+	a.freezeEmailEditable(approval)
 	if cardJSON != "" {
 		if ok, err := a.store.SetApprovalCard(a.ctx, a.userEmail, approval.ID, cardJSON); err != nil || !ok {
 			logging.From(a.ctx).Error("approval card: store card failed", "approval_id", safe.LogSafe(approval.ID), "ok", ok, "err", err)
@@ -1550,8 +1568,7 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 	}
 
 	reqEv := approvalRequiredEvent(approval, rawInput, a.conversationID, true, a.emailLogoPath)
-	_, liveCatalog, _ := a.mcpScope()
-	withApprovalEmailEditable(reqEv, approval, liveCatalog)
+	withApprovalEmailEditable(reqEv, approval)
 	if !sessionApprovalAllowedForCall(toolName, rawInput, a.isAutonomous()) {
 		reqEv["no_session_approval"] = true
 	}
@@ -2860,22 +2877,8 @@ func (s *Server) executeClaimedApproval(execCtx context.Context, user, convID, a
 	if n, nerr := parseApprovalNarrowing(approval.NarrowedJSON); approval.NarrowedJSON != "" && nerr == nil {
 		narrowed = n
 	}
-	// An email the person edited says what changed and where it was addressed.
-	var trailers []string
-	if note := approvalEmailEditNote(execCtx, approval); note != "" {
-		trailers = append(trailers, note)
-	}
-	// The person pressed Stop: fleet's line says so, in the words that fit.
-	// A stop that landed before the call was sent ran nothing at all.
-	if stopped {
-		if errors.Is(toolErr, mcp.ErrStoppedBeforeSend) {
-			trailers = append(trailers, approvalStoppedBeforeSendNote)
-		} else {
-			trailers = append(trailers, approvalStopNote)
-		}
-	}
 	var governed string
-	resultText, isErr, governed = governApprovalResultWithTrailer(execCtx, approval, resultText, isErr, approvalTrailer(narrowed, trailers...))
+	resultText, isErr, governed = governApprovalResultWithTrailer(execCtx, approval, resultText, isErr, approvalTrailer(narrowed, approvalResultNotes(execCtx, approval, resultText, toolErr, stopped)...))
 	// A tool in critical_tool_result_cards: the outcome card its own result
 	// carries, stored on the still-executing row just before the outcome, so
 	// the settled card and its reply carry both. Only for a call that ran and
@@ -2915,9 +2918,14 @@ func (s *Server) executeClaimedApproval(execCtx context.Context, user, convID, a
 	// The outcome is in the conversation now, so a resume turn can read it —
 	// this is also where a long call answered "executing" earlier lands.
 	s.noteApprovalSettled(convID, approval)
+	// Fleet's lines are for the model; the person sees the tool's own text.
+	shownText := resultText
+	if narrowed != nil || stopped || approval.EmailEditJSON != "" {
+		shownText, _ = store.SplitFleetNotes(resultText)
+	}
 	reply := map[string]any{
 		"status":      "approved",
-		"result_text": resultText,
+		"result_text": shownText,
 		"is_err":      isErr,
 	}
 	if resultCard != nil {
@@ -2929,6 +2937,31 @@ func (s *Server) executeClaimedApproval(execCtx context.Context, user, convID, a
 		reply["stoppable"], reply["stopped"] = true, true
 	}
 	return s.resumeReplyFlag(execCtx, reply, approval)
+}
+
+// approvalResultNotes are fleet's lines under an approved call's result, beside
+// the narrowing's: what the person edited on an email, that they pressed Stop,
+// and, when an edited email was not sent, the body to retry with.
+func approvalResultNotes(ctx context.Context, a *store.Approval, resultText string, toolErr error, stopped bool) []string {
+	var notes []string
+	if note := approvalEmailEditNote(ctx, a); note != "" {
+		notes = append(notes, note)
+	}
+	if stopped {
+		// In the words that fit: a stop that landed before the call was sent
+		// ran nothing at all.
+		if errors.Is(toolErr, mcp.ErrStoppedBeforeSend) {
+			notes = append(notes, approvalStoppedBeforeSendNote)
+		} else {
+			notes = append(notes, approvalStopNote)
+		}
+	}
+	if toolErr != nil || emailSendRejected(resultText) {
+		if note := approvalEmailBodyNote(ctx, a, resultText, strings.Join(notes, "\n\n")); note != "" {
+			notes = append(notes, note)
+		}
+	}
+	return notes
 }
 
 // governApprovalResultWithTrailer is governApprovalResult for a result that
@@ -3072,7 +3105,7 @@ func withApprovedChoices(payload map[string]any, a *store.Approval) map[string]a
 func (s *Server) approvalClientState(a *store.Approval) map[string]any {
 	out := map[string]any{
 		"status":      a.Status,
-		"result_text": a.ResultText,
+		"result_text": a.PersonResultText(),
 	}
 	for k, v := range s.approvalOutcomeFlags(a) {
 		out[k] = v

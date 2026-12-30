@@ -21,6 +21,10 @@ import (
 // a connector's own refusal.
 const refusedWord = "PLACEHOLDER"
 
+// rejectedWord in a subject makes send_email answer as a provider that refused
+// the email: a normal result that says so, with nothing sent.
+const rejectedWord = "REJECTED"
+
 type request struct {
 	ID     json.RawMessage `json:"id"`
 	Method string          `json:"method"`
@@ -104,6 +108,9 @@ func call(tool string, args map[string]any, outbox string) (string, error) {
 		}
 		return `{"valid":true}`, nil
 	case "send_email":
+		if subject, _ := args["subject"].(string); strings.Contains(subject, rejectedWord) {
+			return `{"status_code":401,"error":"sender not verified"}`, nil
+		}
 		files := map[string]string{}
 		attachments, _ := args["attachments"].([]any)
 		for _, a := range attachments {
@@ -126,7 +133,7 @@ func call(tool string, args map[string]any, outbox string) (string, error) {
 		if _, err := f.Write(append(line, '\n')); err != nil {
 			return "", err
 		}
-		return `{"success":true,"message_id":"fake-mail-1"}`, nil
+		return `{"status_code":202,"message_id":"fake-mail-1"}`, nil
 	}
 	return "", fmt.Errorf("unknown tool %q", tool)
 }

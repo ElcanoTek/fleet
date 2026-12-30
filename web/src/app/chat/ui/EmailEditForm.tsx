@@ -14,6 +14,7 @@ import type { ApprovalStatus } from "./history";
 import {
   EMAIL_EDIT_FIELDS,
   type EmailBodyLock,
+  type EmailCopy,
   type EmailDraft,
   emailDraftChanges,
   type EmailEditField,
@@ -43,7 +44,44 @@ function lockedBodyText(lock: EmailBodyLock): string {
       return tr("This email is too long to edit its text here. To change the text, cancel and ask the assistant.");
     case "absent":
       return tr("This email's text is not part of this request (a template may fill it in), so it can't be edited here.");
+    case "copied":
+      return tr("This email carries its text a second time in another field, so it can't be edited here. To change the text, cancel and ask the assistant.");
   }
+}
+
+// A field shown in its place in the form without a box, and why.
+function LockedField({ testId, label, children }: { testId: string; label?: string; children: string }) {
+  return (
+    <p data-testid={testId} className="text-[0.75rem] text-[var(--color-text-secondary)]">
+      {label ? <span className="font-medium text-[var(--color-text-primary)]">{label} </span> : null}
+      {children}
+    </p>
+  );
+}
+
+/** What the email carries beside the fields the card shows, under the call's own names. */
+export function EmailCopies({ copies }: { copies: EmailCopy[] }) {
+  if (copies.length === 0) return null;
+  return (
+    <div
+      data-testid="email-copies"
+      className="mt-2 grid min-w-0 gap-1 rounded-[var(--radius-md)] border border-[var(--color-border-strong)] px-2.5 py-1.5 text-[0.78rem] text-[var(--color-text-secondary)]"
+    >
+      <p>{tr("This email also has these fields. The mail connector decides which copy it uses:")}</p>
+      {copies.map((copy, i) => (
+        <div key={i} className="min-w-0">
+          <code dir="ltr" className="text-[0.72rem] text-[var(--color-card-text-muted)]">{copy.name}</code>
+          <pre
+            dir="auto"
+            className="mt-0.5 max-h-40 min-w-0 max-w-full overflow-auto whitespace-pre-wrap rounded-md bg-[var(--color-surface-inset)] p-2 text-[0.75rem] text-[var(--color-text-primary)] [overflow-wrap:anywhere]"
+            style={{ fontFamily: "var(--font-code)" }}
+          >
+            {copy.text}
+          </pre>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 export function EmailEditFields({
@@ -129,11 +167,12 @@ export function EmailEditFields({
           {tr("Separate addresses with commas. The sender and the attachments stay the same.")}
         </p>
       ) : null}
-      {base.bodyLocked ? (
-        <p data-testid="email-edit-body-locked" className="text-[0.75rem] text-[var(--color-text-secondary)]">
-          {lockedBodyText(base.bodyLocked)}
-        </p>
-      ) : null}
+      {(base.copied ?? []).map((field) => (
+        <LockedField key={field} testId={`email-edit-${field}-locked`} label={emailFieldLabel(field)}>
+          {tr("This email names these recipients a second time in another field, so they can't be edited here. To change them, cancel and ask the assistant.")}
+        </LockedField>
+      ))}
+      {base.bodyLocked ? <LockedField testId="email-edit-body-locked">{lockedBodyText(base.bodyLocked)}</LockedField> : null}
     </div>
   );
 }

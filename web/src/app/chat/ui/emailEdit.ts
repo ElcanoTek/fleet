@@ -8,14 +8,16 @@ import { useSyncExternalStore } from "react";
 export const EMAIL_EDIT_FIELDS = ["to", "cc", "bcc", "subject", "body"] as const;
 export type EmailEditField = (typeof EMAIL_EDIT_FIELDS)[number];
 
-/** Why a body cannot be edited: its design, its length, or not in the call. */
-export type EmailBodyLock = "formatted" | "large" | "absent";
+/** Why a body cannot be edited: its design, its length, not in the call, or in it twice. */
+export type EmailBodyLock = "formatted" | "large" | "absent" | "copied";
 
 /** What a pending email card offers to edit: each editable field's staged text. */
 export type EmailEditable = {
   fields: Partial<Record<EmailEditField, string>>;
   bodyFormat?: "plain" | "html";
   bodyLocked?: EmailBodyLock;
+  /** Recipient fields the call names a second time, so they cannot be edited. */
+  copied?: EmailEditField[];
 };
 
 /** The fields an approved email was sent with instead of the staged ones. */
@@ -57,11 +59,24 @@ export function parseEmailEditable(value: unknown, frozenArgs: unknown): EmailEd
   }
   if (Object.keys(fields).length === 0) return undefined;
   const locked = v.body_locked;
+  const copied = strings(v.copied) ?? [];
   return {
     fields,
     bodyFormat: v.body_format === "html" ? "html" : v.body_format === "plain" ? "plain" : undefined,
-    bodyLocked: locked === "formatted" || locked === "large" || locked === "absent" ? locked : undefined,
+    bodyLocked: locked === "formatted" || locked === "large" || locked === "absent" || locked === "copied" ? locked : undefined,
+    copied: EMAIL_EDIT_FIELDS.filter((field) => copied.includes(field)),
   };
+}
+
+/** A second copy of an email's recipients or text, under the call's own name for it. */
+export type EmailCopy = { name: string; text: string };
+
+export function parseEmailCopies(value: unknown): EmailCopy[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    const { name, text } = record(entry) ?? {};
+    return typeof name === "string" && typeof text === "string" ? [{ name, text }] : [];
+  });
 }
 
 /** Re-checks a settled card's `email_edit`: the changed fields as sent. */
@@ -116,6 +131,24 @@ export function setEmailDraft(id: string, draft: EmailDraft | undefined) {
 /** Starts editing, or goes on with the draft the card already has. */
 export function beginEmailDraft(id: string, base: EmailEditable) {
   if (!drafts.has(id)) setEmailDraft(id, { base, values: { ...base.fields } });
+}
+
+// The grouped card opens an email's form on another card, which mounts after
+// the click: it asks here whether the focus is to come with it.
+let focusOnMount: string | null = null;
+
+/** beginEmailDraft for a form that opens on a card about to mount. */
+export function beginEmailDraftElsewhere(id: string, base: EmailEditable) {
+  focusOnMount = id;
+  beginEmailDraft(id, base);
+}
+
+export function emailDraftTakesFocus(id: string): boolean {
+  return focusOnMount === id;
+}
+
+export function emailDraftTookFocus(id: string) {
+  if (focusOnMount === id) focusOnMount = null;
 }
 
 export function useEmailDraft(id: string): EmailDraft | undefined {

@@ -46,6 +46,9 @@ import { useApprovalProgressPoll } from "./useApprovalProgressPoll";
 import { EmailSendResult, parseEmailSendPayload } from "./ToolChips";
 import {
   beginEmailDraft,
+  emailDraftTakesFocus,
+  emailDraftTookFocus,
+  parseEmailCopies,
   EMAIL_EDIT_FIELDS,
   type EmailDraft,
   emailDraftChanges,
@@ -57,7 +60,7 @@ import {
   useEmailDraft,
 } from "./emailEdit";
 import { useDisabledKeepsFocus } from "@/hooks/use-disabled-keeps-focus";
-import { EmailEditActions, EmailEditFields, EmailEditUnsent, EmailFieldList } from "./EmailEditForm";
+import { EmailCopies, EmailEditActions, EmailEditFields, EmailEditUnsent, EmailFieldList } from "./EmailEditForm";
 import {
   ApprovalCardDetails,
   ApprovalCardItems,
@@ -1091,6 +1094,8 @@ export function ApprovalCard({
         {inForm("subject") ? null : <div><span className="text-[var(--color-card-text-muted)]">{tr("Subject:")}{" "}</span>{subject}</div>}
         {from ? <div><span className="text-[var(--color-card-text-muted)]">{tr("From:")}{" "}</span>{from}</div> : null}
       </div>
+      <EmailCopies copies={parseEmailCopies(summary.copies)} />
+      {approval.stopped && approval.status !== "pending" ? <StoppedLine /> : null}
 
       {/* Attachments sit OUTSIDE the collapsible body so a collapsed send card
           still says which files go out with it — a report sent without its
@@ -1293,7 +1298,8 @@ type EmailEditing = {
 function useEmailEditing(approval: Approval, onCancel: () => void): EmailEditing {
   const { id, status, emailEdit, emailEditable } = approval;
   const draft = useEmailDraft(id);
-  const [pressed, setPressed] = useState<"edit" | "cancel" | null>(null);
+  const [pressed, setPressed] = useState<"edit" | "cancel" | null>(() => (emailDraftTakesFocus(id) ? "edit" : null));
+  useEffect(() => emailDraftTookFocus(id), [id]);
   const unsent =
     draft && status !== "pending" && Object.keys(emailDraftChanges(draft)).length > 0 && !emailDraftWasSent(draft, emailEdit)
       ? draft
@@ -1337,6 +1343,15 @@ function EditEmailButton({ editing, disabled }: { editing: EmailEditing; disable
     >
       {tr("Edit…")}
     </button>
+  );
+}
+
+// The person pressed Stop on a running call, which its result may not say.
+function StoppedLine() {
+  return (
+    <p data-testid="approval-stopped" className="mt-0.5 min-w-0 text-[0.75rem] text-[var(--color-warning-text)]">
+      {tr("You pressed Stop while this ran, so it may have run only in part. The result says what ran.")}
+    </p>
   );
 }
 
@@ -1768,11 +1783,7 @@ function GenericActionCard({
       {/* A narrowed approval says so on every settled or running card, with
           or without a readable card (docs/APPROVAL-NARROWING.md). */}
       {narrowedLine}
-      {stopped ? (
-        <p data-testid="approval-stopped" className="mt-0.5 min-w-0 text-[0.75rem] text-[var(--color-warning-text)]">
-          {tr("You pressed Stop while this ran, so it may have run only in part. The result says what ran.")}
-        </p>
-      ) : null}
+      {stopped ? <StoppedLine /> : null}
 
       {readable ? (
         <>

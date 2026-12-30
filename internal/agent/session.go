@@ -244,6 +244,10 @@ type ToolResultContent struct {
 	// for). The web draws the call as not run rather than failed. Display
 	// data only; omitted otherwise, so other rows are unchanged.
 	NotRun bool `json:"not_run,omitempty"`
+	// FleetNotes marks a result fleet appended its own lines to, for the
+	// model (store.SplitFleetNotes): every surface a person reads shows Text
+	// without them. Omitted otherwise, so other rows are unchanged.
+	FleetNotes bool `json:"fleet_notes,omitempty"`
 }
 
 // SummaryContent for Type=summary. Inserted by the user-initiated

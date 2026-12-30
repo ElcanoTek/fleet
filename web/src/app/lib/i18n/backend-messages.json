@@ -571,6 +571,7 @@
     "the assistant could not review your memories; try again",
     "the authorization server no longer recognizes this client — reconnect required",
     "the body can only use simple HTML tags such as \u003cp\u003e, \u003cbr\u003e, \u003cstrong\u003e, \u003cul\u003e and \u003ca href\u003e, without styles: remove the others",
+    "the body contains a character that changes the direction of the text: type that part again without it",
     "the body contains a control character: type that part again without it",
     "the body is empty: write the email's text",
     "the body is longer than 1 MiB: shorten it",

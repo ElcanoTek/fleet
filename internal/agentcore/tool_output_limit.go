@@ -337,6 +337,16 @@ func ApprovalTrailerRoom() int {
 	return MinMaxToolOutputBytes - approvalTrailerTextFloor - 2
 }
 
+// ApprovalTrailerSpare is how many more bytes fleet's trailer may take under a
+// tool text of textLen bytes, beside the trailerLen it has, before the text
+// would be cut to the output limit live now. It is for an optional last line,
+// written when the call settles; the lines a decision depends on fit
+// ApprovalTrailerRoom.
+func ApprovalTrailerSpare(textLen, trailerLen int) int {
+	const separators = 4 // "\n\n" before the trailer and before the new line
+	return maxToolOutputBytes() - max(textLen, approvalTrailerTextFloor) - trailerLen - separators
+}
+
 // boundModelVisibleToolResponseExact is boundModelVisibleToolResponseWithin
 // for a limit taken as given (at least approvalTrailerTextFloor, at most the
 // hard maximum) rather than raised to MinMaxToolOutputBytes: the room a

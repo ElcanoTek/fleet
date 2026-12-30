@@ -415,6 +415,8 @@ export type Approval = {
     attachments?: unknown;
     /** Inline cid attachments (`{path, cid}`); listed on the card tagged "inline". */
     inline_attachments?: unknown;
+    /** Recipients or text the call carries a second time: `{name, text}[]`. */
+    copies?: unknown;
     /** true when the model asked to keep the email out of the team Outbox. */
     private?: boolean;
 

@@ -55,7 +55,8 @@ func runMockTurn(ctx context.Context, st chatStore, conv *store.Conversation, tu
 			`{"to_email":"demo@example.com","subject":"Mock subject","content":"<p>Hi from the mock turn.</p>"}`, expiresAt,
 			store.ApprovalSeat{Server: "sendgrid"})
 		if err == nil {
-			sink.Emit("tool.approval_required", withApprovalEmailEditable(approvalRequiredEvent(approval, approval.ArgsJSON, conv.ID, true, ""), approval, nil))
+			freezeEmailEditable(ctx, st, approval, nil)
+			sink.Emit("tool.approval_required", withApprovalEmailEditable(approvalRequiredEvent(approval, approval.ArgsJSON, conv.ID, true, ""), approval))
 		}
 	}
 

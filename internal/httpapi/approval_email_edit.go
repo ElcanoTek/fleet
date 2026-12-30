@@ -112,6 +112,7 @@ const (
 	emailBodyLockedFormatted = "formatted" // HTML with a layout, styles or images
 	emailBodyLockedLarge     = "large"     // longer than the card shows
 	emailBodyLockedAbsent    = "absent"    // not in the call (a template's)
+	emailBodyLockedCopied    = "copied"    // the call carries a second copy of it
 )
 
 // The format an editable body is written in, which an edit keeps.
@@ -129,6 +130,9 @@ type emailEditSurface struct {
 	list       map[string]bool
 	bodyFormat string
 	bodyLocked string
+	// copied are the recipient fields (by client name) that cannot be edited
+	// because the call names those recipients a second time.
+	copied []string
 }
 
 // emailEditSurfaceFor works out what may be edited on a's card, or ok=false
@@ -149,6 +153,10 @@ func emailEditSurfaceFor(toolName, argsJSON string, schema map[string]any) (*ema
 	var args map[string]any
 	if !in.object || decodeJSONNumbers([]byte(argsJSON), &args) != nil {
 		return nil, false
+	}
+	copies := map[emailArgRole]bool{}
+	for _, c := range emailCopies(in) {
+		copies[c.role] = true
 	}
 	// The five names must be unambiguous: with a second spelling of one
 	// ("Subject" beside "subject", or the key twice) the connector may read
@@ -185,9 +193,17 @@ func emailEditSurfaceFor(toolName, argsJSON string, schema map[string]any) (*ema
 				}
 			}
 		}
+		// Editing one of two copies would leave the other as staged, and the
+		// connector decides which it reads.
+		if f.recipients && copies[allowedSelfOwnerEmailKeys[f.arg]] {
+			delete(s.list, f.arg)
+			s.copied = append(s.copied, f.key)
+		}
 	}
 	body, _ := args[store.EmailArgBody].(string)
 	switch {
+	case copies[emailArgBody]:
+		s.bodyLocked = emailBodyLockedCopied
 	case strings.TrimSpace(body) == "":
 		s.bodyLocked = emailBodyLockedAbsent
 	case frozenApprovalArgs(argsJSON)["complete"] != true:
@@ -202,6 +218,43 @@ func emailEditSurfaceFor(toolName, argsJSON string, schema map[string]any) (*ema
 		}
 	}
 	return s, len(s.list) > 0
+}
+
+// emailCopy is a second place an email call names recipients or carries its
+// text, beside the argument fleet's card shows and edits.
+type emailCopy struct {
+	name  string
+	role  emailArgRole
+	value any
+}
+
+// emailArgRoles is allowedSelfOwnerEmailKeys by folded name, as a connector
+// that ignores case reads it.
+var emailArgRoles = func() map[string]emailArgRole {
+	out := make(map[string]emailArgRole, len(allowedSelfOwnerEmailKeys))
+	for name, role := range allowedSelfOwnerEmailKeys {
+		out[foldName(name)] = role
+	}
+	return out
+}()
+
+// emailCopies finds, in a call's arguments, every non-empty second copy of its
+// recipients or body: text_content beside content, cc beside cc_emails.
+func emailCopies(in callInput) []emailCopy {
+	var out []emailCopy
+	for _, a := range in.args {
+		role := emailArgRoles[foldName(a.name)]
+		switch role {
+		case emailArgTo, emailArgCc, emailArgBcc, emailArgBody:
+		default:
+			continue
+		}
+		if isEmptyEmailHeaderValue(a.value, true) || slices.ContainsFunc(emailEditFields, func(f emailEditField) bool { return foldName(f.arg) == foldName(a.name) }) {
+			continue
+		}
+		out = append(out, emailCopy{a.name, role, a.value})
+	}
+	return out
 }
 
 func isStringList(v []any) bool {
@@ -245,7 +298,10 @@ func declaredRecipientShape(schema map[string]any, arg string) (list, ok bool) {
 
 // emailHTMLTag matches the HTML tags that make a sender treat a body as HTML
 // whatever its content_type says, so a plain body must not gain one.
-var emailHTMLTag = regexp.MustCompile(`(?i)<\s*/?(?:!doctype|html|head|body|div|span|p|br|hr|table|tr|td|th|ul|ol|li|h[1-6]|a|img|strong|em|b|i|u|style|script|link|meta|header|footer|nav|section|article|aside|main|form|input|button|label|select|textarea|iframe|video|audio|canvas|svg)\b[^>]*>`)
+//
+// The name must end there: "<a@b.example>" and "<main@example.com>" are
+// addresses, not tags.
+var emailHTMLTag = regexp.MustCompile(`(?i)<\s*/?(?:!doctype|html|head|body|div|span|p|br|hr|table|tr|td|th|ul|ol|li|h[1-6]|a|img|strong|em|b|i|u|style|script|link|meta|header|footer|nav|section|article|aside|main|form|input|button|label|select|textarea|iframe|video|audio|canvas|svg)(?:[\s/][^>]*)?>`)
 
 // emailBodyFormat reads a body's format, and whether a person can edit it as
 // text without breaking it. Plain text (Markdown source included) always can.
@@ -311,8 +367,8 @@ func emailToolSchema(catalog []mcp.ServerTool, a *store.Approval) map[string]any
 	return nil
 }
 
-// emailEditCatalog is the catalog a card's schema is read from when no turn is
-// live: the manager's.
+// emailEditCatalog is the catalog an edited call's values are checked against
+// at the decision, when no turn is live: the manager's.
 func (s *Server) emailEditCatalog() []mcp.ServerTool {
 	if s.agent == nil {
 		return nil
@@ -320,16 +376,75 @@ func (s *Server) emailEditCatalog() []mcp.ServerTool {
 	return s.agent.MCPCatalog()
 }
 
+// freezeEmailEditable works out what may be edited on an email being staged,
+// against the staging turn's own catalog (a server only that user connected is
+// not in the manager's), and stores it on the row. A card whose offer could not
+// be stored offers no edit.
+func (a *approvalStager) freezeEmailEditable(approval *store.Approval) {
+	if !agentcore.IsOutboundEmailTool(approval.ToolName) {
+		return
+	}
+	_, catalog, _ := a.mcpScope()
+	freezeEmailEditable(a.ctx, a.store, approval, catalog)
+}
+
+func freezeEmailEditable(ctx context.Context, st chatStore, a *store.Approval, catalog []mcp.ServerTool) {
+	surface, ok := emailEditSurfaceFor(a.ToolName, a.ArgsJSON, emailToolSchema(catalog, a))
+	if !ok {
+		return
+	}
+	offer, err := json.Marshal(surface.list)
+	if err != nil {
+		return
+	}
+	if ok, err := st.SetApprovalEmailEditable(ctx, a.UserEmail, a.ID, string(offer)); err != nil || !ok {
+		logging.From(ctx).Error("email card: storing what may be edited failed", "approval_id", safe.LogSafe(a.ID), "ok", ok, "err", err)
+		return
+	}
+	a.EmailEditableJSON = string(offer)
+}
+
+// offeredEmailEdit is what may be edited on a, as frozen when it was staged: the
+// card, its reloads, the decision and the run all read this, so none can
+// disagree with what the person was offered. A field the current policy or
+// checks no longer allow is left out.
+func offeredEmailEdit(a *store.Approval) (*emailEditSurface, bool) {
+	var offer map[string]bool
+	if a.EmailEditableJSON == "" || json.Unmarshal([]byte(a.EmailEditableJSON), &offer) != nil {
+		return nil, false
+	}
+	// A Cc or Bcc the call does not have was offered in the shape the tool's
+	// schema gave it, which the offer records.
+	props := map[string]any{}
+	for arg, list := range offer {
+		shape := "string"
+		if list {
+			shape = "array"
+		}
+		props[arg] = map[string]any{"type": shape}
+	}
+	s, ok := emailEditSurfaceFor(a.ToolName, a.ArgsJSON, map[string]any{"properties": props})
+	if !ok {
+		return nil, false
+	}
+	for arg, list := range s.list {
+		if was, offered := offer[arg]; !offered || was != list {
+			delete(s.list, arg)
+		}
+	}
+	return s, len(s.list) > 0
+}
+
 // withApprovalEmailEditable adds a pending email card's `email_editable`: the
 // fields a person may edit, with the recipients and subject to start from. The
 // body to start from is frozen_args.args.content, which the payload already
 // carries whole whenever `body` is among the fields. Absent for every other
 // card, so its payload is unchanged.
-func withApprovalEmailEditable(payload map[string]any, a *store.Approval, catalog []mcp.ServerTool) map[string]any {
+func withApprovalEmailEditable(payload map[string]any, a *store.Approval) map[string]any {
 	if a == nil || a.Status != "pending" || !agentcore.IsOutboundEmailTool(a.ToolName) {
 		return payload
 	}
-	surface, ok := emailEditSurfaceFor(a.ToolName, a.ArgsJSON, emailToolSchema(catalog, a))
+	surface, ok := offeredEmailEdit(a)
 	if !ok {
 		return payload
 	}
@@ -353,6 +468,9 @@ func withApprovalEmailEditable(payload map[string]any, a *store.Approval, catalo
 	}
 	if surface.bodyLocked != "" {
 		out["body_locked"] = surface.bodyLocked
+	}
+	if len(surface.copied) > 0 {
+		out["copied"] = surface.copied
 	}
 	payload["email_editable"] = out
 	return payload
@@ -445,8 +563,7 @@ func (s *Server) editedEmail(a *store.Approval, req approvalRequest) (*store.App
 	if !req.EmailEdits.present || len(req.EmailEdits.fields) == 0 {
 		return nil, nil
 	}
-	catalog := s.emailEditCatalog()
-	surface, ok := emailEditSurfaceFor(a.ToolName, a.ArgsJSON, emailToolSchema(catalog, a))
+	surface, ok := offeredEmailEdit(a)
 	if !ok {
 		return nil, errors.New("this action cannot be edited here: approve or decline it as it is")
 	}
@@ -477,7 +594,7 @@ func (s *Server) editedEmail(a *store.Approval, req approvalRequest) (*store.App
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkEditedArguments(a, catalog, string(raw)); err != nil {
+	if err := s.checkEditedArguments(a, s.emailEditCatalog(), string(raw)); err != nil {
 		return nil, err
 	}
 	return edit, nil
@@ -515,7 +632,7 @@ func (s *emailEditSurface) editedValue(arg, text string) (value any, changed boo
 		if subject == strings.TrimSpace(firstString(s.args, arg)) {
 			return nil, false, nil
 		}
-		return subject, true, checkEditedSubject(subject)
+		return subject, true, checkEditedSubject(subject, firstString(s.args, arg))
 	case store.EmailArgBody:
 		staged := firstString(s.args, arg)
 		body := strings.ReplaceAll(text, "\r\n", "\n")
@@ -543,7 +660,7 @@ func (s *emailEditSurface) editedValue(arg, text string) (value any, changed boo
 	if limit := max(maxEditedRecipients, len(staged)); len(list) > limit {
 		return nil, false, fmt.Errorf("a field has %d recipients and at most %d can be sent from a card: remove some", len(list), limit)
 	}
-	if err := checkEditedRecipients(list); err != nil {
+	if err := checkEditedRecipients(list, staged); err != nil {
 		return nil, false, err
 	}
 	if s.list[arg] {
@@ -552,13 +669,13 @@ func (s *emailEditSurface) editedValue(arg, text string) (value any, changed boo
 	return strings.Join(list, ", "), true, nil
 }
 
-func checkEditedSubject(subject string) error {
+func checkEditedSubject(subject, staged string) error {
 	switch {
 	case subject == "":
 		return errors.New("the subject is empty: write one")
 	case utf8.RuneCountInString(subject) > maxEditedSubjectRunes:
 		return fmt.Errorf("the subject is longer than %d characters: shorten it", maxEditedSubjectRunes)
-	case hasHiddenRune(subject):
+	case addsHiddenRune(subject, staged):
 		return errors.New("the subject contains a line break or a hidden character: type it again without it")
 	}
 	return nil
@@ -567,15 +684,18 @@ func checkEditedSubject(subject string) error {
 // checkEditedBody holds an edited body to the staged one's format: plain text
 // does not become HTML by gaining a tag, and simple HTML stays simple.
 func (s *emailEditSurface) checkEditedBody(body string) error {
+	staged := firstString(s.args, store.EmailArgBody)
 	switch {
 	case strings.TrimSpace(body) == "":
 		return errors.New("the body is empty: write the email's text")
 	case len(body) > maxEditedEmailBody:
 		return errors.New("the body is longer than 1 MiB: shorten it")
-	case !utf8.ValidString(body) || strings.ContainsFunc(body, func(r rune) bool {
+	case addsRune(body, staged, func(r rune) bool {
 		return unicode.IsControl(r) && r != '\n' && r != '\r' && r != '\t'
 	}):
 		return errors.New("the body contains a control character: type that part again without it")
+	case addsRune(body, staged, isBidiOverride):
+		return errors.New("the body contains a character that changes the direction of the text: type that part again without it")
 	}
 	format, editable := emailBodyFormat(firstString(s.args, "content_type"), body)
 	if format != s.bodyFormat {
@@ -588,11 +708,13 @@ func (s *emailEditSurface) checkEditedBody(body string) error {
 }
 
 // checkEditedRecipients requires each entry to be one address, bare or as
-// Name <address>, that a mail server could route.
-func checkEditedRecipients(list []string) error {
+// Name <address>, that a mail server could route. staged is the field as it
+// was: a hidden character one of its entries already had does not stop the
+// person from changing another.
+func checkEditedRecipients(list, staged []string) error {
 	for _, item := range list {
 		bad := fmt.Errorf("%q is not an email address: correct it or remove it", clipClientValue(item))
-		if len(item) > maxEditedRecipientBytes || hasHiddenRune(item) {
+		if len(item) > maxEditedRecipientBytes || (!slices.Contains(staged, item) && addsHiddenRune(item, "")) {
 			return bad
 		}
 		addr, err := mail.ParseAddress(item)
@@ -602,6 +724,10 @@ func checkEditedRecipients(list []string) error {
 		// Bare, or a name before <address>: a comment form would reach the
 		// connector as written, which may read another address from it.
 		if item != addr.Address && !strings.HasSuffix(item, "<"+addr.Address+">") {
+			return bad
+		}
+		// A joiner has its place in a name, never in an address.
+		if !slices.Contains(staged, item) && strings.ContainsAny(addr.Address, joiners) {
 			return bad
 		}
 		local, domain, _ := strings.Cut(addr.Address, "@")
@@ -617,13 +743,48 @@ func checkEditedRecipients(list []string) error {
 	return nil
 }
 
-// hasHiddenRune reports a control or invisible formatting character (a line
+// joiners are the zero-width joiner and non-joiner: Persian, Hindi and Bengali
+// spelling and many emoji are written with them.
+const joiners = "\u200c\u200d"
+
+// addsHiddenRune reports a control or invisible formatting character (a line
 // break, a zero-width space, a direction override) in a single-line value,
 // which would make what is sent differ from what the card shows.
-func hasHiddenRune(s string) bool {
-	return !utf8.ValidString(s) || strings.ContainsFunc(s, func(r rune) bool {
-		return unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+func addsHiddenRune(s, staged string) bool {
+	return addsRune(s, staged, func(r rune) bool {
+		return unicode.IsControl(r) || (unicode.Is(unicode.Cf, r) && !strings.ContainsRune(joiners, r))
 	})
+}
+
+// addsRune reports whether s holds a refused character more often than the
+// staged text did. One the staged text already had is not the person's, and
+// must not keep them from fixing something else.
+func addsRune(s, staged string, refused func(rune) bool) bool {
+	if !utf8.ValidString(s) {
+		return true
+	}
+	had := map[rune]int{}
+	for _, r := range staged {
+		if refused(r) {
+			had[r]++
+		}
+	}
+	for _, r := range s {
+		if refused(r) {
+			if had[r]--; had[r] < 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isBidiOverride reports a character that starts or ends an overridden,
+// embedded or isolated run of text, which can show words in another order than
+// the one they are sent in. The plain direction marks are not among them: they
+// are ordinary in Arabic and Hebrew text.
+func isBidiOverride(r rune) bool {
+	return (r >= '\u202a' && r <= '\u202e') || (r >= '\u2066' && r <= '\u2069')
 }
 
 func emailArgsDigest(argsJSON string) string {
@@ -671,9 +832,7 @@ func applyEmailEdit(a *store.Approval) (map[string]any, error) {
 	if a.NarrowedJSON != "" || e.StagedSHA256 != emailArgsDigest(a.ArgsJSON) {
 		return refuse("does not match the staged email")
 	}
-	// The catalog is not read here: a Cc or Bcc the staged call did not have
-	// is accepted in either shape, as the decision checked it.
-	surface, ok := emailEditSurfaceFor(a.ToolName, a.ArgsJSON, anyRecipientShape)
+	surface, ok := offeredEmailEdit(a)
 	if !ok {
 		return refuse("is for an email that cannot be edited")
 	}
@@ -686,7 +845,6 @@ func applyEmailEdit(a *store.Approval) (map[string]any, error) {
 		if !editable {
 			return refuse("changes something that cannot be edited on it")
 		}
-		staged := surface.args[f.arg]
 		var problem error
 		switch t := v.(type) {
 		case nil:
@@ -694,24 +852,24 @@ func applyEmailEdit(a *store.Approval) (map[string]any, error) {
 				return refuse("removes a required field")
 			}
 		case []string:
-			if !f.recipients || (staged != nil && !wantList) || len(t) == 0 {
+			if !f.recipients || !wantList || len(t) == 0 {
 				return refuse("has a value of the wrong shape")
 			}
-			problem = checkEditedRecipients(t)
+			problem = checkEditedRecipients(t, emailRecipients(surface.args[f.arg]))
 		case string:
 			switch {
 			case f.arg == store.EmailArgSubject:
-				problem = checkEditedSubject(t)
+				problem = checkEditedSubject(t, firstString(surface.args, f.arg))
 			case f.arg == store.EmailArgBody:
 				problem = surface.checkEditedBody(t)
-			case staged != nil && wantList:
+			case wantList:
 				return refuse("has a value of the wrong shape")
 			default:
 				list := splitRecipients(t)
 				if len(list) == 0 {
 					return refuse("has no recipient")
 				}
-				problem = checkEditedRecipients(list)
+				problem = checkEditedRecipients(list, emailRecipients(surface.args[f.arg]))
 			}
 		}
 		if problem != nil {
@@ -720,12 +878,6 @@ func applyEmailEdit(a *store.Approval) (map[string]any, error) {
 	}
 	return surface.edited(e), nil
 }
-
-// anyRecipientShape declares a Cc and a Bcc, for applyEmailEdit.
-var anyRecipientShape = map[string]any{"properties": map[string]any{
-	store.EmailArgCc:  map[string]any{"type": "array"},
-	store.EmailArgBcc: map[string]any{"type": "array"},
-}}
 
 // validateEditedEmail asks the bundle's validate_email_content about the edited
 // email, as staging does for the model's (prevalidateEmail), on the seat the
@@ -822,6 +974,84 @@ func approvalEmailEditNote(ctx context.Context, a *store.Approval) string {
 		return plain
 	}
 	return note
+}
+
+// maxNotedBodyBytes bounds the body in approvalEmailBodyNote.
+const maxNotedBodyBytes = 16 << 10
+
+// approvalEmailBodyNote is fleet's line under an edited email that was not sent
+// and whose body the person had changed: their text, so that a retry the
+// assistant stages starts from it. It is held to the output rules like the
+// edit's own line, and sized to the room the result and fleet's other lines
+// leave (agentcore.ApprovalTrailerSpare), so it never costs the result a byte.
+// "" for every other call.
+func approvalEmailBodyNote(ctx context.Context, a *store.Approval, resultText, otherNotes string) string {
+	if a.EmailEditJSON == "" {
+		return ""
+	}
+	e, err := store.ParseApprovalEmailEdit(a.EmailEditJSON)
+	if err != nil {
+		return ""
+	}
+	body, changed := e.Args[store.EmailArgBody].(string)
+	if !changed {
+		return ""
+	}
+	spare := agentcore.ApprovalTrailerSpare(len(resultText), len(otherNotes))
+	const extentRoom = len("the first 1048576 of 1048576 bytes")
+	room := min(maxNotedBodyBytes, spare-len(store.EmailBodyNote(`""`, ""))-extentRoom)
+	quoted, kept := quoteWithin(body, room)
+	extent := "complete"
+	if kept < len(body) {
+		extent = fmt.Sprintf("the first %d of %d bytes", kept, len(body))
+	}
+	if kept > 0 {
+		note := store.EmailBodyNote(quoted, extent)
+		if _, withheld, governed := governApprovalResult(ctx, a, note, false); !withheld && governed == note {
+			return note
+		}
+	}
+	if fallback := store.EmailBodyNote("", ""); len(fallback) <= spare {
+		return fallback
+	}
+	return ""
+}
+
+// quoteWithin writes the longest start of s that fits room bytes as one JSON
+// string, and says how many bytes of s it holds.
+func quoteWithin(s string, room int) (quoted string, kept int) {
+	for kept = len(s); kept > 0; {
+		var b bytes.Buffer
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(false) // the tags of an HTML body stay readable
+		if enc.Encode(s[:kept]) != nil {
+			return "", 0
+		}
+		quoted = strings.TrimSuffix(b.String(), "\n")
+		if len(quoted) <= room {
+			return quoted, kept
+		}
+		kept = min(kept-1, max(0, room)*kept/len(quoted))
+		for kept > 0 && !utf8.RuneStart(s[kept]) {
+			kept--
+		}
+	}
+	return "", 0
+}
+
+// emailSendRejected reads a sender's answer that says the email did not go out:
+// a payload with an error, or a status outside 2xx. The web card reads the same
+// two fields (EmailSendResult).
+func emailSendRejected(text string) bool {
+	var p struct {
+		Error      any      `json:"error"`
+		StatusCode *float64 `json:"status_code"`
+	}
+	if json.Unmarshal([]byte(strings.TrimSpace(text)), &p) != nil {
+		return false
+	}
+	message, _ := p.Error.(string)
+	return strings.TrimSpace(message) != "" || (p.StatusCode != nil && (*p.StatusCode < 200 || *p.StatusCode >= 300))
 }
 
 // maxNotedSubjectRunes bounds the subject in the note.

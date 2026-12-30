@@ -54,7 +54,7 @@ import { ApprovalCardDetails, ApprovalReadableBody } from "./ApprovalReadableCar
 import { conversationApiPath } from "@/app/lib/conversationApiUrl";
 import { earliestExpiry } from "./approvalGroups";
 import { ConnectorNamesContext } from "./approvalToolLabel";
-import { beginEmailDraft, parseEmailEdit, setEmailDraft, useUnsentEmailDrafts } from "./emailEdit";
+import { beginEmailDraftElsewhere, parseEmailEdit, setEmailDraft, useUnsentEmailDrafts } from "./emailEdit";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 
 type GroupResult = {
@@ -407,7 +407,7 @@ export function ApprovalGroupCard({
                     disabled={disabled}
                     aria-label={tr("Edit {0}", [rowTitle(a, names)])}
                     onClick={() => {
-                      if (a.emailEditable) beginEmailDraft(a.id, a.emailEditable);
+                      if (a.emailEditable) beginEmailDraftElsewhere(a.id, a.emailEditable);
                       onOneAtATime();
                     }}
                   >

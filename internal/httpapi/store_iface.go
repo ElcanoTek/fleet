@@ -271,6 +271,9 @@ type chatStore interface {
 	// SetApprovalNarrowableArg freezes, at staging, the argument a person may
 	// narrow on a still-pending card (docs/APPROVAL-NARROWING.md).
 	SetApprovalNarrowableArg(ctx context.Context, userEmail, approvalID, arg string) (bool, error)
+	// SetApprovalEmailEditable freezes, at staging, what a person may edit on
+	// an email card (docs/APPROVAL-EMAIL-EDIT.md).
+	SetApprovalEmailEditable(ctx context.Context, userEmail, approvalID, editableJSON string) (bool, error)
 	// SetApprovalGroup records the approval group a still-pending card joined
 	// at staging (docs/GROUPED-APPROVALS.md); false when the row is no longer
 	// pending.

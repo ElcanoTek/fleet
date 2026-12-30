@@ -81,6 +81,11 @@ test.describe("live: an email edited on its approval card", () => {
     });
     expect(sent[0].files).toEqual({ "report.csv": "region,total\nnorth,42\n" });
 
+    // The provider's answer reads as it does for any email, without the line
+    // fleet adds to it for the model.
+    await expect(conversation.getByText("Queued for delivery").first()).toBeVisible();
+    await expect(conversation).not.toContainText("[fleet]");
+
     // The settled card shows the email as it was sent, with the original kept.
     await expect(conversation.getByTestId("email-edited")).toBeVisible();
     await expect(conversation.getByTestId("email-to")).toContainText("alice@client.example, bob@client.example");
@@ -104,6 +109,35 @@ test.describe("live: an email edited on its approval card", () => {
     const reply = conversation.getByText("FAKELLM_QUOTE:");
     await expect(reply).toContainText("changed: To, subject, body");
     await expect(reply).toContainText('It is addressed to "alice@client.example", "bob@client.example"; Cc "sam@client.example", subject "Weekly report"');
+  });
+
+  test("an edited email the provider rejects reads as not sent, and the assistant gets the person's text", async ({ page }) => {
+    const before = outbox().length;
+    const conversation = await stage(page);
+    await conversation.getByTestId("email-edit-open").click();
+    await conversation.getByRole("textbox", { name: "Subject:" }).fill("Weekly report REJECTED");
+    await conversation.getByRole("textbox", { name: "Body:" }).fill(EDITED_BODY);
+    await conversation.getByRole("button", { name: "Send edited email" }).click();
+
+    const reads = async () => {
+      await expect(conversation.getByText("Not sent", { exact: true }).first()).toBeVisible({ timeout: 60_000 });
+      await expect(conversation.getByTestId("email-send-detail").first()).toHaveText("sender not verified");
+      await expect(conversation).not.toContainText("Queued for delivery");
+      await expect(conversation).not.toContainText("[fleet]");
+    };
+    await reads();
+    expect(outbox()).toHaveLength(before);
+    await page.reload();
+    const chats = page.getByRole("region", { name: "Chats" });
+    await chats.getByRole("group", { name: "Today" }).getByRole("button").first().click();
+    await reads();
+
+    const composer = page.getByPlaceholder(/message .* ai/i);
+    await composer.fill("try again [[quote:version of the email body]]");
+    await composer.press("Enter");
+    const reply = conversation.getByText("FAKELLM_QUOTE:");
+    await expect(reply).toContainText("The report is attached.", { timeout: 60_000 });
+    await expect(reply).toContainText("start from that text");
   });
 
   test("a draft survives another chat, and Cancel edit sends the staged email", async ({ page }) => {
