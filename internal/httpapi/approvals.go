@@ -108,6 +108,11 @@ type approvalStager struct {
 	// (#292), so a backgrounded tab still learns the turn is blocked on them.
 	// nil = feature off.
 	push *webpush.Service
+	// chatPushTitle and connectorName word that notification: the chat's name
+	// as user may see it, and a server's display name (approval_push.go). nil
+	// leaves the chat unnamed and the server under its id.
+	chatPushTitle func(ctx context.Context, user, convID string) string
+	connectorName func(server string) string
 	// bg tracks the detached push send so shutdown waits for it rather than
 	// fireAlert invokes the server's declarative approval_alerts[] rules
 	// (docs/APPROVAL-ALERTS.md) whenever a blocking approval card is staged.
@@ -1592,38 +1597,11 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 		reqEv["no_session_approval"] = true
 	}
 	a.emitUserScoped("tool.approval_required", reqEv)
-	a.firePushNotification(toolName)
+	a.firePushNotification(approval)
 	if a.fireAlert != nil {
 		a.fireAlert(approval)
 	}
 	return approval.ID, nil
-}
-
-// firePushNotification sends the "approval needed" Web Push (#292) to the
-// conversation owner, fire-and-forget: a detached, time-bounded goroutine so
-// the turn is never blocked on a push relay, with the error only logged. The
-// payload is low-detail by design — the TOOL NAME only, never the staged
-// arguments. No-op when push is unconfigured or the approval trigger flag
-// (FLEET_PUSH_ON_APPROVAL_REQUEST) is off.
-func (a *approvalStager) firePushNotification(toolName string) {
-	if !a.push.ApprovalPushEnabled() { // nil-safe
-		return
-	}
-	push, email, convID := a.push, a.userEmail, a.conversationID
-	send := func() {
-		// Independent of the turn context on purpose: the staged card outlives
-		// the turn, so the notification should too.
-		ctx, cancel := context.WithTimeout(detachedCtx(a.userEmail, a.conversationID, ""), 30*time.Second)
-		defer cancel()
-		if err := push.NotifyApprovalRequired(ctx, email, convID, toolName); err != nil {
-			logging.From(ctx).Error("push: approval notification failed", "tool", safe.LogSafe(toolName), "conv_id", safe.LogSafe(convID), "err", safe.LogSafe(err.Error()))
-		}
-	}
-	if a.bg != nil {
-		a.bg.Go("httpapi.approval_push", send)
-		return
-	}
-	go send()
 }
 
 // validateEmailHasContent rejects a preview_email / send_email call

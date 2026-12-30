@@ -116,15 +116,17 @@ server's sink keeps only the latest update and wakes a writer goroutine.
 ### Browser push (internal/webpush, #292)
 
 - **An opted-in call finished:** after its outcome is recorded
-  (`executeClaimedApproval`), the owner gets `✓ Done: <label>` or
-  `✗ Not applied: <label>`, or `⚠ May have been applied, please check:
-  <label>` when the outcome is unknown, at normal urgency. The label is the card's
-  plain-words title when the bundle declared a describer, else the tool name.
+  (`executeClaimedApproval`), the owner gets `✓ Done: <chat>` or
+  `✗ Not applied: <chat>`, or `⚠ May have been applied, please check:
+  <chat>` when the outcome is unknown, at normal urgency. The body is the
+  action: the card's plain-words title when the bundle declared a describer,
+  else the tool in plain words. A chat with no title to show is left out
+  ([PUSH-NOTIFICATIONS.md](PUSH-NOTIFICATIONS.md#trigger-matrix)).
   The call's arguments and result never go in the payload.
 - **The automatic continue was blocked** (`decideApprovalResume` skipped it
   over the hourly cap, or because the conversation's queue was full): the owner
-  gets `⏸ Waiting for you: the chat did not continue on its own`, at high
-  urgency. The resume claim now returns the conversation owner for this. A
+  gets `⏸ Waiting for you: <chat>` with the body `The chat did not continue on
+  its own.`, at high urgency. The resume claim now returns the conversation owner for this. A
   deleted conversation sends nothing.
 - **A per-conversation deep link.** Chat pushes now open `/chat?c=<id>`, which
   the chat page already consumes on load (the "Discuss this run" bridge), under
