@@ -503,10 +503,20 @@ func TestPatrolAlertEmail_SaysWhatComesNext(t *testing.T) {
 // Rule 6: a Viewer is sent the alerts of the patrols they set up before, so
 // they can turn them off.
 func TestPatrolAlertPrefs_Viewer(t *testing.T) {
-	h := newPatrolAlertHarness(t, "Report pacing.")
-	setRole(t, h.s, resumeTestUser, "viewer", "")
-	w := do(t, h.s.Routes(), http.MethodPut, "/patrol-alert-prefs", map[string]any{"muted": true}, resumeTestUser)
-	if muted, err := h.s.store.PatrolAlertsMuted(context.Background(), resumeTestUser); w.Code != http.StatusOK || err != nil || !muted {
+	t.Parallel()
+	const viewer = "viewer@x.com"
+	s := memberFixture(t, viewer)
+	setRole(t, s, viewer, "viewer", "")
+	h := s.Routes()
+	if w := do(t, h, http.MethodPost, "/conversations", map[string]any{"title": "x"}, viewer); w.Code != http.StatusForbidden {
+		t.Fatalf("not a Viewer: creating a chat = %d", w.Code)
+	}
+	w := do(t, h, http.MethodPut, "/patrol-alert-prefs", map[string]any{"muted": true}, viewer)
+	if muted, err := s.store.PatrolAlertsMuted(context.Background(), viewer); w.Code != http.StatusOK || err != nil || !muted {
 		t.Fatalf("mute = %d %s (muted %v, %v)", w.Code, w.Body.String(), muted, err)
+	}
+	// Taking the mark off is theirs to do as well.
+	if w := do(t, h, http.MethodPost, "/patrols/seen", map[string]any{"ids": []string{}}, viewer); w.Code != http.StatusOK {
+		t.Fatalf("seen = %d %s", w.Code, w.Body.String())
 	}
 }
