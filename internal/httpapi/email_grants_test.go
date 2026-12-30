@@ -45,7 +45,7 @@ func toArgs(to string) string {
 
 // allowEmails gives the chat's owner grants for tool in the chat, as the claim
 // of an approval that carried them does.
-func allowEmails(t *testing.T, st *store.Store, convID, tool string, private bool, entries ...emailgrant.Entry) {
+func allowEmails(t *testing.T, st *store.Store, convID, tool string, entries ...emailgrant.Entry) {
 	t.Helper()
 	ctx := context.Background()
 	seat := store.ApprovalSeat{Server: strings.TrimSuffix(strings.TrimPrefix(tool, "mcp_"), "_send_email")}
@@ -53,7 +53,7 @@ func allowEmails(t *testing.T, st *store.Store, convID, tool string, private boo
 	if err != nil {
 		t.Fatal(err)
 	}
-	ok, err := st.ClaimApprovalWithEmailGrant(ctx, grantUser, a.ID, approvalExecutingSentinel, "", nil, store.EmailGrantChoice{Entries: entries, Private: private})
+	ok, err := st.ClaimApprovalWithEmailGrant(ctx, grantUser, a.ID, approvalExecutingSentinel, "", nil, store.EmailGrantChoice{Entries: entries})
 	if err != nil || !ok {
 		t.Fatalf("grant: %v %v", ok, err)
 	}
@@ -166,7 +166,7 @@ func TestEmailGrant_OnlyTheOwnersOwnTurns(t *testing.T) {
 			if _, err := st.SetConversationMultiplayer(ctx, grantUser, conv.ID, true, []string{grantMate}, nil); err != nil {
 				t.Fatal(err)
 			}
-			allowEmails(t, st, conv.ID, grantTool, false, address("ann@client.example"))
+			allowEmails(t, st, conv.ID, grantTool, address("ann@client.example"))
 			if tc.during != nil {
 				eng.before = func(in TurnInput) { tc.during(in, s, conv.ID) }
 			}
@@ -279,7 +279,7 @@ func TestEmailGrant_WhichEmailsGo(t *testing.T) {
 			agentcore.ConfigureAgentPolicy(tc.policy)
 			a, sink := grantStager(t, s)
 			if len(tc.grants) > 0 {
-				allowEmails(t, st, a.conversationID, grantTool, false, tc.grants...)
+				allowEmails(t, st, a.conversationID, grantTool, tc.grants...)
 			}
 			if tc.change != nil {
 				tc.change(a)
@@ -345,7 +345,7 @@ func TestEmailGrant_NotOnAServerTheUserConnected(t *testing.T) {
 	s := serverFixture(t)
 	seedUsers(t, s, grantUser)
 	a, _ := grantStager(t, s)
-	allowEmails(t, s.concreteStore(t), a.conversationID, "mcp_mine_send_email", false, address("ann@client.example"))
+	allowEmails(t, s.concreteStore(t), a.conversationID, "mcp_mine_send_email", address("ann@client.example"))
 	if got, err := a.Stage("mcp_mine_send_email", "call-1", toArgs("ann@client.example")); err != nil || got == agentcore.RecordedSentinel {
 		t.Fatalf("Stage = %q, %v: want a card", got, err)
 	}
@@ -356,7 +356,7 @@ func TestEmailGrant_ASessionDenyWins(t *testing.T) {
 	s := serverFixture(t)
 	seedUsers(t, s, grantUser)
 	a, _ := grantStager(t, s)
-	allowEmails(t, s.concreteStore(t), a.conversationID, grantTool, false, address("ann@client.example"))
+	allowEmails(t, s.concreteStore(t), a.conversationID, grantTool, address("ann@client.example"))
 	a.sessionRegistry = NewSessionApprovalRegistry()
 	a.sessionRegistry.RegisterForUser(a.conversationID, grantUser, grantTool, SessionApprovalPolicy{Mode: "deny"})
 	if got, err := a.Stage(grantTool, "call-1", toArgs("ann@client.example")); err != nil || got != agentcore.PreDeniedSentinel {
@@ -369,7 +369,7 @@ func TestEmailGrant_TheEmailIsStillChecked(t *testing.T) {
 	s := serverFixture(t)
 	seedUsers(t, s, grantUser)
 	a, sink := grantStager(t, s)
-	allowEmails(t, s.concreteStore(t), a.conversationID, grantTool, false, address("ann@client.example"))
+	allowEmails(t, s.concreteStore(t), a.conversationID, grantTool, address("ann@client.example"))
 	got, err := a.Stage(grantTool, "call-1", `{"to_email":"ann@client.example","subject":"s","content_file":"missing.html"}`)
 	if got == agentcore.RecordedSentinel || eventNamed(sink, "tool.action_recorded") != nil {
 		t.Fatalf("Stage = %q, %v: an email whose file is missing went", got, err)
@@ -383,7 +383,7 @@ func TestEmailGrant_LeavesAReceipt(t *testing.T) {
 	seedUsers(t, s, grantUser)
 	st := s.concreteStore(t)
 	a, sink := grantStager(t, s)
-	allowEmails(t, st, a.conversationID, grantTool, false, address("ann@client.example"), domain("client.example"), address("carl@else.example"))
+	allowEmails(t, st, a.conversationID, grantTool, address("ann@client.example"), domain("client.example"), address("carl@else.example"))
 	args := toArgs("bea@client.example, carl@else.example")
 	if got, err := a.Stage(grantTool, "call-1", args); err != nil || got != agentcore.RecordedSentinel {
 		t.Fatalf("Stage = %q, %v", got, err)
@@ -420,7 +420,7 @@ func TestEmailGrant_TheLimitBringsTheCardBack(t *testing.T) {
 	seedUsers(t, s, grantUser)
 	st := s.concreteStore(t)
 	a, sink := grantStager(t, s)
-	allowEmails(t, st, a.conversationID, grantTool, false, address("ann@client.example"))
+	allowEmails(t, st, a.conversationID, grantTool, address("ann@client.example"))
 	for i := range store.EmailGrantDailyLimit {
 		if got, err := a.Stage(grantTool, fmt.Sprintf("call-%d", i), toArgs("ann@client.example")); err != nil || got != agentcore.RecordedSentinel {
 			t.Fatalf("email %d: Stage = %q, %v", i+1, got, err)
@@ -509,7 +509,7 @@ func grantList(t *testing.T, st *store.Store, user string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := []string{}
+	out := make([]string, 0, len(list))
 	for _, g := range list {
 		out = append(out, g.Kind+" "+g.Value)
 	}
@@ -607,7 +607,7 @@ func TestEmailGrant_ListAndRemove(t *testing.T) {
 	seedUsers(t, s, grantUser, grantMate)
 	st := s.concreteStore(t)
 	a, _ := grantStager(t, s)
-	allowEmails(t, st, a.conversationID, grantTool, false, address("ann@client.example"))
+	allowEmails(t, st, a.conversationID, grantTool, address("ann@client.example"))
 	h := s.Routes()
 	list := func(user string) []any {
 		rec := adminDo(t, h, user, http.MethodGet, "/email-grants", "")

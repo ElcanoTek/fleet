@@ -76,7 +76,7 @@ func grantValues(t *testing.T, s *Store, user string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := []string{}
+	out := make([]string, 0, len(list))
 	for _, g := range list {
 		out = append(out, g.Value)
 	}

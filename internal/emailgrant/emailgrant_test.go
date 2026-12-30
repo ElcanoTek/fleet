@@ -201,8 +201,9 @@ func TestPublicDomainsMatchTheWebList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var web []string
-	for _, m := range regexp.MustCompile(`"([^"]+)"`).FindAllStringSubmatch(string(src), -1) {
+	names := regexp.MustCompile(`"([^"]+)"`).FindAllStringSubmatch(string(src), -1)
+	web := make([]string, 0, len(names))
+	for _, m := range names {
 		web = append(web, m[1])
 	}
 	if !slices.Equal(web, PublicDomains) {

@@ -301,6 +301,14 @@ func (s *Server) claimApprovedWithGrant(ctx context.Context, user, convID string
 	return claimed, err
 }
 
+// approvalClaimError answers a claim that failed; the card is still pending.
+func approvalClaimError(ctx context.Context, err error) approvalDecision {
+	if errors.Is(err, store.ErrEmailGrantNotAllowed) {
+		return approvalError(http.StatusConflict, "this chat or your account changed, so nothing was sent: reload the chat and try again")
+	}
+	return approvalInternalError(ctx, err)
+}
+
 // emailGrants serves GET /email-grants: everything the caller allowed, in
 // every chat.
 func (s *Server) emailGrants(w http.ResponseWriter, r *http.Request) {

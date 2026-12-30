@@ -2696,11 +2696,8 @@ func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{
 			s.disarmApprovalStop(approvalID)
 		}
 	}
-	if errors.Is(err, store.ErrEmailGrantNotAllowed) {
-		return approvalError(http.StatusConflict, "this chat or your account changed, so nothing was sent: reload the chat and try again")
-	}
 	if err != nil {
-		return approvalInternalError(ctx, err)
+		return approvalClaimError(ctx, err)
 	}
 	if !claimed {
 		return s.resolvedApprovalDecision(ctx, user, approvalID)
