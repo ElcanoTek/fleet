@@ -105,6 +105,26 @@ func TestBudgetHolding_CountsPatrolsDueBeforeItOpens(t *testing.T) {
 	}
 }
 
+// A timer the budget keeps waiting looks again at the opening itself. It is
+// still counted then; one that is due at that time anyway misses nothing.
+func TestBudgetHolding_CountsATimerWaitingForTheOpening(t *testing.T) {
+	t.Parallel()
+	f := newPatrolFixture(t, ChatScheduleInput{Title: "Once", DurationSeconds: 3600})
+	opens := time.Unix(f.schedule().NextRunAt, 0)
+	count := func(when string, want int) {
+		t.Helper()
+		if _, n, err := f.s.BudgetHolding(f.ctx, patrolOwner, opens); err != nil || n != want {
+			t.Errorf("%s: %d (%v), want %d", when, n, err, want)
+		}
+	}
+	count("due at the opening", 0)
+	if _, err := f.s.db.Exec(`INSERT INTO sched.chat_schedule_runs (schedule_id, run_number, trigger_kind, outcome, reason)
+		VALUES ($1, 1, 'schedule', 'busy', 'budget')`, f.id); err != nil {
+		t.Fatal(err)
+	}
+	count("waiting for the opening", 1)
+}
+
 // A check's chat half is one account's row of the Usage report, by index: the
 // same sums, however the meter's rows are capitalised.
 func TestPrincipalChatSpendMatchesUsageSummary(t *testing.T) {

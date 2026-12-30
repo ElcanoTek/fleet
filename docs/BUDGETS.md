@@ -36,7 +36,7 @@ What an exhausted `everything` budget does, for the budget's person:
 | A patrol's slot | Skipped, reason `budget`. | Runs at its next slot. |
 | A timer | Waits (it has no next slot); looked at again every five minutes. | Runs once. |
 | **Run now** on a patrol or timer | Refused with 402. | The person presses it again. |
-| The next run of a recurring task | Skipped, with the reason on the task. The last one before its end date ends the task as cancelled, with the same reason on it. | Runs at its next slot. |
+| The next run of a recurring task | Skipped, with the reason on the task. The last one before its end date ends the task as cancelled, and the reason says so. | Runs at its next slot. |
 | A one-time scheduled task | Stays due, with the reason on the task. | Runs once. |
 | A task a running task creates (`create_task`) | Refused; the run is told not to try again. | |
 | A run a webhook or an email starts | 402 with `Retry-After`. The delivery is not recorded. A repeat of a delivery that already ran is answered `duplicate` as ever, before the budget is looked at. | The same delivery, sent again, runs. |
@@ -87,13 +87,19 @@ narrows or deletes it. Nothing has to be pressed:
 - held messages are released by the scheduler's pass, **one chat of a person at
   a time**, the one waiting longest first, and only while no turn of theirs is
   running. A budget that opens with ten chats waiting starts one turn, not ten,
-  and each further one is checked against what the turns before it spent;
+  and each further one is checked against what the turns before it spent. A chat
+  that cannot start one now (someone else's turn is running there) is passed for
+  the next;
 - an account disabled in the meantime has nothing released.
 
 **The order within a chat is kept.** Nothing of a person overtakes what they
 have held in the same chat: no drain takes a later input of theirs past it. A
 new message there, sent once the budget is open, goes to the end of the queue
 and releases that chat at once, without waiting for its turn among the others.
+That holds while a held one is being started too, because a chat's queue starts
+one input at a time ([INPUT-QUEUE.md](INPUT-QUEUE.md#one-input-is-started-at-a-time)).
+Once its turn is running it is a turn like any other: with nothing else held
+there, what the person types steers it.
 Another participant's messages in a Multiplayer chat pass, as they are on a
 different budget.
 
@@ -175,7 +181,10 @@ one, it reads one person's rows through an index on the account and the time
 on 2 million chat turns of 200 people over 60 days, the chat half of a check
 took 0.3 ms for a person with no turns in the window, 2 ms for 1,700 turns,
 10 ms for 12,000 and 52 ms for 52,000 in a month; adding up everyone for that
-month took 517 ms.
+month took 517 ms. The update builds these three indexes (one on `turn_metrics`,
+two on `task_iterations`) inside its migration, so fleet starts only once they
+are built; an installation with millions of chat turns should expect that start
+to take longer.
 
 ## Limits
 

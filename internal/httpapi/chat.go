@@ -532,8 +532,8 @@ func (s *Server) postChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Busy path (#785): a running turn means this submission QUEUES — never an
-	// implicit cancel. The row is durable before the 202 acknowledgement;
+	// Busy path (#785): a running turn, or one about to start from the queue,
+	// means this submission QUEUES — never an implicit cancel. The row is durable before the 202 acknowledgement;
 	// steer-mode rows are additionally offered to the running turn's next
 	// step boundary. Explicit /cancel remains the only Stop.
 	if s.mustQueue(conv.ID, req) {

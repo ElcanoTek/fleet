@@ -343,7 +343,32 @@ chat that has such a released row waiting and no running turn. An ordinary row
 **Send now** on a held row asks the budget again; removing it always works. A
 new message is not queued at the limit: it is refused with 402 and stays in the
 composer. Sent once the budget is open, in a chat with held rows of its sender,
-it goes behind them (never as a steer) and releases them at once.
+it goes behind them (never as a steer) and releases them at once. That ends
+when the last of them is bound to its turn, which can be steered as usual.
+
+### One input is started at a time
+
+Starting a queued input takes a moment: the drain claims the row, then loads
+the chat, asks the budget and prepares the turn before it registers it. In that
+moment the row is neither queued nor running a turn. A conversation therefore
+has one drain at a time (`Server.queueDrains`), from before the claim until the
+turn is registered or the row is back in the queue. A kick that comes meanwhile
+starts nothing; the drain in progress looks once more before it ends, so the
+kick is not lost. A message sent in that moment is queued (`202`), as it is
+while the turn runs.
+
+It covers the whole conversation, not one sender's rows: a chat runs one turn
+at a time, so a participant's row claimed beside another's could only overtake
+it.
+
+Nothing can leave a conversation blocked. The entry ends with the drain,
+whether the turn started, a budget held the row, or a failed read put it back
+in its place (it is then first again, and retried on a timer). It is in memory,
+so it also ends with the process; recovery at boot puts the claimed row back
+where it was. Two rare cases do not keep the order of ordinary rows: a direct submission that
+reads the chat in the instant between a turn's end and the claim of the next
+row starts first, and if the database refuses the write that puts a row back, a
+later input can start before that write is retried.
 
 ## Getting a drained turn onto the screen
 

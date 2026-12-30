@@ -29,6 +29,23 @@ type switchGate struct {
 	err        error
 	started    []string // people CheckStart was asked about
 	unattended []string
+	stalled    *stalledCheck // the next CheckUnattended waits in it
+}
+
+// stalledCheck keeps one queued input between its claim and its turn: its
+// budget check has begun (entered) and answers when the test closes resume,
+// with err if set.
+type stalledCheck struct {
+	entered, resume chan struct{}
+	err             error
+}
+
+func (g *switchGate) stallNext(err error) *stalledCheck {
+	c := &stalledCheck{entered: make(chan struct{}), resume: make(chan struct{}), err: err}
+	g.mu.Lock()
+	g.stalled = c
+	g.mu.Unlock()
+	return c
 }
 
 func newSwitchGate(closed ...string) *switchGate {
@@ -79,6 +96,17 @@ func (g *switchGate) CheckStart(_ context.Context, p models.BudgetPrincipals) er
 }
 
 func (g *switchGate) CheckUnattended(_ context.Context, p models.BudgetPrincipals) error {
+	g.mu.Lock()
+	c := g.stalled
+	g.stalled = nil
+	g.mu.Unlock()
+	if c != nil {
+		close(c.entered)
+		<-c.resume
+		if c.err != nil {
+			return c.err
+		}
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.unattended = append(g.unattended, p.User)
@@ -443,6 +471,107 @@ func TestBudget_ANewMessageGoesBehindHeldOnes(t *testing.T) {
 	eng.release <- struct{}{}
 	if w := postChatJSON(t, s, budgetAlice, map[string]any{"message": "direct", "conversation_id": conv}); w.Code != http.StatusOK {
 		t.Errorf("a message with nothing held before it = %d, want it to start its turn", w.Code)
+	}
+}
+
+// While a released message is being started, neither a new message, nor a pass
+// of the scheduler starts anything before it: not the next one of its chat,
+// not another chat of the person.
+func TestBudget_NothingOvertakesAReleasedMessageBeingStarted(t *testing.T) {
+	t.Parallel()
+	g := newSwitchGate()
+	s, eng := budgetServer(t, g)
+	other, conv := budgetChat(t, s, budgetAlice), budgetChat(t, s, budgetAlice)
+	holdOne(t, s, eng, g, other, "elsewhere")
+	g.open(budgetAlice)
+	holdTwo(t, s, eng, g, conv)
+	g.open(budgetAlice)
+	ran := eng.turns.Load()
+
+	check := g.stallNext(nil)
+	start, err := s.releaseBudgetHold(t.Context(), budgetAlice, conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go start()
+	<-check.entered // "a" is claimed, and has no turn yet
+	if w := postChatJSON(t, s, budgetAlice, map[string]any{"message": "newer", "conversation_id": conv, "input_id": "n1"}); w.Code != http.StatusAccepted {
+		t.Fatalf("new message = %d %s, want it queued", w.Code, w.Body.String())
+	}
+	s.KickQueuedChatScheduleTurns(context.Background())
+	if n := eng.turns.Load() - ran; n != 0 || len(queuedRows(t, s, budgetAlice, other)) != 1 {
+		t.Errorf("%d turns started before the message being started", n)
+	}
+	close(check.resume)
+	for range 3 {
+		<-eng.started
+		eng.release <- struct{}{}
+	}
+	waitFor(t, "all three to run", func() bool { return len(userTexts(t, s, conv)) == 4 })
+	if got := userTexts(t, s, conv); !slices.Equal(got, []string{"running", "a", "b", "newer"}) {
+		t.Errorf("ran %q", got)
+	}
+}
+
+// The turn of a message that was held is a turn like any other: what its
+// person types meanwhile steers it.
+func TestBudget_AReleasedMessagesTurnCanBeSteered(t *testing.T) {
+	t.Parallel()
+	g := newSwitchGate()
+	s, eng := budgetServer(t, g)
+	conv := budgetChat(t, s, budgetAlice)
+	holdOne(t, s, eng, g, conv, "older")
+	g.open(budgetAlice)
+	s.KickQueuedChatScheduleTurns(context.Background())
+	<-eng.started
+	w := postChatJSON(t, s, budgetAlice, map[string]any{"message": "also", "conversation_id": conv, "input_id": "s1", "mode": "steer"})
+	var ack struct {
+		Input struct{ Mode string } `json:"input"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &ack); err != nil || w.Code != http.StatusAccepted || ack.Input.Mode != store.InputModeSteer {
+		t.Errorf("typed during the turn = %d %s, want a steer", w.Code, w.Body.String())
+	}
+	eng.release <- struct{}{}
+	eng.release <- struct{}{}
+	waitFor(t, "the chat to be idle", func() bool {
+		return !s.hasRunningTurn(budgetAlice) && len(queuedRows(t, s, budgetAlice, conv)) == 0
+	})
+}
+
+// A chat that cannot start a held message now does not keep the person's
+// other chats waiting: someone else's long turn runs there, or its launch does
+// not get to a turn.
+func TestBudget_AChatThatCannotStartIsPassed(t *testing.T) {
+	t.Parallel()
+	for name, block := range map[string]func(t *testing.T, s *Server, eng *gatedEngine, convID string){
+		"someone else's turn runs there": func(t *testing.T, s *Server, eng *gatedEngine, convID string) {
+			go postChatJSON(t, s, mpParticipant, map[string]any{"message": "long", "conversation_id": convID})
+			<-eng.started
+		},
+		"its queue does not start": func(_ *testing.T, s *Server, _ *gatedEngine, convID string) { s.beginStopSweep(convID) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, shared, eng := participantQueueFixture(t)
+			s.budgetGate = newSwitchGate()
+			st, second := s.concreteStore(t), budgetChat(t, s, mpOwner)
+			for _, convID := range []string{shared.ID, second} { // in this order: the shared chat waits longest
+				enqueueAs(t, s, convID, mpOwner, "held-"+convID)
+				if err := st.HoldInputsForBudget(t.Context(), store.InputQueueRow{ConversationID: convID, UserEmail: mpOwner}, time.Now().Unix()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			block(t, s, eng, shared.ID)
+			s.KickQueuedChatScheduleTurns(context.Background())
+			if len(queuedRows(t, s, mpOwner, second)) != 0 || !s.hasRunningTurn(mpOwner) {
+				t.Errorf("the second chat did not start: %+v", queuedRows(t, s, mpOwner, second))
+			}
+			if row := queuedRows(t, s, mpOwner, shared.ID)[0]; name == "someone else's turn runs there" && row.BudgetHeldUntil == 0 {
+				t.Error("the busy chat was released too; its message would run beside the second chat's")
+			}
+			eng.release <- struct{}{}
+			eng.release <- struct{}{}
+		})
 	}
 }
 

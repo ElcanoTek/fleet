@@ -159,34 +159,30 @@ func (s *Server) admitQueuedForBudget(ctx context.Context, convID string, row *s
 // before it spent.
 //
 // A chat that was released and still has an input that has not run comes
-// first: whoever released it may have stopped before its queue was started.
+// first: whoever released it may have stopped before its queue was started. A
+// chat that cannot start one now (someone else's turn is running there, its
+// launch fails) does not keep the person's other chats waiting: the pass goes
+// on to the next.
 func (s *Server) releaseBudgetHolds(ctx context.Context) {
 	holds, err := s.store.BudgetHeldInputs(ctx)
 	if err != nil {
 		logging.From(ctx).Error("budget holds: list failed", "err", safe.LogSafe(err.Error()))
 		return
 	}
-	seen := make(map[string]bool, len(holds))
+	mayStart := make(map[string]bool, len(holds)) // person → nothing keeps them from a turn
 	for _, h := range holds {
-		if seen[h.UserEmail] {
+		if s.hasRunningTurn(h.UserEmail) {
 			continue
 		}
-		seen[h.UserEmail] = true
-		// A hold can last weeks: an account disabled meanwhile starts nothing.
-		if s.hasRunningTurn(h.UserEmail) || !s.approvalAlertRecipientCanSignIn(ctx, h.UserEmail) {
+		may, asked := mayStart[h.UserEmail]
+		if !asked {
+			may = s.heldInputsMayGoOn(ctx, h)
+			mayStart[h.UserEmail] = may
+		}
+		if !may {
 			continue
 		}
-		exceeded, err := s.checkBudgetUnattended(ctx, h.UserEmail)
-		if err != nil {
-			logging.From(ctx).Error("budget holds: check failed", "err", safe.LogSafe(err.Error()))
-			continue
-		}
-		if exceeded != nil {
-			if until := exceeded.WindowEnd.Unix(); until != h.Until {
-				if err := s.store.ExtendBudgetHold(ctx, h.UserEmail, until); err != nil {
-					logging.From(ctx).Error("budget holds: update failed", "err", safe.LogSafe(err.Error()))
-				}
-			}
+		if entry, ok := s.getInflight(h.ConversationID); ok && entry.IsRunning() {
 			continue
 		}
 		start, err := s.releaseBudgetHold(ctx, h.UserEmail, h.ConversationID)
@@ -196,6 +192,29 @@ func (s *Server) releaseBudgetHolds(ctx context.Context) {
 		}
 		start()
 	}
+}
+
+// heldInputsMayGoOn reports whether the sender of a hold may have a turn
+// started for them: their account can sign in (a hold can last weeks) and
+// their budget is open. At a limit it records when that opens.
+func (s *Server) heldInputsMayGoOn(ctx context.Context, h store.BudgetHold) bool {
+	if !s.approvalAlertRecipientCanSignIn(ctx, h.UserEmail) {
+		return false
+	}
+	exceeded, err := s.checkBudgetUnattended(ctx, h.UserEmail)
+	if err != nil {
+		logging.From(ctx).Error("budget holds: check failed", "err", safe.LogSafe(err.Error()))
+		return false
+	}
+	if exceeded == nil {
+		return true
+	}
+	if until := exceeded.WindowEnd.Unix(); until != h.Until {
+		if err := s.store.ExtendBudgetHold(ctx, h.UserEmail, until); err != nil {
+			logging.From(ctx).Error("budget holds: update failed", "err", safe.LogSafe(err.Error()))
+		}
+	}
+	return false
 }
 
 // releaseBudgetHold lets what user has held in one chat run. It is the one
@@ -238,18 +257,33 @@ func (s *Server) goBehindHeld(w http.ResponseWriter, r *http.Request, user, conv
 }
 
 // mustQueue reports whether a submission waits its turn in the chat's queue
-// instead of starting one: a turn is running, or inputs a budget held go first.
+// instead of starting one: a turn is running, a queued input is being launched
+// (its turn is about to), or inputs a budget held go first.
 func (s *Server) mustQueue(convID string, req chatRequest) bool {
-	entry, ok := s.getInflight(convID)
-	return req.behindHeld || (ok && entry.IsRunning())
+	if req.behindHeld {
+		return true
+	}
+	s.inflightMu.Lock()
+	defer s.inflightMu.Unlock()
+	if d := s.queueDrains[convID]; d != nil && d.user != "" {
+		return true
+	}
+	entry, ok := s.inflight[convID]
+	return ok && entry.IsRunning()
 }
 
-// hasRunningTurn reports whether a turn user sent is running in any chat.
+// hasRunningTurn reports whether a turn user sent is running in any chat, or a
+// queued input of theirs is being launched.
 func (s *Server) hasRunningTurn(user string) bool {
 	s.inflightMu.Lock()
 	defer s.inflightMu.Unlock()
 	for _, entry := range s.inflight {
 		if entry.IsRunning() && entry.steer != nil && pgtext.SameEmail(entry.steer.user, user) {
+			return true
+		}
+	}
+	for _, d := range s.queueDrains {
+		if d.user != "" && pgtext.SameEmail(d.user, user) {
 			return true
 		}
 	}

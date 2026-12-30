@@ -92,27 +92,35 @@ func (s *Store) ReleaseBudgetHold(ctx context.Context, userEmail, convID string)
 
 // HasBudgetHeldInput reports whether userEmail has an input in this chat that
 // a budget held and that has not started, released or not: one a new message of
-// theirs must go behind. A claimed row counts, since its turn may not be
-// registered yet.
+// theirs must go behind. A row being launched counts, since its turn may not be
+// registered yet; one bound to its turn does not: that turn is running, and can
+// be steered like any other.
 func (s *Store) HasBudgetHeldInput(ctx context.Context, userEmail, convID string) (bool, error) {
 	var held bool
 	err := s.db.QueryRowContext(ctx,
 		`SELECT EXISTS (SELECT 1 FROM chat_input_queue
 		  WHERE user_email = $1 AND conversation_id = $2
-		    AND state IN ('queued', 'running') AND budget_held_until IS NOT NULL)`,
-		userEmail, convID).Scan(&held)
+		    AND (state = 'queued' OR (state = 'running' AND turn_id LIKE $3))
+		    AND budget_held_until IS NOT NULL)`,
+		userEmail, convID, ClaimTurnPrefix+"%").Scan(&held)
 	return held, err
 }
 
 // BudgetHolding counts what a budget at its limit holds in one account's
 // chats until it opens, for the budgets page: queued inputs, and the active
 // patrols and timers with a run due before then. One due later misses nothing.
+// A waiting timer's last look is set to the opening itself (the scheduler's
+// chatScheduleBudgetRetry), so one due exactly then counts if the budget is
+// what it waits for.
 func (s *Store) BudgetHolding(ctx context.Context, userEmail string, opens time.Time) (queued, patrols int, err error) {
 	err = s.db.QueryRowContext(ctx,
 		`SELECT (SELECT count(*) FROM chat_input_queue
 		          WHERE user_email = $1 AND state = 'queued' AND budget_held_until > 0),
-		        (SELECT count(*) FROM `+chatSchedulesTable+`
-		          WHERE user_email = $1 AND status = 'active' AND next_run_at < $2)`,
+		        (SELECT count(*) FROM `+chatSchedulesTable+` c
+		          WHERE user_email = $1 AND status = 'active'
+		            AND (next_run_at < $2 OR (next_run_at = $2 AND cron_expr = ''
+		                 AND (SELECT r.reason FROM `+chatScheduleRunsTable+` r
+		                       WHERE r.schedule_id = c.id ORDER BY r.fired_at DESC, r.id DESC LIMIT 1) = 'budget')))`,
 		userEmail, opens.Unix()).Scan(&queued, &patrols)
 	return queued, patrols, err
 }

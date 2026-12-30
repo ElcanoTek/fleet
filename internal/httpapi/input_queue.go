@@ -754,14 +754,65 @@ func (s *Server) stopGenMovedLocked(convID string, g stopGen) bool {
 		s.participantStopGens[participantStopKey(convID, g.sender)] != g.senderGen
 }
 
-// maybeDrainQueue claims and launches the conversation's next queued input
-// when no turn is running. Re-entrant and race-safe: the claim is DB-atomic,
+// queueDrain is one conversation's drain in progress (Server.queueDrains).
+type queueDrain struct {
+	// again is set by a kick that arrives meanwhile: this drain then looks
+	// once more before it ends, so no kick is lost.
+	again bool
+	// user is the sender of the input being launched ("" while none is).
+	user string
+}
+
+// maybeDrainQueue starts the conversation's next queued input when no turn is
+// running. One drain per conversation at a time, whoever the inputs belong to:
+// a chat runs one turn at a time, so a second launch beside the first could
+// only overtake it. A kick that finds a drain in progress is handed to it.
+//
+// Nothing has to free a conversation: the entry goes when the drain returns,
+// whatever became of the launch (started, refused by a budget, put back for a
+// failed read), and with the process if that dies; boot recovery then puts the
+// claimed row back in its place.
+func (s *Server) maybeDrainQueue(convID string) {
+	s.inflightMu.Lock()
+	if d := s.queueDrains[convID]; d != nil {
+		d.again = true
+		s.inflightMu.Unlock()
+		return
+	}
+	if s.queueDrains == nil {
+		s.queueDrains = make(map[string]*queueDrain)
+	}
+	d := &queueDrain{}
+	s.queueDrains[convID] = d
+	s.inflightMu.Unlock()
+	ended := false
+	defer func() {
+		if !ended { // a panic: the conversation's next kick must still drain
+			s.inflightMu.Lock()
+			delete(s.queueDrains, convID)
+			s.inflightMu.Unlock()
+		}
+	}()
+	for !ended {
+		s.drainQueueOnce(convID, d)
+		s.inflightMu.Lock()
+		d.user = ""
+		if ended = !d.again; ended {
+			delete(s.queueDrains, convID)
+		}
+		d.again = false
+		s.inflightMu.Unlock()
+	}
+}
+
+// drainQueueOnce claims and launches one input. Race-safe against everything
+// that is not a drain (maybeDrainQueue admits one): the claim is DB-atomic,
 // registerTurn refuses while a turn runs (the loser un-claims), a Stop
 // scope=all sweep holds the drain off until it has cancelled the queued set
 // (beginStopSweep), a claim that slipped past that check is refused by
 // stopGateForRow / registerTurnGated, and each launched turn tail-calls back
-// here on completion.
-func (s *Server) maybeDrainQueue(convID string) {
+// maybeDrainQueue on completion.
+func (s *Server) drainQueueOnce(convID string, d *queueDrain) {
 	s.notePublish("drain")
 	if s.IsDraining() {
 		if !s.shuttingDown.Load() && UpdateDrainActive() {
@@ -790,6 +841,9 @@ func (s *Server) maybeDrainQueue(convID string) {
 	if row == nil {
 		return
 	}
+	s.inflightMu.Lock()
+	d.user = row.UserEmail
+	s.inflightMu.Unlock()
 	if !s.launchQueuedTurn(convID, row) {
 		// A direct submission won the registerTurn race; put the row back.
 		// The winner's completion re-drains it, and the bounded re-kick

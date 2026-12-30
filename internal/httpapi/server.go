@@ -235,6 +235,14 @@ type Server struct {
 	// and claim the FIFO head before the sweep has cancelled it. The sweep
 	// re-kicks the drain when it finishes.
 	stopSweeps map[string]int
+	// queueDrains holds the conversations whose queue is being drained right
+	// now, from before the claim until the claimed input's turn is registered
+	// or the input is back in the queue. In that window the input is in
+	// neither place another drain looks (a queued row, a running turn), so a
+	// second drain would claim the input behind it, and whichever launch was
+	// quicker would run first (maybeDrainQueue). In memory on purpose: it ends
+	// with the process, and one process serves the chats.
+	queueDrains map[string]*queueDrain
 	// stopSweepGens counts the Stop scope=all sweeps begun per conversation.
 	// A queue drain reads it when it decides a claimed row is post-Stop
 	// (stopGateForRow) and registerTurnGated refuses when it has moved: a
