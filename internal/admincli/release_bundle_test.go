@@ -5,11 +5,17 @@ package admincli
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
+
+	"github.com/ElcanoTek/fleet/internal/release"
 )
 
 // podmanStore is a podman whose image store is a directory: one file per name,
@@ -69,7 +75,7 @@ func (b *bundleBox) stateFile(name string) string {
 
 func (b *bundleBox) release(args ...string) {
 	b.t.Helper()
-	if rc := releaseBundle(context.Background(), args); rc != 0 {
+	if rc := releaseBundle(args); rc != 0 {
 		b.t.Fatalf("fleet release bundle %v: exit %d", args, rc)
 	}
 }
@@ -124,8 +130,66 @@ func newBundleBox(t *testing.T) *bundleBox {
 	b.write(filepath.Join(b.store, "localhost%x:1"), "sha256:bbbbbbbbbbbbbbbbbbbb\n")
 	b.write(filepath.Join(b.state, "sandbox-containerfile.sha256"), "context-2\n")
 	b.write(filepath.Join(b.state, "sandbox-image.digest"), "r.example/s@sha256:new\n")
+	b.release("moving", "--file", b.record, "--commit", b.new)
 	b.release("moved", "--file", b.record)
 	return b
+}
+
+// moveTo is an update's move of the checkout to commit.
+func (b *bundleBox) moveTo(commit string) {
+	b.t.Helper()
+	b.release("moving", "--file", b.record, "--commit", commit)
+	b.git("merge", "-q", "--ff-only", commit)
+	b.release("moved", "--file", b.record)
+}
+
+func (b *bundleBox) save() {
+	b.t.Helper()
+	b.release("save", "--file", b.record, "--bundle-dir", b.dir, "--state-dir", b.state)
+}
+
+// newSubmoduleBox is a bundle whose connectors are the submodule mcp, itself
+// with the submodule lib, recorded at its first commit and then moved to one
+// that names a newer mcp. inMCP runs git in the submodule.
+func newSubmoduleBox(t *testing.T) (b *bundleBox, inMCP func(args ...string) string, mcpOld, mcpNew string) {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_COUNT", "3") // the submodule commands clone from a directory
+	for i, kv := range [][2]string{{"protocol.file.allow", "always"}, {"user.name", "t"}, {"user.email", "t@example.com"}} {
+		t.Setenv(fmt.Sprintf("GIT_CONFIG_KEY_%d", i), kv[0])
+		t.Setenv(fmt.Sprintf("GIT_CONFIG_VALUE_%d", i), kv[1])
+	}
+	b = newBundleBox(t)
+	root := filepath.Dir(b.dir)
+	repo := func(name string) string {
+		dir := filepath.Join(root, name)
+		b.git("init", "-q", "-b", "main", dir)
+		b.write(filepath.Join(dir, "server.py"), "1\n")
+		b.git("-C", dir, "add", "-A")
+		b.git("-C", dir, "commit", "-q", "-m", "1")
+		return dir
+	}
+	lib, mcp := repo("lib-origin"), repo("mcp-origin")
+	b.git("-C", mcp, "submodule", "--quiet", "add", lib, "lib")
+	b.git("-C", mcp, "commit", "-q", "-m", "lib")
+	b.git("submodule", "--quiet", "add", mcp, "mcp")
+	b.git("submodule", "--quiet", "update", "--init", "--recursive")
+	b.old = b.commit("branding: {} # with mcp\n")
+	inMCP = func(args ...string) string {
+		b.t.Helper()
+		return b.git(append([]string{"-C", filepath.Join(b.dir, "mcp")}, args...)...)
+	}
+	mcpOld = inMCP("rev-parse", "HEAD")
+	b.write(filepath.Join(mcp, "server.py"), "2\n")
+	b.git("-C", mcp, "commit", "-qam", "2")
+	mcpNew = b.git("-C", mcp, "rev-parse", "HEAD")
+
+	inMCP("fetch", "-q")
+	inMCP("checkout", "-q", mcpNew)
+	b.new = b.commit("branding: {} # with a newer mcp\n")
+	b.git("reset", "-q", "--hard", b.old)
+	b.git("submodule", "--quiet", "update", "--recursive")
+	b.save()
+	return b, inMCP, mcpOld, mcpNew
 }
 
 func TestBundleRestoreTakesTheSandboxAlong(t *testing.T) {
@@ -196,6 +260,7 @@ func TestBundleRestoreFromAPin(t *testing.T) {
 	b.git("tag", "v2", b.new)
 	b.git("reset", "-q", "--hard", b.old)
 	b.release("save", "--file", b.record, "--bundle-dir", b.dir, "--state-dir", b.state)
+	b.release("moving", "--file", b.record, "--commit", b.new)
 	b.git("checkout", "-q", "v2")
 	b.release("moved", "--file", b.record)
 	if _, err := b.restore(); err != nil {
@@ -207,6 +272,7 @@ func TestBundleRestoreFromAPin(t *testing.T) {
 
 	b.git("checkout", "-q", "--detach", b.old)
 	b.release("save", "--file", b.record, "--bundle-dir", b.dir, "--state-dir", b.state)
+	b.release("moving", "--file", b.record, "--commit", b.new)
 	b.git("checkout", "-q", "v2")
 	b.release("moved", "--file", b.record)
 	if _, err := b.restore(); err != nil {
@@ -272,5 +338,234 @@ echo 'stage_default_bundle() { cp "$1/manifest.yaml" "$2/manifest.yaml"; echo "$
 	}
 	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(b.dir), ".bundle-restore")); len(left) != 0 {
 		t.Fatalf("left behind: %v", left)
+	}
+}
+
+// git updates no submodule with the checkout by default, so a commit that names
+// a newer one leaves ` M mcp`: that is no local edit, and the bundle goes back.
+func TestBundleRestoreWithSubmodules(t *testing.T) {
+	for name, followed := range map[string]bool{"left behind by the pull": false, "updated with it": true} {
+		t.Run(name, func(t *testing.T) {
+			b, inMCP, mcpOld, mcpNew := newSubmoduleBox(t)
+			b.release("moving", "--file", b.record, "--commit", b.new)
+			b.git("merge", "-q", "--ff-only", b.new)
+			if followed {
+				b.git("submodule", "--quiet", "update", "--recursive")
+				if at := inMCP("rev-parse", "HEAD"); at != mcpNew {
+					t.Fatalf("fixture: mcp at %s, want %s", at, mcpNew)
+				}
+			} else if s := b.git("status", "--porcelain"); s != "M mcp" {
+				t.Fatalf("fixture: status %q, want the moved pointer", s)
+			}
+			b.release("moved", "--file", b.record)
+			if changed, err := b.restore(); err != nil || !changed {
+				t.Fatalf("Restore = %v, %v", changed, err)
+			}
+			if head, mcp := b.git("rev-parse", "HEAD"), inMCP("rev-parse", "HEAD"); head != b.old || mcp != mcpOld {
+				t.Fatalf("checkout at %s with mcp at %s, want %s with %s", head, mcp, b.old, mcpOld)
+			}
+			if s := b.git("status", "--porcelain"); s != "" {
+				t.Fatalf("status after the way back: %q", s)
+			}
+		})
+	}
+}
+
+// What a person did inside a submodule stays, and the whole bundle with it.
+func TestBundleRestoreKeepsEditsInASubmodule(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(b *bundleBox, inMCP func(...string) string)
+		says   string
+	}{
+		"an edit": {func(b *bundleBox, _ func(...string) string) {
+			b.write(filepath.Join(b.dir, "mcp", "server.py"), "mine\n")
+		}, "its submodule mcp has local edits (M server.py)"},
+		"an edit in a nested one": {func(b *bundleBox, inMCP func(...string) string) {
+			inMCP("-C", "lib", "checkout", "-q", "--orphan", "away")
+			inMCP("-C", "lib", "commit", "-qm", "mine")
+		}, "its submodule mcp/lib is no longer where the update left it"},
+		"a commit": {func(b *bundleBox, inMCP func(...string) string) {
+			b.write(filepath.Join(b.dir, "mcp", "server.py"), "mine\n")
+			inMCP("commit", "-qam", "mine")
+		}, "its submodule mcp is no longer where the update left it"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, inMCP, _, _ := newSubmoduleBox(t)
+			b.release("moving", "--file", b.record, "--commit", b.new)
+			b.git("merge", "-q", "--ff-only", b.new)
+			b.git("submodule", "--quiet", "update", "--recursive")
+			b.release("moved", "--file", b.record)
+			tc.change(b, inMCP)
+			at := inMCP("rev-parse", "HEAD")
+			if _, err := b.restore(); err == nil || !strings.Contains(err.Error(), tc.says) {
+				t.Fatalf("err = %v, want %q", err, tc.says)
+			}
+			if head := b.git("rev-parse", "HEAD"); head != b.new || inMCP("rev-parse", "HEAD") != at {
+				t.Fatalf("something moved: the checkout is at %s", head)
+			}
+			if raw, _ := os.ReadFile(filepath.Join(b.dir, "mcp", "server.py")); name != "an edit in a nested one" && string(raw) != "mine\n" {
+				t.Fatalf("the submodule's file now holds %q", raw)
+			}
+		})
+	}
+}
+
+// The new commit took mcp out of the bundle: it is checked out again.
+func TestBundleRestoreBringsBackARemovedSubmodule(t *testing.T) {
+	b, inMCP, mcpOld, _ := newSubmoduleBox(t)
+	b.git("rm", "-q", "mcp")
+	b.git("commit", "-q", "-m", "no mcp")
+	b.new = b.git("rev-parse", "HEAD")
+	b.git("reset", "-q", "--hard", b.old)
+	b.git("submodule", "--quiet", "update", "--init", "--recursive")
+	b.save()
+	b.release("moving", "--file", b.record, "--commit", b.new)
+	b.git("rm", "-q", "mcp") // as a checkout with submodule.recurse removes it
+	b.git("reset", "-q", "--hard", b.new)
+	b.release("moved", "--file", b.record)
+	if _, err := b.restore(); err != nil {
+		t.Fatal(err)
+	}
+	if head, mcp := b.git("rev-parse", "HEAD"), inMCP("rev-parse", "HEAD"); head != b.old || mcp != mcpOld {
+		t.Fatalf("checkout at %s with mcp at %s, want %s with %s", head, mcp, b.old, mcpOld)
+	}
+}
+
+// The new commit stopped tracking local.yaml and ignores it, and the operator
+// wrote their own: git would replace it on the way back without a word.
+func TestBundleRestoreKeepsAnIgnoredFile(t *testing.T) {
+	b := newBundleBox(t)
+	mine := filepath.Join(b.dir, "local.yaml")
+	b.write(mine, "from git\n")
+	b.old = b.commit("branding: {} # with local.yaml\n")
+	b.save()
+	b.git("rm", "-q", "--cached", "local.yaml")
+	b.write(filepath.Join(b.dir, ".gitignore"), "local.yaml\n")
+	b.new = b.commit("branding: {} # without\n")
+	b.git("reset", "-q", "--hard", b.old)
+	b.moveTo(b.new)
+	b.write(mine, "mine\n")
+	if s := b.git("status", "--porcelain"); s != "" {
+		t.Fatalf("fixture: git shows %q", s)
+	}
+	if _, err := b.restore(); err == nil || !strings.Contains(err.Error(), "holds local.yaml, which git does not track there") {
+		t.Fatalf("err = %v, want a refusal that names local.yaml", err)
+	}
+	if raw, _ := os.ReadFile(mine); string(raw) != "mine\n" || b.git("rev-parse", "HEAD") != b.new {
+		t.Fatalf("the file now holds %q, HEAD %s", raw, b.git("rev-parse", "HEAD"))
+	}
+}
+
+// A run that is killed leaves its record, and the next one goes on with it: the
+// bundle from before is the one before both, not the half-updated one.
+func TestBundleSaveGoesOnWithAnUnfinishedRun(t *testing.T) {
+	b := newBundleBox(t)
+	live := filepath.Join(filepath.Dir(b.dir), "fleet")
+	b.write(live, "old fleet")
+	install := filepath.Dir(live)
+	save := func() bundleRecord {
+		t.Helper()
+		b.release("save", "--file", b.record, "--bundle-dir", b.dir, "--state-dir", b.state, "--install-dir", install)
+		raw, err := os.ReadFile(b.record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := parseBundleRecord(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	start := func() {
+		t.Helper()
+		_ = os.Remove(b.record)
+		b.git("reset", "-q", "--hard", b.old)
+		save()
+		b.release("moving", "--file", b.record, "--commit", b.new)
+	}
+	start()
+	b.git("reset", "-q", "--hard", b.new) // killed right after the pull
+	if r := save(); r.Commit != b.old {
+		t.Fatalf("before = %s, want %s from before the killed run", r.Commit, b.old)
+	}
+	start() // killed right before it
+	if r := save(); r.Commit != b.old {
+		t.Fatalf("before = %s, want %s", r.Commit, b.old)
+	}
+	start()
+	b.git("reset", "-q", "--hard", b.new)
+	third := b.commit("branding: {} # by hand\n")
+	if r := save(); r.Commit != third {
+		t.Fatalf("before = %s, want the commit made by hand since (%s)", r.Commit, third)
+	}
+	start()
+	b.git("reset", "-q", "--hard", b.new)
+	b.write(live, "new fleet") // that run got as far as the swap
+	if r := save(); r.Commit != b.new {
+		t.Fatalf("before = %s, want %s: another binary is live", r.Commit, b.new)
+	}
+	b.write(live, "old fleet")
+	if rc := releaseBundle([]string{"restore", "--file", b.record, "--install-dir", install}); rc == 0 {
+		t.Fatal("a record of another live binary was restored")
+	}
+}
+
+// Ctrl-C while `release install` verifies the files: nothing was swapped, so the
+// bundle goes back, although the command's own context has ended.
+func TestReleaseInstallInterruptedWhileVerifying(t *testing.T) {
+	b := newBundleBox(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	old := newVerifier
+	t.Cleanup(func() { newVerifier = old })
+	newVerifier = func(context.Context, string) (release.Verifier, error) {
+		cancel()
+		return nil, context.Canceled
+	}
+	rc := releaseInstall(ctx, []string{"--tag", "v2026.12.30.1", "--dir", t.TempDir(), "--install-dir", t.TempDir(), "--bundle-record", b.record})
+	if rc != releaseExitNothingChanged || b.git("rev-parse", "HEAD") != b.old {
+		t.Fatalf("exit %d with the bundle at %s, want %d and %s", rc, b.git("rev-parse", "HEAD"), releaseExitNothingChanged, b.old)
+	}
+}
+
+// The operator presses Ctrl-C again while the bundle goes back: the terminal
+// sends it to every process of the foreground group.
+func TestBundleRestoreIsNotInterrupted(t *testing.T) {
+	b := newBundleBox(t)
+	marker := filepath.Join(t.TempDir(), "started")
+	slow := "#!/usr/bin/env bash\n[[ \"$1\" != tag || -e '" + marker + "' ]] || { touch '" + marker + "'; sleep 1; }\n" + strings.TrimPrefix(podmanStore, "#!/usr/bin/env bash\n")
+	podman, err := exec.LookPath("podman")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(podman, []byte(slow), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0], "restore", "--file", b.record, "--install-dir", filepath.Dir(b.dir))
+	cmd.Env = append(os.Environ(), "ADMINCLI_RELEASE_BUNDLE=1")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var out strings.Builder
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for range 200 {
+		if _, err := os.Stat(marker); err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
+		if err := syscall.Kill(-cmd.Process.Pid, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
+			t.Fatal(err)
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if raw, _ := os.ReadFile(filepath.Join(b.store, "localhost%x:1")); !strings.Contains(string(raw), "aaaa") {
+		t.Fatalf("the sandbox image did not go back\n%s", out.String())
+	}
+	if head := b.git("rev-parse", "HEAD"); head != b.old || b.stateFile("sandbox-containerfile.sha256") != "context-1" {
+		t.Fatalf("the restore stopped half-way: HEAD %s\n%s", head, out.String())
 	}
 }

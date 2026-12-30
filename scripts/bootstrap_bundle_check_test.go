@@ -73,7 +73,7 @@ fleet_bootstrap_may_take "$DIR" "$REF"`)
 	if git("rev-parse", "HEAD") != git("rev-parse", "now") || git("status", "--porcelain") != "" {
 		t.Error("the check changed the checkout")
 	}
-	for _, move := range []string{"git -C \"$CHECKOUT\" checkout --quiet \"$CLIENT_CONFIG_REF\"", "git -C \"$CHECKOUT\" pull --ff-only"} {
+	for _, move := range []string{"git -C \"$CHECKOUT\" checkout --quiet --no-overwrite-ignore \"$CLIENT_CONFIG_REF\"", "fleet_bundle_advance \"$CHECKOUT\""} {
 		ask, at := strings.Index(boot, "fleet_bootstrap_may_take \"$CHECKOUT\""), strings.Index(boot, move)
 		if ask < 0 || at < ask {
 			t.Errorf("bootstrap.sh must ask before %q", move)

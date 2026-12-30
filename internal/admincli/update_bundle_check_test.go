@@ -85,7 +85,6 @@ func TestUpdateHoldsACommitTheReleaseDoesNotStartWith(t *testing.T) {
 		"unknown key":      {goodManifest + "# REFUSED\n", `unknown field "brandng"`, false},
 		"pinned":           {goodManifest + "# REFUSED\n", `unknown field "brandng"`, true},
 		"removed variable": {goodManifest + "# RETIRED\n", "uses CHAT_X", false},
-		"providers":        {goodManifest + "# PROVIDERS\n", "provider has no key", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -123,6 +122,10 @@ func TestUpdateRefusesWhenTheBundleInPlaceDoesNotStart(t *testing.T) {
 	b.publish(t, goodManifest+"# REFUSED\n")
 	b.git(t, b.client, "pull", "-q")
 	before := b.git(t, b.client, "rev-parse", "HEAD")
+	chown := filepath.Join(filepath.Dir(b.install), "shim", "chown")
+	if err := os.WriteFile(chown, []byte("#!/bin/sh\necho \"chown $*\" >> '"+b.log+"'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	for _, args := range [][]string{{"--no-pull", "--tag", fixtureTag}, nil} {
 		out, rc := b.update(t, nil, args...)
 		if rc == 0 || rc == 3 || !strings.Contains(out, "nothing was installed") || !strings.Contains(out, `unknown field "brandng"`) {
@@ -133,6 +136,11 @@ func TestUpdateRefusesWhenTheBundleInPlaceDoesNotStart(t *testing.T) {
 	if strings.Contains(b.calls(t), "release install") {
 		t.Error("the install ran")
 	}
+	// The fetch wrote to the service user's checkout as root; the run that
+	// stopped after it gave the files back.
+	if calls := b.calls(t); strings.LastIndex(calls, "chown -R fleet: "+b.client) < strings.LastIndex(calls, " fetch") {
+		t.Errorf("the checkout was not given back to the service user\n%s", calls)
+	}
 	// The commit that repairs it is taken.
 	fixed := b.publish(t, goodManifest)
 	out, rc := b.update(t, nil)
@@ -142,19 +150,238 @@ func TestUpdateRefusesWhenTheBundleInPlaceDoesNotStart(t *testing.T) {
 	b.assertAfter(t, out, fixed, true)
 }
 
-// Providers that cannot be built from the files may come from the admin UI; a
-// box that already runs that way keeps getting its bundle commits.
-func TestUpdateTakesACommitWithTheProviderGapTheBoxHas(t *testing.T) {
+// Only a certain no holds a commit. Providers that cannot be built from the
+// files may come from the admin UI, a variable from a supervisor this check does
+// not see, and a check that did not run says nothing: the commit is taken, with a
+// warning — for the providers only on the commit that takes them out.
+func TestUpdateTakesACommitTheCheckCannotJudge(t *testing.T) {
+	t.Parallel()
+	const noProviders = "leaves the LLM providers to the admin UI"
+	for name, tc := range map[string]struct {
+		was, manifest string
+		warns         []string
+	}{
+		"providers go to the admin UI": {goodManifest, goodManifest + "# PROVIDERS\n", []string{noProviders, "provider has no key"}},
+		"providers are there already":  {goodManifest + "# PROVIDERS\n", goodManifest + "# PROVIDERS 2\n", nil},
+		"a variable not known here":    {goodManifest, goodManifest + "# UNKNOWN\n", []string{"could not check whether", "ACME_REF is not set"}},
+		"the check did not run":        {goodManifest, goodManifest + "# CRASH\n", []string{"could not check whether", "the check itself failed (exit 1)"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := newUpdateBox(t)
+			b.publish(t, tc.was+"# was\n")
+			b.git(t, b.client, "pull", "-q")
+			next := b.publish(t, tc.manifest)
+			out, rc := b.update(t, nil)
+			if rc != 0 || strings.Contains(out, "does not start with") && !strings.Contains(out, "could not check") {
+				t.Errorf("exit %d\n%s", rc, out)
+			}
+			for _, want := range tc.warns {
+				if !strings.Contains(out, want) {
+					t.Errorf("the output lacks %q\n%s", want, out)
+				}
+			}
+			if tc.warns == nil && (strings.Contains(out, noProviders) || strings.Contains(out, "could not check")) {
+				t.Errorf("a box that runs this way is warned on every update\n%s", out)
+			}
+			b.assertAfter(t, out, next, true)
+		})
+	}
+}
+
+// addSubmodule gives the box's bundle the submodule mcp, as git clones it with
+// --recurse-submodules.
+func (b *updateBox) addSubmodule(t *testing.T, config ...string) (publishMCP func(body string) string, mcpAt func() string) {
+	t.Helper()
+	b.env = append(b.env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=protocol.file.allow", "GIT_CONFIG_VALUE_0=always")
+	origin := filepath.Join(filepath.Dir(b.clientOrigin), "mcp-origin")
+	if err := os.Mkdir(origin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	put := func(body string) string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(origin, "server.py"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		b.git(t, origin, "add", "-A")
+		b.git(t, origin, "commit", "-qm", "next")
+		return b.git(t, origin, "rev-parse", "HEAD")
+	}
+	b.git(t, origin, "init", "-q", "-b", "main")
+	put("# 1\n")
+	b.git(t, b.clientOrigin, "submodule", "--quiet", "add", origin, "mcp")
+	b.git(t, b.clientOrigin, "commit", "-qm", "with mcp")
+	b.git(t, b.client, "pull", "-q")
+	b.git(t, b.client, "submodule", "--quiet", "update", "--init")
+	for _, kv := range config {
+		b.git(t, b.client, "config", kv, "true")
+	}
+	publishMCP = func(body string) string {
+		t.Helper()
+		commit := put(body)
+		b.git(t, filepath.Join(b.clientOrigin, "mcp"), "pull", "-q")
+		b.git(t, b.clientOrigin, "commit", "-qam", "newer mcp")
+		return commit
+	}
+	return publishMCP, func() string { return b.git(t, filepath.Join(b.client, "mcp"), "rev-parse", "HEAD") }
+}
+
+// With submodule.recurse=true `git pull` updates the submodules too, and so does
+// an update; the check sees them as they will be.
+func TestUpdateFollowsSubmodulesWhereGitPullDoes(t *testing.T) {
 	t.Parallel()
 	b := newUpdateBox(t)
-	b.publish(t, goodManifest+"# PROVIDERS\n")
-	b.git(t, b.client, "pull", "-q")
-	next := b.publish(t, goodManifest+"# PROVIDERS 2\n")
+	publishMCP, mcpAt := b.addSubmodule(t, "submodule.recurse")
+	good := publishMCP("# 2\n")
+	next := b.git(t, b.clientOrigin, "rev-parse", "HEAD")
 	out, rc := b.update(t, nil)
-	if rc != 0 || !strings.Contains(out, "configured in the admin UI") {
-		t.Errorf("exit %d\n%s", rc, out)
+	if rc != 0 || mcpAt() != good {
+		t.Errorf("exit %d, mcp at %s, want %s\n%s", rc, mcpAt(), good, out)
 	}
 	b.assertAfter(t, out, next, true)
+
+	publishMCP("# SUBREFUSED\n")
+	out, rc = b.update(t, nil, "--tag", fixtureTag)
+	if rc != 3 || mcpAt() != good || !strings.Contains(out, "was NOT taken") {
+		t.Errorf("exit %d, mcp at %s, want 3 and %s\n%s", rc, mcpAt(), good, out)
+	}
+	b.assertAfter(t, out, next, true)
+	if s := b.git(t, b.client, "status", "--porcelain"); s != "" {
+		t.Errorf("status %q\n%s", s, out)
+	}
+	if strings.Contains(b.calls(t), "live=REFUSED") {
+		t.Errorf("the refused submodule commit reached the live folder\n%s", b.calls(t))
+	}
+}
+
+// Submodules, moved with the bundle or left behind as git does by default, are
+// where they were after a rollback.
+func TestUpdateRollbackWithSubmodules(t *testing.T) {
+	t.Parallel()
+	for name, config := range map[string][]string{"left behind": nil, "recurse": {"submodule.recurse"}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := newUpdateBox(t)
+			publishMCP, mcpAt := b.addSubmodule(t, config...)
+			before, mcp := b.git(t, b.client, "rev-parse", "HEAD"), mcpAt()
+			publishMCP("# 2\n")
+			out, rc := b.update(t, []string{"STUB_INSTALL_ROLLS_BACK=1"})
+			if rc == 0 || mcpAt() != mcp {
+				t.Errorf("exit %d, mcp at %s, want %s\n%s", rc, mcpAt(), mcp, out)
+			}
+			b.assertAfter(t, out, before, false)
+			if s := b.git(t, b.client, "status", "--porcelain"); s != "" {
+				t.Errorf("status %q\n%s", s, out)
+			}
+		})
+	}
+}
+
+// git replaces an ignored file a new commit starts to track without a word; an
+// update leaves the operator's file, and the commit, alone.
+func TestUpdateKeepsAnIgnoredFile(t *testing.T) {
+	t.Parallel()
+	for _, pin := range []bool{false, true} {
+		b := newUpdateBox(t)
+		commit := func(file, body string) string {
+			t.Helper()
+			if err := os.WriteFile(filepath.Join(b.clientOrigin, file), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			b.git(t, b.clientOrigin, "add", "-f", file)
+			b.git(t, b.clientOrigin, "commit", "-qm", file)
+			return b.git(t, b.clientOrigin, "rev-parse", "HEAD")
+		}
+		before := commit(".gitignore", "local.yaml\n")
+		b.git(t, b.client, "pull", "-q")
+		mine := filepath.Join(b.client, "local.yaml")
+		if err := os.WriteFile(mine, []byte("mine\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		next, args := commit("local.yaml", "from git\n"), []string(nil)
+		if pin {
+			args = []string{"--pin", next}
+		}
+		out, rc := b.update(t, nil, args...)
+		if !strings.Contains(out, "local.yaml") || !strings.Contains(out, "would be overwritten") || (!pin && rc != 3) {
+			t.Errorf("pin=%v: exit %d\n%s", pin, rc, out)
+		}
+		if raw, _ := os.ReadFile(mine); string(raw) != "mine\n" {
+			t.Errorf("pin=%v: the file now holds %q\n%s", pin, raw, out)
+		}
+		b.assertAfter(t, out, before, true)
+	}
+}
+
+// A commit made by hand while the update waits for the box to go idle is not
+// the update's to take back.
+func TestUpdateKeepsACommitMadeMeanwhile(t *testing.T) {
+	t.Parallel()
+	b := newUpdateBox(t)
+	next := b.git(t, b.clientOrigin, "rev-parse", "HEAD")
+	out, rc := b.update(t, []string{"STUB_LATE_COMMIT=1", "STUB_INSTALL_ROLLS_BACK=1"})
+	if rc == 0 || !strings.Contains(out, "no longer where the update left it") {
+		t.Errorf("exit %d\n%s", rc, out)
+	}
+	if parent := b.git(t, b.client, "rev-parse", "HEAD^"); parent != next {
+		t.Errorf("the commit is gone: HEAD^ is %s, want %s\n%s", parent, next, out)
+	}
+}
+
+// tar says 1 for a file that changed while it was read: the copy still tells.
+func TestUpdateChecksABundleThatIsWrittenTo(t *testing.T) {
+	t.Parallel()
+	b := newUpdateBox(t)
+	tar, err := exec.LookPath("tar")
+	if err != nil {
+		t.Skip("tar not available")
+	}
+	shim := filepath.Join(filepath.Dir(b.install), "shim", "tar")
+	if err := os.WriteFile(shim, []byte("#!/bin/sh\n'"+tar+"' \"$@\" || exit\ncase \" $* \" in *' -cf '*) exit 1 ;; esac\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	before := b.git(t, b.client, "rev-parse", "HEAD")
+	b.publish(t, goodManifest+"# REFUSED\n")
+	out, rc := b.update(t, nil)
+	if rc != 3 || !strings.Contains(out, `unknown field "brandng"`) || strings.Contains(b.calls(t), "live=REFUSED") {
+		t.Errorf("exit %d\n%s\n%s", rc, out, b.calls(t))
+	}
+	b.assertAfter(t, out, before, true)
+}
+
+// `release install` killed before it swapped anything: the script puts the
+// bundle back itself.
+func TestUpdateWhoseInstallIsKilled(t *testing.T) {
+	t.Parallel()
+	b := newUpdateBox(t)
+	before := b.git(t, b.client, "rev-parse", "HEAD")
+	out, rc := b.update(t, []string{"STUB_INSTALL_KILLED=1"})
+	if rc == 0 || !strings.Contains(out, "is back at "+before[:12]) {
+		t.Errorf("exit %d\n%s", rc, out)
+	}
+	b.assertAfter(t, out, before, false)
+}
+
+// An update killed after it pulled the bundle, and the next one: a rollback of
+// that one goes to the bundle from before both.
+func TestUpdateAfterAKilledUpdate(t *testing.T) {
+	t.Parallel()
+	b := newUpdateBox(t)
+	before := b.git(t, b.client, "rev-parse", "HEAD")
+	next := b.git(t, b.clientOrigin, "rev-parse", "HEAD")
+	script := filepath.Join(filepath.Dir(b.install), "run.sh")
+	if err := os.WriteFile(script, []byte("echo $$ > '"+b.log+".pid'\nexec bash '"+filepath.Join(b.src, "scripts", "update.sh")+"' --yes\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := b.run(t, script, []string{"STUB_LATE_KILL=1"})
+	if err == nil || b.git(t, b.client, "rev-parse", "HEAD") != next {
+		t.Fatalf("fixture: want a killed run with the bundle pulled (err %v)\n%s", err, out)
+	}
+	out, rc := b.update(t, []string{"STUB_INSTALL_ROLLS_BACK=1"})
+	if rc == 0 || !strings.Contains(out, "did not finish") || !strings.Contains(out, "is back at "+before[:12]) {
+		t.Errorf("exit %d\n%s", rc, out)
+	}
+	b.assertAfter(t, out, before, false) // and no private copy of either run
 }
 
 // Whatever stops the run between the pull and the install, and an install that

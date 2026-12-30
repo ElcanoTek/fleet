@@ -46,22 +46,30 @@ case "$1" in
       install)
         [[ -n "${STUB_INSTALL_FAILS:-}" ]] && exit 5
         while [[ $# -gt 0 ]]; do [[ "$1" == --bundle-record ]] && rec="$2"; shift; done
-        [[ -n "${STUB_INSTALL_ROLLS_BACK:-}" ]] && { "$0" release bundle restore --file "$rec"; exit 4; }
+        [[ -n "${STUB_INSTALL_ROLLS_BACK:-}" ]] && { "$0" release bundle restore --file "$rec" --install-dir "@INSTALL"; exit 4; }
+        [[ -n "${STUB_INSTALL_KILLED:-}" ]] && kill -9 $$
+        rm -f "$rec"
         cp "$0" "@INSTALL/fleet.new" && mv "@INSTALL/fleet.new" "@INSTALL/fleet" ;;
       bundle)
         [[ -n "${STUB_NO_BUNDLE_VERBS:-}" ]] && { echo "unknown command" >&2; exit 2; }
         shift 2; ADMINCLI_RELEASE_BUNDLE=1 "@TESTBIN" "$@" || exit ;;
     esac ;;
   validate-config)
-    # A manifest says what is wrong with it: REFUSED, PROVIDERS or RETIRED.
+    # A manifest says what is wrong with it: REFUSED, UNKNOWN, PROVIDERS or
+    # RETIRED; SUBREFUSED does in a file of the submodule mcp.
     [[ -n "${STUB_NO_BUNDLE_VERBS:-}" && "$2" == --boot-bundle ]] && { echo "flag provided but not defined: -boot-bundle" >&2; exit 2; }
     m="$(cat "$4/manifest.yaml")"
-    echo "checked $2 $4 live=$(grep -o 'REFUSED' "@CLIENT/manifest.yaml")" >> "@LOG"
+    echo "checked $2 $4 live=$(grep -hos 'REFUSED' "@CLIENT/manifest.yaml" "@CLIENT/mcp/server.py")" >> "@LOG"
     if [[ "$2" == --retired-only ]]; then
       [[ "$4" == "@CLIENT" && -n "${STUB_LATE_FAILURE:-}" ]] && { echo "cannot read" >&2; exit 1; }
+      [[ "$4" == "@CLIENT" && -n "${STUB_LATE_COMMIT:-}" ]] && git -C "$4" commit -q --allow-empty -m "by hand"
+      [[ "$4" == "@CLIENT" && -n "${STUB_LATE_KILL:-}" ]] && kill -9 "$(cat "@LOG.pid")"
       [[ "$m" == *RETIRED* ]] && { echo "$4/manifest.yaml uses CHAT_X"; exit 7; }
     else
       [[ "$m" == *REFUSED* ]] && { echo "this release does not start with the client bundle $4:"; echo '  - unknown field "brandng"'; exit 8; }
+      grep -qs SUBREFUSED "$4/mcp/server.py" && { echo "this release does not start with the client bundle $4:"; echo "  - mcp/server.py"; exit 8; }
+      [[ "$m" == *UNKNOWN* ]] && { echo "not known whether this release starts with the client bundle $4:"; echo "  - ACME_REF is not set"; exit 10; }
+      [[ "$m" == *CRASH* ]] && { echo "cannot make a temporary directory" >&2; exit 1; }
       [[ "$m" == *PROVIDERS* ]] && { echo "  - provider has no key"; exit 9; }
     fi
     exit 0 ;;

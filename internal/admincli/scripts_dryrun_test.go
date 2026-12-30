@@ -909,7 +909,9 @@ func TestUpdateFailedSandboxBuildRefusesRestart(t *testing.T) {
 		`die "sandbox image build failed`,
 		"refusing to install",
 		"nothing was installed and the ${SERVICE_NAME} service was NOT restarted",
-		`finish:  fleet update --no-pull`,
+		// The bundle went back with the failed run, so --no-pull would finish
+		// it on the old one.
+		`finish:  sudo fleet update   (`,
 		// The store probe must not read an environmental podman failure (e.g.
 		// the unit stopped and /run/<user> absent) as "image missing": the
 		// runtime dir is pre-created like build-sandbox-image.sh does, and

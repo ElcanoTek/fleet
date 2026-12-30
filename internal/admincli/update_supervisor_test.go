@@ -5,9 +5,12 @@ package admincli
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // TestUpdateWithoutAUnitSwapsButNeverClaimsARestart — a fleet run by a
@@ -43,5 +46,44 @@ func TestUpdateWithoutAUnitSwapsButNeverClaimsARestart(t *testing.T) {
 		if !strings.Contains(script, want) {
 			t.Errorf("update.sh must contain %q", want)
 		}
+	}
+}
+
+// TestStoppedUpdateMayFinishItsCleanup — Ctrl-C reaches `fleet update`, which
+// tells the script to stop. The script then puts the client bundle back, which
+// can take minutes; it must not be killed half-way, and the terminal must say
+// what it waits for.
+func TestStoppedUpdateMayFinishItsCleanup(t *testing.T) {
+	root := t.TempDir()
+	done, started := filepath.Join(root, "done"), filepath.Join(root, "started")
+	script := "trap 'sleep 7; touch \"" + done + "\"; exit 130' TERM\ntouch '" + started + "'\nfor _ in $(seq 100); do sleep 0.1; done\n"
+	if err := os.MkdirAll(filepath.Join(root, "scripts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "scripts", "update.sh"), []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(), "ADMINCLI_UPDATE=1", "FLEET_ROOT="+root, "FLEET_ENV_FILE="+filepath.Join(root, "none"))
+	var out strings.Builder
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for range 200 {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	if _, err := os.Stat(done); err != nil {
+		t.Errorf("the script was killed before it had finished\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "waiting for it to put back what it changed") {
+		t.Errorf("the output does not say what it waits for\n%s", out.String())
 	}
 }

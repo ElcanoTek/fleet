@@ -26,6 +26,12 @@ import (
 	"github.com/ElcanoTek/fleet/internal/version"
 )
 
+// updateStopWait is how long an update that was told to stop may take to end:
+// past it the whole group is killed. It covers what a stop can still have to
+// do, a rollback inside `release install` (its budget with the default health
+// timeout) or the bundle's way back in update.sh.
+const updateStopWait = 20 * time.Minute
+
 // cmdUpdate wraps scripts/update.sh. It forwards every flag verbatim
 // (--tag / --allow-downgrade / --no-pull / --dry-run / --client-config /
 // --service / --yes / --sandbox-max-age / ...) to the shell script, which owns
@@ -72,12 +78,13 @@ func cmdUpdate(argv []string) int {
 			if c.Process == nil {
 				return nil
 			}
+			fmt.Fprintf(os.Stderr, "fleet update: stopping — waiting for it to put back what it changed: the client bundle, and the previous release if the new one was being started (at most %d minutes)\n", int(updateStopWait.Minutes()))
 			if err := syscall.Kill(-c.Process.Pid, syscall.SIGTERM); err == nil {
 				return nil
 			}
 			return c.Process.Signal(syscall.SIGTERM)
 		}
-		c.WaitDelay = 5 * time.Second
+		c.WaitDelay = updateStopWait
 		c.Env = append(os.Environ(), "FLEET_DRAIN_OWNER_TOKEN="+ownerID)
 		c.Stdout = os.Stdout
 		c.Stderr = os.Stderr

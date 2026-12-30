@@ -1,7 +1,6 @@
 package admincli
 
 import (
-	"context"
 	"os"
 	"testing"
 
@@ -15,7 +14,10 @@ func TestMain(m *testing.M) {
 	// The stub fleet of update_bundle_check_test.go runs the real `fleet release
 	// bundle` through this binary.
 	if os.Getenv("ADMINCLI_RELEASE_BUNDLE") == "1" {
-		os.Exit(releaseBundle(context.Background(), os.Args[1:]))
+		os.Exit(cmdRelease(append([]string{"bundle"}, os.Args[1:]...)))
+	}
+	if os.Getenv("ADMINCLI_UPDATE") == "1" { // TestStoppedUpdateMayFinishItsCleanup
+		os.Exit(cmdUpdate(nil))
 	}
 	os.Exit(testdb.Run(m))
 }

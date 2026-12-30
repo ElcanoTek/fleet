@@ -901,18 +901,22 @@ fleet_bootstrap_scan_bundle() {
 # that already runs move to REF? Its service re-reads that folder, so a commit
 # this release does not start with is not taken, as in update.sh (ADR-0139).
 fleet_bootstrap_may_take() {
-  local commit tmp ok=0
+  local commit tmp rc=0
   commit="$(git -C "$1" rev-parse --verify --quiet "$2^{commit}")" || return 0 # git gives the reason when it is asked to move
   [[ -n "$FLEET_RELEASE_BIN" && "$commit" != "$(git -C "$1" rev-parse HEAD 2>/dev/null)" ]] || return 0
   tmp="$(mktemp -d)"
   # shellcheck disable=SC2034 # read by lib/bundle-check.sh
   FLEET_BUNDLE_CHECK_BIN="$FLEET_RELEASE_BIN" FLEET_BUNDLE_CHECK_ENV="$ENV_FILE"
-  fleet_bundle_vet "$1" "$commit" "$tmp" || ok=1
+  fleet_bundle_vet "$1" "$commit" "$tmp" || rc=$?
   rm -rf "$tmp"
-  [[ "$ok" == 0 ]] && return 0
-  warn "client bundle commit ${commit:0:12} was NOT taken ($1 stays where it is): ${RELEASE_TAG:-this release} does not start with it."
+  case "$rc" in
+    0) return 0 ;;
+    2) warn "could not check whether ${RELEASE_TAG:-this release} starts with client bundle commit ${commit:0:12} — going on without knowing:" ;;
+    3) warn "client bundle commit ${commit:0:12} was NOT taken ($1 stays where it is): a submodule cannot follow it." ;;
+    *) warn "client bundle commit ${commit:0:12} was NOT taken ($1 stays where it is): ${RELEASE_TAG:-this release} does not start with it." ;;
+  esac
   printf '%s\n' "$FLEET_BUNDLE_WHY" | sed 's/^/    /' >&2
-  return 1
+  [[ "$rc" == 2 ]]
 }
 BUNDLE_SCANNED_EARLY=0
 if [[ -n "${FLEET_RELEASE_BIN:-}" ]]; then
@@ -1070,12 +1074,15 @@ if [[ -n "$CLIENT_CONFIG_ARG" ]]; then
         info "client config already cloned at ${CHECKOUT} — fetching + pinning to ${CLIENT_CONFIG_REF}"
         git -C "$CHECKOUT" fetch --quiet --tags origin || warn "git fetch failed in ${CHECKOUT}"
         fleet_bootstrap_may_take "$CHECKOUT" "$CLIENT_CONFIG_REF" || die "pin a commit ${RELEASE_TAG:-this release} starts with, or fix the bundle, and re-run"
-        git -C "$CHECKOUT" checkout --quiet "$CLIENT_CONFIG_REF" || die "git checkout ${CLIENT_CONFIG_REF} failed in ${CHECKOUT}"
+        git -C "$CHECKOUT" checkout --quiet --no-overwrite-ignore "$CLIENT_CONFIG_REF" || die "git checkout ${CLIENT_CONFIG_REF} failed in ${CHECKOUT}"
       else
         info "client config already cloned at ${CHECKOUT} — pulling latest"
         git -C "$CHECKOUT" fetch --quiet || warn "git fetch failed in ${CHECKOUT}"
-        if fleet_bootstrap_may_take "$CHECKOUT" '@{upstream}'; then
+        _target="$(fleet_bundle_fetched "$CHECKOUT")"
+        if [[ -z "$_target" ]]; then
           git -C "$CHECKOUT" pull --ff-only --quiet || warn "git pull failed in ${CHECKOUT} (leaving existing checkout)"
+        elif fleet_bootstrap_may_take "$CHECKOUT" "$_target"; then
+          fleet_bundle_advance "$CHECKOUT" "$_target" >/dev/null || warn "git pull failed in ${CHECKOUT} (leaving existing checkout)"
         fi
       fi
     else

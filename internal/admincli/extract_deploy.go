@@ -17,6 +17,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/config/envreg"
 	"github.com/ElcanoTek/fleet/internal/deployfiles"
+	"github.com/ElcanoTek/fleet/internal/procgroup"
 	"github.com/ElcanoTek/fleet/internal/version"
 )
 
@@ -135,9 +136,12 @@ func refreshDeployTree(ctx context.Context, live string) {
 	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	// Also when ctx ended: the binary was swapped and restarted regardless.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, live, "extract-deploy", dir).CombinedOutput() //nolint:gosec // G204: the live binary the rollback just restored and started.
+	cmd := exec.CommandContext(ctx, live, "extract-deploy", dir) //nolint:gosec // G204: the live binary the rollback just restored and started.
+	procgroup.Detach(cmd)
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "warning: %s still holds the newer release's operator files (%s could not replace them: %v %s)\n", dir, live, err, firstLine(string(out)))
 		fmt.Fprintf(os.Stderr, "  they still work; to update from here run: sudo bash %s\n", filepath.Join(dir, "scripts", "update.sh"))

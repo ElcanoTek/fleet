@@ -62,7 +62,8 @@ func cmdRelease(argv []string) int {
 	case "rollback":
 		return releaseRollback(ctx, argv[1:])
 	case "bundle":
-		return releaseBundle(ctx, argv[1:])
+		signal.Ignore(syscall.SIGHUP) // the operator's terminal closed: see releaseBundle
+		return releaseBundle(argv[1:])
 	case "-h", "--help", "help":
 		fmt.Print(releaseUsage)
 		return 0
@@ -108,13 +109,15 @@ const releaseUsage = `fleet release — signed release artifacts (docs/RELEASE-A
       schema is compatible (or that you took it down with fleet migrate down).
       The client bundle goes back to the commit recorded with fleet.prev
       (fleet.prev.bundle), unless the checkout has local edits or was moved
-      since; running the rollback twice returns to where you were
-  fleet release bundle save    --file <record> --bundle-dir <dir> --state-dir <dir> [--service fleet]
+      since; running the rollback twice returns to where you were, and one that
+      was cut off is finished by running it again
+  fleet release bundle save    --file <record> --bundle-dir <dir> --state-dir <dir> [--service fleet] [--install-dir /opt/fleet]
+  fleet release bundle moving  --file <record> --commit <hash>
   fleet release bundle moved   --file <record>
   fleet release bundle restore --file <record> [--install-dir /opt/fleet]
-      fleet update's record of the client bundle: taken before it is moved,
-      told where the update left it, and put back when the update stops
-      before the install takes over
+      fleet update's record of the client bundle: taken before it is moved
+      (or kept from a run that was killed), told where the update takes and
+      left it, and put back when the update stops before the install takes over
 
 Exit codes of install and rollback: 0 done; 2 usage; 4 install rolled back
 (the previous binary is live again); 5 failed (read the message); 6 another
@@ -499,7 +502,9 @@ func releaseInstall(ctx context.Context, argv []string) int {
 	handedOver := false
 	defer func() {
 		if *bundleRecord != "" && !handedOver {
-			_ = releaseBundle(ctx, []string{"restore", "--file", *bundleRecord, "--install-dir", inf.installDir})
+			// Also when ctx ended (Ctrl-C while the files are verified), and
+			// that is when it matters.
+			_ = releaseBundle([]string{"restore", "--file", *bundleRecord, "--install-dir", inf.installDir})
 		}
 	}()
 	v, err := newVerifier(ctx, releaseCacheDir(f.cacheDir))
@@ -527,6 +532,12 @@ func releaseInstall(ctx context.Context, argv []string) int {
 	o.SHA256 = got.BinarySHA256
 	handedOver = true
 	res, err := release.Install(ctx, o)
+	// The record is with fleet.prev now, or done with. When the bundle should
+	// have gone back and could not, it still says what the live binary ran on:
+	// the next update goes on with it.
+	if *bundleRecord != "" && !res.BundleLeft {
+		_ = os.Remove(*bundleRecord)
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, release.ErrRolledBack):
