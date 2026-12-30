@@ -100,8 +100,8 @@ high-consequence gates.
        (for example, destructive resource-deletion or external vendor-messaging
        tools declared by a deployment bundle).
      - External outbound messages and shared email templates: non-self
-       `send_email` / `send_template_email` (unless every recipient is
-       allowed in this chat, [`EMAIL-GRANTS.md`](EMAIL-GRANTS.md)), `save_email_template` /
+       `send_email` (unless every recipient is allowed in this chat,
+       [`EMAIL-GRANTS.md`](EMAIL-GRANTS.md)) and `send_template_email`, `save_email_template` /
        `delete_email_template`, and Microsoft 365
        mail/chat/channel/calendar/sharing/rules/batch tools.
      - Privilege-persistence & untrusted-server floor: `schedule_task`,
