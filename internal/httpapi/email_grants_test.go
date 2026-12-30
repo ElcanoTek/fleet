@@ -565,7 +565,7 @@ func TestEmailGrant_AMessageFromElsewhereDuringTheCheck(t *testing.T) {
 	s := serverFixture(t)
 	seedUsers(t, s, grantUser)
 	a, sink := grantStager(t, s)
-	box := newSteerMailbox(s.store, grantUser, a.conversationID, "turn-1", nil)
+	box := &steerMailbox{slot: make(chan agentcore.SteerMessage, 1)}
 	box.emailGrants.Store(true)
 	a.mayUseEmailGrants = box.emailGrants.Load
 	broker := &steeringBroker{describerBroker: describerBroker{text: goodCard}, box: box}
