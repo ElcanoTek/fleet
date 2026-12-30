@@ -141,6 +141,11 @@ type Kind string
 // answer, so a channel must not word it as an ask-pause.
 const KindBudgetAlert Kind = "budget_alert"
 
+// KindBudgetLimit is a budget that reached its hard limit and is holding work
+// that would have started by itself (internal/sched/budget). Like
+// KindBudgetAlert it is a heads-up, sent once per window.
+const KindBudgetLimit Kind = "budget_limit"
+
 // KindProgressNote is a progress update the agent sent with its notify tool
 // mid-run (#510). ADR-0111 removed that tool, so nothing raises this kind now.
 // It shares StatusProgress with an ask-pause, but the run carried on and

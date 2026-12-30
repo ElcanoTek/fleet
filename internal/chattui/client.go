@@ -521,6 +521,16 @@ func (c *Client) refusal(resp *http.Response) *StatusError {
 			return &StatusError{Code: resp.StatusCode, msg: "server rejected the request (400)"}
 		}
 		return &StatusError{Code: resp.StatusCode, msg: "server rejected the request (400): " + msg}
+	case http.StatusPaymentRequired:
+		// The sender's budget is at its limit: the body's error says whose and
+		// until when, and nothing was sent.
+		var budget struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(excerpt, &budget) == nil && budget.Error != "" {
+			msg = budget.Error
+		}
+		return &StatusError{Code: resp.StatusCode, msg: "not sent: " + msg}
 	default:
 		return &StatusError{Code: resp.StatusCode, msg: fmt.Sprintf("server returned %d: %s", resp.StatusCode, msg)}
 	}

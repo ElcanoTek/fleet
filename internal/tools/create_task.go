@@ -84,6 +84,11 @@ type CreateTaskConfig struct {
 	RecurringAllowed bool
 	// MaxCreations is the per-run spawn cap (0 falls back to DefaultMaxTaskCreations).
 	MaxCreations int
+	// BudgetGate is asked before a follow-up is created: the budget of the
+	// person or key the creating task runs for may be holding new work
+	// (docs/BUDGETS.md). A non-nil error refuses the call with its text. nil =
+	// no gate wired.
+	BudgetGate func(ctx context.Context) error
 	// Counter is the shared per-run spawn counter. The tool atomically increments
 	// it and refuses once MaxCreations is reached. A nil Counter is treated as a
 	// fresh per-run counter (the tool allocates one), so a misconfigured wiring
@@ -216,6 +221,14 @@ func NewCreateTaskTool(cfg CreateTaskConfig) fantasy.AgentTool {
 			}
 			if recurrence != "" {
 				tc.Recurrence = recurrence
+			}
+
+			if cfg.BudgetGate != nil {
+				if err := cfg.BudgetGate(ctx); err != nil {
+					counter.Add(-1)
+					return fantasy.NewTextErrorResponse(fmt.Sprintf(
+						"create_task: the follow-up task was not created: %v. Do not try again in this run; say in your answer what was left undone.", err)), nil
+				}
 			}
 
 			id, status, nextRunAt, err := cfg.Enqueuer.EnqueueTask(ctx, tc)

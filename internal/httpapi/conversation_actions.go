@@ -554,6 +554,11 @@ func (s *Server) handleConversationTruncate(w http.ResponseWriter, r *http.Reque
 	if _, ok := s.conversationOr404(w, r, user, id, false, "conversation not found"); !ok {
 		return
 	}
+	// The re-send this makes room for would be refused at the budget's limit,
+	// and the turn it replaces would be gone: refuse before deleting anything.
+	if s.refuseForBudget(w, r, user) {
+		return
+	}
 	q := r.URL.Query()
 	if q.Get("mode") == "edit_last" {
 		rawRow, rawAfter := q.Get("row"), q.Get("after")

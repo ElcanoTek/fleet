@@ -460,6 +460,9 @@ func (s *Server) postChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		unlockFirst = unlock
+		if s.refuseForBudget(w, r, user) {
+			return
+		}
 		persona := strings.TrimSpace(req.Persona)
 		if persona == "" {
 			persona = s.cfg.PersonaDefault
@@ -609,6 +612,11 @@ func (s *Server) resolveExistingChatConversation(w http.ResponseWriter, r *http.
 	}
 	unlockFirst = s.lockUserScopedKey(user, *req)
 	if s.replayAcceptedInput(w, r, user, conv.ID, *req) {
+		return nil, unlockFirst, false
+	}
+	// After the replay, which only reads back an input already accepted, and
+	// before anything about the chat changes.
+	if s.refuseForBudget(w, r, user) {
 		return nil, unlockFirst, false
 	}
 	baseModel := strings.TrimSpace(req.BaseModel)

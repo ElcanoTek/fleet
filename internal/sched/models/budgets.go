@@ -32,8 +32,21 @@ const (
 	BudgetWindowMonth = "month"
 )
 
-// budgetScopes / budgetWindows are the closed validation sets for BudgetCreate.
+// What a budget's hard limit stops (Budget.Stops, docs/BUDGETS.md).
+const (
+	// BudgetStopsNewTasks refuses only the creation of new tasks: what every
+	// budget did before there was a choice, and what those budgets keep.
+	BudgetStopsNewTasks = "new_tasks"
+	// BudgetStopsEverything also holds the person's chat turns, patrol and
+	// timer slots, the next runs of their recurring tasks and the runs other
+	// work starts for them. A new budget does this unless it says otherwise.
+	BudgetStopsEverything = "everything"
+)
+
+// budgetScopes / budgetWindows / budgetStops are the closed validation sets
+// for BudgetCreate.
 var (
+	budgetStops   = map[string]bool{BudgetStopsNewTasks: true, BudgetStopsEverything: true}
 	budgetScopes  = map[string]bool{BudgetScopeUser: true, BudgetScopeKey: true}
 	budgetWindows = map[string]bool{BudgetWindowDay: true, BudgetWindowWeek: true, BudgetWindowMonth: true}
 )
@@ -54,11 +67,17 @@ type Budget struct {
 	HardUSD     *float64  `json:"hard_usd,omitempty"`
 	SoftTokens  *int64    `json:"soft_tokens,omitempty"`
 	HardTokens  *int64    `json:"hard_tokens,omitempty"`
+	// Stops is what the hard limit stops: BudgetStopsNewTasks or
+	// BudgetStopsEverything.
+	Stops string `json:"stops"`
 	// SoftAlertWindowStart/SoftAlertAt record the once-per-window soft alert:
 	// the window it fired for and when. Cleared on upsert so editing a budget
 	// re-arms its alert for the current window.
 	SoftAlertWindowStart *time.Time `json:"soft_alert_window_start,omitempty"`
 	SoftAlertAt          *time.Time `json:"soft_alert_at,omitempty"`
+	// StopAlertWindowStart is the window whose "limit reached" message was
+	// sent: one per window, however many slots the limit holds.
+	StopAlertWindowStart *time.Time `json:"stop_alert_window_start,omitempty"`
 	CreatedAt            time.Time  `json:"created_at"`
 	UpdatedAt            time.Time  `json:"updated_at"`
 }
@@ -73,6 +92,10 @@ type BudgetCreate struct {
 	HardUSD     *float64 `json:"hard_usd,omitempty"`
 	SoftTokens  *int64   `json:"soft_tokens,omitempty"`
 	HardTokens  *int64   `json:"hard_tokens,omitempty"`
+	// Stops is what the hard limit stops: "new_tasks" or "everything".
+	// Omitted, a new budget gets "everything" and an existing one keeps what
+	// it has.
+	Stops string `json:"stops,omitempty"`
 }
 
 // maxBudgetPrincipalIDLen bounds the principal id (an email, key id, or project
@@ -88,6 +111,9 @@ func (bc *BudgetCreate) Validate() error {
 	}
 	if !budgetWindows[bc.Window] {
 		return fmt.Errorf("window must be one of day|week|month (got %q)", bc.Window)
+	}
+	if bc.Stops != "" && !budgetStops[bc.Stops] {
+		return fmt.Errorf("stops must be one of new_tasks|everything (got %q)", bc.Stops)
 	}
 	bc.PrincipalID = strings.TrimSpace(bc.PrincipalID)
 	if bc.PrincipalID == "" {
@@ -133,6 +159,12 @@ type BudgetStatus struct {
 	EffectiveHardUSD    *float64  `json:"effective_hard_usd,omitempty"`
 	EffectiveHardTokens *int64    `json:"effective_hard_tokens,omitempty"`
 	SoftAlerted         bool      `json:"soft_alerted"`
+	// Exhausted: a hard limit is reached, so what Stops names is refused
+	// until WindowEnd.
+	Exhausted bool `json:"exhausted"`
+	// Holding is what an exhausted "everything" budget holds now; absent for
+	// any other budget.
+	Holding *BudgetHolding `json:"holding,omitempty"`
 	// PrincipalLabel names PrincipalID when the id alone does not say who it
 	// is (#2105 QA): a key budget's key name (a revoked key keeps its name),
 	// or, when the key store has no such key_id or no account has the user
@@ -149,6 +181,17 @@ type BudgetStatus struct {
 	PrincipalLabel   string `json:"principal_label,omitempty"`
 	PrincipalDeleted bool   `json:"principal_deleted,omitempty"`
 	PrincipalMissing bool   `json:"principal_missing,omitempty"`
+}
+
+// BudgetHolding counts the work an exhausted "everything" budget keeps from
+// starting. Work already running is not in it: a budget never cuts that off.
+type BudgetHolding struct {
+	// QueuedMessages: chat messages waiting in a queue until the budget opens.
+	QueuedMessages int `json:"queued_messages"`
+	// Patrols: active patrols and timers whose slots are skipped meanwhile.
+	Patrols int `json:"patrols"`
+	// ScheduledTasks: scheduled tasks whose runs are skipped or wait.
+	ScheduledTasks int `json:"scheduled_tasks"`
 }
 
 // BudgetPrincipals names the principals one task-create carries, so the budget

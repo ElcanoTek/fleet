@@ -204,6 +204,9 @@ func queueItemsPayload(items []store.InputQueueRow) []map[string]any {
 			"has_attachments": it.Attachments != "" && it.Attachments != "[]",
 			"created_at":      it.CreatedAt,
 			"turn_id":         it.TurnID,
+			// When the sender's budget opens again, for a row it holds; 0
+			// otherwise.
+			"budget_held_until": it.BudgetHeldUntil,
 		})
 	}
 	return out
@@ -864,6 +867,9 @@ func (s *Server) launchQueuedTurn(convID string, row *store.InputQueueRow) bool 
 		s.terminalizeQueueRow(convID, row.ID, row.TurnID, store.InputStateCancelled)
 		return true
 	}
+	if !s.admitQueuedForBudget(lctx, convID, row) {
+		return true
+	}
 	if strings.TrimSpace(conv.Model) == "" && !conv.Lockdown {
 		defaultModel := agentcore.CurrentDefaultModel()
 		if err := s.store.SetModel(lctx, convOwnerEmail(conv, user), convID, defaultModel); err != nil {
@@ -1027,6 +1033,17 @@ func (s *Server) handleQueueRoutes(w http.ResponseWriter, r *http.Request, user,
 		w.WriteHeader(http.StatusNoContent)
 	case strings.HasSuffix(subArg, "/send-now") && r.Method == http.MethodPost:
 		inputID := strings.TrimSuffix(subArg, "/send-now")
+		// Before the promotion and the interrupt: at the budget's limit the
+		// row would not run, and the turn stopped for it would be lost.
+		if s.refuseForBudget(w, r, user) {
+			return
+		}
+		if n, err := s.store.ReleaseBudgetHold(r.Context(), user, convID); err != nil {
+			writeInternalError(w, r, err)
+			return
+		} else if n > 0 {
+			logging.From(r.Context()).Info("budget hold released by Send now", "conv_id", safe.LogSafe(convID), "inputs", n)
+		}
 		ok, err := s.store.PromoteQueuedInput(r.Context(), user, convID, inputID)
 		if err != nil {
 			writeInternalError(w, r, err)

@@ -1300,11 +1300,13 @@ func ChatScheduleInputKey(fire models.ChatScheduleFire) string {
 //     delivery of this same fire (InputID either way).
 //   - coalesced (Run now): a patrol turn of the owner's is already queued or
 //     running in this chat; InputID names it and the run does not count.
-//   - busy (scheduled): a patrol turn of the owner's is in flight, or the
-//     input queue holds maxPending rows. The slot is skipped, so patrols never
+//   - busy (scheduled): a patrol turn of the owner's is in flight, the input
+//     queue holds maxPending rows, or the owner's budget is at its limit
+//     (fire.BudgetOpensAt). The slot is skipped, so patrols never
 //     pile up behind one another.
-//   - rejected (Run now): the input queue holds maxPending rows. The user is
-//     told (429) and the fire ends; nothing runs it once the queue drains.
+//   - rejected (Run now): the input queue holds maxPending rows, or the
+//     owner's budget is at its limit. The user is told and the fire ends;
+//     nothing runs it later.
 //
 // Errors are only for what a retry may fix (the database).
 func (s *Store) DeliverChatScheduleFire(ctx context.Context, fire models.ChatScheduleFire, maxPending int) (models.ChatScheduleDelivery, error) {
@@ -1403,6 +1405,20 @@ func (s *Store) DeliverChatScheduleFire(ctx context.Context, fire models.ChatSch
 		// Coalesce repeated Run-now clicks while a patrol turn is queued or
 		// running, so they neither stack turns nor spend max_runs.
 		return models.ChatScheduleDelivery{Outcome: models.ChatScheduleCoalesced, InputID: inFlight.ID}, tx.Commit()
+	}
+
+	if fire.BudgetOpensAt > 0 {
+		// The person's budget holds new work (docs/BUDGETS.md): a scheduled
+		// slot is skipped, Run now is refused. Before the checks below, so
+		// the slot says the reason that decides it: a patrol turn the same
+		// budget holds in the queue would otherwise be given as the reason.
+		d := models.ChatScheduleDelivery{
+			Outcome: models.ChatScheduleBusy, Reason: models.ChatScheduleBusyBudget, OpensAt: fire.BudgetOpensAt,
+		}
+		if manual {
+			d.Outcome = models.ChatScheduleRejected
+		}
+		return d, tx.Commit()
 	}
 
 	busy := func(reason string) models.ChatScheduleDelivery {
@@ -1522,7 +1538,8 @@ func ChatPatrolInputText(sched ChatSchedule, runNumber int) string {
 // queued patrol or admin-message input row in chat_input_queue (for example,
 // a row returned to 'queued' by RecoverInputQueue on daemon restart) so the
 // periodic schedule sweep can kick their queue drain. Neither kind has a
-// client waiting to submit again, which is what would otherwise kick it.
+// client waiting to submit again, which is what would otherwise kick it. A row
+// a budget holds is not one of them: BudgetHeldInputs lists those.
 func (s *Store) ListQueuedPatrolConversations(ctx context.Context) ([]string, error) {
 	if s == nil || s.db == nil {
 		return nil, nil
@@ -1532,6 +1549,7 @@ func (s *Store) ListQueuedPatrolConversations(ctx context.Context) ([]string, er
 		   FROM chat_input_queue
 		  WHERE state = 'queued'
 		    AND mode IN ('patrol', 'admin')
+		    AND budget_held_until IS NULL
 		  ORDER BY conversation_id ASC
 		  LIMIT 25`,
 	)

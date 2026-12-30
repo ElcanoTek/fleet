@@ -38,6 +38,12 @@ var (
 // cannot take the turn yet (a recurring patrol moves to its next slot).
 const chatScheduleBusyRetry = 30 * time.Second
 
+// chatScheduleBudgetRetry is how far a timer moves when its person's budget
+// is at its limit: it has no next slot to skip to, so it waits, and looks
+// again this often (or when the budget's window ends, if that is sooner) in
+// case the limit is raised.
+const chatScheduleBudgetRetry = 5 * time.Minute
+
 // Backoff for a fire whose delivery failed: the fire keeps its lease, pushed
 // out to now + min(base << (failures-1), max), and is re-driven by the
 // recovery pass when that expires.
@@ -267,7 +273,8 @@ func (db *Database) FailChatScheduleFire(ctx context.Context, fire models.ChatSc
 //     its next slot after now (or completes at max_runs), a timer completes.
 //     A schedule cancelled meanwhile keeps that status.
 //   - busy: the slot is skipped — a patrol moves to its next slot, a timer
-//     retries in chatScheduleBusyRetry — so a blocked schedule never sits at
+//     retries in chatScheduleBusyRetry (chatScheduleBudgetRetry when a budget
+//     holds it, recorded once per wait, not at every look) — so a blocked schedule never sits at
 //     the head of the due scan. Its row records the delivery's reason.
 //   - gone: the schedule is cancelled.
 //   - coalesced, stale, rejected: the definition is left as it is and the
@@ -345,6 +352,12 @@ func (db *Database) SettleChatScheduleFire(ctx context.Context, fire models.Chat
 	case models.ChatScheduleBusy:
 		if live {
 			nextRunAt = nowUnix + int64(chatScheduleBusyRetry/time.Second)
+			if d.Reason == models.ChatScheduleBusyBudget {
+				nextRunAt = nowUnix + int64(chatScheduleBudgetRetry/time.Second)
+				if d.OpensAt > nowUnix && d.OpensAt < nextRunAt {
+					nextRunAt = d.OpensAt
+				}
+			}
 			if cronExpr != "" {
 				if next, nerr := models.NextChatScheduleRun(cronExpr, tz, now); nerr == nil {
 					nextRunAt = next.Unix()
@@ -356,6 +369,18 @@ func (db *Database) SettleChatScheduleFire(ctx context.Context, fire models.Chat
 			   SET next_run_at = $2, updated_at = $3, `+releaseFireSQL+`
 			 WHERE id = $1`,
 			fire.ScheduleID, nextRunAt, nowUnix)
+		if err == nil && cronExpr == "" && d.Reason == models.ChatScheduleBusyBudget {
+			// A waiting timer is looked at again and again; its history says
+			// once that the budget holds it.
+			var last string
+			lerr := tx.QueryRowContext(ctx, `
+				SELECT reason FROM chat_schedule_runs WHERE schedule_id = $1 ORDER BY fired_at DESC, id DESC LIMIT 1`,
+				fire.ScheduleID).Scan(&last)
+			if lerr != nil && !errors.Is(lerr, sql.ErrNoRows) {
+				return false, lerr
+			}
+			recordRun = last != models.ChatScheduleBusyBudget
+		}
 	case models.ChatScheduleGone:
 		if live {
 			status = models.ChatScheduleStatusCancelled

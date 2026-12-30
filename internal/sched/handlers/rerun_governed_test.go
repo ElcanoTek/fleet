@@ -107,6 +107,10 @@ func (refusingBudgetGate) CheckCreate(context.Context, models.BudgetPrincipals) 
 	return &budget.ExceededError{RetryAfter: time.Minute}
 }
 
+func (refusingBudgetGate) CheckUnattended(context.Context, models.BudgetPrincipals) error {
+	return &budget.ExceededError{RetryAfter: time.Minute}
+}
+
 func (refusingBudgetGate) Statuses(context.Context) ([]models.BudgetStatus, error) { return nil, nil }
 
 // TestRerunCloneRunIfPrivilegeBoundary locks rerun/clone to the SAME run_if

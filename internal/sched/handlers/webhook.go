@@ -155,6 +155,9 @@ func (h *Handlers) HandleWebhookTrigger(w http.ResponseWriter, r *http.Request) 
 	if !authorizedByKey {
 		replayKey = webhooks.HMACReplayKey(body)
 	}
+	if h.triggerBudgetRefused(w, r, trig) {
+		return
+	}
 	runID, duplicate, err := h.storage.SpawnWebhookRun(r.Context(), trig, prompt, replayKey)
 	if err != nil {
 		logging.From(r.Context()).Error("webhook trigger enqueue error", "slug", safe.LogSafe(slug), "err", err)

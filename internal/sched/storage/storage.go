@@ -2187,6 +2187,61 @@ func (s *Storage) MarkBudgetSoftAlert(ctx context.Context, id uuid.UUID, windowS
 	return s.db.MarkBudgetSoftAlert(ctx, id, windowStart)
 }
 
+// MarkBudgetStopAlert claims the once-per-window limit-reached message. See
+// db.MarkBudgetStopAlert.
+func (s *Storage) MarkBudgetStopAlert(ctx context.Context, id uuid.UUID, windowStart time.Time) (bool, error) {
+	return s.db.MarkBudgetStopAlert(ctx, id, windowStart)
+}
+
+// PrincipalTaskSpend is one principal's bucket of TaskUsage. See
+// db.PrincipalTaskSpend.
+func (s *Storage) PrincipalTaskSpend(ctx context.Context, from, to time.Time, groupBy, principal string) (float64, int64, error) {
+	return s.db.PrincipalTaskSpend(ctx, from, to, groupBy, principal)
+}
+
+// maxBudgetLineage bounds the walk of TaskBudgetPrincipals.
+const maxBudgetLineage = 16
+
+// TaskBudgetPrincipals names who a run of task is on the budget of: the
+// account and the API key that created it. A follow-up task another run
+// created carries neither, only the task it came from (CreatedByTaskID), so
+// that task's are used, up the chain: a run cannot leave its person's budget
+// by handing its work to a task of its own. Empty when nothing in the chain
+// names anyone.
+func (s *Storage) TaskBudgetPrincipals(ctx context.Context, task *models.Task) (models.BudgetPrincipals, error) {
+	var p models.BudgetPrincipals
+	for range maxBudgetLineage {
+		if task.CreatedBy != nil || task.CreatedByKeyID != nil || task.CreatedByTaskID == nil {
+			break
+		}
+		parent, err := s.GetTaskWithContext(ctx, *task.CreatedByTaskID)
+		if err != nil {
+			return p, fmt.Errorf("read the task this one came from: %w", err)
+		}
+		if parent == nil {
+			break // deleted or pruned
+		}
+		task = parent
+	}
+	if task.CreatedByKeyID != nil {
+		p.Key = *task.CreatedByKeyID
+	}
+	if task.CreatedBy != nil {
+		names, err := s.GetUsersByIDsWithContext(ctx, []uuid.UUID{*task.CreatedBy})
+		if err != nil {
+			return p, fmt.Errorf("read the task's creator: %w", err)
+		}
+		p.User = names[*task.CreatedBy]
+	}
+	return p, nil
+}
+
+// BudgetHeldTasks counts the scheduled tasks a budget holds. See
+// db.BudgetHeldTasks.
+func (s *Storage) BudgetHeldTasks(ctx context.Context, scope, principalID string) (int, error) {
+	return s.db.BudgetHeldTasks(ctx, scope, principalID)
+}
+
 // ReplayDeadLetteredTask re-enqueues a dead-lettered task (#253) with its own
 // prompt. See ReplayDeadLetteredTaskWithPrompt.
 func (s *Storage) ReplayDeadLetteredTask(ctx context.Context, taskID uuid.UUID) (*models.Task, error) {

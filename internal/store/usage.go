@@ -11,7 +11,11 @@ package store
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
+
+	"github.com/ElcanoTek/fleet/internal/pgtext"
 )
 
 // UsageRow is one aggregated bucket of chat spend for UsageSummary. Key is the
@@ -142,6 +146,48 @@ func (s *Store) UsageSummary(ctx context.Context, from, to time.Time, groupBy st
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// PrincipalChatSpend is one person's bucket of UsageSummary(group_by=user)
+// over [from, to), read by index (0230) instead of by aggregating everyone's
+// turns: what a budget reads before every chat message. user is the account's
+// email. A row's email is matched as accounts are keyed (pgtext.EmailKey),
+// decided here and not only by the index's lower(), which folds some letters
+// that name another account.
+func (s *Store) PrincipalChatSpend(ctx context.Context, from, to time.Time, user string) (usd float64, tokens int64, err error) {
+	key := pgtext.EmailKey(user)
+	const spend = `
+		SELECT m.user_email,
+		       COALESCE(SUM(m.cost_usd), 0),
+		       COALESCE(SUM(m.prompt_tokens), 0) + COALESCE(SUM(m.completion_tokens), 0)
+		FROM turn_metrics m
+		WHERE m.completed_at >= $1 AND m.completed_at < $2`
+	query, args := spend+` AND lower(btrim(m.user_email)) = $3 GROUP BY 1`,
+		[]any{from.UTC().Unix(), to.UTC().Unix(), key}
+	if strings.ContainsFunc(key, func(r rune) bool { return r >= utf8.RuneSelf }) {
+		// lower() folds other letters only as the database's locale does,
+		// so a row with such a capital could be missed: read them all.
+		query, args = spend+` GROUP BY 1`, args[:2]
+	}
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			email string
+			u     float64
+			t     int64
+		)
+		if err := rows.Scan(&email, &u, &t); err != nil {
+			return 0, 0, err
+		}
+		if pgtext.EmailKey(email) == key {
+			usd, tokens = usd+u, tokens+t
+		}
+	}
+	return usd, tokens, rows.Err()
 }
 
 // UsageSplitRow is one aggregated (time bucket, model) cell of chat spend for

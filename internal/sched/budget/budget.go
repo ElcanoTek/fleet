@@ -1,13 +1,22 @@
 // Copyright (c) 2025 ElcanoTek
 // SPDX-License-Identifier: MIT
 
-// Package budget enforces per-principal rolling budgets (#601 part 2).
+// Package budget enforces per-principal rolling budgets (#601 part 2,
+// docs/BUDGETS.md).
 //
 // A budget ({scope: user|key, principal, window: day|week|month,
-// soft/hard bounds in dollars AND tokens}) is evaluated at TASK-CREATE time by
-// the ONE Enforcer every create path shares — POST /tasks, POST /tasks/batch,
-// and the chat schedule_task approval seam — mirroring the priorityCapError
-// shared-helper discipline so the paths cannot drift.
+// soft/hard bounds in dollars AND tokens}) is evaluated by the ONE Enforcer
+// every path shares, before the work starts:
+//
+//   - CheckCreate gates the creation of a task: POST /tasks, POST
+//     /tasks/batch, the chat schedule_task approval seam. Every budget counts.
+//   - CheckStart and CheckUnattended gate everything else that starts work: a
+//     chat turn, a patrol or timer slot, the next run of a recurring task, a
+//     run another run or an inbound event starts. Only a budget that stops
+//     "everything" counts (models.BudgetStopsEverything).
+//
+// None of them ever looks at work already running: spend passes the limit by
+// what is under way when it is reached.
 //
 // Governance invariants this package preserves:
 //
@@ -26,8 +35,9 @@
 //     FLEET_MAX_COST_USD / FLEET_MAX_TOTAL_TOKENS through the #286 hot-reload
 //     accessors), so a budget row can never be more permissive than the
 //     box-wide ceiling. The per-run enforcement inside agentcore is untouched.
-//   - Nil/absent budget = today's behavior. With no budget rows matching a
-//     create's principals the gate returns nil after one indexed SELECT; no
+//   - Nil/absent budget = today's behavior. With no budget rows matching the
+//     principals (for CheckStart: none that stops everything) the gate
+//     returns nil after one indexed SELECT; no
 //     usage aggregation runs and nothing is refused.
 //   - Exactly one soft alert per window crossing. The crossing marker is
 //     persisted (budgets.soft_alert_window_start) and claimed with a
@@ -37,6 +47,7 @@ package budget
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -60,10 +71,17 @@ type Store interface {
 	// ListBudgets returns every configured budget (for GET /admin/budgets).
 	ListBudgets(ctx context.Context) ([]models.Budget, error)
 	// TaskUsage is the part-1 aggregation over task_iterations (which keep
-	// counting after their task is deleted).
+	// counting after their task is deleted), for the budgets page.
 	TaskUsage(ctx context.Context, from, to time.Time, groupBy string) ([]models.UsageBucket, error)
 	// MarkBudgetSoftAlert claims the once-per-window soft alert.
 	MarkBudgetSoftAlert(ctx context.Context, id uuid.UUID, windowStart time.Time) (bool, error)
+	// PrincipalTaskSpend is one principal's bucket of TaskUsage, read by
+	// index: what a check uses.
+	PrincipalTaskSpend(ctx context.Context, from, to time.Time, groupBy, principal string) (usd float64, tokens int64, err error)
+	// MarkBudgetStopAlert claims the once-per-window limit-reached message.
+	MarkBudgetStopAlert(ctx context.Context, id uuid.UUID, windowStart time.Time) (bool, error)
+	// BudgetHeldTasks counts the scheduled tasks an exhausted budget holds.
+	BudgetHeldTasks(ctx context.Context, scope, principalID string) (int, error)
 }
 
 // ChatUsage aggregates the chat store's turn_metrics over [from, to) for one
@@ -72,6 +90,15 @@ type Store interface {
 // metering unavailable; budgets then bound task-side spend only (and the docs
 // say so).
 type ChatUsage func(ctx context.Context, from, to time.Time, groupBy string) ([]models.UsageBucket, error)
+
+// ChatSpend is one account's bucket of ChatUsage(group_by=user), read by
+// index: the chat half of a check on a user budget. Chat has no API-key
+// dimension, so a key budget never asks it.
+type ChatSpend func(ctx context.Context, from, to time.Time, user string) (usd float64, tokens int64, err error)
+
+// ChatHolding counts what an exhausted "everything" budget holds in one
+// account's chats: queued messages and active patrols and timers.
+type ChatHolding func(ctx context.Context, user string) (queued, patrols int, err error)
 
 // Notifier is the alert seam (email/webhook/Web Push fan-out today), satisfied
 // by *notify.Notifier. A nil Notifier still claims the crossing marker — the
@@ -84,7 +111,17 @@ type Notifier interface {
 type Config struct {
 	Store     Store
 	ChatUsage ChatUsage
-	Notifier  Notifier
+	// ChatSpend must be wired wherever ChatUsage is: without it a check
+	// aggregates every account's chat usage to read one.
+	ChatSpend ChatSpend
+	// ChatHolding fills the chat half of BudgetStatus.Holding; nil leaves it
+	// zero.
+	ChatHolding ChatHolding
+	Notifier    Notifier
+	// TellPerson sends a user budget's account its own email that the limit
+	// was reached, once per window. The Notifier's channels reach the
+	// deployment's list and the person's browser; nil sends no such email.
+	TellPerson func(ctx context.Context, e *ExceededError)
 	// Ceilings returns the LIVE global ceilings (FLEET_MAX_COST_USD,
 	// FLEET_MAX_TOTAL_TOKENS) — cmd/fleet passes the #286 hot-reload accessors
 	// so a reload is honored on the very next check. 0 = that ceiling is
@@ -92,8 +129,7 @@ type Config struct {
 	Ceilings func() (maxCostUSD float64, maxTotalTokens int)
 	// Now overrides the clock (tests: window rollover). nil = time.Now.
 	Now func() time.Time
-	// SyncNotify makes the soft alert fire synchronously inside CheckCreate
-	// instead of from a detached goroutine. For deterministic tests only; the
+	// SyncNotify makes an alert fire synchronously inside the check instead of from a detached goroutine. For deterministic tests only; the
 	// production default keeps SMTP latency out of the create request.
 	SyncNotify bool
 }
@@ -241,6 +277,38 @@ func (e *Enforcer) spendFor(ctx context.Context, cache spendCache, groupBy strin
 	return agg[0], int64(agg[1]), nil
 }
 
+// principalSpend is spendFor for one budget's principal, read by index: the
+// same rows and the same sums (TestPrincipalSpendMatchesUsage).
+func (e *Enforcer) principalSpend(ctx context.Context, b models.Budget, ws, we time.Time) (float64, int64, error) {
+	groupBy := groupByForScope(b.Scope)
+	usd, tokens, err := e.cfg.Store.PrincipalTaskSpend(ctx, ws, we, groupBy, b.PrincipalID)
+	if err != nil {
+		return 0, 0, fmt.Errorf("read task spend: %w", err)
+	}
+	if b.Scope != models.BudgetScopeUser {
+		return usd, tokens, nil
+	}
+	switch {
+	case e.cfg.ChatSpend != nil:
+		u, t, err := e.cfg.ChatSpend(ctx, ws, we, b.PrincipalID)
+		if err != nil {
+			return 0, 0, fmt.Errorf("read chat spend: %w", err)
+		}
+		usd, tokens = usd+u, tokens+t
+	case e.cfg.ChatUsage != nil:
+		rows, err := e.cfg.ChatUsage(ctx, ws, we, groupBy)
+		if err != nil {
+			return 0, 0, fmt.Errorf("aggregate chat usage: %w", err)
+		}
+		for _, r := range rows {
+			if models.UsageBucketKey(groupBy, r.Key) == b.PrincipalID {
+				usd, tokens = usd+r.ChatCostUSD, tokens+r.PromptTokens+r.CompletionTokens
+			}
+		}
+	}
+	return usd, tokens, nil
+}
+
 // effectiveHard clamps a budget's hard bounds against the live global ceilings:
 // min(budget, ceiling) when both are set, so a budget can never authorize more
 // than the box-wide ceiling permits (fail-safe — the clamp only narrows).
@@ -269,6 +337,30 @@ func (e *Enforcer) effectiveHard(b models.Budget) (usd *float64, tokens *int64) 
 // non-ExceededError error is an infrastructure failure the caller should
 // surface as a 500 (fail closed: an unverifiable budget does not admit work).
 func (e *Enforcer) CheckCreate(ctx context.Context, p models.BudgetPrincipals) error {
+	return e.check(ctx, p, false)
+}
+
+// CheckStart is the gate for work a person starts themselves and is told
+// about on the spot: a chat message, Send now, Edit, Retry, Run now. It is
+// CheckCreate over the budgets that stop everything, with the same results.
+func (e *Enforcer) CheckStart(ctx context.Context, p models.BudgetPrincipals) error {
+	return e.check(ctx, p, true)
+}
+
+// CheckUnattended is CheckStart for work that starts by itself: a patrol or
+// timer slot, a queued message, the next run of a recurring task, a run an
+// inbound event or another run starts. Nobody is watching it be refused, so
+// the first refusal of a window also tells the budget's person, once.
+func (e *Enforcer) CheckUnattended(ctx context.Context, p models.BudgetPrincipals) error {
+	err := e.CheckStart(ctx, p)
+	var exceeded *ExceededError
+	if errors.As(err, &exceeded) {
+		e.tellStopped(ctx, exceeded)
+	}
+	return err
+}
+
+func (e *Enforcer) check(ctx context.Context, p models.BudgetPrincipals, startsOnly bool) error {
 	if e == nil {
 		return nil
 	}
@@ -285,32 +377,119 @@ func (e *Enforcer) CheckCreate(ctx context.Context, p models.BudgetPrincipals) e
 	if err != nil {
 		return fmt.Errorf("look up budgets: %w", err)
 	}
-	if len(budgets) == 0 {
-		return nil // no budget configured — today's behavior, no aggregation runs
-	}
 	now := e.now()
-	cache := spendCache{}
+	// Of several exhausted budgets the one that opens last is the answer:
+	// "try again at" must be a time at which trying again can work.
+	var refused *ExceededError
 	for _, b := range budgets {
+		if startsOnly && b.Stops != models.BudgetStopsEverything {
+			continue
+		}
 		ws := windowStart(now, b.Window)
 		we := windowEnd(ws, b.Window)
-		spendUSD, spendTokens, err := e.spendFor(ctx, cache, groupByForScope(b.Scope), ws, we, b.PrincipalID)
+		spendUSD, spendTokens, err := e.principalSpend(ctx, b, ws, we)
 		if err != nil {
 			return err
 		}
 		e.maybeSoftAlert(ctx, b, ws, spendUSD, spendTokens)
-		hardUSD, hardTokens := e.effectiveHard(b)
-		exceeded := &ExceededError{Budget: b, SpendUSD: spendUSD, SpendTokens: spendTokens, WindowEnd: we, RetryAfter: we.Sub(now)}
-		if hardUSD != nil && spendUSD >= *hardUSD {
-			exceeded.LimitUSD = hardUSD
-		}
-		if hardTokens != nil && spendTokens >= *hardTokens {
-			exceeded.LimitTokens = hardTokens
-		}
-		if exceeded.LimitUSD != nil || exceeded.LimitTokens != nil {
-			return exceeded
+		if exceeded := e.exceeded(b, now, we, spendUSD, spendTokens); exceeded != nil &&
+			(refused == nil || exceeded.WindowEnd.After(refused.WindowEnd)) {
+			refused = exceeded
 		}
 	}
+	if refused != nil {
+		return refused
+	}
 	return nil
+}
+
+// exceeded is the refusal for a budget whose spend has reached a hard bound,
+// nil while it has not.
+func (e *Enforcer) exceeded(b models.Budget, now, we time.Time, spendUSD float64, spendTokens int64) *ExceededError {
+	hardUSD, hardTokens := e.effectiveHard(b)
+	x := &ExceededError{Budget: b, SpendUSD: spendUSD, SpendTokens: spendTokens, WindowEnd: we, RetryAfter: we.Sub(now)}
+	if hardUSD != nil && spendUSD >= *hardUSD {
+		x.LimitUSD = hardUSD
+	}
+	if hardTokens != nil && spendTokens >= *hardTokens {
+		x.LimitTokens = hardTokens
+	}
+	if x.LimitUSD == nil && x.LimitTokens == nil {
+		return nil
+	}
+	return x
+}
+
+// tellStopped sends the once-per-window message that a budget reached its
+// limit and is holding work. Claimed before it is sent, like the soft alert,
+// and as best-effort: it never changes what the check answers.
+func (e *Enforcer) tellStopped(ctx context.Context, x *ExceededError) {
+	b := x.Budget
+	ws := windowStart(e.now(), b.Window)
+	if b.StopAlertWindowStart != nil && b.StopAlertWindowStart.Equal(ws) {
+		return
+	}
+	won, err := e.cfg.Store.MarkBudgetStopAlert(ctx, b.ID, ws)
+	if err != nil {
+		logging.From(ctx).Error("budget: failed to claim the limit-reached message", "budget_id", b.ID, "err", err)
+		return
+	}
+	if !won {
+		return
+	}
+	ev := notify.Event{
+		TaskID:  b.ID.String(),
+		Name:    fmt.Sprintf("Budget limit reached: %s %s (%s window)", b.Scope, b.PrincipalID, b.Window),
+		Status:  notify.StatusProgress,
+		CostUSD: fmt.Sprintf("%.4f", x.SpendUSD),
+		Message: StoppedMessage(x),
+		Kind:    notify.KindBudgetLimit,
+	}
+	if b.Scope == models.BudgetScopeUser {
+		ev.Audience = b.PrincipalID
+	}
+	e.deliver(ctx, "budget.limit-reached", b.ID, func(ctx context.Context) error {
+		if e.cfg.TellPerson != nil && b.Scope == models.BudgetScopeUser {
+			e.cfg.TellPerson(ctx, x)
+		}
+		if e.cfg.Notifier == nil {
+			return nil
+		}
+		return e.cfg.Notifier.Notify(ctx, ev)
+	})
+}
+
+// StoppedMessage says what an exhausted "everything" budget does until it
+// opens, for the notification and the email.
+func StoppedMessage(x *ExceededError) string {
+	return fmt.Sprintf("The %s budget of %s %s has reached its limit. New chat messages, patrols and scheduled runs wait or are skipped until %s, or until the limit is raised. Work already running is not cut off.",
+		x.Budget.Window, x.Budget.Scope, x.Budget.PrincipalID, x.WindowEnd.UTC().Format("2006-01-02 15:04 UTC"))
+}
+
+// SkipReason is what a held scheduled task records as its last skip reason.
+// One whole format, like Error: the browser shows it translated.
+func (e *ExceededError) SkipReason() string {
+	return fmt.Sprintf("the %s budget of %s %s has reached its limit; runs go on at %s, or when the limit is raised",
+		e.Budget.Window, e.Budget.Scope, e.Budget.PrincipalID, e.WindowEnd.UTC().Format(time.RFC3339))
+}
+
+// deliver runs one alert's sending off the caller's path (in it, for
+// SyncNotify): a slow mail server must not delay the work being checked.
+func (e *Enforcer) deliver(ctx context.Context, name string, id uuid.UUID, send func(context.Context) error) {
+	run := func(ctx context.Context) {
+		if err := send(ctx); err != nil {
+			logging.From(ctx).Error("budget: alert delivery failed", "alert", name, "budget_id", id, "err", err)
+		}
+	}
+	if e.cfg.SyncNotify {
+		run(ctx)
+		return
+	}
+	safe.Go(name, func() {
+		nctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
+		defer cancel()
+		run(nctx)
+	})
 }
 
 // maybeSoftAlert fires the once-per-window soft alert when a soft bound is
@@ -348,19 +527,8 @@ func (e *Enforcer) maybeSoftAlert(ctx context.Context, b models.Budget, ws time.
 		// deployment-wide email/webhook channels ignore Audience entirely.
 		ev.Audience = b.PrincipalID
 	}
-	if e.cfg.SyncNotify {
-		if err := e.cfg.Notifier.Notify(ctx, ev); err != nil {
-			logging.From(ctx).Error("budget: soft alert delivery failed", "budget_id", b.ID, "err", err)
-		}
-		return
-	}
-	notifier := e.cfg.Notifier
-	safe.Go("budget.soft-alert", func() {
-		nctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
-		defer cancel()
-		if err := notifier.Notify(nctx, ev); err != nil {
-			logging.From(ctx).Error("budget: soft alert delivery failed", "budget_id", b.ID, "err", err)
-		}
+	e.deliver(ctx, "budget.soft-alert", b.ID, func(ctx context.Context) error {
+		return e.cfg.Notifier.Notify(ctx, ev)
 	})
 }
 
@@ -380,7 +548,11 @@ func softAlertMessage(b models.Budget, spendUSD float64, spendTokens int64) stri
 	}
 	sb.WriteString(".")
 	if b.HardUSD != nil || b.HardTokens != nil {
-		sb.WriteString(" New task creation will be refused at the hard bound")
+		if b.Stops == models.BudgetStopsEverything {
+			sb.WriteString(" New chat messages, patrols, scheduled runs and tasks will be held at the hard bound")
+		} else {
+			sb.WriteString(" New task creation will be refused at the hard bound")
+		}
 		if b.HardUSD != nil {
 			fmt.Fprintf(&sb, " %.2f credits", *b.HardUSD)
 		}
@@ -412,6 +584,13 @@ func (e *Enforcer) Statuses(ctx context.Context) ([]models.BudgetStatus, error) 
 			return nil, err
 		}
 		hardUSD, hardTokens := e.effectiveHard(b)
+		exhausted := e.exceeded(b, now, we, spendUSD, spendTokens) != nil
+		var holding *models.BudgetHolding
+		if exhausted && b.Stops == models.BudgetStopsEverything {
+			if holding, err = e.holding(ctx, b); err != nil {
+				return nil, err
+			}
+		}
 		out = append(out, models.BudgetStatus{
 			Budget:              b,
 			WindowStart:         ws,
@@ -421,7 +600,24 @@ func (e *Enforcer) Statuses(ctx context.Context) ([]models.BudgetStatus, error) 
 			EffectiveHardUSD:    hardUSD,
 			EffectiveHardTokens: hardTokens,
 			SoftAlerted:         b.SoftAlertWindowStart != nil && b.SoftAlertWindowStart.Equal(ws),
+			Exhausted:           exhausted,
+			Holding:             holding,
 		})
 	}
 	return out, nil
+}
+
+// holding counts what an exhausted "everything" budget holds now.
+func (e *Enforcer) holding(ctx context.Context, b models.Budget) (*models.BudgetHolding, error) {
+	tasks, err := e.cfg.Store.BudgetHeldTasks(ctx, b.Scope, b.PrincipalID)
+	if err != nil {
+		return nil, fmt.Errorf("count held tasks: %w", err)
+	}
+	h := &models.BudgetHolding{ScheduledTasks: tasks}
+	if e.cfg.ChatHolding != nil && b.Scope == models.BudgetScopeUser {
+		if h.QueuedMessages, h.Patrols, err = e.cfg.ChatHolding(ctx, b.PrincipalID); err != nil {
+			return nil, fmt.Errorf("count held chat work: %w", err)
+		}
+	}
+	return h, nil
 }

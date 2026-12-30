@@ -186,6 +186,22 @@ func (s *Server) postWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The turn is on notify_user's budget. Refused before the conversation
+	// exists, with the delivery given back, so the sender's retry starts it
+	// once the budget opens. The sender is outside the deployment and learns
+	// only that and when.
+	if exceeded, berr := s.checkBudgetUnattended(r.Context(), trig.NotifyUser); berr != nil {
+		metrics.RecordWebhookTrigger(trig.Slug, "error")
+		logging.From(r.Context()).Error("webhook trigger: budget check failed", "slug", safe.LogSafe(trig.Slug), "err", safe.LogSafe(berr.Error()))
+		http.Error(w, "could not check the budget this trigger runs on", http.StatusServiceUnavailable)
+		return
+	} else if exceeded != nil {
+		metrics.RecordWebhookTrigger(trig.Slug, "budget")
+		setBudgetRetryAfter(w, exceeded.WindowEnd)
+		http.Error(w, "the budget this trigger runs on has reached its limit; send the event again later", http.StatusPaymentRequired)
+		return
+	}
+
 	persona := strings.TrimSpace(trig.Persona)
 	if persona == "" {
 		persona = s.cfg.PersonaDefault
