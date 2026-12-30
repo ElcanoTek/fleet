@@ -272,7 +272,9 @@ func (c *corpus) one() string {
 	a, b := fmt.Sprintf("w%dz", c.words+1), fmt.Sprintf("w%dz", c.words+2)
 	c.words += 2
 	times := 1 + c.r.IntN(14)
-	switch c.r.IntN(7) {
+	switch c.r.IntN(8) {
+	case 6: // a word that may be longer than the page
+		return "<p>" + a + " " + strings.Repeat(c.pick("W", "a", a+"&nbsp;"), 10+c.r.IntN(90)) + " " + b + "</p>"
 	case 0: // the same around itself
 		open, end := "<div"+style(c.room(c.pick("padding", "margin")))+">", "</div>"
 		if c.r.IntN(3) == 0 {
@@ -282,7 +284,9 @@ func (c *corpus) one() string {
 	case 1: // the same in a row
 		return a + strings.Repeat(c.pick("<br>", "<p></p>", "<hr>", "&nbsp;", " &nbsp;", "<div"+style(c.room("padding"))+"></div>", "<p>&nbsp;</p>"), c.some()) + b
 	case 2, 3: // a table
-		columns := 2 + c.r.IntN(6)
+		columns := 2 + c.r.IntN(4)
+		long := strings.Repeat("W", 8+c.r.IntN(14))
+		holds := [][]string{{"$10", "0", a}, {"$10", "0", a}, {a + " " + b, a + " " + a + " " + a + " " + b}, {long, long, a}, {a, a, a, "<div>" + a + "</div>", a + "<br>" + b, "<p>" + a + "</p><p>" + b + "</p>"}}[c.r.IntN(5)]
 		cells := func() string {
 			row := ""
 			for range columns {
@@ -290,11 +294,11 @@ func (c *corpus) one() string {
 				if c.r.IntN(4) == 0 {
 					own = style(c.room("padding"))
 				}
-				row += "<td" + own + ">" + c.pick(a, a+" "+b, "$10", "0 now", a+" "+a+" "+a+" "+b, strings.Repeat("W", 1+c.r.IntN(20)), "<div>"+a+"</div>", a+"<br>"+b, "<p>"+a+"</p><p>"+b+"</p>") + "</td>"
+				row += "<td" + own + ">" + c.pick(holds...) + "</td>"
 			}
 			return "<tr>" + row + "</tr>"
 		}
-		return fmt.Sprintf(`<table cellpadding="%d" cellspacing="%d" border="%d">`, c.r.IntN(16), c.r.IntN(4), c.r.IntN(2)) + cells() + cells() + "</table>"
+		return fmt.Sprintf(`<table cellpadding="%s" cellspacing="%d" border="%d">`, c.pick("0", "1", "3", "4", "6", "8", "12", "14"), c.r.IntN(3), c.r.IntN(2)) + cells() + cells() + "</table>"
 	case 4: // a list, at the edge of the page
 		room := c.pick("padding-left:", "margin-left:") + c.of("18px|20px|24px", "0|9px|17px|40px")
 		if strings.HasPrefix(room, "margin") {
