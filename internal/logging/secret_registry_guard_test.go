@@ -21,6 +21,7 @@ var directLiteralAllowed = map[string]string{
 	"internal/mcpbroker/redact.go.brokerRedactor":                    "the broker redactor seeding itself with the process's own secret-named env values at construction",
 	"internal/mcpbroker/redact.go.addBrokerLiterals":                 "the broker redactor's subscription to logging.RegisterSecretLiterals",
 	"internal/admincli/diagnose.go.newDiagnoseRedactor":              "a CLI report's own throwaway redactor, seeded from the env and env file it prints; it never sees a tool result or a log line",
+	"cmd/fleet/validate_boot_bundle.go.adoptServiceEnv":              "a CLI report's own throwaway redactor, seeded from the unit environment and env files the check runs with; it never sees a tool result or a log line",
 	"internal/tools/browserbase_live_view.go.runBrowserbaseLiveView": "a per-call throwaway guard checking one vendor URL; it never registers a process-wide secret",
 }
 

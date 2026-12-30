@@ -20,7 +20,7 @@ const goodManifest = "sandbox:\n  image: localhost/x:1\n"
 
 func (b *updateBox) git(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", args...) //nolint:gosec // a fixture repository
+	cmd := exec.Command("git", args...)
 	cmd.Dir, cmd.Env = dir, b.env
 	out, err := cmd.CombinedOutput()
 	if err != nil {

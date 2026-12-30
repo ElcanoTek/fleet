@@ -166,7 +166,7 @@ func captureBundle(ctx context.Context, dir, stateDir, service string) (bundleRe
 		return r, err
 	}
 	_, marker := stagedBundleSource(r.Dir)
-	switch _, gitErr := os.Lstat(filepath.Join(r.Dir, ".git")); {
+	switch _, gitErr := os.Lstat(filepath.Join(r.Dir, ".git")); { //nolint:gosec // G703: the operator's bundle dir.
 	case strings.HasPrefix(canonicalPath(r.Dir)+"/", canonicalPath(deployfiles.Dir())+"/"):
 		r.Kind = bundleTree
 	case marker == markerOK:
@@ -242,7 +242,7 @@ func manifestSandboxTag(dir string) string {
 // the staging marker.
 func treeDigest(dir string) (string, error) {
 	h := sha256.New()
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error { //nolint:gosec // G703: the operator's bundle dir.
 		if err != nil || d.IsDir() {
 			return err
 		}
@@ -489,7 +489,7 @@ func (k bundleKeeper) restorePackages(ctx context.Context, r bundleRecord) bool 
 	}
 	ctx, cancel := context.WithTimeout(ctx, pipTimeout)
 	defer cancel()
-	if err := quiet(exec.CommandContext(ctx, "python3", "-m", "pip", "install", "--break-system-packages", "-r", reqs)); err != nil {
+	if err := quiet(exec.CommandContext(ctx, "python3", "-m", "pip", "install", "--break-system-packages", "-r", reqs)); err != nil { //nolint:gosec // G204: the bundle's own requirements file, as update.sh installs it.
 		k.logf("warning: could not reinstall the connectors' Python packages (%v) — run: python3 -m pip install --break-system-packages -r %s", err, reqs)
 		_ = os.Remove(filepath.Join(r.StateDir, mcpRequirementStamp)) // the next update installs them
 		return false
@@ -590,7 +590,7 @@ func releaseBundle(ctx context.Context, argv []string) int {
 		}
 		b, err := r.encode()
 		if err == nil {
-			err = os.WriteFile(*file, b, 0o600)
+			err = os.WriteFile(*file, b, 0o600) //nolint:gosec // G703: the record file update.sh names.
 		}
 		if err != nil {
 			return errf(5, "record the client bundle %s: %v", *dir, err)
@@ -603,7 +603,7 @@ func releaseBundle(ctx context.Context, argv []string) int {
 	}
 	switch argv[0] {
 	case "moved":
-		if err := os.WriteFile(*file, k.Left(ctx, record, nil), 0o600); err != nil {
+		if err := os.WriteFile(*file, k.Left(ctx, record, nil), 0o600); err != nil { //nolint:gosec // G703: the record file update.sh names.
 			return errf(5, "%v", err)
 		}
 	case "restore":

@@ -38,7 +38,7 @@ type bundleBox struct {
 
 func (b *bundleBox) git(args ...string) string {
 	b.t.Helper()
-	out, err := exec.Command("git", append([]string{"-C", b.dir}, args...)...).CombinedOutput() //nolint:gosec // a fixture repository
+	out, err := exec.Command("git", append([]string{"-C", b.dir}, args...)...).CombinedOutput()
 	if err != nil {
 		b.t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
@@ -60,7 +60,7 @@ func (b *bundleBox) commit(manifest string) string {
 }
 
 func (b *bundleBox) stateFile(name string) string {
-	raw, err := os.ReadFile(filepath.Join(b.state, name)) //nolint:gosec // a test path
+	raw, err := os.ReadFile(filepath.Join(b.state, name))
 	if err != nil {
 		return "<absent>"
 	}
@@ -99,7 +99,7 @@ func newBundleBox(t *testing.T) *bundleBox {
 		}
 	}
 	for name, body := range map[string]string{"podman": podmanStore, "systemctl": "#!/bin/sh\nexit 1\n"} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o700); err != nil { //nolint:gosec // test stubs
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -255,7 +255,7 @@ echo 'stage_default_bundle() { cp "$1/manifest.yaml" "$2/manifest.yaml"; echo "$
 `,
 	}
 	for p, body := range stubs {
-		if err := os.WriteFile(p, []byte(body), 0o700); err != nil { //nolint:gosec // test stubs
+		if err := os.WriteFile(p, []byte(body), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}

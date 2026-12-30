@@ -35,6 +35,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/clientconfig"
 	"github.com/ElcanoTek/fleet/internal/config"
+	"github.com/ElcanoTek/fleet/internal/config/envreg"
 	"github.com/ElcanoTek/fleet/internal/creds"
 	"github.com/ElcanoTek/fleet/internal/redact"
 	"github.com/ElcanoTek/fleet/internal/sandbox"
@@ -117,7 +118,7 @@ func runBootBundle(w io.Writer, bundlePath string) int {
 // returned redactor knows every value taken from an env file, except plain
 // paths: a problem report names variables, never what they hold.
 func adoptServiceEnv(unitEnv map[string]string, unitFiles []string, envFile, home string) (*redact.Redactor, error) {
-	next := map[string]string{"PATH": os.Getenv("PATH"), "HOME": os.Getenv("HOME")}
+	next := map[string]string{"PATH": envreg.Get("PATH"), "HOME": envreg.Get("HOME")}
 	if home != "" {
 		next["HOME"] = home
 	}
@@ -175,9 +176,9 @@ func adoptServiceEnv(unitEnv map[string]string, unitFiles []string, envFile, hom
 // itself could not run.
 func bootBundleProblems(dir string, probeRuntime func(context.Context, string) error) (bundleVerdict, error) {
 	var v bundleVerdict
-	bundle, loadErr, err := loadBundleAside(dir)
-	if err != nil {
-		return v, err
+	bundle, loadErr, asideErr := loadBundleAside(dir)
+	if asideErr != nil {
+		return v, asideErr
 	}
 	if loadErr != nil {
 		v.refused = append(v.refused, loadErr)
@@ -192,7 +193,7 @@ func bootBundleProblems(dir string, probeRuntime func(context.Context, string) e
 		// The box's own settings, not the bundle: every bundle fails alike, and
 		// refusing a commit for it would point the operator at the wrong file.
 		v.notes = append(v.notes, "the server's own settings do not load, so the sandbox, provider and A2A parts of the bundle were not checked: "+err.Error())
-		return v, nil
+		return v, nil //nolint:nilerr // said in the notes
 	}
 	if err := bundleSandboxProblem(cfg, bundle, probeRuntime); err != nil {
 		v.refused = append(v.refused, err)
@@ -217,7 +218,7 @@ func loadBundleAside(dir string) (bundle *clientconfig.Bundle, loadErr, err erro
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 	const dataDir = "FLEET_DATA_DIR"
-	was, had := os.LookupEnv(dataDir)
+	was, had := envreg.Lookup(dataDir)
 	if err := os.Setenv(dataDir, tmp); err != nil {
 		return nil, nil, err
 	}
@@ -259,7 +260,7 @@ func bundleSandboxProblem(cfg *config.Config, bundle *clientconfig.Bundle, probe
 // when podman answers at all: a podman that does not is the box's problem.
 func bundleRuntimeProblem(ctx context.Context, podman sandbox.PodmanExec, runtime string) error {
 	if _, err := exec.LookPath(podman.Binary); err != nil {
-		return nil //nolint:nilerr // no podman: not something a bundle can fix
+		return nil // no podman: not something a bundle can fix
 	}
 	infoCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()

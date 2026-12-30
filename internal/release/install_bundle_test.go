@@ -90,7 +90,7 @@ func (w *bundleWorld) Keep(_ context.Context, record []byte) {
 }
 
 func (w *bundleWorld) options(bin string) InstallOptions {
-	o := w.schemaWorld.opts(bin)
+	o := w.opts(bin)
 	o.Restarter, o.Prober = w, w
 	o.Bundle, o.BundleBefore = w, []byte("b1>b1")
 	return o
@@ -165,7 +165,7 @@ func TestInstallRefusedPutsTheBundleBack(t *testing.T) {
 func TestReinstallNotReadyGetsTheOldBundle(t *testing.T) {
 	w, _ := newBundleWorld(t)
 	same := filepath.Join(t.TempDir(), "fleet")
-	if err := os.WriteFile(same, []byte("OLD"), 0o700); err != nil { //nolint:gosec // a fake binary
+	if err := os.WriteFile(same, []byte("OLD"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	_, err := Install(context.Background(), w.options(same))

@@ -34,11 +34,11 @@ func runBootBundleProcess(t *testing.T, manifest, envFile string, shell ...strin
 	if err := os.WriteFile(env, []byte("FLEET_DATA_DIR="+dataDir+"\n"+envFile), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	stubs := t.TempDir()                                                                                          // no systemd unit: the box is the env file alone
-	if err := os.WriteFile(filepath.Join(stubs, "systemctl"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil { //nolint:gosec // a test stub
+	stubs := t.TempDir() // no systemd unit: the box is the env file alone
+	if err := os.WriteFile(filepath.Join(stubs, "systemctl"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(os.Args[0], "-test.run=^TestBootBundleProcess$") //nolint:gosec // this test binary
+	cmd := exec.Command(os.Args[0], "-test.run=^TestBootBundleProcess$")
 	cmd.Env = append([]string{"BOOT_BUNDLE_DIR=" + bundle, "BOOT_BUNDLE_ENV=" + env, "PATH=" + stubs + ":" + os.Getenv("PATH"), "HOME=" + t.TempDir()}, shell...)
 	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError

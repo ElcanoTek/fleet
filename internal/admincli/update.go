@@ -298,7 +298,7 @@ const (
 
 func stagedBundleSource(dir string) (string, markerState) {
 	path := filepath.Join(dir, ".fleet-staged-from")
-	if _, err := os.Lstat(path); err != nil {
+	if _, err := os.Lstat(path); err != nil { //nolint:gosec // G703: a fixed basename under the operator's bundle dir.
 		if errors.Is(err, fs.ErrPermission) {
 			return "", markerUnreadable
 		}

@@ -241,32 +241,7 @@ func (o InstallOptions) install(ctx context.Context) (InstallResult, error) {
 		return res, unchanged(err)
 	}
 	if same {
-		res.Unchanged, res.swapped = true, true
-		if _, err := os.Stat(prev); err == nil {
-			res.Previous = prev
-		}
-		o.logf("%s already is this binary — nothing to swap; %s left as it was", live, prev)
-		if o.NoRestart {
-			o.keepBundleRecord(ctx)
-			return res, nil
-		}
-		if err := restartAndProbe(ctx, o); err != nil {
-			if !o.NoRollback {
-				rbCtx, cancel := o.rollbackContext(ctx)
-				defer cancel()
-				if o.restoreBundle(rbCtx, o.BundleBefore) {
-					o.keepBundleRecord(rbCtx)
-					if rerr := restartAndProbe(rbCtx, o); rerr != nil {
-						return res, fmt.Errorf("%w; the client bundle was put back to what it was, but the service is not ready either: %w", err, rerr)
-					}
-					return res, fmt.Errorf("%w: %w", ErrBundleRolledBack, err)
-				}
-			}
-			return res, fmt.Errorf("%w (the live binary already was this release, so there is nothing to roll back to here — see `fleet release rollback`)", err)
-		}
-		res.Restarted = true
-		o.keepBundleRecord(ctx)
-		return res, nil
+		return o.reinstall(ctx, res, prev)
 	}
 
 	if err := checkFreeSpace(o.InstallDir, o.Binary); err != nil {
@@ -401,6 +376,38 @@ func (o *InstallOptions) keepNew(ctx context.Context, res InstallResult, gateErr
 	}
 	res.Restarted = true
 	return res, fmt.Errorf("%w: %w; %w; the new binary was restarted and is ready now", ErrKeptNew, gateErr, cause)
+}
+
+// reinstall is Install when the live binary already is the one to install:
+// nothing to swap, a restart on what else the update changed.
+func (o InstallOptions) reinstall(ctx context.Context, res InstallResult, prev string) (InstallResult, error) {
+	res.Unchanged, res.swapped = true, true
+	if _, err := os.Stat(prev); err == nil {
+		res.Previous = prev
+	}
+	o.logf("%s already is this binary — nothing to swap; %s left as it was", res.Live, prev)
+	if o.NoRestart {
+		o.keepBundleRecord(ctx)
+		return res, nil
+	}
+	err := restartAndProbe(ctx, o)
+	if err == nil {
+		res.Restarted = true
+		o.keepBundleRecord(ctx)
+		return res, nil
+	}
+	if !o.NoRollback {
+		rbCtx, cancel := o.rollbackContext(ctx)
+		defer cancel()
+		if o.restoreBundle(rbCtx, o.BundleBefore) {
+			o.keepBundleRecord(rbCtx)
+			if rerr := restartAndProbe(rbCtx, o); rerr != nil {
+				return res, fmt.Errorf("%w; the client bundle was put back to what it was, but the service is not ready either: %w", err, rerr)
+			}
+			return res, fmt.Errorf("%w: %w", ErrBundleRolledBack, err)
+		}
+	}
+	return res, fmt.Errorf("%w (the live binary already was this release, so there is nothing to roll back to here — see `fleet release rollback`)", err)
 }
 
 // rollbackContext is the bounded context a rollback runs under: it keeps the
