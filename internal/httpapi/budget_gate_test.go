@@ -422,6 +422,10 @@ func TestBudget_ANewMessageGoesBehindHeldOnes(t *testing.T) {
 	g.open(budgetAlice)
 	holdOne(t, s, eng, g, conv, "older")
 	g.open(budgetAlice)
+	// Both turns may end at once: a message that starts its own turn by mistake
+	// is answered, not waited for.
+	eng.release <- struct{}{}
+	eng.release <- struct{}{}
 	w := postChatJSON(t, s, budgetAlice, map[string]any{"message": "newer", "conversation_id": conv, "input_id": "n1", "mode": "steer"})
 	var ack struct {
 		Input struct{ Mode string } `json:"input"`
@@ -429,10 +433,6 @@ func TestBudget_ANewMessageGoesBehindHeldOnes(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &ack); err != nil || w.Code != http.StatusAccepted || ack.Input.Mode != store.InputModeQueued {
 		t.Fatalf("new message = %d %s, want it queued", w.Code, w.Body.String())
 	}
-	<-eng.started
-	eng.release <- struct{}{}
-	<-eng.started
-	eng.release <- struct{}{}
 	waitFor(t, "both to run", func() bool { return len(userTexts(t, s, conv)) == 3 })
 	if got := userTexts(t, s, conv); !slices.Equal(got, []string{"running older", "older", "newer"}) {
 		t.Errorf("ran %q, want the held message first", got)
