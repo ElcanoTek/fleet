@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { creds, expect, test } from "./fixtures";
 import { startFakeSmtp } from "./fakeSmtp";
@@ -18,6 +19,17 @@ const composer = (page: Page) => page.getByPlaceholder(/message .* ai/i);
 async function send(page: Page, text: string) {
   await composer(page).fill(text);
   await composer(page).press("Enter");
+}
+
+/** Puts a message in the chat's queue behind its running turn. Typed text
+ *  would be read by that turn if it comes before the model is asked. */
+async function queueBehind(page: Page, conv: string, message: string) {
+  const id = randomUUID();
+  const res = await page.request.post("/api/chat", {
+    headers: origin(page),
+    data: { message, conversation_id: conv, input_id: id, submission_id: id, mode: "queue" },
+  });
+  expect(res.status(), await res.text()).toBe(202);
 }
 
 /** Saves the person's daily budget; leaves out `stops` when not given. */
@@ -133,16 +145,19 @@ test.describe("live budget that stops everything", () => {
       const inWindow = `(date_trunc('day', now() AT TIME ZONE 'utc') + interval '1 day' - interval '1 second') AT TIME ZONE 'utc'`;
       dbRows(`UPDATE sched.chat_schedules SET next_run_at = extract(epoch FROM ${inWindow})::bigint WHERE id = :'id';`, { id: patrol });
       dbRows(`UPDATE sched.tasks SET scheduled_for = ${inWindow} WHERE id = :'id';`, { id: task });
-      await page.goto("/patrols");
-      const card = page.getByTestId("patrol-card");
+      // In a tab of their own, so that the chat keeps its unsent text.
+      const desk = await page.context().newPage();
+      await desk.goto("/patrols");
+      const card = desk.getByTestId("patrol-card");
       await card.getByRole("button", { expanded: false }).first().click();
       await expect(card.getByTestId("patrol-runs")).toContainText("Skipped: the budget had reached its limit");
-      await page.goto("/analytics");
-      await page.getByRole("tab", { name: "Spend & Budgets" }).click();
-      const held = page.getByTestId("budget-held");
+      await desk.goto("/analytics");
+      await desk.getByRole("tab", { name: "Spend & Budgets" }).click();
+      const held = desk.getByTestId("budget-held");
       await expect(held).toContainText("No new work starts until");
       await expect(held).toContainText("1 patrol or timer skipping its runs");
       await expect(held).toContainText("scheduled task");
+      await desk.close();
 
       // Someone else is not affected.
       const other = await browser.newContext({ baseURL: new URL(page.url()).origin });
@@ -163,7 +178,6 @@ test.describe("live budget that stops everything", () => {
 
       // Raising the limit: the kept text goes out, and both schedules run.
       await saveBudget(page, 100_000_000);
-      await page.goto(`/chat?c=${conv}`);
       await expect(composer(page)).toHaveValue("please keep this text");
       await composer(page).press("Enter");
       await expect(conversation(page).getByText(REPLY)).toHaveCount(2, { timeout: 60_000 });
@@ -189,7 +203,10 @@ test.describe("live budget that stops everything", () => {
     try {
       await send(page, "take your time [[scenario:slow-reply]]");
       await expect(page.getByRole("button", { name: "Stop generating" })).toBeVisible({ timeout: 30_000 });
-      await send(page, "and then this");
+      const listed = (await (await page.request.get("/api/conversations")).json()) as { conversations: { id: string }[] };
+      await queueBehind(page, listed.conversations[0].id, "and then this [[echo:HELD_ANSWERED]]");
+      await page.reload();
+      const answers = (text: string) => conversation(page).getByText(text, { exact: true });
       const row = page.getByTestId("queued-input");
       await expect(row).toHaveCount(1);
       // The first test's turns are spent already, so this is over at once;
@@ -207,9 +224,10 @@ test.describe("live budget that stops everything", () => {
       await expect(row).toContainText("Budget limit reached: waits until");
       await saveBudget(page, 100_000_000);
       // A new message goes behind it, however soon it is sent.
-      await send(page, "and this last");
+      await send(page, "and this last [[echo:LAST_ANSWERED]]");
       await expect.poll(() => held()[0], { timeout: 45_000 }).toBe("completed");
-      await expect(conversation(page).getByText(REPLY)).toHaveCount(2, { timeout: 60_000 });
+      await expect(answers("HELD_ANSWERED")).toHaveCount(1, { timeout: 60_000 });
+      await expect(answers("LAST_ANSWERED")).toHaveCount(1, { timeout: 60_000 });
       await expect(row).toHaveCount(0);
       const said = await conversation(page).innerText();
       expect(said.indexOf("and then this")).toBeGreaterThan(-1);
@@ -217,8 +235,8 @@ test.describe("live budget that stops everything", () => {
 
       // New tasks only: over the same limit, chat goes on and a task does not.
       await saveBudget(page, 1, "new_tasks");
-      await send(page, "still talking");
-      await expect(conversation(page).getByText(REPLY)).toHaveCount(3, { timeout: 60_000 });
+      await send(page, "still talking [[echo:STILL_ANSWERED]]");
+      await expect(answers("STILL_ANSWERED")).toHaveCount(1, { timeout: 60_000 });
       const refused = await page.request.post("/api/orchestrator/tasks", { headers: origin(page), data: { prompt: "one more" } });
       expect(refused.status()).toBe(402);
       // Saving the limit again without saying what it stops keeps that.

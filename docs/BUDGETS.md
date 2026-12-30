@@ -30,7 +30,7 @@ What an exhausted `everything` budget does, for the budget's person:
 
 | Work | At the limit | Afterwards |
 | --- | --- | --- |
-| A chat message, Edit, Retry, **Send now** | Refused with 402 before anything changes. The text stays in the composer, under a line that says whose budget it is and when it opens. | The person sends it again. |
+| A chat message, Edit, Retry, **Send now** | Refused with 402 before anything changes. The text stays in the composer, under a line that says whose budget it is and when it opens; like any unsent text, it goes when the page is reloaded or closed. | The person sends it again. |
 | A message already in a chat's queue | Held: it keeps its place and says until when it waits. | Goes on by itself. |
 | The assistant's follow-up after an approved action | Held in the queue in the same way. The approved action itself runs. | Goes on by itself. |
 | A patrol's slot | Skipped, reason `budget`. | Runs at its next slot. |

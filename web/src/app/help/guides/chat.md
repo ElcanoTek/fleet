@@ -2659,9 +2659,9 @@ checkbox because it never omits anything.)
 An administrator can give a person a budget per day, week or month. If yours
 stops everything at its limit, then until it opens again:
 
-- A new message is not sent. It stays in the message box, and the line above it
-  says whose budget it is and when it opens. **Edit** and **Retry** leave the
-  chat as it was.
+- A new message is not sent. It stays in the message box until you reload or
+  close the page, and the line above it says whose budget it is and when it
+  opens. **Edit** and **Retry** leave the chat as it was.
 - A message already waiting in the queue keeps its place and says until when it
   waits. You can still remove it.
 - Your patrols skip their runs, and **Recent runs** says **Skipped: the budget
