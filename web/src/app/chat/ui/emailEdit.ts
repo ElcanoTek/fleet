@@ -59,12 +59,12 @@ export function parseEmailEditable(value: unknown, frozenArgs: unknown): EmailEd
   }
   if (Object.keys(fields).length === 0) return undefined;
   const locked = v.body_locked;
-  const copied = strings(v.copied) ?? [];
+  const copied = EMAIL_EDIT_FIELDS.filter((field) => strings(v.copied)?.includes(field));
   return {
     fields,
     bodyFormat: v.body_format === "html" ? "html" : v.body_format === "plain" ? "plain" : undefined,
     bodyLocked: locked === "formatted" || locked === "large" || locked === "absent" || locked === "copied" ? locked : undefined,
-    copied: EMAIL_EDIT_FIELDS.filter((field) => copied.includes(field)),
+    ...(copied.length > 0 ? { copied } : {}),
   };
 }
 
