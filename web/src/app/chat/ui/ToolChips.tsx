@@ -23,6 +23,7 @@ import {
 import { StatusChip } from "@/app/shared/ui/StatusChip";
 import { isNotRunResult } from "@/app/shared/lib/notRun";
 import { isStagedResult } from "@/app/shared/lib/stagedResult";
+import { emailSendRefused, parseEmailSendPayload, readEmailSendAnswer } from "./emailSendAnswer";
 
 // The syntax highlighter (CodeHighlight: the vendored Prism tokenizer +
 // grammars) would be one of the larger pieces of the initial /chat bundle,
@@ -178,7 +179,10 @@ export function ToolChip({
   const label = prettyToolName(toolName);
   // A suggested memory, note or skill, or an email preview: the gate answers
   // with an error result, but its card is on screen and nothing failed.
-  const isErr = tc.state === "error" && !stagedForApproval && !notRun && !isStagedResult(tc.name, tc.resultText);
+  // An email its provider refused is a failure whatever state the call ended in.
+  const isErr =
+    (tc.state === "error" && !stagedForApproval && !notRun && !isStagedResult(tc.name, tc.resultText)) ||
+    (tc.state === "done" && emailSendRefused(toolName, tc.resultText));
   const stateStyle: React.CSSProperties =
     isErr
       ? {
@@ -676,11 +680,11 @@ function ToolResultView({
     if (resultText.startsWith(APPROVAL_REQUIRED_PREFIX)) {
       return <EmailSendPending />;
     }
-    const parsed = parseJSON(resultText);
-    if (parsed && typeof parsed === "object") {
+    const parsed = parseEmailSendPayload(resultText);
+    if (parsed) {
       return (
         <EmailSendResult
-          result={parsed as Record<string, unknown>}
+          result={parsed}
           isErr={isErr}
           raw={resultText}
         />
@@ -778,21 +782,6 @@ export function isEmailSendTool(name: string): boolean {
   return name === "send_email" || name.endsWith("_send_email");
 }
 
-// parseEmailSendPayload returns the provider's result JSON for a send_email
-// style result text, or null when the text isn't a JSON object (plain error
-// strings, the APPROVAL_REQUIRED placeholder) — callers fall back to their
-// raw-text view. Shared with the approval card, which resolves the same tool
-// call and receives the same payload shape.
-export function parseEmailSendPayload(
-  text: string,
-): Record<string, unknown> | null {
-  const parsed = parseJSON(text);
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return null;
-  }
-  return parsed as Record<string, unknown>;
-}
-
 /** One validation warning from the provider's HTML pre-flight. */
 type EmailWarning = { rule: string; severity: string; message: string; hint: string };
 
@@ -836,21 +825,17 @@ export function EmailSendResult({
   isErr: boolean;
   raw: string;
 }) {
-  const error = typeof result.error === "string" ? result.error.trim() : "";
-  const statusCode =
-    typeof result.status_code === "number" ? result.status_code : null;
   const messageId =
     typeof result.message_id === "string" ? result.message_id.trim() : "";
   const note = typeof result.note === "string" ? result.note.trim() : "";
   const duplicate = result.duplicate_suppressed === true;
   const warnings = readWarnings(result.validation_warnings);
 
-  // The server reports a rejected send as a payload with an `error` key and a
-  // 2xx-less status — NOT as a tool-level error — so the status must be read
-  // off the payload. Trusting is_err alone is what would print "queued" over
-  // a failed send.
-  const httpFailed = statusCode !== null && (statusCode < 200 || statusCode >= 300);
-  const failed = isErr || error !== "" || httpFailed;
+  // The provider reports a rejected send in its answer, NOT as a tool-level
+  // error. Trusting is_err alone is what would print "queued" over a failed
+  // send.
+  const { refused, status: statusCode, reason: error } = readEmailSendAnswer(result);
+  const failed = isErr || refused;
 
   const headline = failed
     ? tr("Not sent")

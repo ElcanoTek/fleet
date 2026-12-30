@@ -124,6 +124,8 @@ test.describe("live: an email edited on its approval card", () => {
 
     const reads = async () => {
       await expect(conversation.getByText("Not sent", { exact: true }).first()).toBeVisible({ timeout: 60_000 });
+      await expect(conversation.getByText("Send failed", { exact: true })).toBeVisible();
+      await expect(conversation).not.toContainText("Email sent");
       await expect(conversation.getByTestId("email-send-detail").first()).toHaveText("sender not verified");
       await expect(conversation).not.toContainText("Queued for delivery");
       await expect(conversation).not.toContainText("[fleet]");

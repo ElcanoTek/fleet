@@ -43,7 +43,8 @@ import {
 import { applyAllText, approvalToolLabel, ConnectorNamesContext, DefaultAccountLabelsContext, knownConnectorLabel, mcpToolServer } from "./approvalToolLabel";
 import { Icon } from "./Icon";
 import { useApprovalProgressPoll } from "./useApprovalProgressPoll";
-import { EmailSendResult, parseEmailSendPayload } from "./ToolChips";
+import { EmailSendResult } from "./ToolChips";
+import { asEmailAnswered, parseEmailSendPayload } from "./emailSendAnswer";
 import {
   beginEmailDraft,
   emailDraftTakesFocus,
@@ -559,7 +560,7 @@ function EmailApprovalOutcome({ text, failed }: { text: string; failed: boolean 
 }
 
 export function ApprovalCard({
-  approval,
+  approval: settled,
   conversationId,
   onResolved,
   onModelSwitched,
@@ -598,6 +599,8 @@ export function ApprovalCard({
   // connectors into the Tools picker when the user approves the card.
   onMcpServersUpdated?: (enabledOptional: string[]) => void;
 }) {
+  // A send its provider refused reads as failed: title, frame and result agree.
+  const approval = asEmailAnswered(settled);
   const [submitting, setSubmitting] = useState<"send" | "cancel" | null>(null);
   // Why the last resolve attempt did not reach the server, shown inline under
   // the buttons; cleared on the next attempt. See ApprovalSubmitError.

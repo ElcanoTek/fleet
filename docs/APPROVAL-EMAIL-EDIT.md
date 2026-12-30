@@ -144,7 +144,8 @@ tool's text, and every surface a person reads leaves them out: the card, the
 transcript, the Markdown, HTML and JSON exports and the admin view of a chat. The
 card says it in its own words (**Edited**, what was left out, that Stop was
 pressed), and an email's answer is read as the provider wrote it, so a rejected
-one says **Not sent**. This covers the lines for a narrowed and a stopped call
+one says **Send failed** and **Not sent**
+([APPROVAL-CARDS.md](APPROVAL-CARDS.md#an-email-its-provider-refused)). This covers the lines for a narrowed and a stopped call
 too (`store.SplitFleetNotes`). A history row says whether fleet added lines
 (`fleet_notes`), so a tool cannot hide text by writing a line like fleet's. Rows
 written before this release have no such mark and show the line as they did. An
@@ -162,9 +163,6 @@ their place.
   step.
 - Attachments cannot be removed or added.
 - A card staged before the update that brings this offers no edit.
-- The card's title still reads **Email sent ✓** when the call ran and the
-  provider rejected the email, edited or not; the result under it says **Not
-  sent**.
 - The terminal chat client and approvals from outside the web page send the
   staged email or decline; they do not edit. They show nothing about drafts.
   A Slack message about an email edited here changes to the approved one

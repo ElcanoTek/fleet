@@ -1039,21 +1039,6 @@ func quoteWithin(s string, room int) (quoted string, kept int) {
 	return "", 0
 }
 
-// emailSendRejected reads a sender's answer that says the email did not go out:
-// a payload with an error, or a status outside 2xx. The web card reads the same
-// two fields (EmailSendResult).
-func emailSendRejected(text string) bool {
-	var p struct {
-		Error      any      `json:"error"`
-		StatusCode *float64 `json:"status_code"`
-	}
-	if json.Unmarshal([]byte(strings.TrimSpace(text)), &p) != nil {
-		return false
-	}
-	message, _ := p.Error.(string)
-	return strings.TrimSpace(message) != "" || (p.StatusCode != nil && (*p.StatusCode < 200 || *p.StatusCode >= 300))
-}
-
 // maxNotedSubjectRunes bounds the subject in the note.
 const maxNotedSubjectRunes = 120
 

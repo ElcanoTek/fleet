@@ -1809,6 +1809,9 @@ replaced parts under **Original email**. The assistant is told what you
 changed. An email without **Edit…** cannot be edited on its card in your
 workspace.
 
+If the email service refuses an email you sent from its card, edited or not, the
+card says **Send failed**, with **Not sent** and the service's reason below.
+
 ### Stop being asked about the same recipients
 
 When a chat keeps writing to the same people, such as a patrol that sends a client
