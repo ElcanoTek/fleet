@@ -136,6 +136,49 @@ type EmailGrantSend struct {
 	ExpiresAt            int64
 }
 
+const emailGrantQuery = `SELECT id, kind, value FROM chat.email_grants
+	  WHERE conversation_id = $1 AND user_email = $2 AND tool_name = $3
+	    AND mcp_server = $4 AND mcp_account = $5 AND private = $6
+	  ORDER BY kind, value`
+
+// emailGrantsFor reads the grants an email could rely on, and which of them
+// cover it.
+func emailGrantsFor(ctx context.Context, db interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}, in EmailGrantSend) (used []UsedEmailGrant, covered bool, err error) {
+	rows, err := db.QueryContext(ctx, emailGrantQuery,
+		in.ConversationID, normalizeEmail(in.UserEmail), in.ToolName, in.Seat.Server, in.Seat.Account, in.Email.Private)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	var grants []UsedEmailGrant
+	var entries []emailgrant.Entry
+	for rows.Next() {
+		var g UsedEmailGrant
+		if err := rows.Scan(&g.ID, &g.Kind, &g.Value); err != nil {
+			return nil, false, err
+		}
+		grants, entries = append(grants, g), append(entries, g.Entry)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	indexes, covered := in.Email.CoveredBy(entries, in.UserEmail)
+	for _, i := range indexes {
+		used = append(used, grants[i])
+	}
+	return used, covered, nil
+}
+
+// EmailGrantsCover reports whether the chat's grants cover an email now. It
+// decides nothing: ClaimEmailGrantSend does, under the lock. It spares the
+// work before that for the many emails no grant is about.
+func (s *Store) EmailGrantsCover(ctx context.Context, in EmailGrantSend) (bool, error) {
+	_, covered, err := emailGrantsFor(ctx, s.db, in)
+	return covered, err
+}
+
 // ClaimEmailGrantSend lets an email go without a card when the chat's grants
 // cover it, and writes its receipt: an approval already resolved as a running
 // record, naming the grants. Everything is read under the chat's row lock, in
@@ -144,7 +187,9 @@ type EmailGrantSend struct {
 // day's count, so two sends at once cannot both be the last allowed.
 //
 // A nil approval means the card is needed; held says why when the grants did
-// cover the email (EmailGrantHeldLimit).
+// cover the email (EmailGrantHeldLimit). An approval beside an error is a
+// receipt that may or may not have been written: the call must not run, and
+// the caller settles it.
 func (s *Store) ClaimEmailGrantSend(ctx context.Context, in EmailGrantSend) (_ *Approval, held string, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -155,46 +200,25 @@ func (s *Store) ClaimEmailGrantSend(ctx context.Context, in EmailGrantSend) (_ *
 	if err != nil || !ok || in.Seat.Server == "" {
 		return nil, "", err
 	}
-	rows, err := tx.QueryContext(ctx,
-		`SELECT id, kind, value FROM chat.email_grants
-		  WHERE conversation_id = $1 AND user_email = $2 AND tool_name = $3
-		    AND mcp_server = $4 AND mcp_account = $5 AND private = $6
-		  ORDER BY kind, value`,
-		in.ConversationID, normalizeEmail(in.UserEmail), in.ToolName, in.Seat.Server, in.Seat.Account, in.Email.Private)
+	receipt, covered, err := emailGrantsFor(ctx, tx, in)
 	if err != nil {
 		return nil, "", err
 	}
-	defer rows.Close()
-	var grants []UsedEmailGrant
-	var entries []emailgrant.Entry
-	for rows.Next() {
-		var g UsedEmailGrant
-		if err := rows.Scan(&g.ID, &g.Kind, &g.Value); err != nil {
-			return nil, "", err
-		}
-		grants, entries = append(grants, g), append(entries, g.Entry)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, "", err
-	}
-	used, covered := in.Email.CoveredBy(entries, in.UserEmail)
 	if !covered {
 		return nil, "", nil
 	}
 	now := time.Now()
+	// An email that was refused before it ran is not one that went.
 	var sent int
 	if err := tx.QueryRowContext(ctx,
 		`SELECT count(*) FROM chat.approvals
-		  WHERE conversation_id = $1 AND email_grant_json IS NOT NULL AND created_at > $2`,
-		in.ConversationID, now.Add(-emailGrantWindow).Unix()).Scan(&sent); err != nil {
+		  WHERE conversation_id = $1 AND email_grant_json IS NOT NULL AND created_at > $2
+		    AND NOT starts_with(result_text, $3)`,
+		in.ConversationID, now.Add(-emailGrantWindow).Unix(), NotifyRecordRefusedPrefix).Scan(&sent); err != nil {
 		return nil, "", err
 	}
 	if sent >= EmailGrantDailyLimit {
 		return nil, EmailGrantHeldLimit, nil
-	}
-	receipt := make([]UsedEmailGrant, 0, len(used))
-	for _, i := range used {
-		receipt = append(receipt, grants[i])
 	}
 	raw, err := json.Marshal(receipt)
 	if err != nil {
@@ -275,10 +299,19 @@ func (s *Store) RemoveEmailGrant(ctx context.Context, userEmail, id string) (*Em
 	return &g, tx.Commit()
 }
 
+// NoticeEmailGrantsEnded is the UI-only notice kind written into a chat whose
+// grants ended without its owner asking for it.
+const NoticeEmailGrantsEnded = "email_grants_ended"
+
 // dropChatEmailGrantsTx removes every grant of a chat: it changed owner, came
 // back from the recycle bin, or an administrator rewrote a patrol in it. The
-// person allowed emails for the chat as it was.
-func dropChatEmailGrantsTx(ctx context.Context, tx *sql.Tx, convID string) error {
-	_, err := tx.ExecContext(ctx, `DELETE FROM chat.email_grants WHERE conversation_id = $1`, convID)
-	return err
+// person allowed emails for the chat as it was. It reports whether there were
+// any.
+func dropChatEmailGrantsTx(ctx context.Context, tx *sql.Tx, convID string) (bool, error) {
+	res, err := tx.ExecContext(ctx, `DELETE FROM chat.email_grants WHERE conversation_id = $1`, convID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }

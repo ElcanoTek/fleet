@@ -1470,7 +1470,11 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 	}
 	// Recipients the chat's owner chose not to be asked about again
 	// (email_grants.go), in any approval mode.
-	went, grantHeld := a.tryEmailGrant(toolName, toolCallID, callInput, rawInput)
+	var described *describedCard
+	went, grantHeld := a.tryEmailGrant(toolName, toolCallID, callInput, rawInput, func() (string, *ApprovalCardRefusal) {
+		described = a.describeCard(toolName, rawInput)
+		return described.json, described.refusal
+	})
 	if went {
 		return agentcore.RecordedSentinel, nil
 	}
@@ -1497,7 +1501,10 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 	// the supersede below: that rejects the previous card irreversibly, so a
 	// turn stopped during the describer's few seconds must not leave the user
 	// with neither the old card nor its replacement.
-	cardJSON, cardFallback, refusal := a.describeApproval(toolName, rawInput)
+	if described == nil { // else asked above, for an email a grant covers
+		described = a.describeCard(toolName, rawInput)
+	}
+	cardJSON, cardFallback, refusal := described.json, described.fallback, described.refusal
 	// The describer says its server will refuse this call whatever the
 	// person decides (ADR-0121): stage nothing, so nobody approves a call that
 	// cannot run, and the model learns what to fix now. Before the supersede

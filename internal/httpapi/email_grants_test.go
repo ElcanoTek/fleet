@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -259,6 +260,12 @@ func TestEmailGrant_WhichEmailsGo(t *testing.T) {
 		{name: "a private email under an ordinary grant", grants: []emailgrant.Entry{ann}, args: `{"to_email":"ann@client.example","subject":"s","content":"c","private":true}`},
 		{name: "no grant", args: toArgs("ann@client.example")},
 		{name: "only to the owner", grants: []emailgrant.Entry{ann}, args: toArgs(grantUser)},
+		{name: "a line break in the subject", grants: []emailgrant.Entry{client}, args: `{"to_email":"ann@client.example","subject":"Hi\r\nBcc: eve@else.example","content":"c"}`},
+		{name: "a line break in the content type", grants: []emailgrant.Entry{client}, args: `{"to_email":"ann@client.example","subject":"s","content":"c","content_type":"text/plain\r\nBcc: eve@else.example"}`},
+		{name: "a body that is an object", grants: []emailgrant.Entry{client}, args: `{"to_email":"ann@client.example","subject":"s","content":"c","body":{"toRecipients":["eve@else.example"]}}`},
+		{name: "a template with recipients", grants: []emailgrant.Entry{client}, args: `{"to_email":"ann@client.example","subject":"s","content":"c","template":{"cc":"eve@else.example"}}`},
+		{name: "a template", grants: []emailgrant.Entry{client}, args: `{"to_email":"ann@client.example","subject":"s","content":"c","template_id":"welcome"}`},
+		{name: "an address that routes on", grants: []emailgrant.Entry{client}, args: toArgs("eve%else.example@client.example")},
 		{name: "another tool of the same server", grants: []emailgrant.Entry{ann}, tool: "mcp_ses_outbound_send_template_email", args: `{"to_email":"ann@client.example","template_id":"t"}`},
 		{name: "another connector", grants: []emailgrant.Entry{ann}, tool: "mcp_other_send_email", args: toArgs("ann@client.example")},
 		{name: "another account", grants: []emailgrant.Entry{ann}, args: toArgs("ann@client.example"), change: func(a *approvalStager) {
@@ -414,6 +421,96 @@ func TestEmailGrant_LeavesAReceipt(t *testing.T) {
 	}
 }
 
+// The tool's card describer is a call to the connector: an email no grant
+// covers is described once, for its card, and one that goes, once for its
+// receipt. A covered email held at the limit reuses the answer.
+func TestEmailGrant_DescribesACardOnce(t *testing.T) {
+	t.Cleanup(func() { agentcore.ConfigureAgentPolicy(agentcore.AgentPolicy{}) })
+	agentcore.ConfigureAgentPolicy(agentcore.AgentPolicy{
+		CriticalToolSuffixes:       []string{"send_email"},
+		ParallelSafeTools:          []string{"mcp_ses_outbound_describe_email"},
+		CriticalToolCardDescribers: map[string]string{"send_email": "describe_email"},
+	})
+	s := serverFixture(t)
+	seedUsers(t, s, grantUser)
+	a, sink := grantStager(t, s)
+	broker := &describerBroker{text: goodCard}
+	a.BindTurnMCPScope(agent.TurnMCPScope{Broker: broker, Catalog: append(grantCatalog(), mcp.ServerTool{ServerName: "ses_outbound", Tool: mcp.Tool{Name: "describe_email"}})})
+	allowEmails(t, s.concreteStore(t), a.conversationID, grantTool, address("ann@client.example"))
+	n := 0
+	stage := func(to string) string {
+		t.Helper()
+		n++
+		before := len(broker.called())
+		got, err := a.Stage(grantTool, fmt.Sprintf("call-%d", n), toArgs(to))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if calls := len(broker.called()) - before; calls != 1 {
+			t.Errorf("email %d to %s: described %d times, want once", n, to, calls)
+		}
+		return got
+	}
+	if stage("bob@client.example") == agentcore.RecordedSentinel {
+		t.Fatal("an uncovered email went")
+	}
+	for range store.EmailGrantDailyLimit {
+		if stage("ann@client.example") != agentcore.RecordedSentinel {
+			t.Fatal("a covered email asked")
+		}
+	}
+	if ev := eventNamed(sink, "tool.action_recorded"); ev["card"] == nil {
+		t.Errorf("the receipt has no card: %v", ev)
+	}
+	if stage("ann@client.example") == agentcore.RecordedSentinel {
+		t.Error("the limit let one more go")
+	}
+}
+
+// lostCommitStore writes a receipt and then reports that it did not.
+type lostCommitStore struct {
+	chatStore
+	id string
+}
+
+func (s *lostCommitStore) ClaimEmailGrantSend(ctx context.Context, in store.EmailGrantSend) (*store.Approval, string, error) {
+	a, held, err := s.chatStore.ClaimEmailGrantSend(ctx, in)
+	if err != nil || a == nil {
+		return a, held, err
+	}
+	s.id = a.ID
+	return a, held, errors.New("connection reset")
+}
+
+// A receipt whose write reported an error may be there all the same. Its email
+// does not go, the card asks, and the row does not go on saying it is running
+// or count toward the day.
+func TestEmailGrant_AReceiptThatReportedAnError(t *testing.T) {
+	s := serverFixture(t)
+	seedUsers(t, s, grantUser)
+	st := s.concreteStore(t)
+	a, sink := grantStager(t, s)
+	allowEmails(t, st, a.conversationID, grantTool, address("ann@client.example"))
+	lost := &lostCommitStore{chatStore: a.store}
+	a.store = lost
+	if got, err := a.Stage(grantTool, "call-1", toArgs("ann@client.example")); err != nil || got == agentcore.RecordedSentinel {
+		t.Fatalf("Stage = %q, %v; want a card", got, err)
+	}
+	if eventNamed(sink, "tool.action_recorded") != nil || eventNamed(sink, "tool.approval_required") == nil {
+		t.Errorf("events %v, want only the card", sink.names)
+	}
+	row, err := st.GetApproval(context.Background(), grantUser, lost.id)
+	if err != nil || row.ResultText != store.RefusedRecordText(unwrittenRecordRefusal) || !row.IsErr.Bool {
+		t.Fatalf("the unwritten receipt reads %+v, %v", row, err)
+	}
+	a.store = lost.chatStore
+	for i := range store.EmailGrantDailyLimit {
+		if got, err := a.Stage(grantTool, fmt.Sprintf("later-%d", i), toArgs("ann@client.example")); err != nil || got != agentcore.RecordedSentinel {
+			t.Fatalf("email %d after it: Stage = %q, %v", i+1, got, err)
+		}
+	}
+}
+
 // Past the daily limit the card is back, and says why, live and on a reload.
 func TestEmailGrant_TheLimitBringsTheCardBack(t *testing.T) {
 	s := serverFixture(t)
@@ -455,7 +552,7 @@ func TestEmailGrant_WhatACardOffers(t *testing.T) {
 	offer := func(a store.Approval, owner string, connected bool) any {
 		return withEmailGrantOffer(map[string]any{}, &a, owner, func() bool { return connected })["email_grant_offer"]
 	}
-	want := map[string]any{"owner": grantUser, "addresses": []string{"ann@client.example", "bea@client.example"}, "reply_to": []string{"team@client.example"}}
+	want := map[string]any{"owner": grantUser, "addresses": []string{"ann@client.example", "bea@client.example"}, "domains": []string{"client.example"}, "reply_to": []string{"team@client.example"}}
 	if got := offer(row(nil), grantUser, false); !reflect.DeepEqual(got, want) {
 		t.Errorf("offer = %v, want %v", got, want)
 	}
@@ -466,6 +563,7 @@ func TestEmailGrant_WhatACardOffers(t *testing.T) {
 		"no connector recorded":       offer(row(func(a *store.Approval) { a.MCPServer = "" }), grantUser, false),
 		"the inline HTTP tools":       offer(row(func(a *store.Approval) { a.MCPServer = mcp.HTTPToolServerName }), grantUser, false),
 		"a custom sender":             offer(row(func(a *store.Approval) { a.ArgsJSON = `{"to":"x@y.example","from":"z@y.example"}` }), grantUser, false),
+		"a template sender":           offer(row(func(a *store.Approval) { a.ToolName = "mcp_ses_outbound_send_template_email" }), grantUser, false),
 		"a preview":                   offer(row(func(a *store.Approval) { a.ToolName = "preview_email" }), grantUser, false),
 	} {
 		if got != nil {
@@ -528,6 +626,11 @@ func TestEmailGrant_GivenWithSend(t *testing.T) {
 		"domain":  {toArgs("ann@client.example"), `{"approved":true,"email_grant":{"domains":["client.example"]}}`, []string{"domain client.example"}},
 		"edited": {toArgs("alcie@client.example"), `{"approved":true,"email_edits":{"to":"bea@client.example"},"email_grant":{"addresses":["bea@client.example"]}}`,
 			[]string{"address bea@client.example"}},
+		"private as staged": {`{"to_email":"ann@client.example","subject":"s","content":"c","private":true}`, `{"approved":true,"private":true,"email_grant":{"addresses":["ann@client.example"]}}`,
+			[]string{"address ann@client.example"}},
+		// The assistant's next email has the subject it wrote, not this one.
+		"subject edited to one a later email could not have": {toArgs("ann@client.example"), `{"approved":true,"email_edits":{"subject":"Numbers \u200d"},"email_grant":{"addresses":["ann@client.example"]}}`,
+			[]string{"address ann@client.example"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -565,6 +668,9 @@ func TestEmailGrant_RefusedChoices(t *testing.T) {
 		"null":                        {web, ann, `{"approved":true,"email_grant":null}`},
 		"an unknown field":            {web, ann, `{"approved":true,"email_grant":{"addresses":["ann@client.example"],"all":true}}`},
 		"the staged one, once edited": {web, ann, `{"approved":true,"email_edits":{"to":"bea@client.example"},"email_grant":{"addresses":["ann@client.example"]}}`},
+		"with Private ticked":         {web, ann, `{"approved":true,"private":true,"email_grant":{"addresses":["ann@client.example"]}}`},
+		"with Private unticked":       {web, `{"to_email":"ann@client.example","subject":"s","content":"c","private":true}`, `{"approved":true,"private":false,"email_grant":{"addresses":["ann@client.example"]}}`},
+		"a shared ending":             {web, toArgs("ann@github.io"), `{"approved":true,"email_grant":{"domains":["github.io"]}}`},
 		"a display name":              {web, toArgs("Ann <ann@client.example>"), choice},
 	} {
 		t.Run(name, func(t *testing.T) {

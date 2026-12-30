@@ -136,7 +136,7 @@ func (s *Store) TransferConversation(ctx context.Context, ownerEmail, convID, to
 	}
 
 	// "Don't ask again" was the previous owner's.
-	if err := dropChatEmailGrantsTx(ctx, tx, convID); err != nil {
+	if _, err := dropChatEmailGrantsTx(ctx, tx, convID); err != nil {
 		return nil, err
 	}
 

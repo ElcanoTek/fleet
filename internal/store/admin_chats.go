@@ -1301,7 +1301,7 @@ func (s *Store) AdminRestoreChat(ctx context.Context, convID string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("%w: this chat is not in the recycle bin", ErrAdminChatNotAllowed)
 	}
-	if err := dropChatEmailGrantsTx(ctx, tx, convID); err != nil {
+	if _, err := dropChatEmailGrantsTx(ctx, tx, convID); err != nil {
 		return err
 	}
 	return tx.Commit()

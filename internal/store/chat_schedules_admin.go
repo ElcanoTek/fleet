@@ -349,8 +349,17 @@ func (s *Store) AdminSetChatSchedulePrompt(ctx context.Context, in AdminChatSche
 			return before, after, err
 		}
 		// "Don't ask again" was the owner's word about their own patrol.
-		if err := dropChatEmailGrantsTx(ctx, tx, convID); err != nil {
+		ended, err := dropChatEmailGrantsTx(ctx, tx, convID)
+		if err != nil {
 			return before, after, err
+		}
+		if ended {
+			// Written whatever the operator chose for in.Notice: the owner
+			// has to learn why their emails ask again.
+			if err := s.appendNoticeTx(ctx, tx, convID, NoticeEmailGrantsEnded,
+				"Emails in this chat ask again before they are sent. An administrator changed the instructions of a patrol here, and that ended the choices you made not to be asked."); err != nil {
+				return before, after, err
+			}
 		}
 	}
 	// Runs already delivered into the chat's queue are counted, not written:

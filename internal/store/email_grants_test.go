@@ -203,6 +203,20 @@ func TestEmailGrantDailyLimit(t *testing.T) {
 	if went != 1 || heldBack != 3 {
 		t.Fatalf("at the limit %d went and %d were held, want 1 and 3", went, heldBack)
 	}
+	// One that was refused before it ran did not go, and makes room.
+	var id string
+	if err := s.db.QueryRowContext(ctx, `SELECT id FROM chat.approvals WHERE email_grant_json IS NOT NULL LIMIT 1`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.SetApprovalRecordRefused(ctx, grantOwner, id, "the turn ended"); err != nil || !ok {
+		t.Fatalf("refuse: %v, %v", ok, err)
+	}
+	if !sends(t, s, grantSend(convID, "ann@client.example")) {
+		t.Fatal("still held after one was refused")
+	}
+	if a, held, err := s.ClaimEmailGrantSend(ctx, grantSend(convID, "ann@client.example")); a != nil || held != EmailGrantHeldLimit || err != nil {
+		t.Fatalf("a refused email made room for more than one: %v, %q, %v", a, held, err)
+	}
 	// An email the grants do not cover is not told about the limit.
 	if a, held, err := s.ClaimEmailGrantSend(ctx, grantSend(convID, "bob@client.example")); a != nil || held != "" || err != nil {
 		t.Fatalf("uncovered = %v, %q, %v", a, held, err)
@@ -250,6 +264,16 @@ func TestEmailGrantOnlyTheOwnerChooses(t *testing.T) {
 	}
 }
 
+func rewritePatrol(ctx context.Context, s *Store, convID string) error {
+	sc, err := s.CreateChatSchedule(ctx, ChatScheduleInput{ConversationID: convID, UserEmail: grantOwner, Title: "t",
+		Prompt: "old", CronExpr: "0 9 * * *", Timezone: "UTC"})
+	if err != nil {
+		return err
+	}
+	_, _, err = s.AdminSetChatSchedulePrompt(ctx, AdminChatSchedulePromptEdit{ID: sc.ID, ExpectSHA256: PromptSHA256("old"), Prompt: "new"})
+	return err
+}
+
 // A grant ends with the owner, the account and the chat, and a branch starts
 // without any.
 func TestEmailGrantEnds(t *testing.T) {
@@ -291,15 +315,7 @@ func TestEmailGrantEnds(t *testing.T) {
 			_, err := s.db.ExecContext(ctx, `UPDATE core.users SET enabled = FALSE WHERE email = $1`, grantOwner)
 			return err
 		},
-		"an administrator rewrote a patrol": func(ctx context.Context, s *Store, convID string) error {
-			sc, err := s.CreateChatSchedule(ctx, ChatScheduleInput{ConversationID: convID, UserEmail: grantOwner, Title: "t",
-				Prompt: "old", CronExpr: "0 9 * * *", Timezone: "UTC"})
-			if err != nil {
-				return err
-			}
-			_, _, err = s.AdminSetChatSchedulePrompt(ctx, AdminChatSchedulePromptEdit{ID: sc.ID, ExpectSHA256: PromptSHA256("old"), Prompt: "new"})
-			return err
-		},
+		"an administrator rewrote a patrol": rewritePatrol,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -315,6 +331,30 @@ func TestEmailGrantEnds(t *testing.T) {
 				t.Errorf("still listed: %v", got)
 			}
 		})
+	}
+	// The owner did not ask for that last one, so the chat tells them, once,
+	// and only when there was something to end.
+	for _, had := range []bool{true, false} {
+		s, convID := grantStore(t)
+		if had {
+			allow(t, s, convID, false, ann())
+		}
+		if err := rewritePatrol(context.Background(), s, convID); err != nil {
+			t.Fatal(err)
+		}
+		history, err := s.LoadHistory(context.Background(), convID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		notices := 0
+		for _, e := range history {
+			if e.Type == agent.EntryTypeNotice && strings.Contains(string(e.Content), NoticeEmailGrantsEnded) {
+				notices++
+			}
+		}
+		if (notices == 1) != had || notices > 1 {
+			t.Errorf("with grants %v: %d notices", had, notices)
+		}
 	}
 	s, convID := grantStore(t)
 	ctx := context.Background()

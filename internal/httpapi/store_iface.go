@@ -324,6 +324,7 @@ type chatStore interface {
 	// recipients in one write, let a covered email go with its receipt, note
 	// on a card why one did not, and the person's own list.
 	ClaimApprovalWithEmailGrant(ctx context.Context, userEmail, approvalID, resultText, emailEditJSON string, private *bool, choice store.EmailGrantChoice) (bool, error)
+	EmailGrantsCover(ctx context.Context, in store.EmailGrantSend) (bool, error)
 	ClaimEmailGrantSend(ctx context.Context, in store.EmailGrantSend) (*store.Approval, string, error)
 	SetApprovalEmailGrantHeld(ctx context.Context, userEmail, approvalID, held string) (bool, error)
 	ListEmailGrants(ctx context.Context, userEmail string) ([]store.EmailGrant, error)

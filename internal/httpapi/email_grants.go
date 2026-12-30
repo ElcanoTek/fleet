@@ -24,6 +24,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/pgtext"
 	"github.com/ElcanoTek/fleet/internal/safe"
 	"github.com/ElcanoTek/fleet/internal/store"
+	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
 // maxEmailGrantEntries bounds one card's choice.
@@ -58,10 +59,11 @@ func steerFromPerson(row store.InputQueueRow) bool {
 }
 
 // emailGrantTool reports a tool a grant can cover: an outbound email sender of
-// one of the bundle's MCP servers. Not one the bundle keeps to a decision per
-// call or out of unattended use; both lists outrank a person's choice.
+// one of the bundle's MCP servers. Not a template sender: its card shows
+// arguments, not the email. Not one the bundle keeps to a decision per call or
+// out of unattended use; both lists outrank a person's choice.
 func emailGrantTool(toolName, server string) bool {
-	return strings.HasPrefix(toolName, "mcp_") && agentcore.IsOutboundEmailTool(toolName) &&
+	return strings.HasPrefix(toolName, "mcp_") && agentcore.IsOutboundEmailTool(toolName) && tools.IsEmailToolName(toolName) &&
 		server != "" && server != mcp.HTTPToolServerName && server != mcp.A2AToolServerName &&
 		agentcore.SessionApprovalAllowed(toolName) && !agentcore.AutonomousBlocked(toolName)
 }
@@ -75,7 +77,10 @@ func emailGrantTool(toolName, server string) bool {
 // callInput is what the model wrote and what the connector is sent from;
 // rawInput is what a card would show. Both are read, and must agree on who
 // the email goes to.
-func (a *approvalStager) tryEmailGrant(toolName, toolCallID, callInput, rawInput string) (went bool, held string) {
+//
+// describe is the tool's card describer (describeApproval), asked only once a
+// grant covers the email; its answer is kept for the card that may follow.
+func (a *approvalStager) tryEmailGrant(toolName, toolCallID, callInput, rawInput string, describe func() (string, *ApprovalCardRefusal)) (went bool, held string) {
 	if a.store == nil || a.mayUseEmailGrants == nil || !a.mayUseEmailGrants() || a.adminTurn() ||
 		!pgtext.SameEmail(a.userEmail, a.convOwnerEmail()) || a.isDynamicRemoteServerTool(toolName) {
 		return false, ""
@@ -92,18 +97,31 @@ func (a *approvalStager) tryEmailGrant(toolName, toolCallID, callInput, rawInput
 	if !ok || !slices.Equal(asked.Recipients, email.Recipients) || !slices.Equal(asked.ReplyTo, email.ReplyTo) || asked.Private != email.Private {
 		return false, ""
 	}
-	cardJSON, _, refusal := a.describeApproval(toolName, rawInput)
+	result := store.NotifyRecordRunningPrefix + ": you chose not to be asked again for these recipients in this chat."
+	send := store.EmailGrantSend{
+		ConversationID: a.conversationID, UserEmail: a.userEmail,
+		ToolName: toolName, ToolCallID: toolCallID, ArgsJSON: rawInput,
+		Seat: seat, Email: email, ResultText: result, ExpiresAt: a.expiryUnixFor(toolName),
+	}
+	covered, err := a.store.EmailGrantsCover(a.ctx, send)
+	if err != nil {
+		a.logAutonomousRecordFailure("email grant check failed; asking with a card", toolName, err)
+	}
+	if err != nil || !covered {
+		return false, ""
+	}
+	cardJSON, refusal := describe()
 	if refusal != nil {
 		// Staging answers it: nothing is sent and the model hears why.
 		return false, ""
 	}
-	result := store.NotifyRecordRunningPrefix + ": you chose not to be asked again for these recipients in this chat."
-	approval, held, err := a.store.ClaimEmailGrantSend(a.ctx, store.EmailGrantSend{
-		ConversationID: a.conversationID, UserEmail: a.userEmail,
-		ToolName: toolName, ToolCallID: toolCallID, ArgsJSON: rawInput,
-		Seat: seat, Email: email, ResultText: result, CardJSON: cardJSON, ExpiresAt: a.expiryUnixFor(toolName),
-	})
+	send.CardJSON = cardJSON
+	approval, held, err := a.store.ClaimEmailGrantSend(a.ctx, send)
 	if err != nil {
+		if approval != nil {
+			// The write may have gone through although it reported an error.
+			a.abandonRecord(toolName, approval.ID, err)
+		}
 		a.logAutonomousRecordFailure("email grant check failed; asking with a card", toolName, err)
 		return false, ""
 	}
@@ -166,6 +184,7 @@ func withEmailGrantOffer(payload map[string]any, a *store.Approval, owner string
 	payload["email_grant_offer"] = map[string]any{
 		"owner":     self,
 		"addresses": email.Others(owner),
+		"domains":   emailgrant.OwnDomains(email.Others(owner)),
 		"reply_to":  emailgrant.Email{Recipients: email.ReplyTo}.Others(owner),
 	}
 	return payload
@@ -231,8 +250,11 @@ func checkEmailGrantRequest(req approvalRequest) error {
 }
 
 // requestedEmailGrant is the choice to store with this approval, or nil. It is
-// checked against the email as it will be sent, the person's edits included,
-// so nobody the card did not show can be allowed.
+// checked against the recipients the email will have, the person's edits
+// included, so nobody the card did not show can be allowed. The rest is read
+// as staged: the assistant's next email starts from that, not from the edits,
+// and a choice that could never let it go is refused rather than stored. So is
+// one made with the Private box changed.
 func (s *Server) requestedEmailGrant(ctx context.Context, a *store.Approval, req approvalRequest, edit *store.ApprovalEmailEdit, owner string) (*store.EmailGrantChoice, error) {
 	if !req.EmailGrant.present {
 		return nil, nil
@@ -253,6 +275,15 @@ func (s *Server) requestedEmailGrant(ctx context.Context, a *store.Approval, req
 		if err != nil {
 			return nil, err
 		}
+		var staged map[string]any
+		if err := decodeJSONNumbers([]byte(a.ArgsJSON), &staged); err != nil {
+			return nil, err
+		}
+		for _, name := range []string{store.EmailArgSubject, store.EmailArgBody} {
+			if v, ok := staged[name]; ok {
+				args[name] = v
+			}
+		}
 		raw, err := json.Marshal(args)
 		if err != nil {
 			return nil, err
@@ -260,7 +291,7 @@ func (s *Server) requestedEmailGrant(ctx context.Context, a *store.Approval, req
 		argsJSON = string(raw)
 	}
 	email, ok := emailgrant.Parse(argsJSON)
-	if !ok || !email.CheckChoice(req.EmailGrant.entries, owner) {
+	if !ok || !email.CheckChoice(req.EmailGrant.entries, owner) || (req.Private != nil && *req.Private != email.Private) {
 		return nil, refused
 	}
 	for _, e := range req.EmailGrant.entries {
@@ -268,11 +299,7 @@ func (s *Server) requestedEmailGrant(ctx context.Context, a *store.Approval, req
 			return nil, refused
 		}
 	}
-	choice := &store.EmailGrantChoice{Entries: req.EmailGrant.entries, Private: email.Private}
-	if req.Private != nil {
-		choice.Private = *req.Private
-	}
-	return choice, nil
+	return &store.EmailGrantChoice{Entries: req.EmailGrant.entries, Private: email.Private}, nil
 }
 
 // claimApprovedWithGrant claims an email card with the person's "Don't ask
