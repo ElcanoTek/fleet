@@ -20,6 +20,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -53,6 +54,7 @@ type validateOptions struct {
 	skipNetworkChecks bool
 	jsonOutput        bool
 	retiredOnly       bool
+	bootBundle        bool
 }
 
 // exitRetiredRefs is `validate-config --retired-only`'s exit code when the
@@ -106,6 +108,9 @@ func runValidateConfig(args []string) int {
 	if opts.retiredOnly {
 		return runRetiredOnly(os.Stdout, opts.bundlePath)
 	}
+	if opts.bootBundle {
+		return runBootBundle(os.Stdout, opts.bundlePath)
+	}
 	if strings.TrimSpace(opts.bundlePath) != "" {
 		_ = os.Setenv(clientconfig.EnvDir, opts.bundlePath)
 	}
@@ -135,6 +140,7 @@ func newValidateFlagSet(opts *validateOptions) *flag.FlagSet {
 	fs.BoolVar(&opts.skipNetworkChecks, "skip-network-checks", false, "skip the DB live probe, MCP HTTP ping, and OpenRouter key check (CI with no outbound access)")
 	fs.BoolVar(&opts.jsonOutput, "json", false, "emit the report as JSON for CI parsing")
 	fs.BoolVar(&opts.retiredOnly, "retired-only", false, "only scan the bundle for removed variables (CHAT_/CUTLASS_ spellings, ADR-0106; the service token, ADR-0108), read-only; exit 7 when it uses any (fleet update's pre-install check)")
+	fs.BoolVar(&opts.bootBundle, "boot-bundle", false, "only check that this release starts with the bundle: read-only, no network, no database; exit 8 when it does not, 9 when only its LLM providers cannot be built (fleet update's check of a bundle commit, ADR-0139)")
 	return fs
 }
 
@@ -1720,6 +1726,67 @@ func checkSandbox(ctx context.Context, cfg *config.Config, bundle *clientconfig.
 	return res
 }
 
+// kubernetesSettings are the parsed scheduling values of the kubernetes
+// sandbox backend.
+type kubernetesSettings struct {
+	nodeSelector map[string]string
+	tolerations  []sandbox.K8sToleration
+	docsInImage  bool
+}
+
+// parseKubernetesSandbox is the part of the kubernetes check that asks nothing
+// of the cluster: the podman-only knobs are unset, an image is named and the
+// scheduling values parse. Shared by checkKubernetesSandbox and --boot-bundle.
+func parseKubernetesSandbox(cfg *config.Config) (kubernetesSettings, error) {
+	var out kubernetesSettings
+	if rt := cfg.SandboxRuntime; rt != "" {
+		return out, fmt.Errorf("FLEET_SANDBOX_RUNTIME=%q has no effect under the kubernetes backend — use FLEET_SANDBOX_K8S_RUNTIME_CLASS", rt)
+	}
+	// Boot refuses this knob too (internal/agent/manager.go, buildKubernetesSandboxPool).
+	// It is read straight from the environment there — there is no config field for
+	// the podman profile — so mirror that rather than inventing one, otherwise
+	// validate-config reports OK on a config that cannot start.
+	if v := strings.TrimSpace(envreg.Get("FLEET_SANDBOX_SECCOMP_PROFILE")); v != "" {
+		return out, fmt.Errorf("FLEET_SANDBOX_SECCOMP_PROFILE=%q has no effect under the kubernetes backend — install the profile on the sandbox nodes and use FLEET_SANDBOX_K8S_SECCOMP_PROFILE", v)
+	}
+	if cfg.DefaultNetworkMode == sandbox.NetworkModeAllowlisted {
+		return out, errors.New("FLEET_DEFAULT_NETWORK_MODE=allowlisted is not supported under the kubernetes backend (the host egress proxy is unreachable from pods) — use lockdown or open")
+	}
+	// Boot refuses a pids ceiling too: a Pod spec has no per-pod pids limit, so
+	// the knob would read as containment while imposing none. Reported here so
+	// an operator sees it BEFORE the upgrade that starts refusing it.
+	if cfg.SandboxPids > 0 {
+		return out, fmt.Errorf("FLEET_SANDBOX_PIDS=%d has no effect under the kubernetes backend (a Pod spec has no per-pod pids limit) — set the kubelet's podPidsLimit on the sandbox nodes and unset this knob", cfg.SandboxPids)
+	}
+	if strings.TrimSpace(cfg.SandboxImage) == "" {
+		return out, errors.New("no sandbox image resolved (set FLEET_SANDBOX_IMAGE or the bundle manifest's sandbox.image — kubernetes nodes cannot consume a build-on-box tag)")
+	}
+	// The same fail-closed parse as the boot path's pool build: the resolver
+	// already canonicalized any manifest value into the env string form.
+	if strings.TrimSpace(cfg.SandboxK8sNodeSelector) != "" {
+		parsed, err := sandbox.ParseK8sNodeSelector(cfg.SandboxK8sNodeSelector)
+		if err != nil {
+			return out, fmt.Errorf("FLEET_SANDBOX_K8S_NODE_SELECTOR: %w", err)
+		}
+		out.nodeSelector = parsed
+	}
+	if strings.TrimSpace(cfg.SandboxK8sTolerations) != "" {
+		parsed, err := sandbox.ParseK8sTolerations(cfg.SandboxK8sTolerations)
+		if err != nil {
+			return out, fmt.Errorf("FLEET_SANDBOX_K8S_TOLERATIONS: %w", err)
+		}
+		out.tolerations = parsed
+	}
+	if strings.TrimSpace(cfg.SandboxK8sBundleDocsInImage) != "" {
+		parsed, err := sandbox.ParseK8sBundleDocsInImage(cfg.SandboxK8sBundleDocsInImage)
+		if err != nil {
+			return out, fmt.Errorf("FLEET_SANDBOX_K8S_BUNDLE_DOCS_IN_IMAGE: %w", err)
+		}
+		out.docsInImage = parsed
+	}
+	return out, nil
+}
+
 // checkKubernetesSandbox validates the kubernetes sandbox backend: the image
 // ref resolves, the podman-only knobs are unset, and the boot preflight's
 // cluster checks pass. Image PRESENCE is not checked — pulls happen on the
@@ -1727,71 +1794,13 @@ func checkSandbox(ctx context.Context, cfg *config.Config, bundle *clientconfig.
 // fast at the first pod start instead. cfg is already resolved against the
 // bundle (agent.ApplyBundleSandbox), exactly as boot resolves it.
 func checkKubernetesSandbox(ctx context.Context, res checkResult, cfg *config.Config) checkResult {
-	if rt := cfg.SandboxRuntime; rt != "" {
+	settings, err := parseKubernetesSandbox(cfg)
+	if err != nil {
 		res.Status = statusFail
-		res.Detail = fmt.Sprintf("FLEET_SANDBOX_RUNTIME=%q has no effect under the kubernetes backend — use FLEET_SANDBOX_K8S_RUNTIME_CLASS", rt)
-		return res
-	}
-	// Boot refuses this knob too (internal/agent/manager.go, buildKubernetesSandboxPool).
-	// It is read straight from the environment there — there is no config field for
-	// the podman profile — so mirror that rather than inventing one, otherwise
-	// validate-config reports OK on a config that cannot start.
-	if v := strings.TrimSpace(envreg.Get("FLEET_SANDBOX_SECCOMP_PROFILE")); v != "" {
-		res.Status = statusFail
-		res.Detail = fmt.Sprintf("FLEET_SANDBOX_SECCOMP_PROFILE=%q has no effect under the kubernetes backend — install the profile on the sandbox nodes and use FLEET_SANDBOX_K8S_SECCOMP_PROFILE", v)
-		return res
-	}
-	if cfg.DefaultNetworkMode == sandbox.NetworkModeAllowlisted {
-		res.Status = statusFail
-		res.Detail = "FLEET_DEFAULT_NETWORK_MODE=allowlisted is not supported under the kubernetes backend (the host egress proxy is unreachable from pods) — use lockdown or open"
-		return res
-	}
-	// Boot refuses a pids ceiling too: a Pod spec has no per-pod pids limit, so
-	// the knob would read as containment while imposing none. Reported here so
-	// an operator sees it BEFORE the upgrade that starts refusing it.
-	if cfg.SandboxPids > 0 {
-		res.Status = statusFail
-		res.Detail = fmt.Sprintf("FLEET_SANDBOX_PIDS=%d has no effect under the kubernetes backend (a Pod spec has no per-pod pids limit) — set the kubelet's podPidsLimit on the sandbox nodes and unset this knob", cfg.SandboxPids)
+		res.Detail = err.Error()
 		return res
 	}
 	image := strings.TrimSpace(cfg.SandboxImage)
-	if image == "" {
-		res.Status = statusFail
-		res.Detail = "no sandbox image resolved (set FLEET_SANDBOX_IMAGE or the bundle manifest's sandbox.image — kubernetes nodes cannot consume a build-on-box tag)"
-		return res
-	}
-	// The same fail-closed parse as the boot path's pool build: the resolver
-	// already canonicalized any manifest value into the env string form.
-	var nodeSelector map[string]string
-	if strings.TrimSpace(cfg.SandboxK8sNodeSelector) != "" {
-		parsed, err := sandbox.ParseK8sNodeSelector(cfg.SandboxK8sNodeSelector)
-		if err != nil {
-			res.Status = statusFail
-			res.Detail = "FLEET_SANDBOX_K8S_NODE_SELECTOR: " + err.Error()
-			return res
-		}
-		nodeSelector = parsed
-	}
-	var tolerations []sandbox.K8sToleration
-	if strings.TrimSpace(cfg.SandboxK8sTolerations) != "" {
-		parsed, err := sandbox.ParseK8sTolerations(cfg.SandboxK8sTolerations)
-		if err != nil {
-			res.Status = statusFail
-			res.Detail = "FLEET_SANDBOX_K8S_TOLERATIONS: " + err.Error()
-			return res
-		}
-		tolerations = parsed
-	}
-	docsInImage := false
-	if strings.TrimSpace(cfg.SandboxK8sBundleDocsInImage) != "" {
-		parsed, err := sandbox.ParseK8sBundleDocsInImage(cfg.SandboxK8sBundleDocsInImage)
-		if err != nil {
-			res.Status = statusFail
-			res.Detail = "FLEET_SANDBOX_K8S_BUNDLE_DOCS_IN_IMAGE: " + err.Error()
-			return res
-		}
-		docsInImage = parsed
-	}
 	backend, err := sandbox.NewKubernetesBackend(sandbox.KubernetesConfig{
 		Namespace:                      cfg.SandboxK8sNamespace,
 		WorkspaceClaim:                 cfg.SandboxK8sWorkspaceClaim,
@@ -1804,8 +1813,8 @@ func checkKubernetesSandbox(ctx context.Context, res checkResult, cfg *config.Co
 		OpenEgressPolicyName:           cfg.SandboxK8sOpenEgressPolicy,
 		DefaultNetworkMode:             cfg.DefaultNetworkMode,
 		UnrestrictedEgressAcknowledged: cfg.SandboxK8sOpenEgressAcknowledged,
-		NodeSelector:                   nodeSelector,
-		Tolerations:                    tolerations,
+		NodeSelector:                   settings.nodeSelector,
+		Tolerations:                    settings.tolerations,
 	})
 	if err != nil {
 		res.Status = statusFail
@@ -1821,7 +1830,7 @@ func checkKubernetesSandbox(ctx context.Context, res checkResult, cfg *config.Co
 	// bundle-doc reads are the one behavior an operator cannot infer from the
 	// cluster state this check just proved, so it is reported either way.
 	docs := "bundle docs NOT in the sandbox image — in-sandbox protocol/persona reads will not resolve (skills are staged into the workspace)"
-	if docsInImage {
+	if settings.docsInImage {
 		docs = "bundle docs declared present in the sandbox image (unverifiable here — a wrong declaration reads as not-found)"
 	}
 	res.Detail = fmt.Sprintf("kubernetes backend ok; image %q, sandbox namespace %q (image pullability is checked at first pod start); %s", image, backend.Namespace(), docs)
