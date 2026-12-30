@@ -6603,7 +6603,7 @@
   "ok\u0004check": "通过",
   "ok\u0004step": "正常",
   "old_endpoint, endpoint and keys (auth, p256dh) are required": "old_endpoint、endpoint 及 keys（auth、p256dh）均为必填项",
-  "older_than_days must be at least 1": "older_than_days 必须至少为 1",
+  "older_than_days must be between 1 and {0}": "older_than_days 必须介于 1 和 {0} 之间",
   "on": "开启",
   "on day {0} through {1} of the month": "每月 {0} 日至 {1} 日",
   "on day-of-month {0}": "每月第 {0} 日",

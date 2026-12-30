@@ -6603,7 +6603,7 @@
   "ok\u0004check": "correta",
   "ok\u0004step": "correto",
   "old_endpoint, endpoint and keys (auth, p256dh) are required": "São necessários old_endpoint, endpoint e as chaves (auth, p256dh)",
-  "older_than_days must be at least 1": "older_than_days deve ser pelo menos 1",
+  "older_than_days must be between 1 and {0}": "older_than_days deve estar entre 1 e {0}",
   "on": "ativado",
   "on day {0} through {1} of the month": "do dia {0} ao dia {1} de cada mês",
   "on day-of-month {0}": "no dia do mês {0}",

@@ -6603,7 +6603,7 @@
   "ok\u0004check": "תקינה",
   "ok\u0004step": "תקין",
   "old_endpoint, endpoint and keys (auth, p256dh) are required": "נדרשים old_endpoint, endpoint והמפתחות (auth, p256dh)",
-  "older_than_days must be at least 1": "older_than_days חייב להיות לפחות 1",
+  "older_than_days must be between 1 and {0}": "older_than_days חייב להיות בין 1 ל-{0}",
   "on": "מופעל",
   "on day {0} through {1} of the month": "מיום {0} עד {1} בחודש",
   "on day-of-month {0}": "ביום {0} בחודש",

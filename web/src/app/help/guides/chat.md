@@ -2209,6 +2209,13 @@ while it asks.
 > a conversation are kept for as long as the conversation is; a file you
 > attach but never send is removed after the same period. Nothing is sent by
 > email, and a deleted conversation cannot be brought back.
+>
+> An administrator can also free disk space at once under **Settings → Admin →
+> Server → Storage**: **Delete old data** removes the temporary conversations
+> (and, with **Delete old uploaded files**, the unused uploads) idle for longer
+> than the **Cutoff** in days. Pinned, archived, shared and project
+> conversations are kept, as above. The cutoff is a whole number of days from
+> 1 to 36,500 (100 years); a larger number typed there becomes 36,500.
 
 ### Ordering your chats
 

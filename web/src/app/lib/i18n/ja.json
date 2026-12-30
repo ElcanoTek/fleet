@@ -6603,7 +6603,7 @@
   "ok\u0004check": "正常",
   "ok\u0004step": "正常",
   "old_endpoint, endpoint and keys (auth, p256dh) are required": "old_endpoint、endpoint、および keys（auth、p256dh）が必要です",
-  "older_than_days must be at least 1": "older_than_days は 1 以上である必要があります",
+  "older_than_days must be between 1 and {0}": "older_than_days は 1 から {0} の範囲である必要があります",
   "on": "オン",
   "on day {0} through {1} of the month": "毎月 {0} 日から {1} 日まで",
   "on day-of-month {0}": "毎月 {0} 日",

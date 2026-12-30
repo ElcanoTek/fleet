@@ -441,7 +441,6 @@
     "notification settings unavailable",
     "offset must be a non-negative integer",
     "old_endpoint, endpoint and keys (auth, p256dh) are required",
-    "older_than_days must be at least 1",
     "one or more conversation IDs not owned by caller",
     "only the author or the project owner can change this team learning",
     "only the conversation owner can change multiplayer settings",
@@ -3072,6 +3071,12 @@
       "message": "not the result card schema: {0}",
       "fields": [
         "%w"
+      ]
+    },
+    {
+      "message": "older_than_days must be between 1 and {0}",
+      "fields": [
+        "%d"
       ]
     },
     {
