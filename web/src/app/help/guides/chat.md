@@ -864,6 +864,9 @@ anything.
   the other statuses as they are.
 - **Projects you used last first** orders **Projects** by your own latest
   activity. Turn it off for the ones edited last first.
+- **Project chats in Chats too** also lists your chats that are in a project
+  in **Chats**, by date with the others and with the project's name in front.
+  They stay under their project as well. It is off until you turn it on.
 - **Density** is **Comfortable** or **Compact**, as in the short panel.
 
 **Move to the top**, in the menu of a chat, a project or a teammate's chat,

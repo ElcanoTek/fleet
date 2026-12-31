@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { ConversationSidebar } from "./ConversationSidebar";
 import { DEFAULT_BRANDING } from "@/app/lib/useClientConfig";
 import type { ConversationSummary, ServerConfig } from "./chat-experience";
@@ -525,6 +526,82 @@ describe("ConversationSidebar — the project order changed", () => {
     await show([idle, busy], [chat]);
     expect(screen.queryByTestId(NOTICE)).toBeNull();
     expect(names()).toEqual(["Renamed today", "In use"]);
+  });
+});
+
+// The opt-in "Project chats in Chats too" (docs/SIDEBAR.md).
+describe("ConversationSidebar — project chats in Chats too", () => {
+  const chats = [
+    { id: "loose", title: "Budget", updated_at: 300 },
+    { id: "filed", title: "Pacing", updated_at: 400, project_id: "p-mine" },
+    { id: "pinned", title: "Naming", updated_at: 200, project_id: "p-mine", pinned: true },
+  ];
+  const load = async (layout: object) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input).startsWith("/api/sidebar")
+          ? new Response(JSON.stringify({ layout, rev: 1 }), { status: 200 })
+          : new Response("{}", { status: 200 }),
+      ),
+    );
+    await act(async () => {
+      await loadSidebar();
+    });
+  };
+  const section = (id: string) => screen.getByTestId(id);
+  const rowsIn = (el: HTMLElement) =>
+    [...el.querySelectorAll("[data-conversation-id] [data-rail-row]")].map((r) => r.textContent);
+  const rowOf = (el: HTMLElement, id: string) => el.querySelector<HTMLElement>(`[data-conversation-id="${id}"]`)!;
+  const show = (extra: Record<string, unknown> = {}) =>
+    renderSidebar({ projects: [PERSONAL_PROJECT], conversations: chats, ...extra });
+
+  it("is off until asked for", async () => {
+    await load(BUILTIN_LAYOUT);
+    show();
+    expect(rowsIn(section("chats-section"))).toEqual(["Budget"]);
+  });
+
+  it("lists them among the others, with the project's name in front, and under the project still", async () => {
+    await load({ ...BUILTIN_LAYOUT, project_chats: true });
+    show();
+    expect(rowsIn(section("chats-section"))).toEqual(["Scratch › Pacing", "Budget", "Scratch › Naming"]);
+    expandProject("Scratch", 2);
+    expect(rowsIn(section("projects-section"))).toEqual(["Pacing", "Naming"]);
+  });
+
+  it("walks, marks and renames the row in Chats, once", async () => {
+    await load({ ...BUILTIN_LAYOUT, project_chats: true });
+    // The page's `r` shortcut: a signal that arrives after the sidebar is up.
+    const WithRename = (props: Parameters<typeof ConversationSidebar>[0]) => {
+      const [nonce, setNonce] = useState(0);
+      return (
+        <>
+          <button type="button" onClick={() => setNonce(1)}>
+            press r
+          </button>
+          <ConversationSidebar {...props} renameSignal={nonce ? { id: "filed", nonce } : null} />
+        </>
+      );
+    };
+    renderSidebar({ projects: [PERSONAL_PROJECT], conversations: chats, focusedConversationId: "filed" }, WithRename);
+    expandProject("Scratch", 2);
+    const walked = [...document.querySelectorAll<HTMLElement>("[data-own-row]")].map((r) => r.dataset.conversationId);
+    expect(walked).toEqual(["filed", "loose", "pinned"]);
+    expect(rowOf(section("chats-section"), "filed")).toHaveAttribute("data-focused", "true");
+    expect(rowOf(section("projects-section"), "filed")).not.toHaveAttribute("data-focused");
+    fireEvent.click(screen.getByRole("button", { name: "press r" }));
+    expect(screen.getAllByRole("textbox", { name: "Rename Pacing" })).toHaveLength(1);
+    expect(within(section("chats-section")).getByRole("textbox", { name: "Rename Pacing" })).toBeTruthy();
+  });
+
+  it("with Chats folded, the project's row is walked and marked again", async () => {
+    await load({ ...BUILTIN_LAYOUT, project_chats: true });
+    show({ focusedConversationId: "filed" });
+    expandProject("Scratch", 2);
+    fireEvent.click(within(section("chats-section")).getByRole("button", { name: "Chats" }));
+    expect(rowOf(section("projects-section"), "filed")).toHaveAttribute("data-focused", "true");
+    expect(rowOf(section("projects-section"), "filed")).toHaveAttribute("data-own-row");
   });
 });
 

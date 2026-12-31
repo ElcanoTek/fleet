@@ -187,6 +187,14 @@ describe("visibleConversationOrder", () => {
     expect(order.map((c) => c.title)).not.toContain("Project chat");
   });
 
+  it("lists project conversations with the others when they are in Chats too", () => {
+    const order = visibleConversationOrder({
+      all, filtered: all, filtering: false, knownProjectIds: new Set(["p1"]), projectChats: true,
+    });
+    // Pinned never lists a filed chat, so a pinned one is in Chats as well.
+    expect(order.map((c) => c.title)).toEqual(["Pinned loose", "Project chat", "Recent loose"]);
+  });
+
   it("returns the filtered list verbatim (including project rows) when filtering", () => {
     const filtered = filterConversations(all, { query: "project" });
     expect(

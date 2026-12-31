@@ -273,6 +273,16 @@ describe("Customize — Lists", () => {
     expect(latest.dates_off).toBeUndefined();
   });
 
+  it("adds project chats to Chats only when asked", () => {
+    render(<Editor start={BUILTIN_LAYOUT} />);
+    const both = screen.getByRole("switch", { name: "Project chats in Chats too" });
+    expect(both).not.toBeChecked();
+    fireEvent.click(both);
+    expect(latest.project_chats).toBe(true);
+    fireEvent.click(both);
+    expect(latest.project_chats).toBeUndefined();
+  });
+
   it("marks finished replies Ready, with a switch", () => {
     render(<Editor start={BUILTIN_LAYOUT} />);
     const ready = screen.getByRole("switch", { name: "Ready on finished replies" });
