@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 // ScrollRegion is a box that scrolls when its content does not fit: sideways
 // (axis "x": a code block's long line, a many-column table) or down (axis
-// "y": a list in a dialog whose height is capped). While it overflows it is a
+// "y": a list in a dialog whose height is capped), or either way (axis "both":
+// a table that fills its panel). While it overflows it is a
 // keyboard stop with a name, so the hidden part can be reached with the arrow
 // keys (axe scrollable-region-focusable: a box that scrolls and holds nothing
 // a keyboard can reach is out of a keyboard user's reach); while everything
@@ -24,7 +25,7 @@ export function ScrollRegion({
   // check reruns when the box or its first child resizes, and a capped box
   // resizes whenever its content crosses the cap. A box of fixed height
   // would miss content that changes after its first child.
-  axis?: "x" | "y";
+  axis?: "x" | "y" | "both";
   className: string;
   label: string;
   testId?: string;
@@ -39,7 +40,7 @@ export function ScrollRegion({
     if (!el) return;
     const check = () =>
       setOverflows(
-        axis === "x" ? el.scrollWidth > el.clientWidth + 1 : el.scrollHeight > el.clientHeight + 1,
+        (axis !== "y" && el.scrollWidth > el.clientWidth + 1) || (axis !== "x" && el.scrollHeight > el.clientHeight + 1),
       );
     check();
     if (typeof ResizeObserver === "undefined") return;

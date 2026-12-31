@@ -9,7 +9,7 @@ export type WorkspaceFile =
   /** version counts the times its content changed while it was open. */
   | { state: "ready"; bytes: Uint8Array<ArrayBuffer>; complete: boolean; version: number };
 
-async function readUpTo(res: Response, limit: number) {
+export async function readUpTo(res: Response, limit: number) {
   if (!res.body) {
     const all = new Uint8Array(await res.arrayBuffer());
     return { bytes: all.slice(0, limit), complete: all.length <= limit };

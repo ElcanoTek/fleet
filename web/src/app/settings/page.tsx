@@ -59,7 +59,7 @@ function OpenFilesBesideRow() {
   return (
     <SetRow
       label={t("Open files beside the chat")}
-      desc={t("On: clicking a picture, table, PDF or HTML file in a chat opens it in the side panel. Off: clicking a file link downloads it.")}
+      desc={t("On: clicking a picture, table, Excel, PDF or HTML file in a chat opens it in the side panel. Off: clicking a file link downloads it.")}
     >
       <SetSwitch
         on={beside}

@@ -984,8 +984,8 @@ While a chat you picked is still opening (from the sidebar, **New chat** in a pr
 ### Side panel
 
 On a computer, one thing from a conversation can stay open beside it while you
-keep talking: an email, a chart, a picture, a CSV file as a table, a PDF, or an
-HTML report or deck.
+keep talking: an email, a chart, a picture, a CSV file as a table, an Excel
+workbook, a PDF, or an HTML report or deck.
 
 - **Open it from where it is.** An email preview and a chart have **Open in
   side panel**; click a picture or a file's name to open it. The chat shows
@@ -1006,11 +1006,15 @@ HTML report or deck.
   read your chat or reach the internet, so parts they load from elsewhere are
   missing (the panel says so) and their links do not open. What you change
   inside a deck here is not saved: ask the assistant, or download it.
-- **Download** is at the top for a file. A long table shows
+- **Excel workbooks show one sheet at a time.** Pick a sheet at the bottom. The
+  rows and columns have Excel's own numbers and letters, so you can ask for "B7
+  in bold". Charts, pictures and anything hidden in the file are left out, and
+  the panel says so. A formula Excel has not worked out yet shows as written.
+- **Download** is at the top for a file. A long table or sheet shows
   its first 1,000 rows; the download is always the whole file.
 - **Prefer downloading?** Turn off **Settings → General → Open files beside the
-  chat**, and clicking a file downloads it as before. Word, PowerPoint and
-  Excel files always download.
+  chat**, and clicking a file downloads it as before. Word and
+  PowerPoint files, and old `.xls` workbooks, always download.
 
 Phones and [Dashboard view](#dashboard-view) have no side panel.
 

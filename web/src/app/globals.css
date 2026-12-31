@@ -8610,7 +8610,8 @@ select.mcp-server-picker__account-select {
   .side-panel-table th {
     position: sticky;
     top: 0;
-    background: var(--color-surface-inset);
+    /* The inset is see-through in dark, and rows scroll behind this. */
+    background: linear-gradient(var(--color-surface-inset), var(--color-surface-inset)) var(--color-bg);
     color: var(--color-text-primary);
     font-weight: 600;
     letter-spacing: normal;
@@ -8618,6 +8619,39 @@ select.mcp-server-picker__account-select {
   }
   .side-panel-table tbody tr:hover td {
     background: var(--color-overlay-soft);
+  }
+  /* A sheet of a workbook: Excel's row numbers stay in view as its letters do. */
+  .side-panel-sheet tbody th,
+  .side-panel-sheet thead td {
+    position: sticky;
+    inset-inline-start: 0;
+    background: linear-gradient(var(--color-surface-inset), var(--color-surface-inset)) var(--color-bg);
+  }
+  .side-panel-sheet thead td {
+    top: 0;
+    z-index: 2;
+  }
+  .side-panel-sheet thead th {
+    z-index: 1;
+  }
+  .side-panel-sheet th {
+    color: var(--color-text-muted);
+    font-weight: 500;
+    text-align: center;
+  }
+  .side-panel-sheet td[data-number] {
+    text-align: end;
+  }
+  .side-panel-sheet td[data-bold] {
+    font-weight: 600;
+  }
+  .side-panel-sheets {
+    display: flex;
+    flex-shrink: 0;
+    gap: 0.25rem;
+    overflow-x: auto;
+    border-top: 1px solid var(--color-border);
+    padding: 0.35rem 0.5rem;
   }
 
   .dash-shell {

@@ -8,7 +8,7 @@ or wider the chat can now keep one item open beside it, as Claude does.
 
 **What opens.** An email card's preview (**Open in side panel** on its
 toolbar), a `show_ui` card with nothing to fill in, a picture, and a CSV or TSV
-file as a table. A picture or a file opens on a plain click of it in a reply;
+file as a table; an Excel workbook, an HTML file and a PDF came after. A picture or a file opens on a plain click of it in a reply;
 Ctrl, ⌘, Shift or Alt with the click keep the browser's own meaning. Every other file
 downloads as before.
 
@@ -52,6 +52,23 @@ anything that could close the bracket, and it grants nothing.
 picture is drawn by an `<img>` from its bytes, where a script inside an SVG
 does not run. A CSV file is parsed as text and its cells are text nodes.
 
+**An Excel workbook** (`.xlsx`, `.xlsm`) is read in the browser by a small
+reader of our own (`xlsx.ts`), so there is no library to keep patched and no
+converter on the server. It unpacks the ZIP parts it needs, each to 48 MB at
+most, refuses a part with a document type (entities), and draws text nodes. No
+formula is worked out, and no macro, link or outside reference is followed.
+
+- One sheet at a time, with a button for each, under Excel's own column letters
+  and row numbers, so "change B7" means the same cell to the assistant.
+- Numbers show as their cells format them (`numberFormat.ts`): money, percent,
+  thousands, dates and times. A format it does not know shows the plain number.
+  Excel's own short date follows the browser's language, as it does in Excel.
+- What it leaves out it says: hidden sheets, rows and columns; charts and
+  pictures; rows and columns past the limit below. A formula with no saved
+  result is shown as written: libraries such as openpyxl save none, and Excel
+  works them out on opening.
+- Old `.xls`, binary `.xlsb` and password-protected files are not read.
+
 **An HTML file is treated as hostile** ([ADR-0139](adr/0139-a-workspace-page-runs-confined-in-the-side-panel.md)).
 Its scripts run, because a deck or a chart needs them, in a frame with an origin
 of its own: no session, no access to the chat, and nothing loaded from outside
@@ -67,14 +84,15 @@ set to download PDFs has none, and the panel says to download it.
 **The change to file links says so.** Clicking a picture or a CSV file used to
 do nothing or download it. The first one opened in the panel carries a notice
 with **Download files instead**, which is also **Settings → General → Open
-files beside the chat**. That choice, the notice and the panel's width are kept
+files beside the chat**. The first Excel file has a notice of its own, because
+that type came later. That choice, the notice and the panel's width are kept
 in the browser (`fleet.sidePanel.*`).
 
 ## Honest scope
 
 - One item at a time, and no history: a file is always its latest copy.
-- A table draws 1,000 rows and 60 columns, and the panel reads the first 10 MB
-  of a file. It says when it shows only part. A larger picture is not shown.
+- A table or a sheet draws 1,000 rows and 60 columns, and the panel reads the first 10 MB
+  of a file. It says when it shows only part. A larger picture or workbook is not shown.
 - A card with fields or buttons does not open here: it is answered in the chat.
 - Not on a phone, in dashboard view, in a project's page or in a read-only or
   shared transcript: links there work as before.

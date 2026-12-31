@@ -4,6 +4,7 @@ import { setEmailDraft } from "../emailEdit";
 import type { Approval } from "../history";
 import { readFilesOpenBeside, writeFilesOpenBeside } from "@/app/shared/lib/storage";
 import { SidePanel, type SidePanelProps } from "./SidePanel";
+import { workbookBytes } from "./xlsx.testkit";
 
 // A host a sample page loads parts from. Named here because stack-check reads a
 // remote tag in any file of web/src as one that is served; these never are.
@@ -267,5 +268,73 @@ describe("SidePanel: the frame", () => {
     expect(now()).toBe("70");
     fireEvent.keyDown(screen.getByTestId("side-panel-resize"), { key: "Enter" });
     expect(now()).toBe("50");
+  });
+});
+
+describe("SidePanel: an Excel workbook", () => {
+  const BOOK = { kind: "file", path: "out/book.xlsx", url: "/api/conversations/c1/workspace/out/book.xlsx" } as const;
+  const rows = (text: string, value = 5) => `<row r="2"><c r="A2" t="inlineStr"><is><t>${text}</t></is></c><c r="B2"><v>${value}</v></c></row>`;
+  const serve = (...bodies: BodyInit[]) =>
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(bodies.length > 1 ? bodies.shift() : bodies[0])));
+
+  it("shows one sheet at a time, under Excel's own letters and numbers", async () => {
+    serve(workbookBytes({ sheets: [{ name: "Deals", rows: rows("Display") }, { name: "Days", rows: rows("Monday") }] }));
+    render(<SidePanel {...props({ target: BOOK })} />);
+    expect(await screen.findByRole("cell", { name: "Display" })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "B" })).toBeTruthy();
+    expect(screen.getByRole("rowheader", { name: "2" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Deals" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Days" }));
+    expect(await screen.findByRole("cell", { name: "Monday" })).toBeTruthy();
+    expect(screen.queryByRole("cell", { name: "Display" })).toBeNull();
+  });
+
+  it("stays on the open sheet when the file changes, or goes to the first when that sheet is gone", async () => {
+    const two = (text: string) => workbookBytes({ sheets: [{ name: "Deals", rows: rows("Display") }, { name: "Days", rows: rows(text) }] });
+    serve(two("Monday"), two("Tuesday"), workbookBytes({ sheets: [{ name: "Deals", rows: rows("Only") }] }));
+    const { rerender } = render(<SidePanel {...props({ target: BOOK })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Days" }));
+    await screen.findByRole("cell", { name: "Monday" });
+    rerender(<SidePanel {...props({ target: BOOK, fileRevision: "2" })} />);
+    await screen.findByRole("cell", { name: "Tuesday" });
+    rerender(<SidePanel {...props({ target: BOOK, fileRevision: "3" })} />);
+    await screen.findByRole("cell", { name: "Only" });
+    expect(screen.queryByTestId("side-panel-sheets")).toBeNull();
+  });
+
+  it("says what it leaves out", async () => {
+    serve(
+      workbookBytes({
+        sheets: [
+          { name: "Deals", rows: `<row r="1"><c r="A1"><f>SUM(B1:B2)</f></c></row>`, after: `<drawing r:id="d"/>` },
+          { name: "Notes", rows: "", state: "hidden" },
+        ],
+      }),
+    );
+    render(<SidePanel {...props({ target: BOOK })} />);
+    expect(await screen.findByRole("cell", { name: "=SUM(B1:B2)" })).toBeTruthy();
+    const note = screen.getByTestId("side-panel-table-size").textContent;
+    expect(note).toMatch(/shown as written/);
+    expect(note).toMatch(/hidden in the file/);
+    expect(note).toMatch(/Charts and pictures/);
+    expect(screen.queryByText("Notes")).toBeNull();
+  });
+
+  it("offers the download when it cannot be read", async () => {
+    serve("not a workbook");
+    render(<SidePanel {...props({ target: BOOK })} />);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByTestId("side-panel-download")).toBeTruthy();
+  });
+
+  it("is announced once, also to someone who has seen the first notice", async () => {
+    window.localStorage.setItem("fleet.sidePanel.filesNotice", "1");
+    serve(workbookBytes({ sheets: [{ name: "Deals", rows: rows("Display") }] }));
+    const { unmount } = render(<SidePanel {...props({ target: BOOK })} />);
+    expect(screen.getByTestId("side-panel-files-notice").textContent).toMatch(/Excel/);
+    fireEvent.click(screen.getByRole("button", { name: "Got it" }));
+    unmount();
+    render(<SidePanel {...props({ target: BOOK })} />);
+    expect(screen.queryByTestId("side-panel-files-notice")).toBeNull();
   });
 });
