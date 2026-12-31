@@ -498,24 +498,6 @@ describe("the input_id of a card answer", () => {
     expect(onSubmit.mock.calls[1][5]?.inputId).not.toBe(inputId);
   });
 
-  // F-268: a Retry (or Switch & retry) of the answer's failed turn first
-  // deletes that turn on the server, then hands the answer back to the
-  // card. Under the failed send's id, which the watch had not settled yet,
-  // the server answered with the deleted turn and ran nothing: the turn was
-  // gone with no replacement. A Retry always sends under a new id.
-  it("is new for a Retry of the same answer while its send is still followed", async () => {
-    const { inputId, sent, onSubmit } = await resendNewPassword();
-    const detail: ResendDetail = { cardId: "pw", actionId: "go", message: sent };
-    await act(async () => {
-      window.dispatchEvent(new CustomEvent(RESEND_EVENT, { detail }));
-      await detail.done;
-    });
-    expect(detail.handled).toBe(true);
-    expect(onSubmit).toHaveBeenCalledTimes(2);
-    expect(onSubmit.mock.calls[1][0]).toBe(sent);
-    expect(onSubmit.mock.calls[1][5]?.inputId).toBeTruthy();
-    expect(onSubmit.mock.calls[1][5]?.inputId).not.toBe(inputId);
-  });
 });
 
 // F-268 rework (agy on 523fda49): every other way a hold ends without its
@@ -528,10 +510,9 @@ describe("a card send's input_id after its hold ended unsettled", () => {
   });
   const nameAnswer = (name: string, messageId: number) => ({ cardId: "nm", actionId: "go", values: { name }, messageId });
 
-  // P1: a queued answer drains into the transcript before the watch says it
-  // ran; the card unlocks, and the same answer sent again must run.
-  it("is new for the same answer resent once the transcript shows it", async () => {
-    const user = userEvent.setup();
+  // Edits the answer to "bob" and sends it while a turn is running: the chat
+  // queues it, and the card holds it.
+  async function sendBob(user: ReturnType<typeof userEvent.setup>) {
     const onSubmit = vi.fn<OnSubmit>(async (_m, _u, onHeld, _s, _model, card) => {
       onHeld?.("conv1", card?.inputId ?? "");
       return true;
@@ -542,14 +523,68 @@ describe("a card send's input_id after its hold ended unsettled", () => {
     await user.type(screen.getByLabelText(/Name/), "bob");
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByTestId("genui-awaiting")).toBeTruthy();
+    const [message, , , , , card] = onSubmit.mock.calls[0];
+    return { view, onSubmit, message, inputId: card?.inputId ?? "" };
+  }
+
+  // F-268: a Retry (or Switch & retry) of the answer's failed turn first
+  // deletes that turn on the server, then hands the answer back to the
+  // card. Under the failed send's id, which the watch had not settled yet,
+  // the server answered with the deleted turn and ran nothing: the turn was
+  // gone with no replacement. A Retry always sends under a new id.
+  it("is new for a Retry of the same answer while its send is still followed", async () => {
+    const { onSubmit, message, inputId } = await sendBob(userEvent.setup());
+    const detail: ResendDetail = { cardId: "nm", actionId: "go", message };
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(RESEND_EVENT, { detail }));
+      await detail.done;
+    });
+    expect(detail.handled).toBe(true);
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+    expect(onSubmit.mock.calls[1][0]).toBe(message);
+    expect(onSubmit.mock.calls[1][5]?.inputId).toBeTruthy();
+    expect(onSubmit.mock.calls[1][5]?.inputId).not.toBe(inputId);
+  });
+
+  // P2: a Retry sent while the card was scrolled off screen, taken over when
+  // it mounts again; once that retry ran, Edit and resend of the same answer
+  // must run too.
+  it("is new for an Edit and resend after an off-screen Retry ran", async () => {
+    const user = userEvent.setup();
+    const { message, inputId } = await sendBob(user);
+    cleanupRender();
+    noteRetryHold("nm", { conv: "conv1", sid: "retry-1", actionId: "go", message });
+    let landed: (() => void) | undefined;
+    const onResumeHeld = vi.fn<OnResumeHeld>((...args) => {
+      landed = args[4];
+    });
+    const onSubmit = vi.fn<OnSubmit>(async () => true);
+    const view = render(<GenerativeCard cardId="nm" spec={named} submission={nameAnswer("ann", 1)} onSubmit={onSubmit} onResumeHeld={onResumeHeld} />);
+    expect(screen.getByTestId("genui-awaiting")).toBeTruthy();
+    await act(async () => landed?.());
+    view.rerender(<GenerativeCard cardId="nm" spec={named} submission={nameAnswer("bob", 2)} onSubmit={onSubmit} onResumeHeld={onResumeHeld} />);
+    expect(screen.queryByTestId("genui-awaiting")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Edit and resend" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0][0]).toBe(message);
+    expect(onSubmit.mock.calls[0][5]?.inputId).toBeTruthy();
+    expect(onSubmit.mock.calls[0][5]?.inputId).not.toBe(inputId);
+  });
+
+  // P1: a queued answer drains into the transcript before the watch says it
+  // ran; the card unlocks, and the same answer sent again must run.
+  it("is new for the same answer resent once the transcript shows it", async () => {
+    const user = userEvent.setup();
+    const { view, onSubmit, message, inputId } = await sendBob(user);
     view.rerender(<GenerativeCard cardId="nm" spec={named} submission={nameAnswer("bob", 2)} onSubmit={onSubmit} />);
     expect(screen.queryByTestId("genui-awaiting")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Edit and resend" }));
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(onSubmit).toHaveBeenCalledTimes(2);
-    expect(onSubmit.mock.calls[1][0]).toBe(onSubmit.mock.calls[0][0]);
+    expect(onSubmit.mock.calls[1][0]).toBe(message);
     expect(onSubmit.mock.calls[1][5]?.inputId).toBeTruthy();
-    expect(onSubmit.mock.calls[1][5]?.inputId).not.toBe(onSubmit.mock.calls[0][5]?.inputId);
+    expect(onSubmit.mock.calls[1][5]?.inputId).not.toBe(inputId);
   });
 
   // P2: another tab pressed Unlock (its storage event clears the hold here).
@@ -570,33 +605,6 @@ describe("a card send's input_id after its hold ended unsettled", () => {
     expect(onSubmit.mock.calls[1][5]?.inputId).not.toBe(inputId);
   });
 
-  // P2: a Retry sent while the card was scrolled off screen, taken over when
-  // it mounts again; once that retry ran, Edit and resend of the same answer
-  // must run too.
-  it("is new for an Edit and resend after an off-screen Retry ran", async () => {
-    const user = userEvent.setup();
-    const { inputId, sent } = await resendNewPassword();
-    cleanupRender();
-    noteRetryHold("pw", { conv: "conv1", sid: "retry-1", actionId: "go", message: sent });
-    let landed: (() => void) | undefined;
-    const onResumeHeld = vi.fn<OnResumeHeld>((...args) => {
-      landed = args[4];
-    });
-    const onSubmit = vi.fn<OnSubmit>(async () => true);
-    const view = render(<GenerativeCard cardId="pw" spec={portal} submission={answer(1)} onSubmit={onSubmit} onResumeHeld={onResumeHeld} />);
-    expect(screen.getByTestId("genui-awaiting")).toBeTruthy();
-    await act(async () => landed?.());
-    view.rerender(<GenerativeCard cardId="pw" spec={portal} submission={answer(2)} onSubmit={onSubmit} onResumeHeld={onResumeHeld} />);
-    expect(screen.queryByTestId("genui-awaiting")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Edit and resend" }));
-    await user.clear(screen.getByLabelText(/Password/));
-    await user.type(screen.getByLabelText(/Password/), "hunter3");
-    await user.click(screen.getByRole("button", { name: "Connect" }));
-    expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(onSubmit.mock.calls[0][0]).toBe(sent);
-    expect(onSubmit.mock.calls[0][5]?.inputId).toBeTruthy();
-    expect(onSubmit.mock.calls[0][5]?.inputId).not.toBe(inputId);
-  });
 });
 
 // agy on f28b2499, P2 GenerativeCard.tsx:566: a hold stored by the previous
