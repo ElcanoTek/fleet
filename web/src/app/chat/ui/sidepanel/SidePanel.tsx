@@ -12,6 +12,7 @@ import { Icon } from "../Icon";
 import { useEmailDraft } from "../emailEdit";
 import { decodeText, MAX_TABLE_COLUMNS, parseTable } from "./csv";
 import { loadsOutsideParts, previewUrl, resolveEmail, sidePanelFileType, type SidePanelTarget } from "./model";
+import { MadeHere } from "./MadeHere";
 import { useWorkspaceFile } from "./useWorkspaceFile";
 
 const GenerativeCard = lazy(() => import("../genui/GenerativeCard"));
@@ -59,6 +60,12 @@ export type SidePanelProps = {
   fileRevision: string;
   /** The chat's id, or its draft's: opening another item starts afresh. */
   storageScope: string;
+  /** What the list shows, oldest first, and how it opens one. */
+  made: { convId: string | null; emails: Approval[]; charts: BoardPanel[] };
+  canOpenFile: (url: string) => boolean;
+  onOpenFile: (url: string) => boolean;
+  onOpenChart: (slot: string) => void;
+  onOpenList: (() => void) | null;
   onOpenEmail: (id: string) => void;
   onGoToCard: (approvalId: string) => void;
   onClose: () => void;
@@ -74,7 +81,7 @@ export function SidePanel(props: SidePanelProps) {
 
   // Opened by the keyboard or the pointer, the panel takes the focus, so a
   // screen reader says what opened and the next Tab is inside it.
-  const openedKey = target.kind === "file" ? target.path : target.kind === "email" ? target.id : target.slot;
+  const openedKey = target.kind === "list" ? "" : target.kind === "file" ? target.path : target.kind === "email" ? target.id : target.slot;
   useEffect(() => {
     ref.current?.focus({ preventScroll: true });
   }, [openedKey]);
@@ -107,7 +114,7 @@ export function SidePanel(props: SidePanelProps) {
     resize(next);
   };
 
-  const frame: Frame = { full, setFull, onClose };
+  const frame: Frame = { full, setFull, onClose, onOpenList: target.kind === "list" ? null : props.onOpenList };
   return (
     <section
       ref={ref}
@@ -147,7 +154,9 @@ export function SidePanel(props: SidePanelProps) {
           onKeyDown={onDragKey}
         />
       )}
-      {target.kind === "file" ? (
+      {target.kind === "list" ? (
+        <MadeHere {...props} revision={props.fileRevision} head={<Header icon="layers" title={tr("Made in this chat")} updated={false} frame={frame} />} />
+      ) : target.kind === "file" ? (
         <FileItem key={target.url} path={target.path} url={target.url} revision={props.fileRevision} frame={frame} />
       ) : props.email ? (
         <EmailItem
@@ -165,7 +174,7 @@ export function SidePanel(props: SidePanelProps) {
   );
 }
 
-type Frame = { full: boolean; setFull: (full: boolean) => void; onClose: () => void };
+type Frame = { full: boolean; setFull: (full: boolean) => void; onClose: () => void; onOpenList: (() => void) | null };
 
 function Header({
   icon,
@@ -199,6 +208,18 @@ function Header({
         ) : null}
       </span>
       {children}
+      {frame.onOpenList ? (
+        <button
+          type="button"
+          className={BUTTON}
+          aria-label={tr("Everything made in this chat")}
+          title={tr("Everything made in this chat")}
+          data-testid="side-panel-list"
+          onClick={frame.onOpenList}
+        >
+          <Icon name="layers" className="size-4" />
+        </button>
+      ) : null}
       <button
         type="button"
         className={BUTTON}

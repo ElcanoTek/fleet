@@ -17,7 +17,9 @@ export type SidePanelTarget =
   // A card's place on the dashboard's board model: the newest version of it.
   | { kind: "chart"; slot: string }
   // The workspace path, and the URL that serves it.
-  | { kind: "file"; path: string; url: string };
+  | { kind: "file"; path: string; url: string }
+  // Everything made in the chat, to open one of them from.
+  | { kind: "list" };
 
 export type SidePanelFileType = "image" | "table" | "page" | "pdf";
 
@@ -83,6 +85,14 @@ export function resolveEmail(
 /** The board panel a chart target is on now, under any key it has had. */
 export function resolveChart(slot: string, panels: BoardPanel[]): BoardPanel | null {
   return panels.find((p) => p.key === slot || p.aliases.includes(slot)) ?? null;
+}
+
+// A Markdown link or picture to a path of the workspace: no scheme, no anchor.
+const FILE_LINK = /\]\(<?(?![a-z][a-z0-9+.-]*:|[#/]|\))[^)]/i;
+
+/** Whether the chat has anything for the list: a card, or a link to a file. */
+export function madeAnything(messages: Message[], emails: number, charts: number): boolean {
+  return emails + charts > 0 || messages.some((m) => m.role === "assistant" && FILE_LINK.test(m.content));
 }
 
 /** What a message says is open beside the chat (chat_view_context.go). */

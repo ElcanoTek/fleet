@@ -69,6 +69,17 @@ async function openChat(page: Page, csv: () => string = () => CSV_V1) {
         ? r.fulfill({ contentType: "text/html", body: REPORT })
         : r.fulfill({ contentType: "text/csv", body: csv() }),
   );
+  await page.route(`**/api/conversations/${CONV}/outputs`, (r: Route) =>
+    r.fulfill({
+      json: {
+        outputs: ["spend.csv", "report.html", "recap.pptx"].map((name, i) => ({ path: name, name, size: 48_200 * (i + 1), modified_at: 1_790_000_000 + i * 60, shared: true })),
+        total: 3,
+        shared_count: 0,
+        team_visible: false,
+        truncated: false,
+      },
+    }),
+  );
   // What the gateway serves an HTML file as (internal/webui/preview.go).
   await page.route(`**/api/conversations/${CONV}/preview/**`, (r: Route) =>
     r.fulfill({ contentType: "text/html", headers: { "Content-Security-Policy": "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'" }, body: REPORT }),
@@ -136,6 +147,20 @@ for (const scheme of ["light", "dark"] as const) {
     await shot("report");
     const axePage = await new AxeBuilder({ page }).include('[data-testid="side-panel"]').analyze();
     expect(axePage.violations, JSON.stringify(axePage.violations, null, 2)).toEqual([]);
+    await page.getByTestId("image-open-beside").click();
+
+    // The list has all of them, from the panel and from the chat's title row.
+    await panel.getByTestId("side-panel-list").click();
+    await expect(panel.getByRole("heading", { name: "Made in this chat" })).toBeVisible();
+    await expect(panel.getByTestId("side-panel-made").getByRole("button")).toHaveCount(5);
+    await expect(panel.getByRole("link", { name: /recap\.pptx/ })).toBeVisible();
+    await shot("list");
+    const axeList = await new AxeBuilder({ page }).include('[data-testid="side-panel"]').include('[data-testid="chat-header-made"]').analyze();
+    expect(axeList.violations, JSON.stringify(axeList.violations, null, 2)).toEqual([]);
+    await panel.getByRole("button", { name: /spend\.csv/ }).click();
+    await expect(panel.getByRole("cell", { name: "Paid, in full" })).toBeVisible();
+    await page.getByTestId("chat-header-made").click();
+    await expect(panel.getByTestId("side-panel-made")).toBeVisible();
     await page.getByTestId("image-open-beside").click();
 
     // Full screen is a dialog that Escape leaves, and Close gives the chat back.

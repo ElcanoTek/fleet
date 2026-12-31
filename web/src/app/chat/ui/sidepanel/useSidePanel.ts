@@ -8,6 +8,7 @@ import { readFilesOpenBeside } from "@/app/shared/lib/storage";
 import type { SidePanelControls } from "./context";
 import {
   emailCards,
+  madeAnything,
   resolveChart,
   resolveEmail,
   sidePanelFileType,
@@ -108,6 +109,12 @@ export function useSidePanel({
     },
     [openablePath, open],
   );
+  const anything = useMemo(
+    () => available && madeAnything(cardMessages, emails.length, viewPanels.length),
+    [available, cardMessages, emails, viewPanels],
+  );
+  const showList = useCallback(() => open({ kind: "list" }), [open]);
+  const openList = anything ? showList : null;
   const close = useCallback(() => {
     setTarget(null);
     const opener = openerRef.current;
@@ -121,7 +128,7 @@ export function useSidePanel({
   }, [focusComposer]);
   const email = target?.kind === "email" ? resolveEmail(target, emails) : null;
   const chart = target?.kind === "chart" ? resolveChart(target.slot, viewPanels) : null;
-  const shown = available && (target?.kind === "file" || email !== null || chart !== null);
+  const shown = available && (target?.kind === "file" || target?.kind === "list" || email !== null || chart !== null);
   const shownTarget = shown ? target : null;
   const shownEmailId = shown ? (email?.email.id ?? null) : null;
   const shownChartSlot = shown ? (chart?.key ?? null) : null;
@@ -129,15 +136,15 @@ export function useSidePanel({
   const controls = useMemo<SidePanelControls | null>(
     () =>
       available
-        ? { target: shownTarget, shownEmailId, shownChartSlot, chartSlots, openEmail, openChart, canOpenFile, openFile, close }
+        ? { target: shownTarget, shownEmailId, shownChartSlot, chartSlots, openEmail, openChart, canOpenFile, openFile, openList, close }
         : null,
-    [available, shownTarget, shownEmailId, shownChartSlot, chartSlots, openEmail, openChart, canOpenFile, openFile, close],
+    [available, shownTarget, shownEmailId, shownChartSlot, chartSlots, openEmail, openChart, canOpenFile, openFile, openList, close],
   );
 
   // A finished tool call may have rewritten the open file; so may the turn's end.
   const last = messages[messages.length - 1];
   const fileRevision =
-    target?.kind === "file"
+    target?.kind === "file" || target?.kind === "list"
       ? `${last?.id ?? ""}:${(last?.toolCalls ?? []).filter((tc) => tc.state !== "pending").length}:${isStreaming}`
       : "";
 
@@ -156,6 +163,9 @@ export function useSidePanel({
     target: shownTarget,
     email,
     chart,
+    emails,
+    charts: viewPanels,
+    convId,
     fileRevision,
     openItem,
   };

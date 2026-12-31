@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Approval, Message } from "../history";
-import { emailCards, loadsOutsideParts, previewUrl, resolveEmail, sidePanelFileType } from "./model";
+import { emailCards, loadsOutsideParts, madeAnything, previewUrl, resolveEmail, sidePanelFileType } from "./model";
 
 const approval = (id: string, tool = "mcp_sendgrid_send_email") => ({ id, tool, status: "pending" }) as Approval;
 
@@ -34,6 +34,20 @@ describe("loadsOutsideParts", () => {
     ['<script>const a = "https://x.example"</script><a href="https://x.example">x</a>', false],
     ['<img src="">', false],
   ])("%s → %s", (html, outside) => expect(loadsOutsideParts(html)).toBe(outside));
+});
+
+describe("madeAnything", () => {
+  const reply = (content: string) => [{ id: 1, role: "assistant", content }] as Message[];
+  it.each([
+    ["see [spend.csv](spend.csv)", true],
+    ["![chart](<out/a b.png>)", true],
+    ["see [docs](https://x.example/a.csv), [mail](mailto:a@x.example), [top](#top)", false],
+    ["plain words", false],
+  ])("%s → %s", (text, made) => expect(madeAnything(reply(text), 0, 0)).toBe(made));
+  it("counts cards, and not what the person wrote", () => {
+    expect(madeAnything([], 1, 0)).toBe(true);
+    expect(madeAnything([{ id: 1, role: "user", content: "[a](a.csv)" }] as Message[], 0, 0)).toBe(false);
+  });
 });
 
 describe("emails", () => {

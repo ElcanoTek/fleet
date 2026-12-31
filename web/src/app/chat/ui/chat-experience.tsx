@@ -9890,6 +9890,19 @@ export function ChatExperience({
                   hideShareButton
                 />
               ) : null}
+              {sidePanel.controls?.openList ? (
+                <button
+                  type="button"
+                  data-testid="chat-header-made"
+                  title={tr("Everything made in this chat")}
+                  aria-pressed={sidePanel.target?.kind === "list"}
+                  onClick={sidePanel.target?.kind === "list" ? sidePanel.controls.close : sidePanel.controls.openList}
+                  className="inline-flex h-[1.625rem] shrink-0 items-center gap-1.5 rounded-full border border-[var(--color-border)] px-2.5 text-[0.75rem] text-[var(--color-text-secondary)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-text-primary)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] aria-pressed:border-[var(--color-border-strong)] aria-pressed:text-[var(--color-text-primary)]"
+                >
+                  <Icon name="layers" className="size-3" />
+                  {tr("Made here")}
+                </button>
+              ) : null}
             </div>
           ) : null}
 
@@ -10487,6 +10500,11 @@ export function ChatExperience({
               chart={sidePanel.chart}
               fileRevision={sidePanel.fileRevision}
               storageScope={dashboardConvId ?? currentConvKey ?? ""}
+              made={{ convId: sidePanel.convId, emails: sidePanel.emails, charts: sidePanel.charts }}
+              canOpenFile={sidePanel.controls.canOpenFile}
+              onOpenFile={sidePanel.controls.openFile}
+              onOpenChart={sidePanel.controls.openChart}
+              onOpenList={sidePanel.controls.openList}
               onOpenEmail={sidePanel.controls.openEmail}
               onGoToCard={goToApprovalCard}
               onClose={sidePanel.controls.close}
