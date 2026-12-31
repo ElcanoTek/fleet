@@ -5,6 +5,7 @@ import { Link } from "@/app/lib/Link";
 import { navItemClass, railIconClass, RailLabel } from "@/app/shared/ui/railStyles";
 import { writeDashboardView } from "@/app/chat/ui/dashboard/prefs";
 import { useNowSeconds } from "@/app/chat/ui/chatRetention";
+import { NO_READY_REPLIES, useReadyReplies } from "@/app/shared/lib/readyReplies";
 import {
   defaultIcon,
   itemName,
@@ -14,7 +15,7 @@ import {
   type SidebarItem,
 } from "./layout";
 import { HomeIcon, ItemIcon } from "./glyphs";
-import { RowStatus } from "./RowStatus";
+import { RowStatus, describeRowStatus } from "./RowStatus";
 import { useSidebar } from "./store";
 import { isOwnPatrol, patrolsByConversation, useFallbackTargets, usePatrols, useSidebarTargets } from "./targets";
 import { useIsAdmin } from "@/app/settings/useIsAdmin";
@@ -84,6 +85,8 @@ export function RailNav({
   const hasPatrolsItem = items.some((i) => i.kind === "builtin" && i.id === "patrols");
   const patrolList = usePatrols(hasChatShortcuts || hasPatrolsItem);
   const patrols = patrolsByConversation(patrolList);
+  const allReady = useReadyReplies();
+  const ready = layout.ready_off ? NO_READY_REPLIES : allReady;
   // The caller's own patrols that went wrong since they last looked
   // (docs/PATROL-ALERTS.md). Being on the page is looking.
   const patrolAlerts =
@@ -238,16 +241,25 @@ export function RailNav({
     // one: either way "Remove from the top" is on the row itself
     // (docs/SIDEBAR.md). A collapsed rail shows icons only, so no menu there.
     const menu = targets?.menuFor?.(item) ?? <TopItemMenu item={item} title={title} />;
-    const status = homeMark(item) ??
-      (patrol ? (
+    // A chat kept here is not in the lists below, so a reply that finished in
+    // it is marked here, and before the home mark: it is news.
+    const readyAt = item.kind === "chat" ? ready.get(item.ref ?? "")?.at : undefined;
+    // "Status on rows" is off: the sentence stays for a screen reader.
+    const showReady = readyAt !== undefined && !layout.status_off;
+    const status = (showReady ? null : homeMark(item)) ??
+      (patrol || showReady ? (
         <span className={["ml-auto inline-flex shrink-0", collapsed ? "sm:hidden" : ""].join(" ")}>
-          <RowStatus status={{ patrol: { status: patrol.status, nextRunAt: patrol.next_run_at } }} now={now} />
+          <RowStatus
+            status={{ readyAt: showReady ? readyAt : undefined, patrol: patrol ? { status: patrol.status, nextRunAt: patrol.next_run_at } : null }}
+            now={now}
+          />
         </span>
       ) : null);
     const body = (
       <>
         {icon(item, active, Boolean(patrol))}
         <RailLabel title={title} collapsed={collapsed} />
+        {readyAt !== undefined ? <span className="sr-only">{describeRowStatus({ readyAt }, now)}</span> : null}
         {/* The status steps aside while the ⋯ button shows, as on the lists' rows. */}
         {status ? <span className={["ml-auto inline-flex shrink-0", STATUS_YIELDS_TO_ACTIONS].join(" ")}>{status}</span> : null}
       </>

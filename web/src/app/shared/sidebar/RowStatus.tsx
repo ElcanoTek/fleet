@@ -1,5 +1,6 @@
 import { t as tr, tCount } from "@/app/lib/i18n";
 import type { ReactNode } from "react";
+import { formatWhen } from "@/app/shared/lib/format";
 import { labelChipStyle } from "@/app/shared/lib/labelColors";
 import { Icon } from "@/app/shared/ui/Icon";
 
@@ -8,11 +9,13 @@ import { Icon } from "@/app/shared/ui/Icon";
 // that thing matters, and the first of these that applies is the one shown:
 //
 //   1. working      a reply is being written right now
-//   2. days left    a temporary chat inside the warning window
-//   3. patrol       when it checks next, or that it is paused
-//   4. live         a Multiplayer chat teammates can write in
-//   5. shared       with the team, then by link
-//   6. sealed       a private, locked-down chat
+//   2. approval     a card waits for this person's decision
+//   3. ready        a reply finished here and they have not looked yet
+//   4. days left    a temporary chat inside the warning window
+//   5. patrol       when it checks next, or that it is paused
+//   6. live         a Multiplayer chat teammates can write in
+//   7. shared       with the team, then by link
+//   8. sealed       a private, locked-down chat
 //
 // A teammate's chat also carries its owner's initial, after the status:
 // whose it is does not compete with what state it is in. Everything else a
@@ -32,6 +35,10 @@ export type RowStatusInput = {
   streaming?: boolean;
   /** Non-expired approval cards waiting for the signed-in user's action. */
   pendingApprovals?: number;
+  /** When the reply they have not looked at yet finished (unix ms). */
+  readyAt?: number;
+  /** On a folded project's row: how many of its chats are ready. */
+  readyChats?: number;
   /** Whole days until a temporary chat is deleted, inside the warning window. */
   expiresIn?: number | null;
   patrol?: RowPatrol | null;
@@ -79,6 +86,21 @@ function primaryStatus(s: RowStatusInput, now: number): Shown | null {
         >
           <span className="inline-block size-1.5 rounded-full bg-[var(--color-warning-text)]" />
           {s.pendingApprovals > 1 ? s.pendingApprovals : null}
+        </span>
+      ),
+    };
+  }
+  if (s.readyAt !== undefined || s.readyChats) {
+    return {
+      key: "ready",
+      text:
+        s.readyAt !== undefined
+          ? tr("Reply finished: {0}. Clears when you open the chat.", [formatWhen(s.readyAt, now * 1000)])
+          : tCount(s.readyChats ?? 0, "1 chat has a reply you have not opened", "{0} chats have replies you have not opened"),
+      node: (
+        <span className="inline-flex items-center gap-1 text-[0.72rem] font-medium text-[var(--color-success-text)]">
+          <Icon name="check" className="size-3 shrink-0" />
+          {tr("Ready")}
         </span>
       ),
     };
@@ -161,6 +183,11 @@ export function describeRowStatus(s: RowStatusInput, now: number): string {
   if (shown) parts.push(shown.text);
   if (s.owner) parts.push(tr("Shared by {0}", [s.owner]));
   return parts.join(" · ");
+}
+
+/** Whether the row's title is bold: something new in it waits for the person. */
+export function rowIsUnread(s: RowStatusInput, now: number): boolean {
+  return primaryStatus(s, now)?.key === "ready";
 }
 
 /** OwnerAvatar: a teammate's initial on a colour that is always theirs. */

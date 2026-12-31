@@ -126,6 +126,9 @@ func deleteAccountKeyedRowsTx(ctx context.Context, tx *sql.Tx, email string) err
 		// "Don't ask again" for email recipients (its migration cascades it too).
 		{"email grants",
 			`DELETE FROM chat.email_grants WHERE user_email = $1`, []any{email}},
+		// The sidebar's "Ready" marks (its migration cascades them too).
+		{"ready replies",
+			`DELETE FROM chat.ready_replies WHERE user_email = $1`, []any{email}},
 		{"memory preferences",
 			`DELETE FROM chat.user_memory_prefs WHERE user_email = $1`, []any{email}},
 		// The memory graph (legacy/chat/030). Relations also cascade from the

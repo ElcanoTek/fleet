@@ -1520,6 +1520,12 @@ func (s *Server) runTurnAsync(
 	// The model the turn runs on, kept for its spend row: conv.Model can be
 	// changed for the chat's next turn while this one runs.
 	turnModel := conv.Model
+	onReplyStored := func() {
+		// Only a webhook's turn has no steer mailbox.
+		if replyIsForSomeone(inputKind, steer == nil) {
+			s.markReplyReady(turnCtx, user, conv.ID, commits.lastID())
+		}
+	}
 	res, err := s.agent.RunTurn(turnCtx, TurnInput{
 		UserMessage:                 userInput,
 		InjectedContext:             injectedContext,
@@ -1553,6 +1559,7 @@ func (s *Server) runTurnAsync(
 		TurnJournal:    journal,
 		CommitUser:     commits.commitUser,
 		CommitTerminal: commits.commitTerminal,
+		OnReplyStored:  onReplyStored,
 		SteerSource:    steerSourceOrNil(steer),
 		Finish:         buf.finish,
 		LiveProgress:   true,

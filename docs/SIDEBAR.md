@@ -181,7 +181,10 @@ the redesign needed.
   one status at its right edge, the first of these that applies: a reply
   being written (on Chat only: Chat holds the live streams, and the sidebar
   on other pages has no per-chat signal short of polling every chat, so
-  there the mark is not shown); the days left for a temporary chat inside the warning window
+  there the mark is not shown); a card waiting for the person's approval
+  ([NEEDS-APPROVAL-FILTER.md](NEEDS-APPROVAL-FILTER.md)); **Ready**, a reply
+  that finished and that they have not looked at yet, with the title in bold
+  ([READY-REPLIES.md](READY-REPLIES.md)); the days left for a temporary chat inside the warning window
   ([CHAT-RETENTION.md](CHAT-RETENTION.md)); a patrol's next check ("19h") or
   **Paused**; **Live** (Multiplayer); shared with the team; shared by link;
   sealed. A teammate's chat also carries its owner's initial. The status is
@@ -275,7 +278,8 @@ the redesign needed.
   sidebar's own Pinned section: reorder, unpin, **Pin**; a person's own, so
   not in the workspace editor); **Lists** (order, name, fold and show or hide
   for Pinned, Projects and Chats; where teammates' shared chats go; **Group
-  chats by date**; **Status on rows**; **Projects you
+  chats by date**; **Status on rows**; **Ready on finished
+  replies**; **Projects you
   used last first**, off for the order by last edit); and **Density**. An administrator
   sees **My sidebar / Workspace default**; the second goes to **Settings →
   Admin → Sidebar**. Escape, its close button and **Done** close it, and the
@@ -507,8 +511,8 @@ migration.
   chat opens while that chat is not archived, as the index lists it.
 - **The sidebar layout** (`internal/sidebar`) gains a `pinned` section, put
   first in a layout saved before it existed (hidden or folded as that
-  layout's Chats section is), and optional flags, `status_off`, `dates_off`
-  and `projects_by_edit`. `home` may now name a hidden shortcut (a
+  layout's Chats section is), and optional flags, `status_off`, `dates_off`,
+  `projects_by_edit` and `ready_off`. `home` may now name a hidden shortcut (a
   start page that is not a top item); a hidden destination is still refused.
 - **The pinned order may name pinned projects** (`store.SetChatOrder`): an
   entry `project:<id>` is kept when it names a pinned project the caller owns
@@ -554,7 +558,7 @@ migration.
   (40 for a section); titles cut to 120; an icon is an allowlisted sprite name
   or 1–8 non-ASCII runes; `view: "dashboard"` only on a chat; missing builtins
   and sections are appended (`pinned` first, the others last); `status_off`,
-  `dates_off` and `projects_by_edit` are kept only when true; a `home` naming nothing usable
+  `dates_off`, `projects_by_edit` and `ready_off` are kept only when true; a `home` naming nothing usable
   (missing, a hidden destination, or Patrols) is cleared, while a hidden
   shortcut may be the start page. A stored row that no longer validates reads as
   absent, with a warning logged, rather than failing the page. The body is

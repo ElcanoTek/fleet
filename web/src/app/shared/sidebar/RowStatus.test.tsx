@@ -43,6 +43,8 @@ describe("RowStatus", () => {
   it("shows one status: the first that applies, in the order of what matters most", () => {
     const everything: RowStatusInput = {
       streaming: true,
+      pendingApprovals: 1,
+      readyAt: NOW * 1000,
       expiresIn: 3,
       patrol: { status: "active", nextRunAt: NOW + 3600 },
       live: true,
@@ -50,14 +52,27 @@ describe("RowStatus", () => {
       linkShared: true,
       sealed: true,
     };
-    const order = ["working", "expiring", "patrol", "live", "team", "link", "sealed"];
-    const drop: (keyof RowStatusInput)[] = ["streaming", "expiresIn", "patrol", "live", "teamShared", "linkShared", "sealed"];
+    const order = ["working", "needs-approval", "ready", "expiring", "patrol", "live", "team", "link", "sealed"];
+    const drop: (keyof RowStatusInput)[] = ["streaming", "pendingApprovals", "readyAt", "expiresIn", "patrol", "live", "teamShared", "linkShared", "sealed"];
     const status = { ...everything };
     for (let i = 0; i < order.length; i++) {
       expect(shown(status)).toBe(order[i]);
       delete status[drop[i]];
     }
     expect(shown(status)).toBeUndefined();
+  });
+
+  it("a finished reply says when: the time today, the day before that", () => {
+    const at = new Date(2026, 11, 30, 16, 12);
+    const now = at.getTime() / 1000 + 3600;
+    expect(describeRowStatus({ readyAt: at.getTime() }, now).replace(/\s/g, " ")).toBe(
+      "Reply finished: 4:12 PM. Clears when you open the chat.",
+    );
+    expect(describeRowStatus({ readyAt: at.getTime() }, now + 86400).replace(/\s/g, " ")).toBe(
+      "Reply finished: Dec 30, 4:12 PM. Clears when you open the chat.",
+    );
+    expect(describeRowStatus({ readyChats: 1 }, now)).toBe("1 chat has a reply you have not opened");
+    expect(shown({ readyChats: 0 })).toBeUndefined();
   });
 
   it("a patrol says when it checks next, or that it is paused", () => {
