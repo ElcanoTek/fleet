@@ -69,10 +69,9 @@ func TestSteeringStep_CarriesTheServersNote(t *testing.T) {
 	sink := newStreamSink(nil)
 	step := steeringStep(source, state, sink)
 	base := []fantasy.Message{fantasy.NewUserMessage("original ask")}
-	for i, in := range [][]fantasy.Message{base, base, nil} {
-		if in == nil {
-			in = append(base, fantasy.NewUserMessage("change this title\n\n[note]"))
-		}
+	// The last step's input already has it, as a rebuilt prompt may.
+	rebuilt := []fantasy.Message{base[0], fantasy.NewUserMessage("change this title\n\n[note]")}
+	for i, in := range [][]fantasy.Message{base, base, rebuilt} {
 		_, res, err := step(context.Background(), steerOpts(in))
 		if err != nil {
 			t.Fatal(err)
