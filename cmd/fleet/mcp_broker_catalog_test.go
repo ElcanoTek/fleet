@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"maps"
 	"testing"
+	"time"
 
 	"github.com/ElcanoTek/fleet/internal/mcpbroker"
 )
@@ -36,5 +39,47 @@ func TestBrokerToolCatalog_CarriesTheSeatsCatalogServer(t *testing.T) {
 	}
 	if got := catalog[1]; got.ServerName != "explorer" || got.CatalogServer != "explorer" {
 		t.Fatalf("default seat tool = {ServerName:%q CatalogServer:%q}, want {explorer explorer}", got.ServerName, got.CatalogServer)
+	}
+}
+
+// TestBrokerScope_SeatToolsReportTheirCatalogServer opens a real broker
+// scope (the credential-owning child's side) on a named-account seat, with
+// and without warm-process leasing, and checks the catalog it hands the
+// parent names the seat's catalog entry, so the parent's agent loop
+// recognizes a bundled connector's seat (F-242).
+func TestBrokerScope_SeatToolsReportTheirCatalogServer(t *testing.T) {
+	for _, leased := range []bool{false, true} {
+		name := "fresh process"
+		if leased {
+			name = "leased process"
+		}
+		t.Run(name, func(t *testing.T) {
+			b := newBrokerBackendForScopeTest(t)
+			if leased {
+				b.leases = newMCPLeasePool(time.Minute, 4)
+			}
+			t.Cleanup(func() { _ = b.Close() })
+			t.Setenv("TEST_SCOPE_TOKEN_CLIENT_A", "account-a-token")
+
+			spec := mcpbroker.ScopeSpec{
+				ConversationID: "conv-1",
+				User:           &mcpbroker.ScopeUser{Email: "user@example.test"},
+				Selection:      []mcpbroker.ScopeChoice{{Server: "acct"}, {Server: "acct", Account: "client_a"}},
+			}
+			id, tools, skipped, err := b.OpenScope(t.Context(), spec)
+			if err != nil || len(skipped) != 0 {
+				t.Fatalf("OpenScope: skipped=%v err=%v", skipped, err)
+			}
+			t.Cleanup(func() { _ = b.CloseScope(context.Background(), id) })
+
+			got := map[string]string{}
+			for _, st := range brokerToolCatalog(tools) {
+				got[st.ServerName] = st.CatalogServer
+			}
+			want := map[string]string{"acct": "acct", "acct_client_a": "acct"}
+			if !maps.Equal(got, want) {
+				t.Fatalf("server -> catalog server = %v, want %v", got, want)
+			}
+		})
 	}
 }
