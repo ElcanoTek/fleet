@@ -125,11 +125,18 @@ const DATE_TOKENS = /"([^"]*)"|\\(.)|_(.)|\*.|\[(h+|m+|s+)\]|\[[^\]]*\]|(am\/pm|
 function dateText(value: number, section: string, date1904: boolean): string | null {
   const serial = value + (date1904 ? 1462 : 0);
   if (serial < 0 || serial >= MAX_SERIAL + 1) return null;
+  const parts = [...section.matchAll(DATE_TOKENS)];
+  // Rounded as finely as the code shows it, so 1:01.6 is 01:02 in mm:ss. A code
+  // without seconds only loses the noise of binary fractions: a time just
+  // before midnight stays on its day.
+  const seconds = parts.map((m) => m[6]).filter((unit) => /^s/i.test(unit ?? ""));
+  const places = seconds.length > 0 ? Math.min(3, Math.max(...seconds.map((unit) => unit.split(".")[1]?.length ?? 0))) : 3;
+  const step = 10 ** (3 - places);
+  const ms = (days: number) => Math.round(Math.round(days * 86_400_000) / step) * step;
   // Excel counts a 29 February 1900 that never was: days before it are one off.
-  const at = new Date(Date.UTC(1899, 11, 30) + Math.round((serial + (serial < 60 ? 1 : 0)) * 86_400) * 1000);
+  const at = new Date(Date.UTC(1899, 11, 30) + ms(serial + (serial < 60 ? 1 : 0)));
   if (section === LOCAL_DATE) return at.toLocaleDateString(getLanguage(), { timeZone: "UTC" });
   if (section === LOCAL_DATE_TIME) return at.toLocaleString(getLanguage(), { timeZone: "UTC", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" });
-  const parts = [...section.matchAll(DATE_TOKENS)];
   const twelve = parts.some((m) => m[5]);
   const units = parts.map((m) => (m[4] ?? m[6] ?? "").toLowerCase());
   const pad = (n: number, width: number) => String(n).padStart(width, "0");
@@ -148,7 +155,7 @@ function dateText(value: number, section: string, date1904: boolean): string | n
       if (space !== undefined) return " ";
       if (elapsed) {
         const per = { h: 24, m: 1440, s: 86_400 }[elapsed[0].toLowerCase() as "h" | "m" | "s"];
-        return pad(Math.floor(Math.round(value * 86_400) / (86_400 / per)), elapsed.length);
+        return pad(Math.floor(ms(value) / (86_400_000 / per)), elapsed.length);
       }
       if (half) return at.getUTCHours() < 12 ? half.split("/")[0] : half.split("/")[1];
       if (!unit) return ch ?? "";
@@ -161,7 +168,10 @@ function dateText(value: number, section: string, date1904: boolean): string | n
         case "h":
           return pad(twelve ? at.getUTCHours() % 12 || 12 : at.getUTCHours(), n);
         case "s":
-          return pad(at.getUTCSeconds(), unit.toLowerCase().startsWith("ss") ? 2 : 1);
+          return (
+            pad(at.getUTCSeconds(), /^ss/i.test(unit) ? 2 : 1) +
+            (unit.includes(".") ? `.${pad(at.getUTCMilliseconds(), 3).slice(0, unit.split(".")[1].length)}` : "")
+          );
         default:
           // m is minutes beside hours or seconds, else a month.
           if (unit.length < 3 && (beside(i, -1) === "h" || beside(i, 1) === "s")) return pad(at.getUTCMinutes(), n);

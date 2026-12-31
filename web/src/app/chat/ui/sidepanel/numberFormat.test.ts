@@ -40,8 +40,14 @@ describe("formatNumber", () => {
     [46387.5, "m/d/yy h:mm", "12/31/26 12:00"],
     [0.5 + 1 / 1440, "h:mm:ss", "12:01:00"],
     [1.5, "[h]:mm:ss", "36:00:00"],
-    // The last second of a day, stored a hair short of the next one.
+    // Midnight stored a hair short of itself is midnight; a moment before it is not.
     [46387.99999999999, "yyyy-mm-dd", "2027-01-01"],
+    [46387.999999, "yyyy-mm-dd", "2026-12-31"],
+    [46387.999999, "yyyy-mm-dd hh:mm:ss", "2027-01-01 00:00:00"],
+    [61.25 / 86_400, BUILTIN_FORMATS[47], "01:01.3"],
+    [61.25 / 86_400, "mm:ss.000", "01:01.250"],
+    [61.6 / 86_400, "mm:ss", "01:02"],
+    [90_061 / 86_400, "[h]:mm:ss", "25:01:01"],
     [1, "yyyy-mm-dd", "1900-01-01"],
   ])("%s as %s is %s", (value, code, shown) => {
     expect(formatNumber(value, code)).toBe(shown);
