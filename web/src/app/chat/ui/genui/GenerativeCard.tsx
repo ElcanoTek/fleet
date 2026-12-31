@@ -562,12 +562,14 @@ function holdTTL(watch: unknown): number {
 // A landed hold whose answer the transcript now shows (currentStoredKey) is
 // spent; one whose answer it does not show yet still holds, or a card with no
 // answer on screen would open as a blank form over an answer that ran. A hold
-// the previous frontend stored names no answer (no heldAs): once landed, any
-// answer on screen ends it, since the card then opens as that answer, never
-// as a blank form.
+// that names no answer (no heldAs: stored by the previous frontend, or
+// re-saved after its in-memory copy was lost) ends, once landed, only when an
+// answer is on screen (a key other than ""), since the card then opens as
+// that answer, never as a blank form.
 function landedAndShown(v: { heldAs?: unknown; landed?: unknown }, currentStoredKey: string | undefined): boolean {
   if (v.landed !== true || currentStoredKey === undefined) return false;
-  return v.heldAs === undefined || v.heldAs === keyDigest(currentStoredKey);
+  if (v.heldAs === undefined) return currentStoredKey !== "";
+  return v.heldAs === keyDigest(currentStoredKey);
 }
 
 function loadPending(cardId: string, currentKey: string, currentStoredKey?: string): string | null {
@@ -657,14 +659,18 @@ function nextSendId(): string {
 
 // The input_id (#785) of a card's latest send whose outcome is not known yet,
 // with the exact message it carried. Only a resend of that very send (the
-// same message, on this page, while nothing has said whether it ran: Try
-// again after Unlock, a Retry) reuses it, so the server answers with that
-// send if it did arrive instead of running the answer twice. Every other
-// send takes a new id: a different answer, any send after a reload (the
-// page cannot tell a changed password from the same one once the message
-// is gone, and a password is never stored), and any send after the last one
-// settled, landed or not run. The id is forgotten as soon as its send
-// settles. Kept in memory only.
+// same message, on this page, while it is still followed and nothing has
+// said whether it ran) reuses it, so the server answers with that send if
+// it did arrive instead of running the answer twice. Every other send takes
+// a new id: a different answer, any send after a reload (the page cannot
+// tell a changed password from the same one once the message is gone, and a
+// password is never stored), and any send after the last one settled,
+// landed or not run. The id is forgotten as soon as its send settles, and
+// when the user lets go of it: Unlock stops the server watch, so nothing
+// would ever say it settled, and a Retry re-sends a turn the chat has just
+// deleted on the server. Reused after either, the server would answer with
+// the earlier send (state "completed") and run nothing, dropping the user's
+// send without a word (F-268). Kept in memory only.
 const inputMemory = new Map<string, { input: string; message: string }>();
 
 function inputFor(storeId: string, message: string): string {
@@ -674,6 +680,11 @@ function inputFor(storeId: string, message: string): string {
 
 function keepInput(storeId: string, input: string, message: string) {
   inputMemory.set(storeId, { input, message });
+}
+
+/** The user let go of the card's send (Unlock, a Retry): its id is not reused. */
+function dropInput(storeId: string) {
+  inputMemory.delete(storeId);
 }
 
 /** The send with this input_id settled: its id is not reused. */
@@ -1526,13 +1537,15 @@ function CardBody({
       const d = (e as CustomEvent<ResendDetail>).detail;
       if (!d || d.handled || d.cardId !== cardId) return;
       d.handled = true;
+      // A Retry is a new send: the chat removed the retried turn first.
+      dropInput(storeId);
       d.done = deliverRef.current(d.message, d.actionId, submissionKeyRef.current, d.model).catch(() => {
         setNotice(tr("Could not send. Try again."));
       });
     };
     window.addEventListener(RESEND_EVENT, onResend);
     return () => window.removeEventListener(RESEND_EVENT, onResend);
-  }, [cardId, readOnly]);
+  }, [cardId, storeId, readOnly]);
 
   // Every path that blocks a validated submit: the live checks, plus server
   // field_errors the user has not edited yet (a value the agent just reported
@@ -1830,7 +1843,11 @@ function CardBody({
                 <span data-testid="genui-awaiting">
         {rich("Sent · {0} — waiting to reach the assistant", (spec.actions ?? []).find((a) => a.id === awaiting)?.label ?? awaiting)}
       </span>
-                <button type="button" className="underline hover:text-[var(--color-text-primary)]" onClick={() => setAwaiting(null)}>
+                <button type="button" className="underline hover:text-[var(--color-text-primary)]" onClick={() => {
+                    dropInput(storeId);
+                    setAwaiting(null);
+                  }}
+                >
                   {tr("Unlock")}
                 </button>
               </div>
