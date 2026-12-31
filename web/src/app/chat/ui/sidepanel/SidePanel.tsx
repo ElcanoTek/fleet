@@ -392,7 +392,7 @@ function Picture({ bytes, name }: { bytes: Uint8Array<ArrayBuffer>; name: string
 }
 
 function TableView({ bytes, complete, name }: { bytes: Uint8Array; complete: boolean; name: string }) {
-  const table = useMemo(() => parseTable(decodeText(bytes, complete), complete), [bytes, complete]);
+  const table = useMemo(() => parseTable(decodeText(bytes, complete), name, complete), [bytes, name, complete]);
   const columns = Math.min(table.totalColumns, MAX_TABLE_COLUMNS);
   if (columns === 0) {
     return <p className="p-4 text-[0.8125rem] text-[var(--color-text-muted)]">{tr("This file is empty.")}</p>;
