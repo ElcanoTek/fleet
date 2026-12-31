@@ -372,7 +372,7 @@ func (s *Store) ListProjectTeamConversations(ctx context.Context, callerEmail, p
 	}
 	callerCanParticipate := caller.Role != RoleViewer
 	for i := range list {
-		if list[i].Multiplayer && (!callerCanParticipate || list[i].Lockdown || containsEmail(list[i].MultiplayerExcluded, callerEmail)) {
+		if list[i].Multiplayer && (!callerCanParticipate || s.sealed(list[i].Lockdown) || containsEmail(list[i].MultiplayerExcluded, callerEmail)) {
 			list[i].Multiplayer = false
 		}
 		list[i].MultiplayerExcluded = nil

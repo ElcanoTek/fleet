@@ -73,6 +73,12 @@ func (g *groupStore) GetApproval(_ context.Context, user, id string) (*store.App
 	return &cp, nil
 }
 
+// Get answers the access check every decision makes
+// (getOwnedOrMultiplayerConversation): each card's own person owns its chat.
+func (g *groupStore) Get(_ context.Context, user, id string) (*store.Conversation, error) {
+	return &store.Conversation{ID: id, UserEmail: user}, nil
+}
+
 func (g *groupStore) ClaimApproval(_ context.Context, user, id, status, text string) (bool, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

@@ -2530,16 +2530,38 @@ func requestedChoices(a *store.Approval, req approvalRequest) (*approvalNarrowin
 
 // decideAdmittedApproval is decideApproval once the decision has been
 // admitted (beginApprovalDecision).
-func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{}, user, convID, approvalID string, req approvalRequest) approvalDecision {
+// decidableApproval loads the caller's card approvalID in convID for a
+// decision, or answers why there is none to decide. The card is the
+// caller's own, but the chat may no longer be open to them: a participant
+// taken off it, or one of a chat shared before FLEET_LOCKDOWN_ONLY was turned
+// on. Reading a settled card's result or rejecting a pending one writes
+// into, or reads from, that chat, so it needs the access every other route
+// of the chat needs (the Slack and Teams cards check the same). The card
+// stays pending for the expiry sweep's default deny.
+func (s *Server) decidableApproval(ctx context.Context, user, convID, approvalID string) (*store.Approval, *approvalDecision) {
+	refuse := func(d approvalDecision) (*store.Approval, *approvalDecision) { return nil, &d }
 	approval, err := s.store.GetApproval(ctx, user, approvalID)
 	if err != nil {
-		return approvalInternalError(ctx, err)
+		return refuse(approvalInternalError(ctx, err))
 	}
 	if approval == nil {
-		return approvalError(http.StatusNotFound, "approval not found")
+		return refuse(approvalError(http.StatusNotFound, "approval not found"))
 	}
 	if approval.ConversationID != convID {
-		return approvalError(http.StatusBadRequest, "approval/conversation mismatch")
+		return refuse(approvalError(http.StatusBadRequest, "approval/conversation mismatch"))
+	}
+	if conv, err := s.getOwnedOrMultiplayerConversation(ctx, user, convID); err != nil {
+		return refuse(approvalInternalError(ctx, err))
+	} else if conv == nil {
+		return refuse(approvalError(http.StatusNotFound, "approval not found"))
+	}
+	return approval, nil
+}
+
+func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{}, user, convID, approvalID string, req approvalRequest) approvalDecision {
+	approval, refused := s.decidableApproval(ctx, user, convID, approvalID)
+	if refused != nil {
+		return *refused
 	}
 	if approval.Status != "pending" {
 		// Idempotent: return the already-resolved state without re-firing.
