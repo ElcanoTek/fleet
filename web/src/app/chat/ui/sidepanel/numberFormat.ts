@@ -48,6 +48,29 @@ export const BUILTIN_FORMATS: Record<number, string> = {
 /** The last day Excel has: 9999-12-31. */
 const MAX_SERIAL = 2_958_465;
 
+// Making a formatter is slow, and a sheet has tens of thousands of cells in a few formats.
+const formatters = new Map<string, Intl.NumberFormat>();
+function numberFormatter(options: Intl.NumberFormatOptions): Intl.NumberFormat {
+  const key = JSON.stringify(options);
+  let made = formatters.get(key);
+  if (!made) {
+    made = new Intl.NumberFormat(getLanguage(), options);
+    formatters.set(key, made);
+  }
+  return made;
+}
+
+const dateFormatters = new Map<string, Intl.DateTimeFormat>();
+function dateFormatter(options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const key = JSON.stringify(options);
+  let made = dateFormatters.get(key);
+  if (!made) {
+    made = new Intl.DateTimeFormat(getLanguage(), { timeZone: "UTC", ...options });
+    dateFormatters.set(key, made);
+  }
+  return made;
+}
+
 /** The number itself, without the noise of binary fractions (0.1 + 0.2). */
 function plain(value: number): string {
   return String(Number(value.toPrecision(15)));
@@ -109,7 +132,7 @@ function numberText(value: number, section: string, minus: string): string | nul
   const count = (s: string, set: RegExp) => (s.match(set) ?? []).length;
   const decimals = Math.min(20, count(fraction, /[0#?]/g));
   const zero = Number(amount.toFixed(decimals)) === 0;
-  const shown = new Intl.NumberFormat(getLanguage(), {
+  const shown = numberFormatter({
     useGrouping: /[0#?],+[0#?]/.test(whole),
     minimumIntegerDigits: Math.min(21, Math.max(1, count(whole, /0/g))),
     minimumFractionDigits: Math.min(20, count(fraction, /0/g)),
@@ -135,12 +158,12 @@ function dateText(value: number, section: string, date1904: boolean): string | n
   const ms = (days: number) => Math.round(Math.round(days * 86_400_000) / step) * step;
   // Excel counts a 29 February 1900 that never was: days before it are one off.
   const at = new Date(Date.UTC(1899, 11, 30) + ms(serial + (serial < 60 ? 1 : 0)));
-  if (section === LOCAL_DATE) return at.toLocaleDateString(getLanguage(), { timeZone: "UTC" });
-  if (section === LOCAL_DATE_TIME) return at.toLocaleString(getLanguage(), { timeZone: "UTC", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" });
+  if (section === LOCAL_DATE) return dateFormatter({}).format(at);
+  if (section === LOCAL_DATE_TIME) return dateFormatter({ year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }).format(at);
   const twelve = parts.some((m) => m[5]);
   const units = parts.map((m) => (m[4] ?? m[6] ?? "").toLowerCase());
   const pad = (n: number, width: number) => String(n).padStart(width, "0");
-  const named = (o: Intl.DateTimeFormatOptions) => at.toLocaleDateString(getLanguage(), { timeZone: "UTC", ...o });
+  const named = (o: Intl.DateTimeFormatOptions) => dateFormatter(o).format(at);
   // The nearest unit on that side, past the separators.
   const beside = (i: number, step: number) => {
     let j = i + step;

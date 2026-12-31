@@ -27,6 +27,9 @@ export type Sheet = {
 };
 export type Workbook = { sheets: { name: string; read: () => Promise<Sheet> }[]; hiddenSheets: boolean };
 
+/** Columns an Excel sheet has. */
+const SHEET_COLUMNS = 16_384;
+
 type Part = { method: number; size: number; at: number };
 
 /** The archive's directory, by part name. */
@@ -77,11 +80,19 @@ const isOn = (value: string | null) => value === "1" || value === "true";
 /** An attribute of the relationships namespace, whatever prefix the file gives it. */
 const relationId = (el: Element) => [...el.attributes].find((a) => a.localName === "id" && a.name !== "id")?.value ?? "";
 
+/** Text as a workbook writes it: _x000D_ is a carriage return, _x005F_ an underscore. */
+function decoded(text: string): string {
+  return text
+    .replace(/_x([0-9a-f]{4})_/gi, (_, code: string) => String.fromCharCode(parseInt(code, 16)))
+    .replace(/\r\n?/g, "\n");
+}
+
 /** The text of a string item: its runs, without the reading aids beside them. */
 function stringText(item: Element | undefined): string {
   if (!item) return "";
   return [...item.children]
-    .map((c) => (c.localName === "t" ? c.textContent : c.localName === "r" ? children(c, "t").map((t) => t.textContent).join("") : ""))
+    .flatMap((c) => (c.localName === "t" ? [c] : c.localName === "r" ? children(c, "t") : []))
+    .map((t) => decoded(t.textContent))
     .join("");
 }
 
@@ -159,6 +170,11 @@ function readSheet(part: { text: string; complete: boolean }, strings: string[],
     .filter((c) => isOn(c.getAttribute("hidden")))
     .map((c) => [Number(c.getAttribute("min")) - 1, Number(c.getAttribute("max")) - 1]);
   const isHidden = (column: number) => hiddenColumns.some(([from, to]) => column >= from && column <= to);
+  // The columns drawn are known before any cell is formatted: a wide sheet has
+  // a million cells and shows sixty thousand.
+  const drawable: number[] = [];
+  for (let i = 0; i < SHEET_COLUMNS && drawable.length < MAX_TABLE_COLUMNS; i++) if (!isHidden(i)) drawable.push(i);
+  const lastDrawable = drawable[drawable.length - 1] ?? -1;
   const merged = part.complete ? mergedAreas(part.text) : [];
   const read: { number: number; cells: Map<number, SheetCell>; areas: Area[] }[] = [];
   let hidden = false;
@@ -177,6 +193,7 @@ function readSheet(part: { text: string; complete: boolean }, strings: string[],
       // No s is style 0, the schema's default: a row's or column's own style is
       // for the cells the file does not have. Whoever writes a cell copies it.
       const style = styles[Number(c.getAttribute("s") ?? 0)];
+      const skipped = rowHidden || column > lastDrawable || isHidden(column);
       const type = c.getAttribute("t") ?? "n";
       const value = child(c, "v")?.textContent ?? "";
       const formula = child(c, "f");
@@ -185,11 +202,12 @@ function readSheet(part: { text: string; complete: boolean }, strings: string[],
       if (type === "inlineStr") text = stringText(child(c, "is"));
       else if (formula && value === "" && type !== "str") {
         text = `=${formula.textContent || "…"}`;
-        uncalculated = true;
+        if (!skipped) uncalculated = true;
       } else if (type === "s") text = strings[Number(value)] ?? "";
+      else if (type === "str") text = decoded(value);
       else if (type === "b") text = value === "1" ? "TRUE" : "FALSE";
       else if (type === "n" && value !== "" && Number.isFinite(Number(value))) {
-        text = formatNumber(Number(value), style?.code, date1904);
+        if (!skipped) text = formatNumber(Number(value), style?.code, date1904);
         number = true;
       }
       if (text === "") continue;
@@ -197,16 +215,13 @@ function readSheet(part: { text: string; complete: boolean }, strings: string[],
       if (areas.some((a) => column >= a.left && column <= a.right && !(column === a.left && rowNumber === a.top))) continue;
       if (rowHidden || isHidden(column)) hidden = true;
       else {
-        cells.set(column, { text, number, bold: style?.bold ?? false });
+        if (!skipped) cells.set(column, { text, number, bold: style?.bold ?? false });
         last = Math.max(last, column);
       }
     }
     if (cells.size > 0) read.push({ number: rowNumber, cells, areas: areas.filter((a) => a.top === rowNumber && a.right > a.left) });
   }
-  const visible = Array.from({ length: Math.min(last + 1, MAX_TABLE_COLUMNS + hiddenColumnCount(hiddenColumns, last)) }, (_, i) => i).filter(
-    (i) => !isHidden(i),
-  );
-  const drawn = visible.slice(0, MAX_TABLE_COLUMNS);
+  const drawn = drawable.filter((i) => i <= last);
   return {
     columns: drawn.map(columnLetters),
     rows: read.map((r) => ({
@@ -217,15 +232,11 @@ function readSheet(part: { text: string; complete: boolean }, strings: string[],
         return area ? { ...cell, span: drawn.filter((c) => c >= i && c <= area.right).length } : cell;
       }),
     })),
-    cut: cut || (drawn.length > 0 && drawn[drawn.length - 1] < last),
+    cut: cut || last > lastDrawable,
     hidden,
     uncalculated,
     drawings: /<(?:[\w.-]+:)?drawing\s/.test(part.text.slice(part.text.lastIndexOf("sheetData>"))),
   };
-}
-
-function hiddenColumnCount(ranges: number[][], last: number): number {
-  return ranges.reduce((n, [from, to]) => n + Math.max(0, Math.min(to, last) - from + 1), 0);
 }
 
 /** `target` as written in the relationships of a part in `folder`. */

@@ -1,6 +1,7 @@
 import { deflateRawSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MAX_TABLE_ROWS } from "./csv";
+import * as format from "./numberFormat";
 import { openWorkbook } from "./xlsx";
 import { workbookBytes, type TestSheet } from "./xlsx.testkit";
 
@@ -94,6 +95,25 @@ describe("openWorkbook", () => {
     expect(texts(sheet)).toEqual([["1", "", "4"], ["", "", "5"]]);
     expect(sheet.rows[0].cells[0]?.span).toBe(2);
     expect(sheet.hidden).toBe(false);
+  });
+
+  it("decodes what a workbook escapes in a text, once", async () => {
+    const sheet = await first(
+      `<row r="1"><c r="A1" t="inlineStr"><is><t>First_x000D_\nSecond</t></is></c><c r="B1" t="s"><v>0</v></c><c r="C1" t="str"><f>A1</f><v>a_x0009_b</v></c></row>`,
+      {},
+      { strings: ["<si><t>_x005F_x0041_ my_x_name</t></si>"] },
+    );
+    expect(texts(sheet)).toEqual([["First\nSecond", "_x0041_ my_x_name", "a\tb"]]);
+  });
+
+  it("formats only the cells it draws", async () => {
+    const formatted = vi.spyOn(format, "formatNumber");
+    const cells = Array.from({ length: 500 }, () => "<c><v>1</v></c>").join("");
+    const sheet = await first(`<row>${cells}</row><row hidden="1">${cells}</row>`, { cols: `<cols><col min="1" max="3" hidden="1"/></cols>` });
+    expect(sheet).toMatchObject({ cut: true, hidden: true });
+    expect(sheet.columns).toHaveLength(60);
+    expect(sheet.columns[0]).toBe("D");
+    expect(formatted).toHaveBeenCalledTimes(60);
   });
 
   it("says when a sheet has charts or pictures", async () => {
