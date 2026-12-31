@@ -210,8 +210,10 @@ func (s *Server) handleConversationShareWithTeam(w http.ResponseWriter, r *http.
 		writeInternalError(w, r, err)
 		return
 	}
+	// Sharing can take access away too: an unfiled chat shared with the
+	// owner's team stops admitting participants from other teams.
+	s.enforceMultiplayerRevocation(r.Context(), convID, &store.Conversation{UserEmail: user}, nil)
 	if !body.Visible {
-		s.enforceMultiplayerRevocation(r.Context(), convID, &store.Conversation{UserEmail: user}, nil)
 		countCtx, cancel := context.WithTimeout(r.Context(), unshareCountTimeout)
 		var cerr error
 		outs, _, cerr = s.ownerOutputs(countCtx, convID)

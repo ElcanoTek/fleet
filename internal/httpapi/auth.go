@@ -682,7 +682,10 @@ func (s *Server) handleExternalAccess(w http.ResponseWriter, r *http.Request) {
 	// they go now, with any still being recorded by a call that runs on
 	// (SessionApprovalRegistry.ForgetUser), so none acts again if access
 	// is given back.
-	if !applied.Allowed || applied.ChatRole == store.RoleViewer {
+	// The event's own state counts too: a revoke that arrives after the
+	// grant that followed it is stale and changes nothing stored, but the
+	// account did lose access in between, so what it decided before goes.
+	if !allowed || chatRole == store.RoleViewer || !applied.Allowed || applied.ChatRole == store.RoleViewer {
 		s.sessionApprovals.ForgetUser(applied.Email)
 	}
 	s.reconcileAllMultiplayerAccess(r.Context(), affectedConvIDs...)

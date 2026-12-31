@@ -332,9 +332,13 @@ Operators can enable **Multiplayer team chats by default** via
   no revocation has covered them since the click, so a revocation during
   the action is never undone by it, even when access is given back before
   the action ends. The same holds when an administrator moves the chat to the
-  recycle bin (and restores it), and when Central Auth revokes the
-  approver's Fleet access or makes them a viewer, which forgets all their
-  decisions. The click claims its decision before its access check, and
+  recycle bin (and restores it), when the owner deletes chats in bulk, when
+  sharing a whole-fleet chat with the owner's team removes participants from
+  other teams, and when Central Auth (even a revoke that arrives after the
+  grant that followed it) or an administrator revokes the approver's Fleet
+  access or makes them a viewer, which forgets all their decisions; a
+  decision is also refused for an account that is disabled or a viewer when
+  the click is claimed or when the action ends. The click claims its decision before its access check, and
   every forget revokes the claims it covers as well as the decisions
   already recorded (`SessionApprovalRegistry.Claim`,
   `registerSessionPolicyChecked`,

@@ -2364,7 +2364,8 @@ func (s *Server) maybeRegisterSessionPolicy(ctx context.Context, convID, user, t
 
 // claimSessionDecision claims user's "for this chat" decision in convID
 // (SessionApprovalRegistry.Claim) when scope asks for one, and is nil for a
-// decision about this call only.
+// decision about this call only. The account is checked once the request
+// is known to be valid (keepSessionClaimIfAccountMayDecide).
 func (s *Server) claimSessionDecision(convID, user, scope string) *SessionDecisionClaim {
 	if scope = strings.TrimSpace(scope); scope == "" || scope == "once" {
 		return nil
@@ -2372,11 +2373,44 @@ func (s *Server) claimSessionDecision(convID, user, scope string) *SessionDecisi
 	return s.sessionApprovals.Claim(convID, user)
 }
 
+// keepSessionClaimIfAccountMayDecide releases req's session claim, and drops
+// it from req, unless user's account may decide (accountMayDecide): the
+// request's sign-in checks ran before the claim was taken, and a Fleet
+// access revoke or viewer demotion between them and the claim forgot the
+// account's decisions without revoking a claim that did not exist yet. Read
+// after the claim, that change is seen here; a later one revokes the claim.
+// A failed read drops it too: the person is asked again next time.
+func (s *Server) keepSessionClaimIfAccountMayDecide(ctx context.Context, user string, req *approvalRequest) {
+	if req.sessionClaim == nil {
+		return
+	}
+	if ok, err := s.accountMayDecide(ctx, user); err != nil || !ok {
+		s.sessionApprovals.Release(req.sessionClaim)
+		req.sessionClaim = nil
+	}
+}
+
+// accountMayDecide reports whether user's Fleet account may decide
+// approvals now: enabled, and not a read-only viewer. The chat checks
+// (getOwnedOrMultiplayerConversation) hold a participant to the same, but
+// not the owner, whose account the sign-in middleware alone checks.
+func (s *Server) accountMayDecide(ctx context.Context, user string) (bool, error) {
+	u, err := s.store.GetUser(ctx, user)
+	if errors.Is(err, store.ErrUserNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return u.Role != store.RoleViewer, nil
+}
+
 // registerSessionPolicyChecked records p for user in convID through claim if
 // user is, at this moment, the chat's owner or one of its active Multiplayer
 // participants (getOwnedOrMultiplayerConversation: not deleted, and for a
-// participant not archived and not locked down), and no revocation has
-// covered them since the click, and reports whether it did.
+// participant not archived and not locked down) whose account may decide
+// (accountMayDecide: enabled, not a viewer), and no revocation has covered
+// them since the click, and reports whether it did.
 //
 // The current state alone cannot say the second part: access taken away
 // and given back while the call ran (a participant removed and re-added,
@@ -2412,6 +2446,9 @@ func (s *Server) registerSessionPolicyChecked(ctx context.Context, claim *Sessio
 	}
 	if conv == nil {
 		return false, nil
+	}
+	if ok, err := s.accountMayDecide(ctx, user); err != nil || !ok {
+		return false, err
 	}
 	if s.beforeSessionPolicyRegister != nil {
 		s.beforeSessionPolicyRegister()
@@ -2615,6 +2652,7 @@ func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{
 	if err != nil {
 		return approvalError(http.StatusBadRequest, err.Error())
 	}
+	s.keepSessionClaimIfAccountMayDecide(ctx, user, &req)
 
 	// A click that lands after the default-deny deadline but before the sweep's
 	// next tick resolves the row as timed out RIGHT NOW instead of losing the

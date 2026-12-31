@@ -264,6 +264,7 @@ func (s *Server) listOrCreateConversations(w http.ResponseWriter, r *http.Reques
 			cleanupCtx := context.WithoutCancel(r.Context())
 			s.reconcileAllMultiplayerAccess(cleanupCtx, priorIDs...)
 			s.sweepOrphanPrivateWorkspaceStashes(cleanupCtx, false)
+			s.forgetSessionApprovals(deleted)
 			writeJSON(w, r, map[string]any{"deleted": len(deleted)})
 		case len(req.ConversationIDs) > 0:
 			// Targeted bulk delete by explicit ID list.
@@ -325,6 +326,7 @@ func (s *Server) listOrCreateConversations(w http.ResponseWriter, r *http.Reques
 			cleanupCtx := context.WithoutCancel(r.Context())
 			s.reconcileAllMultiplayerAccess(cleanupCtx, priorIDs...)
 			s.sweepOrphanPrivateWorkspaceStashes(cleanupCtx, false)
+			s.forgetSessionApprovals(deleted)
 			writeJSON(w, r, map[string]any{"deleted": len(deleted)})
 		}
 	case http.MethodPost:
@@ -801,4 +803,14 @@ func (s *Server) conversationApprovalRoute(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.handleApproval(w, r, id, subArg)
+}
+
+// forgetSessionApprovals forgets the approve/deny-for-this-chat decisions of
+// every deleted chat, and those a running call would still record
+// (SessionApprovalRegistry.Forget), so a chat an administrator later
+// restores from the recycle bin brings none back.
+func (s *Server) forgetSessionApprovals(convIDs []string) {
+	for _, id := range convIDs {
+		s.sessionApprovals.Forget(id)
+	}
 }

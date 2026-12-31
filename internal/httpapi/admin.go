@@ -425,6 +425,12 @@ func (s *Server) handleAdminUserPatch(w http.ResponseWriter, r *http.Request, em
 	if body.TeamID != nil || body.Role != nil {
 		s.reconcileAllMultiplayerAccess(r.Context(), affectedConvIDs...)
 	}
+	// A viewer decides no approval, so its approve/deny-for-this-chat
+	// decisions go, with any a running call would still record
+	// (SessionApprovalRegistry.ForgetUser), as a Central Auth demotion does.
+	if u.Role == store.RoleViewer {
+		s.sessionApprovals.ForgetUser(u.Email)
+	}
 	if body.Role != nil || opsGrant != nil {
 		logging.From(r.Context()).Info("admin users: set role", "email", safe.LogSafe(u.Email), "role", safe.LogSafe(u.Role), "ops_scope", safe.LogSafe(u.OpsScope), "actor", safe.LogSafe(userFromCtx(r.Context())))
 	}
