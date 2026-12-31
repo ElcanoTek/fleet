@@ -495,6 +495,7 @@ func TestSSEStreamsAndFlushesFrameByFrame(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("X-Fleet-Conversation-Id", "c-9")
 		w.Header().Set("X-Fleet-Heartbeat-Interval-Ms", "15000")
+		w.Header().Set("X-Fleet-Turn-Id", "t-9")
 		w.Header().Set("X-Other", "dropped")
 		_, _ = io.WriteString(w, "event: text.delta\ndata: {}\n\n")
 		w.(http.Flusher).Flush()
@@ -512,7 +513,7 @@ func TestSSEStreamsAndFlushesFrameByFrame(t *testing.T) {
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.Header.Get("Content-Type") != "text/event-stream; charset=utf-8" || res.Header.Get("X-Fleet-Conversation-Id") != "c-9" ||
-		res.Header.Get("X-Fleet-Heartbeat-Interval-Ms") != "15000" || res.Header.Get("X-Other") != "" || res.Header.Get("Cache-Control") != "no-cache, no-transform" {
+		res.Header.Get("X-Fleet-Heartbeat-Interval-Ms") != "15000" || res.Header.Get("X-Fleet-Turn-Id") != "t-9" || res.Header.Get("X-Other") != "" || res.Header.Get("Cache-Control") != "no-cache, no-transform" {
 		t.Fatalf("headers %v", res.Header)
 	}
 	// The first frame arrives while the handler is still blocked: no buffering.

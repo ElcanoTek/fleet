@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 import { creds, expect, test } from "./fixtures";
 import { startFakeSmtp } from "./fakeSmtp";
 import { dbRows } from "./liveDb";
+import { conversation, send, sendNow } from "./support/chat";
 
 // LIVE: a budget whose hard limit stops everything (docs/BUDGETS.md). The
 // spend is what the fake model's replies were really metered at; the limit is
@@ -13,13 +14,7 @@ const REPLY = "fake-llm reply (no scenario marker matched).";
 const OTHER = { email: "budget-other@example.com", password: "budget-other-password" };
 
 const origin = (page: Page) => ({ Origin: new URL(page.url()).origin });
-const conversation = (page: Page) => page.getByRole("region", { name: "Conversation" });
 const composer = (page: Page) => page.getByPlaceholder(/message .* ai/i);
-
-async function send(page: Page, text: string) {
-  await composer(page).fill(text);
-  await composer(page).press("Enter");
-}
 
 /** The id of the person's one chat. The page shows the turn as running as soon
  *  as a message is sent, a moment before the server has made its chat. */
@@ -236,7 +231,7 @@ test.describe("live budget that stops everything", () => {
       await expect(row).toContainText("Budget limit reached: waits until");
       await saveBudget(page, 100_000_000);
       // A new message goes behind it, however soon it is sent.
-      await send(page, "and this last [[echo:LAST_ANSWERED]]");
+      await sendNow(page, "and this last [[echo:LAST_ANSWERED]]");
       await expect.poll(() => held()[0], { timeout: 45_000 }).toBe("completed");
       await expect(answers("HELD_ANSWERED")).toHaveCount(1, { timeout: 60_000 });
       await expect(answers("LAST_ANSWERED")).toHaveCount(1, { timeout: 60_000 });

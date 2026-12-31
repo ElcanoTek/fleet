@@ -8292,7 +8292,7 @@ export function ChatExperience({
         .get(convId)
         ?.some((m) => m.state === "streaming" || m.state === "thinking");
       if (midTurn) {
-        await reattachToConvRef.current(convId, undefined, true);
+        await reattachToConvRef.current(convId, undefined, { ownReplyOnly: true });
         if (attachedConvIdsRef.current.has(convId)) return;
       }
 

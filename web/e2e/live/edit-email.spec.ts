@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
+import { send } from "./support/chat";
 
 // LIVE: an email edited on its approval card (docs/APPROVAL-EMAIL-EDIT.md).
 // The fake model stages an email with an attachment on the run's mail connector
@@ -21,9 +22,7 @@ function outbox(): SentEmail[] {
 }
 
 async function stage(page: Page, scenario = "edit-email") {
-  const composer = page.getByPlaceholder(/message .* ai/i);
-  await composer.fill(`email the report to Alice [[scenario:${scenario}]]`);
-  await composer.press("Enter");
+  await send(page, `email the report to Alice [[scenario:${scenario}]]`);
   const conversation = page.getByRole("region", { name: "Conversation" });
   await expect(conversation).toContainText("FAKELLM_EMAIL_STAGED", { timeout: 90_000 });
   await expect(conversation).toContainText("Send this email?");
@@ -105,9 +104,7 @@ test.describe("live: an email edited on its approval card", () => {
     await expect(conversation.getByTestId("email-to")).toContainText("alice@client.example, bob@client.example");
 
     // The model's next turn is told what was sent.
-    const composer = page.getByPlaceholder(/message .* ai/i);
-    await composer.fill("what did you send? [[quote:The person edited this email]]");
-    await composer.press("Enter");
+    await send(page, "what did you send? [[quote:The person edited this email]]");
     await expect(conversation).toContainText("FAKELLM_QUOTE: [fleet] The person edited this email", { timeout: 60_000 });
     const reply = conversation.getByText("FAKELLM_QUOTE:");
     await expect(reply).toContainText("changed: To, subject, body");
@@ -137,9 +134,7 @@ test.describe("live: an email edited on its approval card", () => {
     await chats.getByRole("group", { name: "Today" }).getByRole("button").first().click();
     await reads();
 
-    const composer = page.getByPlaceholder(/message .* ai/i);
-    await composer.fill("try again [[quote:version of the email body]]");
-    await composer.press("Enter");
+    await send(page, "try again [[quote:version of the email body]]");
     const reply = conversation.getByText("FAKELLM_QUOTE:");
     await expect(reply).toContainText("The report is attached.", { timeout: 60_000 });
     await expect(reply).toContainText("start from that text");

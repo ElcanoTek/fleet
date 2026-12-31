@@ -313,6 +313,11 @@ const makeHarness = (opts: {
           headers: { "content-type": "application/json" },
         });
       }
+      // What became of a send the server started directly: it is stored.
+      if (url.includes("omit_history=1")) {
+        const asked = new URL(url, "http://localhost").searchParams.getAll("sent");
+        return new Response(JSON.stringify({ sent: Object.fromEntries(asked.map((id) => [id, { state: "completed" }])) }));
+      }
       if (url.includes("/api/conversations/")) {
         const idx = persistedFetches;
         persistedFetches += 1;

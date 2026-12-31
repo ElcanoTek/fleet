@@ -1,5 +1,6 @@
 import type { BrowserContext, Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
+import { conversation, send, turnOver } from "./support/chat";
 
 // LIVE: a chat open in one browser catches up with what the same person did in
 // another one (docs/CHAT-STREAM-RECOVERY.md, "Coming back to an idle chat").
@@ -9,20 +10,6 @@ import { test, expect } from "./fixtures";
 // gone before the first browser looks, as after a night or a restart.
 
 const REPLY = "fake-llm reply (no scenario marker matched).";
-const conversation = (page: Page) => page.getByRole("region", { name: "Conversation" });
-
-async function send(page: Page, text: string) {
-  const composer = page.getByPlaceholder(/message .* ai/i);
-  await composer.fill(text);
-  await composer.press("Enter");
-}
-
-// The reply's text is on screen a moment before its turn ends. A message sent
-// in that moment steers the running turn instead of starting one of its own,
-// and when that request fails the app puts the text back in the message box:
-// not the path these tests are about, so they wait for the turn's end.
-const turnEnded = (page: Page) =>
-  expect(page.getByRole("button", { name: "Stop generating" })).toHaveCount(0, { timeout: 15_000 });
 
 // The same person's other device, with the newest chat open.
 async function otherDevice(context: BrowserContext, shows: string): Promise<Page> {
@@ -121,7 +108,7 @@ test.describe("live chat: an open chat catches up", () => {
     await login();
     await send(page, "hello from the desk");
     await expect(conversation(page)).toContainText(REPLY, { timeout: 60_000 });
-    await turnEnded(page);
+    await turnOver(page);
     const id = await conversationId(page);
 
     // The server runs the first and its response is lost; the second never
@@ -132,7 +119,7 @@ test.describe("live chat: an open chat catches up", () => {
     }, { times: 1 });
     await send(page, "answered unseen");
     await expect(conversation(page).getByText(REPLY)).toHaveCount(2, { timeout: 60_000 });
-    await turnEnded(page);
+    await turnOver(page);
     await page.route("**/api/chat", (route) => route.abort(), { times: 1 });
     await send(page, "say it twice");
     const retry = conversation(page).getByRole("button", { name: "Retry", exact: true });
@@ -167,9 +154,11 @@ test.describe("live chat: an open chat catches up", () => {
     await login();
     await send(page, "hello from the desk");
     await expect(conversation(page)).toContainText(REPLY, { timeout: 60_000 });
-    await turnEnded(page);
 
     // Offline for the chat: the send is lost, and nobody can be asked about it.
+    // Not before the turn is over: a lost message for the queue is given back
+    // to the composer instead.
+    await turnOver(page);
     await page.route("**/api/chat", (route) => route.abort());
     await page.route("**/inflight", (route) => route.abort());
     await send(page, "sent while offline");
@@ -202,6 +191,7 @@ test.describe("live chat: an open chat catches up", () => {
     try {
       await phone.addCookies(authenticatedCookies);
       const other = await otherDevice(phone, "Run this shell command?");
+      await turnOver(other);
       await conversation(other).getByRole("button", { name: "Approve & run" }).click();
       await expect(conversation(other)).toContainText("Command executed", { timeout: 90_000 });
       await turnForgotten(page, id);
