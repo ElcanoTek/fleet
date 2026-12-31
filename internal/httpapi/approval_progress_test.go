@@ -236,20 +236,6 @@ func TestWithApprovalProgress(t *testing.T) {
 	}
 }
 
-// A push names the call by its readable card title when there is one, else
-// by the tool, and never by its arguments.
-func TestApprovalPushLabel(t *testing.T) {
-	t.Parallel()
-
-	withCard := &store.Approval{ToolName: "mcp_deals_create_deal", ArgsJSON: `{"secret_arg":"x"}`, CardJSON: `{"title":"Create 24 deals on PubMatic","items":[]}`}
-	if got := approvalPushLabel(withCard); got != "Create 24 deals on PubMatic" {
-		t.Fatalf("label = %q", got)
-	}
-	if got := approvalPushLabel(&store.Approval{ToolName: "mcp_deals_create_deal", ArgsJSON: `{"secret_arg":"x"}`}); got != "mcp_deals_create_deal" {
-		t.Fatalf("label = %q", got)
-	}
-}
-
 // pushRelay is a Web Push relay the test owns: a real webpush.Service sends
 // to it (VAPID signing and payload encryption run for real), and it records
 // each notification's urgency.
@@ -308,6 +294,14 @@ func newPushRelay(t *testing.T) (*pushRelay, *webpush.Service) {
 	return relay, svc
 }
 
+// titledGroupStore is a groupStore whose chat can be read, as the push reads
+// its title.
+type titledGroupStore struct{ *groupStore }
+
+func (titledGroupStore) Get(context.Context, string, string) (*store.Conversation, error) {
+	return &store.Conversation{ID: "c1", Title: "Dell pacing"}, nil
+}
+
 // The owner gets a normal-urgency push once an opted-in approved call has
 // recorded its outcome; a call of any other tool sends none.
 func TestExecuteClaimedApproval_PushesWhenAnOptedInCallFinishes(t *testing.T) {
@@ -317,7 +311,7 @@ func TestExecuteClaimedApproval_PushesWhenAnOptedInCallFinishes(t *testing.T) {
 		store.Approval{ID: "ap-deal", ConversationID: "c1", ToolName: "mcp_deals_create_deal", Status: "approved", ResultText: approvalExecutingSentinel},
 		store.Approval{ID: "ap-page", ConversationID: "c1", ToolName: "mcp_pages_deploy_page", Status: "approved", ResultText: approvalExecutingSentinel},
 	)
-	s := &Server{store: st, cfg: &config.Config{MockMode: true}, push: svc}
+	s := &Server{store: titledGroupStore{st}, cfg: &config.Config{MockMode: true}, push: svc}
 	for _, id := range []string{"ap-deal", "ap-page"} {
 		a := st.state(id)
 		if out := s.executeClaimedApproval(context.Background(), "u@example.com", "c1", id, &a, approvalRequest{Approved: true}); out["is_err"] != false {
@@ -341,6 +335,10 @@ func (r resumeSkipStore) ClaimApprovalResume(context.Context, store.ApprovalResu
 		Claimed: []store.ApprovalResumeItem{{ID: "ap1", ToolName: "mcp_deals_create_deal", Outcome: "approved"}},
 		Skipped: r.skipped, Owner: "u@example.com",
 	}, nil
+}
+
+func (resumeSkipStore) Get(context.Context, string, string) (*store.Conversation, error) {
+	return &store.Conversation{ID: "c1", Title: "Dell pacing"}, nil
 }
 
 func (r resumeSkipStore) HasArmedApprovals(context.Context, string) (bool, error) {

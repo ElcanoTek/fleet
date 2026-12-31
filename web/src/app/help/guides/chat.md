@@ -604,7 +604,7 @@ them are your lists:
 | List | What it holds |
 | --- | --- |
 | **Pinned** | What you have chosen to keep at hand: your pinned projects and pinned chats, and any teammate's chat you pinned from its menu, in one list. Your own pinned conversations never expire. With two or more entries, **Reorder** in the heading lets you put them in your own order (see [Ordering your chats](#ordering-your-chats)). |
-| **Projects** | Workspaces with standing instructions, shared learnings, and their own conversations. A project shared with your team carries a team glyph. The first eight are listed; **All N projects** shows the rest and **Show fewer** folds them again. Click a project's name to open its page; the arrow at its left (shown when you point at the row, and always on a touch screen) shows or hides the project's chats in the sidebar; `⋮` opens its menu. A pinned project is listed in **Pinned** instead. See [Memory and projects](#7-memory-and-projects). |
+| **Projects** | Workspaces with standing instructions, shared learnings, and their own conversations. A project shared with your team carries a team glyph. The ones you used last come first: a project moves up when you chat in it, and projects with none of your chats are at the end. Eight are listed; **All N projects** shows the rest and **Show fewer** folds them again. Click a project's name to open its page; the arrow at its left (shown when you point at the row, and always on a touch screen) shows or hides the project's chats in the sidebar; `⋮` opens its menu. A pinned project is listed in **Pinned** instead. See [Memory and projects](#7-memory-and-projects). |
 | **Chats** | Your other chats and, by default, your teammates' shared chats, in one list, most recently active first, under the date headings **Today**, **Yesterday**, **This week** and **Older**. When the list holds teammates' chats or patrol chats, chips above it narrow it to **All**, **Mine**, **Shared** or **Patrols**; a chip appears only when it would change the list. The menu beside the heading holds **Sort** (**Recent activity**, **Newest first** or **Title A–Z**; an A–Z list has no date headings), **Needs approval** (shows only chats with a pending approval card waiting for your decision; a quick **Needs approval** chip also appears above the list whenever any chat is waiting on you, and each waiting row shows an amber dot), **Filter by label**, **Select chats…** and **Delete temporary chats…**, which deletes all your temporary chats at once after you confirm; the confirmation counts any of them still replying (those whose row shows the pulsing dot), as deleting stops those replies. A chat of yours that is not pinned, in a project, shared or on patrol is temporary: it is deleted after a period without activity (90 days by default). For the last part of that period (14 days by default) its row shows the days it has left, and a line under the heading counts the chats about to be deleted; click it to go to the first. Sending a message in a chat starts its period again. Pin a chat, move it into a project or archive it to keep it. |
 | **Team chats** | Conversations shared with you or open in **Multiplayer mode** from teammates. By default they are in **Chats**, among your own, each with its owner's initial; [Customize](#customizing-your-sidebar) can give them a **Team chats** list of their own, or hide them. Each row's `⋮` menu holds **Pin**, **Move to the top** and **Set as start page** (none of them on a read-only **Viewer** account) and **Copy link**. **Pin** moves the chat into your **Pinned** list, for you alone: nothing changes for its owner or for anyone else, and it does not stop the owner's chat from expiring. **Copy link** copies: for a chat shared with your team, the team link, which opens it for anyone on your team; for a chat you were added to in Multiplayer, its chat link, which opens it for the people in it. A Multiplayer chat you take part in also has **Download chat…**. Renaming, filing, archiving and deleting stay with the chat's owner. |
 | **Archived** | At the foot of **Chats**, once you have archived a chat, and collapsed by default. Conversations you have put away but not deleted; open it to bring one back. |
@@ -747,10 +747,13 @@ and once when
 something you are not watching. You also get one when
 [a patrol goes wrong](#when-a-patrol-goes-wrong), and
 [Cards that ask for a decision](#6-cards-that-ask-for-a-decision) describes the
-others. The browser asks for permission the first time. An alert shows only a
-short title (the start of the task's prompt and how it went, the action
-waiting on you, or the budget and its window), and for a patrol the reason in
-one of Fleet's own sentences, never the conversation or a result. The switch is per browser and per account, so turn it on in each
+others. The browser asks for permission the first time. An alert about a chat
+names the chat, then the action waiting on you or finished there, so you know
+which one to open; a sealed (Lockdown) chat's name is left out. Other alerts
+show only a short title (the start of the task's prompt and how it went, or the
+budget and its window), and for a patrol the reason in one of Fleet's own
+sentences. No alert shows the conversation or a result. An email draft the
+assistant only shows you sends none. The switch is per browser and per account, so turn it on in each
 browser you want alerts in. A **Viewer** account cannot turn them on: the
 switch is greyed out and the line under it says so (if they were on before the
 account became a Viewer, it can still turn them off). They work in Chrome,
@@ -850,6 +853,8 @@ anything.
 - **Group chats by date** turns the **Today**, **Yesterday**, **This week**
   and **Older** headings in Chats on or off, and **Status on rows** does the
   same for the status at the right of each row.
+- **Projects you used last first** orders **Projects** by your own latest
+  activity. Turn it off for the ones edited last first.
 - **Density** is **Comfortable** or **Compact**, as in the short panel.
 
 **Move to the top**, in the menu of a chat, a project or a teammate's chat,
@@ -1624,7 +1629,7 @@ after a reload, and it switches to the outcome by itself when the action ends,
 without **Check result**. If you have turned on browser notifications
 (**Settings → General → Browser notifications**), you also get one when
 such an action finishes (**✓ Done**, **✗ Not applied**, or **⚠ May have been applied, please check**,
-named by the card's title), and one when the assistant could not carry on by itself after a card
+with the chat's name and the action), and one when the assistant could not carry on by itself after a card
 was approved, declined or timed out; clicking it opens the conversation, in
 your Chat tab if you have one open (it reloads, so an unsent message there is
 lost) or in a new one. Safari on
@@ -2154,10 +2159,14 @@ deletes a conversation; chats always stay with their owner.
 ### The project home
 
 The rail lists every project you can see: pinned ones in **Pinned**, the rest
-under **Projects** by when each project was last created or edited (renamed,
-or its settings or sharing changed) — chatting in a project does not move it
-up. **Projects** shows the first eight, with **All N projects** for the rest;
-the rail scrolls as one list, so no section scrolls on its own.
+under **Projects**, the ones you used last first: a project moves up when you
+chat in it, and one you just created starts at the top. Teammates' chats do not
+move it, and projects with none of your chats come at the end. To list the
+projects edited last first instead (renamed, or their settings or sharing
+changed), turn off **Projects you used last first** in
+[Customize](#customizing-your-sidebar). **Projects** shows eight, with
+**All N projects** for the rest; the rail scrolls as one list, so no section
+scrolls on its own.
 
 Open a project from the rail to reach its home. Its title carries a pill saying
 who can see it — **Only you** or **Shared with** your team; in a shared project

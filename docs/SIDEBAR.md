@@ -153,7 +153,8 @@ the redesign needed.
   (**Reorder**: drag, or the arrows). The saved order names a chat by its id
   and a project as `project:<id>` ([CHAT-ORDER.md](CHAT-ORDER.md)). A pinned
   project is listed here and not again under Projects.
-- **Projects** lists the first eight, then **All N projects** opens the rest
+- **Projects** lists the eight the person used last
+  ([PROJECTS.md](PROJECTS.md)), then **All N projects** opens the rest
   in place; the open project is never behind that fold. A project's row has
   three targets, each doing one thing: the name opens the project's page (and
   leaves the fold as it is), the chevron at its left shows or hides the
@@ -274,7 +275,8 @@ the redesign needed.
   sidebar's own Pinned section: reorder, unpin, **Pin**; a person's own, so
   not in the workspace editor); **Lists** (order, name, fold and show or hide
   for Pinned, Projects and Chats; where teammates' shared chats go; **Group
-  chats by date**; **Status on rows**); and **Density**. An administrator
+  chats by date**; **Status on rows**; **Projects you
+  used last first**, off for the order by last edit); and **Density**. An administrator
   sees **My sidebar / Workspace default**; the second goes to **Settings →
   Admin → Sidebar**. Escape, its close button and **Done** close it, and the
   focus goes back to what opened it: the account menu's button, or the gear
@@ -505,8 +507,8 @@ migration.
   chat opens while that chat is not archived, as the index lists it.
 - **The sidebar layout** (`internal/sidebar`) gains a `pinned` section, put
   first in a layout saved before it existed (hidden or folded as that
-  layout's Chats section is), and two optional flags, `status_off` and
-  `dates_off`. `home` may now name a hidden shortcut (a
+  layout's Chats section is), and optional flags, `status_off`, `dates_off`
+  and `projects_by_edit`. `home` may now name a hidden shortcut (a
   start page that is not a top item); a hidden destination is still refused.
 - **The pinned order may name pinned projects** (`store.SetChatOrder`): an
   entry `project:<id>` is kept when it names a pinned project the caller owns
@@ -551,8 +553,8 @@ migration.
   or `settings`); labels cleaned of control characters and at most 60 runes
   (40 for a section); titles cut to 120; an icon is an allowlisted sprite name
   or 1–8 non-ASCII runes; `view: "dashboard"` only on a chat; missing builtins
-  and sections are appended (`pinned` first, the others last); `status_off`
-  and `dates_off` are kept only when true; a `home` naming nothing usable
+  and sections are appended (`pinned` first, the others last); `status_off`,
+  `dates_off` and `projects_by_edit` are kept only when true; a `home` naming nothing usable
   (missing, a hidden destination, or Patrols) is cleared, while a hidden
   shortcut may be the start page. A stored row that no longer validates reads as
   absent, with a warning logged, rather than failing the page. The body is

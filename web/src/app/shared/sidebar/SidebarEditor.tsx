@@ -1001,6 +1001,7 @@ function SwitchRow({
 function SectionsSection({ layout, onChange }: { layout: SidebarLayout; onChange: (next: SidebarLayout) => void }) {
   const datesId = useId();
   const statusId = useId();
+  const projectsId = useId();
   const team = teamChatsMode(layout);
   // Team chats is a list of its own only when the person asks for one; then
   // it is ordered, named and folded like the others.
@@ -1124,6 +1125,14 @@ function SectionsSection({ layout, onChange }: { layout: SidebarLayout; onChange
         detail={tr("Patrol next check, sharing, Live, days left")}
         checked={!layout.status_off}
         onChange={(on) => onChange({ ...layout, status_off: on ? undefined : true })}
+      />
+      <SwitchRow
+        id={projectsId}
+        testId="sidebar-editor-project-order"
+        title={tr("Projects you used last first")}
+        detail={tr("Off: the ones edited last come first")}
+        checked={!layout.projects_by_edit}
+        onChange={(on) => onChange({ ...layout, projects_by_edit: on ? undefined : true })}
       />
     </section>
   );

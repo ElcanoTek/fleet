@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ElcanoTek/fleet/internal/webpush"
 )
@@ -288,30 +287,6 @@ func TestPushSubscribeAndRenew_RefuseAnEndpointNotOnAPushService(t *testing.T) {
 	if err != nil || len(subs) != 1 || subs[0].Endpoint != held {
 		t.Fatalf("rows after refusals: %+v (err %v), want only the held row, unmoved", subs, err)
 	}
-}
-
-// TestApprovalStagerFirePushNotification exercises the approval-staged push
-// trigger (#292): a stager without push wired is a no-op, and with push wired
-// the detached send runs against the user's stored subscriptions (none here,
-// so no relay is ever contacted) without blocking or panicking.
-func TestApprovalStagerFirePushNotification(t *testing.T) {
-	t.Parallel()
-
-	// nil push → guard short-circuits.
-	bare := &approvalStager{userEmail: "u@x.com", conversationID: "c1"}
-	bare.firePushNotification("send_email") // must not panic
-
-	s, _ := pushFixture(t)
-	stager := &approvalStager{
-		store:          s.store,
-		conversationID: "c1",
-		userEmail:      "nobody-subscribed@x.com",
-		push:           s.push,
-	}
-	stager.firePushNotification("send_email")
-	// The send is fire-and-forget with no completion handle; give the detached
-	// goroutine a moment to run its (empty-subscription) fan-out.
-	time.Sleep(100 * time.Millisecond)
 }
 
 // A Viewer cannot renew, as it cannot subscribe: /push/renew is a write, so
