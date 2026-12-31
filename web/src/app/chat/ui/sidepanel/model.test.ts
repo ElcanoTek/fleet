@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Approval, Message } from "../history";
-import { emailCards, loadsOutsideParts, madeAnything, previewUrl, resolveEmail, sidePanelFileType } from "./model";
+import { emailCards, loadsOutsideParts, previewUrl, resolveEmail, sidePanelFileType } from "./model";
 
 // A host a sample page loads parts from. Named here because stack-check reads a
 // remote tag in any file of web/src as one that is served; these never are.
@@ -40,20 +40,6 @@ describe("loadsOutsideParts", () => {
   ])("%s → %s", (html, outside) => expect(loadsOutsideParts(html)).toBe(outside));
 });
 
-describe("madeAnything", () => {
-  const reply = (content: string) => [{ id: 1, role: "assistant", content }] as Message[];
-  it.each([
-    ["see [spend.csv](spend.csv)", true],
-    ["![chart](<out/a b.png>)", true],
-    ["see [docs](https://x.example/a.csv), [mail](mailto:a@x.example), [top](#top)", false],
-    ["plain words", false],
-  ])("%s → %s", (text, made) => expect(madeAnything(reply(text), 0, 0)).toBe(made));
-  it("counts cards, and not what the person wrote", () => {
-    expect(madeAnything([], 1, 0)).toBe(true);
-    expect(madeAnything([{ id: 1, role: "user", content: "[a](a.csv)" }] as Message[], 0, 0)).toBe(false);
-  });
-});
-
 describe("emails", () => {
   const messages = [
     { id: 1, approvals: [approval("a"), approval("x", "bash")] },
@@ -64,6 +50,11 @@ describe("emails", () => {
 
   it("lists the email cards only, oldest first", () => {
     expect(emails.map((a) => a.id)).toEqual(["a", "b"]);
+  });
+
+  it("puts the ones older than the loaded messages first, each once", () => {
+    const earlier = [approval("old"), approval("y", "bash"), approval("a")];
+    expect(emailCards(messages, earlier).map((a) => a.id)).toEqual(["old", "a", "b"]);
   });
 
   it("follows the newest when that is what was opened", () => {

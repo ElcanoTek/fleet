@@ -4905,6 +4905,7 @@ export function ChatExperience({
     currentConvKey,
     messages,
     cardMessages,
+    earlierApprovals: heldWindow?.deferredApprovals,
     isStreaming,
     focusComposer,
   });
@@ -10506,7 +10507,7 @@ export function ChatExperience({
               onOpenChart={sidePanel.controls.openChart}
               onOpenList={sidePanel.controls.openList}
               onOpenEmail={sidePanel.controls.openEmail}
-              onGoToCard={goToApprovalCard}
+              onGoToCard={messages.some((m) => m.approvals?.some((a) => a.id === sidePanel.email?.email.id)) ? goToApprovalCard : null}
               onClose={sidePanel.controls.close}
             />
           ) : null}

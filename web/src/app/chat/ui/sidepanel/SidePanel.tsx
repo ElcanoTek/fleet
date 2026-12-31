@@ -67,7 +67,8 @@ export type SidePanelProps = {
   onOpenChart: (slot: string) => void;
   onOpenList: (() => void) | null;
   onOpenEmail: (id: string) => void;
-  onGoToCard: (approvalId: string) => void;
+  /** Null when the open email's card is older than the loaded messages. */
+  onGoToCard: ((approvalId: string) => void) | null;
   onClose: () => void;
 };
 
@@ -245,7 +246,7 @@ function EmailItem({
   email: Approval;
   newer: Approval | null;
   onOpenEmail: (id: string) => void;
-  onGoToCard: (approvalId: string) => void;
+  onGoToCard: ((approvalId: string) => void) | null;
   frame: Frame;
 }) {
   const [viewport, setViewport] = useState<PreviewViewport>("desktop");
@@ -262,12 +263,14 @@ function EmailItem({
   return (
     <>
       <Header icon="mail" title={subject} updated={updated} frame={frame}>
-        <button type="button" className={LINK} data-testid="side-panel-go-to-card" onClick={() => {
-          frame.setFull(false);
-          onGoToCard(email.id);
-        }}>
-          {tr("Go to card")}
-        </button>
+        {onGoToCard ? (
+          <button type="button" className={LINK} data-testid="side-panel-go-to-card" onClick={() => {
+            frame.setFull(false);
+            onGoToCard(email.id);
+          }}>
+            {tr("Go to card")}
+          </button>
+        ) : null}
       </Header>
       {newer ? (
         <div className="side-panel-note" data-testid="side-panel-newer">

@@ -59,15 +59,15 @@ export function loadsOutsideParts(html: string): boolean {
   return OUTSIDE_PART.test(html);
 }
 
-/** Every email card in the chat, oldest first. */
-export function emailCards(messages: Message[]): Approval[] {
-  const out: Approval[] = [];
-  for (const m of messages) {
-    for (const a of m.approvals ?? []) {
-      if (approvalCardKind(a.tool) === "email") out.push(a);
-    }
-  }
-  return out;
+/**
+ * Every email card in the chat, oldest first. `earlier` are the settled cards
+ * older than the loaded messages (HistoryWindow.deferredApprovals); one may be
+ * on screen as well, and counts once.
+ */
+export function emailCards(messages: Message[], earlier: Approval[] = []): Approval[] {
+  const loaded = messages.flatMap((m) => m.approvals ?? []);
+  const ids = new Set(loaded.map((a) => a.id));
+  return [...earlier.filter((a) => !ids.has(a.id)), ...loaded].filter((a) => approvalCardKind(a.tool) === "email");
 }
 
 /** The email a target shows, and the newer one it is not showing. */
@@ -85,14 +85,6 @@ export function resolveEmail(
 /** The board panel a chart target is on now, under any key it has had. */
 export function resolveChart(slot: string, panels: BoardPanel[]): BoardPanel | null {
   return panels.find((p) => p.key === slot || p.aliases.includes(slot)) ?? null;
-}
-
-// A Markdown link or picture to a path of the workspace: no scheme, no anchor.
-const FILE_LINK = /\]\(<?(?![a-z][a-z0-9+.-]*:|[#/]|\))[^)]/i;
-
-/** Whether the chat has anything for the list: a card, or a link to a file. */
-export function madeAnything(messages: Message[], emails: number, charts: number): boolean {
-  return emails + charts > 0 || messages.some((m) => m.role === "assistant" && FILE_LINK.test(m.content));
 }
 
 /** What a message says is open beside the chat (chat_view_context.go). */

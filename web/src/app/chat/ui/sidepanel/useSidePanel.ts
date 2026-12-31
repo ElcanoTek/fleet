@@ -1,14 +1,13 @@
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { deriveBoard, EMPTY_BOARD_PREFS } from "../dashboard/board";
 import { deriveGenUiState } from "../genui/transcript";
-import type { Message } from "../history";
+import type { Approval, Message } from "../history";
 import { workspacePathFromHref } from "../OutputShareMarkers";
 import { isPendingKey, realConvId } from "../workspaceHref";
 import { readFilesOpenBeside } from "@/app/shared/lib/storage";
 import type { SidePanelControls } from "./context";
 import {
   emailCards,
-  madeAnything,
   resolveChart,
   resolveEmail,
   sidePanelFileType,
@@ -40,6 +39,7 @@ export function useSidePanel({
   currentConvKey,
   messages,
   cardMessages,
+  earlierApprovals,
   isStreaming,
   focusComposer,
 }: {
@@ -47,6 +47,8 @@ export function useSidePanel({
   currentConvKey: string | null;
   messages: Message[];
   cardMessages: Message[];
+  /** Settled cards older than the loaded messages. */
+  earlierApprovals: Approval[] | undefined;
   isStreaming: boolean;
   /** Where the focus goes when what opened the panel is gone. */
   focusComposer: () => void;
@@ -77,7 +79,7 @@ export function useSidePanel({
     const keys = new Set(viewPanels.map((p) => p.key));
     return new Map([...board.cardSlots].filter(([, slot]) => keys.has(slot)));
   }, [board, viewPanels]);
-  const emails = useMemo(() => (available ? emailCards(cardMessages) : []), [available, cardMessages]);
+  const emails = useMemo(() => (available ? emailCards(cardMessages, earlierApprovals) : []), [available, cardMessages, earlierApprovals]);
 
   const open = useCallback((next: SidePanelTarget) => {
     const from = document.activeElement;
@@ -109,12 +111,10 @@ export function useSidePanel({
     },
     [openablePath, open],
   );
-  const anything = useMemo(
-    () => available && madeAnything(cardMessages, emails.length, viewPanels.length),
-    [available, cardMessages, emails, viewPanels],
-  );
   const showList = useCallback(() => open({ kind: "list" }), [open]);
-  const openList = anything ? showList : null;
+  // Not "once something was made": files linked before the loaded messages are
+  // known only to the server, and the list says when it is empty.
+  const openList = available && convId && messages.some((m) => m.role === "assistant") ? showList : null;
   const close = useCallback(() => {
     setTarget(null);
     const opener = openerRef.current;
