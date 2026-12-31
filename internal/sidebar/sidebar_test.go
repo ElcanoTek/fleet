@@ -81,18 +81,19 @@ func TestNormalizeKeepsSeparateLists(t *testing.T) {
 	}
 }
 
-// StatusOff, DatesOff and ProjectsByEdit (rows without their status mark; Chats
-// as one run instead of date groups; Projects by last edit) are view flags stored as the opposite of the
+// StatusOff, DatesOff, ProjectsByEdit (rows without their status mark; Chats
+// as one run instead of date groups; Projects by last edit) and
+// ReadyOff are view flags stored as the opposite of the
 // default: kept when set, omitted when not — so a layout saved before they
 // existed shows statuses and date groups — and stable under re-normalizing.
 func TestNormalizeKeepsRowOptions(t *testing.T) {
 	t.Parallel()
-	l, err := Parse([]byte(`{"version":1,"items":[],"sections":[],"status_off":true,"dates_off":true,"projects_by_edit":true}`))
-	if err != nil || !l.StatusOff || !l.DatesOff || !l.ProjectsByEdit {
+	l, err := Parse([]byte(`{"version":1,"items":[],"sections":[],"status_off":true,"dates_off":true,"projects_by_edit":true,"ready_off":true}`))
+	if err != nil || !l.StatusOff || !l.DatesOff || !l.ProjectsByEdit || !l.ReadyOff {
 		t.Fatalf("Parse = %+v, %v; want every option", l, err)
 	}
 	got, _ := json.Marshal(l)
-	if !strings.Contains(string(got), `"status_off":true`) || !strings.Contains(string(got), `"dates_off":true`) || !strings.Contains(string(got), `"projects_by_edit":true`) {
+	if !strings.Contains(string(got), `"status_off":true`) || !strings.Contains(string(got), `"dates_off":true`) || !strings.Contains(string(got), `"projects_by_edit":true`) || !strings.Contains(string(got), `"ready_off":true`) {
 		t.Errorf("normalized layout dropped an option: %s", got)
 	}
 	again, err := Parse(got)
@@ -100,7 +101,7 @@ func TestNormalizeKeepsRowOptions(t *testing.T) {
 		t.Errorf("re-normalize = %+v, %v; want %+v", again, err, l)
 	}
 	off, _ := Normalize(Layout{Version: 1})
-	if raw, _ := json.Marshal(off); strings.Contains(string(raw), "status_off") || strings.Contains(string(raw), "dates_off") || strings.Contains(string(raw), "projects_by_edit") {
+	if raw, _ := json.Marshal(off); strings.Contains(string(raw), "status_off") || strings.Contains(string(raw), "dates_off") || strings.Contains(string(raw), "projects_by_edit") || strings.Contains(string(raw), "ready_off") {
 		t.Errorf("a layout without the options serializes them: %s", raw)
 	}
 }

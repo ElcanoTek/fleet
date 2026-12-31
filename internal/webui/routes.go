@@ -305,6 +305,8 @@ func chatRoutes() []chatRoute {
 		{"POST /api/patrol-draft", fixed("/patrol-draft"), jsonBodyAlways, textJSON},
 		{"GET /api/patrols", fixed("/patrols"), noBody, textJSON},
 		{"POST /api/patrols/seen", fixed("/patrols/seen"), jsonBodyAlways, textJSON},
+		{"GET /api/ready-replies", fixed("/ready-replies"), noBody, textJSON},
+		{"POST /api/ready-replies/seen", fixed("/ready-replies/seen"), jsonBodyAlways, textJSON},
 		{"GET /api/patrols/{id}", func(r *http.Request) string { return "/patrols/" + p(r, "id") }, noBody, textJSON},
 		{"GET /api/connector-prefs", fixed("/connector-prefs"), noBody, textJSON},
 		{"PUT /api/connector-prefs", fixed("/connector-prefs"), jsonBodyAlways, textJSON},

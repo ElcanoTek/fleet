@@ -92,6 +92,8 @@ export async function mockShellBasics(
       ? r.fulfill({ json: { settings: [] } })
       : r.fulfill({ status: 403, body: "forbidden — not an admin" }),
   );
+  // No chat has a reply waiting to be looked at (docs/READY-REPLIES.md).
+  await page.route("**/api/ready-replies", (r: Route) => r.fulfill({ json: { ready: {} } }));
   // The sidebar's agent-capacity indicator: a quiet box (2 of 8 busy).
   await page.route("**/api/agent-capacity", (r: Route) =>
     r.fulfill({ json: { total: 8, in_use: 2, available: 6, scheduled: 1, interactive: 1, scheduled_max: 6 } }),

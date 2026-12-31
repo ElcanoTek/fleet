@@ -282,6 +282,7 @@ above fails otherwise.
 - [`api-versioning.md`](api-versioning.md) — HTTP API versioning (#321)
 - [`APPROVAL-ALERTS.md`](APPROVAL-ALERTS.md) — Direct-MCP approval alerts (email, Slack, or any configured MCP) when a blocking approval card is staged
 - [`NEEDS-APPROVAL-FILTER.md`](NEEDS-APPROVAL-FILTER.md) — Sidebar **Needs approval** conversation filter and pending-approval row status indicator
+- [`READY-REPLIES.md`](READY-REPLIES.md) — the sidebar's **Ready** mark: a reply finished in a chat its person has not looked at since; what marks a chat, what clears it, and the folded project that speaks for its chats
 - [`APPROVAL-CARDS.md`](APPROVAL-CARDS.md) — Approval cards: the human-review surface in chat
 - [`APPROVAL-CARD-DESCRIBERS.md`](APPROVAL-CARD-DESCRIBERS.md) — Approval-card describers: a bundle-declared read turns a critical call into a readable card (ADR-0082)
 - [`APPROVAL-RESULT-CARDS.md`](APPROVAL-RESULT-CARDS.md) — Approval result cards: a settled card reads the outcome card the call's own result carries (ids, status, link, Retry failed), and the readable pending card's layout (ADR-0084)
