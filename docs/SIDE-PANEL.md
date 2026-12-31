@@ -39,8 +39,19 @@ anything that could close the bracket, and it grants nothing.
 
 **Safety.** An email is the card's own sandboxed preview, without scripts. A
 picture is drawn by an `<img>` from its bytes, where a script inside an SVG
-does not run. A CSV file is parsed as text and its cells are text nodes. HTML
-and PDF files are not shown: they need a review of their own first.
+does not run. A CSV file is parsed as text and its cells are text nodes.
+
+**An HTML file is treated as hostile** ([ADR-0139](adr/0139-a-workspace-page-runs-confined-in-the-side-panel.md)).
+Its scripts run, because a deck or a chart needs them, in a frame with an origin
+of its own: no session, no access to the chat, and nothing loaded from outside
+the file. `GET /api/conversations/{id}/preview/{path}` serves it, and only as a
+frame. When the file asks for parts it does not contain (a script from a CDN, a
+picture beside it), the panel says they are not shown. A link in it is refused
+by the browser; the panel puts the file back and says that links do not open
+there.
+
+**A PDF** is drawn by the browser's own viewer, from the same route. A browser
+set to download PDFs has none, and the panel says to download it.
 
 **The change to file links says so.** Clicking a picture or a CSV file used to
 do nothing or download it. The first one opened in the panel carries a notice
@@ -56,4 +67,6 @@ in the browser (`fleet.sidePanel.*`).
 - A card with fields or buttons does not open here: it is answered in the chat.
 - Not on a phone, in dashboard view, in a project's page or in a read-only or
   shared transcript: links there work as before.
+- What someone changes inside an HTML file (a deck is also an editor) is not
+  saved: the file is the assistant's, and a new version replaces the frame.
 - The open item is not kept across a reload or a switch to another chat.

@@ -49,7 +49,7 @@
     "run on the box: sudo fleet cleanup (reclaims dangling podman layers + build caches); check `systemctl status fleet-maintenance.timer` — the hourly in-process sweep and this daily timer should be keeping ahead of this",
     "run on the box: sudo fleet config set-openrouter-key",
     "run on the box: sudo fleet doctor",
-    "run on the box: sudo fleet doctor   (adds 127.0.0.1,::1 when the key is absent, then restarts fleet; or: sudo fleet config set-env FLEET_TRUSTED_PROXIES --value 127.0.0.1,::1 && sudo fleet restart)",
+    "run on the box: sudo fleet doctor   (adds 127.0.0.1,::1 when the key is absent, then restarts fleet; or: sudo fleet config set-env FLEET_TRUSTED_PROXIES --value 127.0.0.1,::1 \u0026\u0026 sudo fleet restart)",
     "run on the box: sudo fleet doctor   (rewrites it from scripts/lib/caddyfile.sh, backup kept, reloads caddy; or: sudo fleet update --adopt-units)",
     "run on the box: sudo fleet doctor (checks postgresql + DSNs)",
     "run on the box: sudo fleet doctor (repairs the store dirs and containers.conf; a stale pause process it reports with the manual repair — see docs/OPERATORS.md, \"Stale podman pause process\")",
@@ -68,325 +68,325 @@
   ],
   "formatted": [
     {
+      "message": "{0} has a {1} range",
       "fields": [
         "%s",
         "%s"
-      ],
-      "message": "{0} has a {1} range"
+      ]
     },
     {
+      "message": "{0} has no range for {1} — rootless podman cannot map the userns",
       "fields": [
         "%s",
         "%s"
-      ],
-      "message": "{0} has no range for {1} — rootless podman cannot map the userns"
+      ]
     },
     {
-      "fields": [
-        "%s",
-        "%d",
-        "%s"
-      ],
-      "message": "{0} has restarted itself {1} times since the last manual start{2}"
-    },
-    {
+      "message": "{0} has restarted itself {1} times since the last manual start{2}",
       "fields": [
         "%s",
         "%d",
         "%s"
-      ],
-      "message": "{0} has restarted itself {1} times — it is crash-looping, not serving steadily{2}"
+      ]
     },
     {
+      "message": "{0} has restarted itself {1} times — it is crash-looping, not serving steadily{2}",
+      "fields": [
+        "%s",
+        "%d",
+        "%s"
+      ]
+    },
+    {
+      "message": "{0} has restarted itself once since the last manual start{1}",
       "fields": [
         "%s",
         "%s"
-      ],
-      "message": "{0} has restarted itself once since the last manual start{1}"
+      ]
     },
     {
+      "message": "{0} is {1}",
       "fields": [
         "%s",
         "%q"
-      ],
-      "message": "{0} is {1}"
+      ]
     },
     {
+      "message": "{0} last run failed (Result={1}) — no dump is being written",
       "fields": [
         "%s",
         "%s"
-      ],
-      "message": "{0} last run failed (Result={1}) — no dump is being written"
+      ]
     },
     {
+      "message": "{0}: {1}% used, {2} free",
       "fields": [
         "%s",
         "%.1f",
         "%s"
-      ],
-      "message": "{0}: {1}% used, {2} free"
+      ]
     },
     {
+      "message": "{0}: {1}% used, 1 B free",
       "fields": [
         "%s",
         "%.1f"
-      ],
-      "message": "{0}: {1}% used, 1 B free"
+      ]
     },
     {
+      "message": "{0} (fleet-managed) routes /v1 + the fixed API paths to the orchestrator at {1}, header-trust stripped",
       "fields": [
         "%v",
         "%v"
-      ],
-      "message": "{0} (fleet-managed) routes /v1 + the fixed API paths to the orchestrator at {1}, header-trust stripped"
+      ]
     },
     {
+      "message": "{0} (operator-managed) routes /v1 to the orchestrator at {1}",
       "fields": [
         "%v",
         "%v"
-      ],
-      "message": "{0} (operator-managed) routes /v1 to the orchestrator at {1}"
+      ]
     },
     {
+      "message": "{0} absent (no Caddy front on this box)",
       "fields": [
         "%v"
-      ],
-      "message": "{0} absent (no Caddy front on this box)"
+      ]
     },
     {
+      "message": "{0} is activating",
       "fields": [
         "%v"
-      ],
-      "message": "{0} is activating"
+      ]
     },
     {
+      "message": "{0} is active",
       "fields": [
         "%v"
-      ],
-      "message": "{0} is active"
+      ]
     },
     {
+      "message": "{0} is fleet-managed but predates the API routes — /v1/*, /api-info, the A2A agent card, /triggers/* and /webhooks/* reach the web tier and 404 there",
       "fields": [
         "%v"
-      ],
-      "message": "{0} is fleet-managed but predates the API routes — /v1/*, /api-info, the A2A agent card, /triggers/* and /webhooks/* reach the web tier and 404 there"
+      ]
     },
     {
-      "fields": [
-        "%v",
-        "%v"
-      ],
-      "message": "{0} is operator-managed and routes no /v1 to {1} — API clients get the web tier's 404 unless another front serves the API"
-    },
-    {
-      "fields": [
-        "%v"
-      ],
-      "message": "{0} is operator-managed — FLEET_TRUSTED_PROXIES should name the addresses that front connects from"
-    },
-    {
-      "fields": [
-        "%v"
-      ],
-      "message": "{0} is reloading"
-    },
-    {
-      "fields": [
-        "%v"
-      ],
-      "message": "{0} missing from this user's rootless store"
-    },
-    {
-      "fields": [
-        "%v"
-      ],
-      "message": "{0} not installed"
-    },
-    {
-      "fields": [
-        "%v"
-      ],
-      "message": "{0} not installed (another supervisor?)"
-    },
-    {
-      "fields": [
-        "%v"
-      ],
-      "message": "{0} not installed (optional tier)"
-    },
-    {
+      "message": "{0} is operator-managed and routes no /v1 to {1} — API clients get the web tier's 404 unless another front serves the API",
       "fields": [
         "%v",
         "%v"
-      ],
-      "message": "{0} not readable from this process: {1}"
+      ]
     },
     {
+      "message": "{0} is operator-managed — FLEET_TRUSTED_PROXIES should name the addresses that front connects from",
+      "fields": [
+        "%v"
+      ]
+    },
+    {
+      "message": "{0} is reloading",
+      "fields": [
+        "%v"
+      ]
+    },
+    {
+      "message": "{0} missing from this user's rootless store",
+      "fields": [
+        "%v"
+      ]
+    },
+    {
+      "message": "{0} not installed",
+      "fields": [
+        "%v"
+      ]
+    },
+    {
+      "message": "{0} not installed (another supervisor?)",
+      "fields": [
+        "%v"
+      ]
+    },
+    {
+      "message": "{0} not installed (optional tier)",
+      "fields": [
+        "%v"
+      ]
+    },
+    {
+      "message": "{0} not readable from this process: {1}",
       "fields": [
         "%v",
         "%v"
-      ],
-      "message": "{0} not runnable: {1}"
+      ]
     },
     {
-      "fields": [
-        "%v"
-      ],
-      "message": "{0} present (deep run skipped)"
-    },
-    {
-      "fields": [
-        "%v"
-      ],
-      "message": "{0} present + runnable (deep smoke passed)"
-    },
-    {
-      "fields": [
-        "%v"
-      ],
-      "message": "{0} range"
-    },
-    {
+      "message": "{0} not runnable: {1}",
       "fields": [
         "%v",
         "%v"
-      ],
-      "message": "Caddy proxies to a non-loopback backend (chat {0}, orchestrator {1}), so it connects from an interface address this check cannot know — FLEET_TRUSTED_PROXIES must name that address"
+      ]
     },
     {
+      "message": "{0} present (deep run skipped)",
       "fields": [
         "%v"
-      ],
-      "message": "FLEET_TRUSTED_PROXIES={0} does not include Caddy's 127.0.0.1 — behind the fleet-managed front every API caller looks like 127.0.0.1 (shared rate limits; the IP allow/deny filter judges Caddy)"
+      ]
     },
     {
+      "message": "{0} present + runnable (deep smoke passed)",
       "fields": [
         "%v"
-      ],
-      "message": "aborted: {0}"
+      ]
     },
     {
+      "message": "{0} range",
+      "fields": [
+        "%v"
+      ]
+    },
+    {
+      "message": "Caddy proxies to a non-loopback backend (chat {0}, orchestrator {1}), so it connects from an interface address this check cannot know — FLEET_TRUSTED_PROXIES must name that address",
+      "fields": [
+        "%v",
+        "%v"
+      ]
+    },
+    {
+      "message": "FLEET_TRUSTED_PROXIES={0} does not include Caddy's 127.0.0.1 — behind the fleet-managed front every API caller looks like 127.0.0.1 (shared rate limits; the IP allow/deny filter judges Caddy)",
+      "fields": [
+        "%v"
+      ]
+    },
+    {
+      "message": "aborted: {0}",
+      "fields": [
+        "%v"
+      ]
+    },
+    {
+      "message": "cannot read {0}: {1}",
       "fields": [
         "%s",
         "%v"
-      ],
-      "message": "cannot read {0}: {1}"
+      ]
     },
     {
+      "message": "current user unresolved: {0}",
       "fields": [
         "%v"
-      ],
-      "message": "current user unresolved: {0}"
+      ]
     },
     {
+      "message": "endpoint answered HTTP {0} (check base_url and type)",
       "fields": [
         "%d"
-      ],
-      "message": "endpoint answered HTTP {0} (check base_url and type)"
+      ]
     },
     {
+      "message": "endpoint redirected to another host (HTTP {0}), which turns do not follow either (check base_url)",
       "fields": [
         "%d"
-      ],
-      "message": "endpoint redirected to another host (HTTP {0}), which turns do not follow either (check base_url)"
+      ]
     },
     {
+      "message": "endpoint unreachable: {0}",
       "fields": [
         "%v"
-      ],
-      "message": "endpoint unreachable: {0}"
+      ]
     },
     {
+      "message": "no API key is stored — type {0} requires one",
       "fields": [
         "%s"
-      ],
-      "message": "no API key is stored — type {0} requires one"
+      ]
     },
     {
+      "message": "no automatic restarts since the last manual start{0}",
       "fields": [
         "%v"
-      ],
-      "message": "no automatic restarts since the last manual start{0}"
+      ]
     },
     {
+      "message": "no base_url is set — type {0} requires one",
       "fields": [
         "%s"
-      ],
-      "message": "no base_url is set — type {0} requires one"
+      ]
     },
     {
+      "message": "no connection test for provider type {0}",
       "fields": [
         "%q"
-      ],
-      "message": "no connection test for provider type {0}"
+      ]
     },
     {
+      "message": "ping failed: {0}",
       "fields": [
         "%v"
-      ],
-      "message": "ping failed: {0}"
+      ]
     },
     {
+      "message": "podman {0} functional for this user",
       "fields": [
         "%v"
-      ],
-      "message": "podman {0} functional for this user"
+      ]
     },
     {
+      "message": "podman not on PATH — cannot verify {0}",
       "fields": [
         "%v"
-      ],
-      "message": "podman not on PATH — cannot verify {0}"
+      ]
     },
     {
+      "message": "pricing for model {0} is unknown; cost fields are null. Add the slug to agentcore.KnownModelPricing to get a cost estimate.",
       "fields": [
         "%v"
-      ],
-      "message": "pricing for model {0} is unknown; cost fields are null. Add the slug to agentcore.KnownModelPricing to get a cost estimate."
+      ]
     },
     {
+      "message": "restarts: {0}",
       "fields": [
         "%v"
-      ],
-      "message": "restarts: {0}"
+      ]
     },
     {
+      "message": "run on the box: journalctl -u {0} -n 100",
       "fields": [
         "%s"
-      ],
-      "message": "run on the box: journalctl -u {0} -n 100"
+      ]
     },
     {
+      "message": "run on the box: journalctl -u {0} -n 100 (the restarts are self-inflicted; is-active stays \"active\" throughout)",
       "fields": [
         "%s"
-      ],
-      "message": "run on the box: journalctl -u {0} -n 100 (the restarts are self-inflicted; is-active stays \"active\" throughout)"
+      ]
     },
     {
+      "message": "run on the box: sudo systemctl start {0} (then journalctl -u {1} -n 50 if it fails)",
       "fields": [
         "%s",
         "%s"
-      ],
-      "message": "run on the box: sudo systemctl start {0} (then journalctl -u {1} -n 50 if it fails)"
+      ]
     },
     {
+      "message": "statfs {0}: {1}",
       "fields": [
         "%s",
         "%v"
-      ],
-      "message": "statfs {0}: {1}"
+      ]
     },
     {
+      "message": "unit {0}",
       "fields": [
         "%v"
-      ],
-      "message": "unit {0}"
+      ]
     },
     {
+      "message": "unknown provider type {0}",
       "fields": [
         "%q"
-      ],
-      "message": "unknown provider type {0}"
+      ]
     }
   ]
 }
