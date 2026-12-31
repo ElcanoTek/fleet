@@ -11,7 +11,7 @@ import type { BoardPanel } from "../dashboard/board";
 import { Icon } from "../Icon";
 import { useEmailDraft } from "../emailEdit";
 import { decodeText, MAX_TABLE_COLUMNS, parseTable } from "./csv";
-import { resolveEmail, sidePanelFileType, type SidePanelTarget } from "./model";
+import { loadsOutsideParts, previewUrl, resolveEmail, sidePanelFileType, type SidePanelTarget } from "./model";
 import { useWorkspaceFile } from "./useWorkspaceFile";
 
 const GenerativeCard = lazy(() => import("../genui/GenerativeCard"));
@@ -317,6 +317,10 @@ function FileItem({ path, url, revision, frame }: { path: string; url: string; r
         <Loading />
       ) : file.state === "failed" || (type === "image" && !file.complete) ? (
         <CannotShow />
+      ) : type === "page" ? (
+        <HtmlPage key={file.version} bytes={file.bytes} url={url} name={name} />
+      ) : type === "pdf" ? (
+        <Pdf key={file.version} url={url} name={name} />
       ) : type === "image" ? (
         <Picture bytes={file.bytes} name={name} />
       ) : (
@@ -349,7 +353,7 @@ function FilesNotice({ url, name, onClose }: { url: string; name: string; onClos
   };
   return (
     <div role="note" className="side-panel-note" data-testid="side-panel-files-notice">
-      <span>{tr("New: pictures and CSV files open here when you click them.")}</span>
+      <span>{tr("New: pictures, tables, PDFs and HTML files open here when you click them.")}</span>
       <span className="whitespace-nowrap">
         <a
           className={LINK}
@@ -389,6 +393,54 @@ function Picture({ bytes, name }: { bytes: Uint8Array<ArrayBuffer>; name: string
       <img ref={img} alt={name} className="max-h-full max-w-full object-contain" onError={() => setBroken(bytes)} />
     </div>
   );
+}
+
+// An HTML report or deck, in a frame that shares nothing with the app and
+// reaches nothing outside itself (docs/adr/0139). The server sets the same
+// limits on the file; `sandbox` here holds even if it did not.
+function HtmlPage({ bytes, url, name }: { bytes: Uint8Array; url: string; name: string }) {
+  const outside = useMemo(() => loadsOutsideParts(decodeText(bytes, true)), [bytes]);
+  // A link in the file tries to send the frame elsewhere, which the browser
+  // refuses with an error page in its place. The file is then put back.
+  const [left, setLeft] = useState(0);
+  const loads = useRef(0);
+  return (
+    <>
+      {left > 0 ? (
+        <p role="status" className="side-panel-note" data-testid="side-panel-link-note">
+          {tr("Links in a file do not open here. Download the file to use them.")}
+        </p>
+      ) : outside ? (
+        <p role="note" className="side-panel-note" data-testid="side-panel-outside-note">
+          {tr("Parts of this file are loaded from elsewhere, so they are not shown here.")}
+        </p>
+      ) : null}
+      <iframe
+        key={left}
+        src={previewUrl(url)}
+        sandbox="allow-scripts"
+        referrerPolicy="no-referrer"
+        title={name}
+        data-testid="side-panel-page"
+        className="min-h-0 w-full flex-1 border-0 bg-white"
+        onLoad={() => {
+          loads.current += 1;
+          if (loads.current < 2 || left >= MAX_RESTORES) return;
+          loads.current = 0;
+          setLeft(left + 1);
+        }}
+      />
+    </>
+  );
+}
+
+/** A file that keeps leaving on its own is not put back for ever. */
+const MAX_RESTORES = 5;
+
+// The browser's own viewer. One set to download PDFs has none.
+function Pdf({ url, name }: { url: string; name: string }) {
+  if (navigator.pdfViewerEnabled === false) return <CannotShow />;
+  return <iframe src={previewUrl(url)} title={name} data-testid="side-panel-pdf" className="min-h-0 w-full flex-1 border-0" />;
 }
 
 function TableView({ bytes, complete, name }: { bytes: Uint8Array; complete: boolean; name: string }) {

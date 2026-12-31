@@ -5,6 +5,10 @@ import type { Approval } from "../history";
 import { readFilesOpenBeside, writeFilesOpenBeside } from "@/app/shared/lib/storage";
 import { SidePanel, type SidePanelProps } from "./SidePanel";
 
+// A host a sample page loads parts from. Named here because stack-check reads a
+// remote tag in any file of web/src as one that is served; these never are.
+const ELSEWHERE = "https://cdn.example";
+
 const email = (id: string, content: string, type = "text/plain") =>
   ({
     id,
@@ -125,6 +129,52 @@ describe("SidePanel: a file", () => {
     render(<SidePanel {...p} />);
     expect(screen.queryByTestId("side-panel-files-notice")).toBeNull();
     await screen.findByRole("cell", { name: "1" });
+  });
+});
+
+describe("SidePanel: a page and a PDF", () => {
+  const page = (body: string, path = "out/report.html") => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(body)));
+    return props({ target: { kind: "file", path, url: `/api/conversations/c1/workspace/${path}` } });
+  };
+
+  it("draws an HTML file in a frame that shares nothing with the app", async () => {
+    render(<SidePanel {...page("<h1>Report</h1>")} />);
+    const frame = await screen.findByTestId("side-panel-page");
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(frame.getAttribute("src")).toBe("/api/conversations/c1/preview/out/report.html");
+    expect(frame.getAttribute("srcdoc")).toBeNull();
+    expect(screen.queryByTestId("side-panel-outside-note")).toBeNull();
+  });
+
+  it("says when parts of it are loaded from elsewhere", async () => {
+    render(<SidePanel {...page(`<script src="${ELSEWHERE}/chart.js"></script>`)} />);
+    expect(await screen.findByTestId("side-panel-outside-note")).toBeTruthy();
+  });
+
+  it("puts the file back when a link takes its frame away, but not for ever", async () => {
+    render(<SidePanel {...page("<a href='https://x.example'>x</a>")} />);
+    const first = await screen.findByTestId("side-panel-page");
+    fireEvent.load(first);
+    expect(screen.queryByTestId("side-panel-link-note")).toBeNull();
+    fireEvent.load(first);
+    expect(screen.getByTestId("side-panel-link-note")).toBeTruthy();
+    expect(screen.getByTestId("side-panel-page")).not.toBe(first);
+    for (let i = 0; i < 20; i++) fireEvent.load(screen.getByTestId("side-panel-page"));
+    const last = screen.getByTestId("side-panel-page");
+    fireEvent.load(last);
+    fireEvent.load(last);
+    expect(screen.getByTestId("side-panel-page")).toBe(last);
+  });
+
+  it("leaves a PDF to the browser's viewer, and says so when there is none", async () => {
+    vi.stubGlobal("navigator", { ...window.navigator, pdfViewerEnabled: true });
+    const { unmount } = render(<SidePanel {...page("%PDF-1.4", "out/report.pdf")} />);
+    expect((await screen.findByTestId("side-panel-pdf")).getAttribute("src")).toBe("/api/conversations/c1/preview/out/report.pdf");
+    unmount();
+    vi.stubGlobal("navigator", { ...window.navigator, pdfViewerEnabled: false });
+    render(<SidePanel {...page("%PDF-1.4", "out/report.pdf")} />);
+    expect(await screen.findByRole("alert")).toBeTruthy();
   });
 });
 

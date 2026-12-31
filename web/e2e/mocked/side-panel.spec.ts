@@ -12,6 +12,8 @@ const CSV_V1 = 'Partner,Spend,Note\nAcme,1200,"Paid, in full"\nGlobex,850,"A lon
 const CSV_V2 = "Partner,Spend,Note\nAcme,1300,New total\n";
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"><rect width="400" height="200" fill="#6262a0"/></svg>';
 
+const REPORT = '<!doctype html><html lang="en"><title>Report</title><style>body{font-family:sans-serif;margin:2rem}</style><main><h1>October report</h1><p>Spend was up 12%.</p><img src="chart.png" alt=""></main>';
+
 const SPEND = {
   title: "Spend by week",
   components: [
@@ -35,7 +37,7 @@ const HISTORY = [
   {
     role: "assistant",
     type: "text",
-    content: { text: "Here is the file: [spend.csv](spend.csv), and the deck: [recap.pptx](recap.pptx).\n\n![Spend chart](spend.svg)" },
+    content: { text: "Here is the file: [spend.csv](spend.csv), the report: [report.html](report.html), and the deck: [recap.pptx](recap.pptx).\n\n![Spend chart](spend.svg)" },
   },
 ].map((entry, i) => ({ id: i + 1, ...entry }));
 
@@ -63,7 +65,13 @@ async function openChat(page: Page, csv: () => string = () => CSV_V1) {
   await page.route(`**/api/conversations/${CONV}/workspace/**`, (r: Route) =>
     r.request().url().endsWith(".svg")
       ? r.fulfill({ contentType: "image/svg+xml", body: SVG })
-      : r.fulfill({ contentType: "text/csv", body: csv() }),
+      : r.request().url().endsWith(".html")
+        ? r.fulfill({ contentType: "text/html", body: REPORT })
+        : r.fulfill({ contentType: "text/csv", body: csv() }),
+  );
+  // What the gateway serves an HTML file as (internal/webui/preview.go).
+  await page.route(`**/api/conversations/${CONV}/preview/**`, (r: Route) =>
+    r.fulfill({ contentType: "text/html", headers: { "Content-Security-Policy": "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'" }, body: REPORT }),
   );
   await page.goto("/chat");
   await page.locator(`[data-conversation-id="${CONV}"]`).click();
@@ -120,6 +128,15 @@ for (const scheme of ["light", "dark"] as const) {
     await page.getByTestId("image-open-beside").click();
     await expect(panel.getByRole("img", { name: "spend.svg" })).toBeVisible();
     await shot("picture");
+
+    // An HTML report has parts that are not in the file, and the panel says so.
+    await page.getByRole("link", { name: "report.html" }).click();
+    await expect(panel.frameLocator("iframe").getByRole("heading", { name: "October report" })).toBeVisible();
+    await expect(panel.getByTestId("side-panel-outside-note")).toBeVisible();
+    await shot("report");
+    const axePage = await new AxeBuilder({ page }).include('[data-testid="side-panel"]').analyze();
+    expect(axePage.violations, JSON.stringify(axePage.violations, null, 2)).toEqual([]);
+    await page.getByTestId("image-open-beside").click();
 
     // Full screen is a dialog that Escape leaves, and Close gives the chat back.
     await panel.getByTestId("side-panel-full").click();

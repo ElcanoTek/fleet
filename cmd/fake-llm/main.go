@@ -140,6 +140,15 @@ func registerLiveScenarios(s *fakellm.Server) {
 	// delay is cut short by the request context (sleepCtx), so a stop that
 	// really cancels the provider call frees the fake at once; a stop that only
 	// hid the spinner would leave the turn holding the conversation.
+	// hostile-page: the assistant saves an HTML file that tries everything a
+	// previewed file must not manage (docs/adr/0139), and a PDF beside it.
+	s.Scenario("hostile-page", fakellm.Scenario{Steps: []fakellm.Step{
+		fakellm.ToolStep(fakellm.ToolCall{ID: "call_page", Name: "write_file", Arguments: jsonArgs(map[string]any{
+			"path": "report.html", "content": hostilePage})}),
+		fakellm.ToolStep(fakellm.ToolCall{ID: "call_pdf", Name: "write_file", Arguments: jsonArgs(map[string]any{
+			"path": "report.pdf", "content": onePagePDF})}),
+		fakellm.TextStep("The report: [report.html](report.html), and to print: [report.pdf](report.pdf)."),
+	}})
 	s.Scenario("stop-turn", fakellm.Scenario{Steps: []fakellm.Step{
 		{Kind: fakellm.StepText, Text: "FAKELLM_STOP_TURN_SHOULD_NEVER_RENDER", Delay: 10 * time.Minute},
 	}})

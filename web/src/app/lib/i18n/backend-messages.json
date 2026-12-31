@@ -648,6 +648,8 @@
     "this connection's saved credential cannot be read on this server (its encryption key changed, for example after a restore) — remove the connection and add it again, or ask your administrator to put the previous key back",
     "this conversation has no active or paused patrol/timer schedules",
     "this delivery is already being processed",
+    "this file has no preview",
+    "this file opens in the chat's side panel",
     "this live browser session is no longer available",
     "this turn is no longer running",
     "timed out waiting for the turn's input to be saved",

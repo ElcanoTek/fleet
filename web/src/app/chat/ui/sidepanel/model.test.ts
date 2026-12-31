@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Approval, Message } from "../history";
-import { emailCards, resolveEmail, sidePanelFileType } from "./model";
+import { emailCards, loadsOutsideParts, previewUrl, resolveEmail, sidePanelFileType } from "./model";
+
+// A host a sample page loads parts from. Named here because stack-check reads a
+// remote tag in any file of web/src as one that is served; these never are.
+const ELSEWHERE = "https://cdn.example";
 
 const approval = (id: string, tool = "mcp_sendgrid_send_email") => ({ id, tool, status: "pending" }) as Approval;
 
@@ -10,13 +14,30 @@ describe("sidePanelFileType", () => {
     ["logo.svg", "image"],
     ["spend.csv", "table"],
     ["a.b.tsv", "table"],
-    ["report.html", null],
-    ["deck.pdf", null],
+    ["report.html", "page"],
+    ["deck.pdf", "pdf"],
+    ["deck.pptx", null],
     ["book.xlsx", null],
     ["csv", null],
     [".csv", null],
     ["out.csv/readme", null],
   ])("%s → %s", (path, type) => expect(sidePanelFileType(path)).toBe(type));
+});
+
+it("previewUrl swaps the route and nothing in the path", () => {
+  expect(previewUrl("/api/conversations/c1/workspace/a/workspace/b.html")).toBe("/api/conversations/c1/preview/a/workspace/b.html");
+});
+
+describe("loadsOutsideParts", () => {
+  it.each([
+    [`<script src="${ELSEWHERE}/chart.js"></script>`, true],
+    ["<img alt=x src=chart.png>", true],
+    ['<img src="data:image/png;base64,AA">', false],
+    [`<link rel="stylesheet" href="${ELSEWHERE}/a.css">`, true],
+    ['<link rel="icon" href="data:,">', false],
+    ['<script>const a = "https://x.example"</script><a href="https://x.example">x</a>', false],
+    ['<img src="">', false],
+  ])("%s → %s", (html, outside) => expect(loadsOutsideParts(html)).toBe(outside));
 });
 
 describe("emails", () => {

@@ -19,7 +19,7 @@ export type SidePanelTarget =
   // The workspace path, and the URL that serves it.
   | { kind: "file"; path: string; url: string };
 
-export type SidePanelFileType = "image" | "table";
+export type SidePanelFileType = "image" | "table" | "page" | "pdf";
 
 const FILE_TYPES: Record<string, SidePanelFileType> = {
   png: "image",
@@ -31,6 +31,9 @@ const FILE_TYPES: Record<string, SidePanelFileType> = {
   svg: "image",
   csv: "table",
   tsv: "table",
+  html: "page",
+  htm: "page",
+  pdf: "pdf",
 };
 
 /** How the panel shows this file, or null when it can only be downloaded. */
@@ -38,6 +41,20 @@ export function sidePanelFileType(path: string): SidePanelFileType | null {
   const name = path.slice(path.lastIndexOf("/") + 1);
   const dot = name.lastIndexOf(".");
   return dot > 0 ? (FILE_TYPES[name.slice(dot + 1).toLowerCase()] ?? null) : null;
+}
+
+/** Where the app serves a workspace document it may show (internal/webui/preview.go). */
+export function previewUrl(workspaceUrl: string): string {
+  return workspaceUrl.replace("/workspace/", "/preview/");
+}
+
+// A src of its own, or a stylesheet: anything but what is inside the file.
+const OUTSIDE_PART =
+  /<(?:script|img|iframe|video|audio|source|embed)\b[^>]*?\ssrc\s*=\s*["']?(?!data:|blob:|["'#\s>])|<link\b[^>]*?\brel\s*=\s*["']?stylesheet/i;
+
+/** Whether an HTML file asks for parts that are not in it. They stay out. */
+export function loadsOutsideParts(html: string): boolean {
+  return OUTSIDE_PART.test(html);
 }
 
 /** Every email card in the chat, oldest first. */

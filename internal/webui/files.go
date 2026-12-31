@@ -95,6 +95,8 @@ func (g *Gateway) registerFiles(mux *http.ServeMux) {
 		}, fileOut([]string{"Content-Type", "Content-Length", "Cache-Control", "Last-Modified", "ETag"}, name, false, nil))
 	})
 
+	mux.HandleFunc("GET /api/conversations/{id}/preview/{path...}", g.handlePreview)
+
 	// GET|HEAD /api/conversations/{id}/team-files/{path...} — a teammate's
 	// download of one shared output (docs/TEAM-SHARING.md, ADR-0079). Every
 	// gate is in the Go handler; this re-applies the hardening because the
