@@ -22,6 +22,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/config/envreg"
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/netguard"
+	"github.com/ElcanoTek/fleet/internal/safe"
 )
 
 const (
@@ -849,7 +850,7 @@ func (s *Server) callTool(ctx context.Context, name string, arguments map[string
 		// If this is a stdio server and the error looks like a broken pipe / EOF,
 		// try to restart the server process and retry the call once.
 		if s.def.Command != "" && isTransportDeadError(err) {
-			logging.From(ctx).Warn("MCP server appears dead; attempting restart", "name", s.name, "err", err)
+			logging.From(ctx).Warn("MCP server appears dead; attempting restart", "name", s.name, "err", safe.LogSafe(err.Error()))
 			held, restartErr := s.restartDead(ctx, transport)
 			unlock = held
 			if restartErr != nil {
