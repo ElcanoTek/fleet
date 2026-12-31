@@ -36,6 +36,30 @@ When an owner enables Multiplayer mode on a conversation (`SetConversationMultip
    a user, unsharing or deleting a project, moving a conversation out of a
    shared project) clear `multiplayer = FALSE` alongside `team_visible = FALSE`
    so revoking a team stamp never widens access to the whole instance.
+6. A Lockdown chat is never Multiplayer: turning it on is refused (409), and
+   no participant can open, list, follow a team link into or write into one.
+   Under `FLEET_LOCKDOWN_ONLY` every chat is a Lockdown chat, including one
+   created (or branched from one created) before the switch, whose own
+   `lockdown` column is still false. The store learns the switch at boot
+   (`Store.SetLockdownOnly`) and its access rule reads the column OR the
+   switch, so all of those paths, and the shared list (`?scope=shared`) and
+   what is built on it, shut participants out of a chat shared before the
+   switch, and the team listing (`?scope=team`) reports it as not
+   Multiplayer. A participant's own approval cards in it can no longer be
+   decided, stopped, decided as a group or read back: every card route
+   takes the chat's access check before reading the card (404, the same as
+   the Slack and Teams cards answer);
+   a pending one is left for the expiry sweep's default deny. Its owner can
+   still take people off it or turn Multiplayer off, which updates only the
+   lists: the owner's current team is not stamped onto the chat, so a
+   narrowing never shows it to a team it was not shown to. Adding anyone, or
+   dropping an exclusion, is refused. Nothing rewrites the
+   row, so turning the switch off restores the chat as it was shared
+   (`TestLockdownOnlyShutsParticipantsOutOfPreSwitchChat`,
+   `TestLockdownOnlyRefusesWideningMultiplayer`,
+   `TestLockdownOnlyRemoveDoesNotShareWithTheTeam`,
+   `TestLockdownOnlyTeamListingMasksMultiplayer`,
+   `TestLockdownOnlyShutsParticipantsOutOfTheirCards`).
 
 ### Per-turn sender identity & isolation
 

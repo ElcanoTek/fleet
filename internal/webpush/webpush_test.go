@@ -20,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/notify"
@@ -1102,3 +1103,20 @@ func (h lineHandler) Handle(_ context.Context, r slog.Record) error {
 }
 func (h lineHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h lineHandler) WithGroup(string) slog.Handler      { return h }
+
+// A finished reply's push names the chat, says nothing of the reply, and is
+// introduced until March 2027. sw.js translates each string whole
+// (serviceWorkerPush.test.ts).
+func TestReplyFinishedText(t *testing.T) {
+	t.Parallel()
+	during, after := replyAlertsNewUntil.Add(-time.Hour), replyAlertsNewUntil
+	if title, body := replyFinishedText("Dell pacing", during); title != "✓ Reply finished: Dell pacing" || body == "" {
+		t.Errorf("text = %q / %q", title, body)
+	}
+	if title, body := replyFinishedText("", after); title != "✓ A reply you asked for has finished" || body != "" {
+		t.Errorf("unnamed, after the introduction = %q / %q", title, body)
+	}
+	if err := (*Service)(nil).NotifyReplyFinished(context.Background(), "u@example.com", "c1", ""); err != nil {
+		t.Errorf("push off: %v", err)
+	}
+}

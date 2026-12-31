@@ -148,6 +148,7 @@ var pushDescribedAs = map[string][]string{
 	"⚠ Budget alert":                        {"over your spending alert limit"},
 	"⏸ Budget limit reached":                {"Your budget reaches its limit", "holds a message, patrol or scheduled run"}, // docs/BUDGETS.md
 	"⚠ Approval needed":                     {"needs your approval"},
+	"✓ Reply finished":                      {"A reply that took more than two minutes finishes"},
 	"✓ Done":                                {"Some approved actions finish"},
 	"✗ Not applied":                         {"Some approved actions finish"},
 	"⚠ May have been applied, please check": {"Some approved actions finish"},

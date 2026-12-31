@@ -1414,7 +1414,8 @@ func (s *Server) runTurnAsync(
 	// Turn-start timestamp, for the turn's tool-call audit rows whose call
 	// never reached a tool (every other row carries the call's own start; see
 	// deriveToolCallEntries).
-	startedAtUnix := time.Now().Unix()
+	startedAt := time.Now()
+	startedAtUnix := startedAt.Unix()
 	buf.inputKind = inputKind
 	// The shared turn boundary (#2052): whatever launched the turn (a /chat
 	// request, a queue drain, a webhook), its log lines carry conv_id,
@@ -1528,7 +1529,9 @@ func (s *Server) runTurnAsync(
 	onReplyStored := func() {
 		// Only a webhook's turn has no steer mailbox.
 		if replyIsForSomeone(inputKind, steer == nil) {
-			s.markReplyReady(turnCtx, user, conv.ID, commits.lastID())
+			finishedAt := time.Now().UnixMilli()
+			s.markReplyReady(turnCtx, user, conv.ID, commits.lastID(), finishedAt)
+			s.scheduleReplyAlert(user, conv.ID, startedAt, finishedAt)
 		}
 	}
 	res, err := s.agent.RunTurn(turnCtx, TurnInput{

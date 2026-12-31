@@ -104,6 +104,7 @@ func (s *Server) Routes() http.Handler {
 	// The same for patrol alerts (docs/PATROL-ALERTS.md). A Viewer is sent
 	// those about the patrols they set up before, so they may turn them off.
 	mux.Handle("/patrol-alert-prefs", auth(member(http.HandlerFunc(s.handlePatrolAlertPrefs))))
+	mux.Handle("/reply-alert-prefs", auth(member(http.HandlerFunc(s.handleReplyAlertPrefs))))
 	mux.Handle("/approval-messengers", auth(member(http.HandlerFunc(s.handleApprovalMessengers))))
 	mux.Handle("/approval-messengers/{name}", auth(member(mutate(http.HandlerFunc(s.handleApprovalMessenger)))))
 	mux.Handle("/approval-messengers/{name}/code", auth(member(mutate(http.HandlerFunc(s.handleApprovalMessengerCode)))))
