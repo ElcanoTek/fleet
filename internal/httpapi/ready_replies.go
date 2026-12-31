@@ -29,10 +29,10 @@ func replyIsForSomeone(inputKind string, fromWebhook bool) bool {
 // calls it with the reply stored and turn.completed not yet sent, so a client
 // told that the reply is done finds the mark. Best effort: a lost mark never
 // fails a reply.
-func (s *Server) markReplyReady(turnCtx context.Context, user, convID string, lastMessageID int64) {
+func (s *Server) markReplyReady(turnCtx context.Context, user, convID string, lastMessageID, finishedAtMs int64) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(turnCtx), readyReplyWriteTimeout)
 	defer cancel()
-	if err := s.store.MarkReplyReady(ctx, user, convID, store.ReadyReply{FinishedAt: time.Now().UnixMilli(), LastMessageID: lastMessageID}); err != nil {
+	if err := s.store.MarkReplyReady(ctx, user, convID, store.ReadyReply{FinishedAt: finishedAtMs, LastMessageID: lastMessageID}); err != nil {
 		logging.From(turnCtx).Warn("marking a finished reply as ready failed", "conv_id", safe.LogSafe(convID), "err", err)
 	}
 }
