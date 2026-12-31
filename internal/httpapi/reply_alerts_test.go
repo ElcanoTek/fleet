@@ -63,6 +63,47 @@ func TestReplyAlert(t *testing.T) {
 	}
 }
 
+// A chat its person can no longer open in the grace period sends nothing: one
+// deleted, soft-deleted (its Ready row stays), or never theirs.
+func TestReplyAlertNeedsAnOpenableChat(t *testing.T) {
+	t.Parallel()
+	const user, other = "u@example.com", "o@example.com"
+	s := memberFixture(t, user)
+	seedUsers(t, s, other)
+	relay, svc := newPushRelay(t)
+	s.push = svc
+	ctx := context.Background()
+	st := s.concreteStore(t)
+	st.SetSoftDelete(true)
+	finish := func(owner string) string {
+		t.Helper()
+		conv, err := s.store.CreateConversation(ctx, owner, "Dell pacing", "victoria", "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.store.MarkReplyReady(ctx, user, conv.ID, store.ReadyReply{FinishedAt: 1000, LastMessageID: 1}); err != nil {
+			t.Fatal(err)
+		}
+		return conv.ID
+	}
+	gone := finish(user)
+	if err := st.Delete(ctx, user, gone); err != nil {
+		t.Fatal(err)
+	}
+	if due, err := st.ReplyAlertDue(ctx, user, gone, 1000); err != nil || !due {
+		t.Fatalf("due = %v, %v: a soft delete no longer leaves the Ready row, so this test proves nothing", due, err)
+	}
+	s.sendReplyAlert(user, gone, 1000)
+	s.sendReplyAlert(user, finish(other), 1000)
+	if got := relay.seen(); len(got) != 0 {
+		t.Fatalf("pushes = %v, want none", got)
+	}
+	s.sendReplyAlert(user, finish(user), 1000)
+	if got := relay.seen(); len(got) != 1 {
+		t.Fatalf("pushes = %v, want the one for a chat that is there", got)
+	}
+}
+
 // Only a reply that ran for two minutes is planned, and only with push set up.
 func TestScheduleReplyAlert(t *testing.T) {
 	t.Parallel()

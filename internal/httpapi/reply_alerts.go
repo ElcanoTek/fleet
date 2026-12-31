@@ -43,6 +43,15 @@ func (s *Server) sendReplyAlert(user, convID string, finishedAtMs int64) {
 	if !due || !s.approvalAlertRecipientCanSignIn(ctx, user) {
 		return
 	}
+	// Deleted since, or no longer theirs to open: the link would lead nowhere.
+	conv, err := s.getOwnedOrMultiplayerConversation(ctx, user, convID)
+	if err != nil {
+		logging.From(ctx).Error("push: the chat of a finished reply could not be read; not sending", "conv_id", safe.LogSafe(convID), "err", safe.LogSafe(err.Error()))
+		return
+	}
+	if conv == nil {
+		return
+	}
 	if err := s.push.NotifyReplyFinished(ctx, user, convID, s.chatPushTitle(ctx, user, convID)); err != nil {
 		logging.From(ctx).Error("push: reply-finished notification failed", "conv_id", safe.LogSafe(convID), "err", safe.LogSafe(err.Error()))
 	}
