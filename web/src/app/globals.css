@@ -8510,6 +8510,115 @@ select.mcp-server-picker__account-select {
 /* In the components layer so Tailwind utilities (lg:hidden, sm:inline-flex)
    on the same elements still win. */
 @layer components {
+  /* The side panel (docs/SIDE-PANEL.md): the chat, and one item beside it. */
+  .side-shell {
+    display: flex;
+    min-height: 0;
+    min-width: 0;
+    flex: 1 1 0%;
+    overflow: hidden;
+  }
+  .side-panel {
+    position: relative;
+    display: flex;
+    min-width: 21rem;
+    min-height: 0;
+    flex: 0 1 50%;
+    flex-direction: column;
+    border-inline-start: 1px solid var(--color-border);
+    background: var(--color-bg);
+    outline: none;
+  }
+  .side-panel-full {
+    position: fixed;
+    inset: 0;
+    z-index: var(--layer-dialog);
+    border: 0;
+  }
+  .side-panel-resize {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: -5px;
+    z-index: 10;
+    width: 9px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .side-panel-resize::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 4px;
+    width: 2px;
+    background: transparent;
+    transition: background-color var(--motion-fast) ease;
+  }
+  .side-panel-resize:hover::after,
+  .side-panel-resize:focus-visible::after,
+  .side-panel-resize[data-dragging]::after {
+    background: var(--color-accent);
+  }
+  .side-panel-resize:focus-visible {
+    outline: none;
+  }
+  .side-panel-head {
+    display: flex;
+    min-width: 0;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.45rem 0.5rem 0.45rem 0.75rem;
+    border-bottom: 1px solid var(--color-border);
+  }
+  .side-panel-note {
+    display: flex;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.25rem 0.75rem;
+    padding: 0.4rem 0.75rem;
+    border-bottom: 1px solid var(--color-border);
+    background: var(--color-overlay-soft);
+    color: var(--color-text-secondary);
+    font-size: 0.75rem;
+  }
+  .side-panel-table {
+    min-height: 0;
+    flex: 1 1 0%;
+    overflow: auto;
+  }
+  .side-panel-table table {
+    width: max-content;
+    min-width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 0.78rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .side-panel-table th,
+  .side-panel-table td {
+    max-width: 24rem;
+    padding: 0.3rem 0.65rem;
+    border-bottom: 1px solid var(--color-border);
+    overflow-wrap: break-word;
+    text-align: start;
+    vertical-align: top;
+    white-space: pre-line;
+  }
+  .side-panel-table th {
+    position: sticky;
+    top: 0;
+    background: var(--color-surface-inset);
+    color: var(--color-text-primary);
+    font-weight: 600;
+    letter-spacing: normal;
+    text-transform: none;
+  }
+  .side-panel-table tbody tr:hover td {
+    background: var(--color-overlay-soft);
+  }
+
   .dash-shell {
     display: grid;
     min-height: 0;

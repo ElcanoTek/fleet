@@ -107,6 +107,8 @@ func dashboardBoardLines(board []dashboardBoardPanel) []string {
 type queuedViewContext struct {
 	View  string                `json:"view,omitempty"`
 	Board []dashboardBoardPanel `json:"board,omitempty"`
+	// OpenItem is what was open in the side panel (docs/SIDE-PANEL.md).
+	OpenItem *sidePanelItem `json:"open_item,omitempty"`
 	// Web: the web UI sent it, and shows the drained turn's
 	// memory.auto_saved. The other clients leave once a message is queued.
 	Web bool `json:"web,omitempty"`
@@ -118,12 +120,15 @@ type queuedViewContext struct {
 // board is trimmed to what the note can list.
 func encodeQueuedViewContext(req chatRequest, web bool) string {
 	vc := queuedViewContext{Web: web}
+	if sidePanelNote(req.OpenItem) != "" {
+		vc.OpenItem = req.OpenItem
+	}
 	if req.View == chatViewDashboard {
 		vc.View, vc.Board = req.View, req.Board
 		if len(vc.Board) > maxDashboardBoardPanels+1 {
 			vc.Board = vc.Board[:maxDashboardBoardPanels+1]
 		}
-	} else if !web {
+	} else if !web && vc.OpenItem == nil {
 		return ""
 	}
 	raw, err := json.Marshal(vc)

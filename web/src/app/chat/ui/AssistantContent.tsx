@@ -40,6 +40,8 @@ import { conversationWorkspaceUrl } from "@/app/lib/conversationApiUrl";
 // WorkspaceImage moved to its own module so ToolChips can use it without
 // statically importing this (now lazy-loaded) ReactMarkdown pipeline.
 import { WorkspaceImage } from "./WorkspaceImage";
+import { InsideLinkContext, isPlainClick, SidePanelContext } from "./sidepanel/context";
+import { OpenBesideImage } from "./sidepanel/OpenBesideImage";
 import {
   OutputShareMarker,
   useOutputShareMarkers,
@@ -289,12 +291,14 @@ const AssistantMarkdown = memo(function AssistantMarkdown({
       return (
         <ReadOnlyImageGate raw={raw} alt={alt ?? ""} title={title ?? undefined}>
           <WithheldFileGate href={href} name={imageName}>
-            <WorkspaceImage
-              key={href}
-              src={href}
-              alt={alt ?? ""}
-              title={title ?? undefined}
-            />
+            <OpenBesideImage url={href} name={imageName}>
+              <WorkspaceImage
+                key={href}
+                src={href}
+                alt={alt ?? ""}
+                title={title ?? undefined}
+              />
+            </OpenBesideImage>
           </WithheldFileGate>
         </ReadOnlyImageGate>
       );
@@ -386,6 +390,35 @@ const AssistantMarkdown = memo(function AssistantMarkdown({
 
 export default AssistantMarkdown;
 
+// A file the side panel can show opens there on a plain click; any other
+// click, and any other file, downloads it (docs/SIDE-PANEL.md).
+function WorkspaceFileLink({
+  href,
+  title,
+  download,
+  children,
+}: {
+  href: string;
+  title?: string;
+  download?: string;
+  children: ReactNode;
+}) {
+  const sidePanel = useContext(SidePanelContext);
+  return (
+    <a
+      className="assistant-markdown-link"
+      href={href}
+      title={title}
+      download={download}
+      onClick={(e) => {
+        if (sidePanel && isPlainClick(e) && sidePanel.openFile(href)) e.preventDefault();
+      }}
+    >
+      <InsideLinkContext.Provider value={true}>{children}</InsideLinkContext.Provider>
+    </a>
+  );
+}
+
 // renderLiveLink is the `a` override's ordinary rendering: rewrite a relative
 // href to the per-conversation workspace API. When the agent writes
 // `[Deck.pptx](Deck.pptx)` after producing the file via an MCP tool, the
@@ -426,14 +459,18 @@ function renderLiveLink(
     extraProps.target = "_blank";
     extraProps.rel = "noopener noreferrer";
   }
-  const link = (
+  const link = isWorkspaceFile ? (
+    <WorkspaceFileLink href={resolved} title={title} download={extraProps.download}>
+      {children}
+    </WorkspaceFileLink>
+  ) : (
     <a
       className="assistant-markdown-link"
       href={resolved || undefined}
       title={title}
       {...extraProps}
     >
-      {children}
+      <InsideLinkContext.Provider value={true}>{children}</InsideLinkContext.Provider>
     </a>
   );
   // B17: an owner's team-shared chat marks each output chip Shared /

@@ -43,6 +43,7 @@ import {
 } from "./approvalNarrowing";
 import { applyAllText, approvalToolLabel, ConnectorNamesContext, DefaultAccountLabelsContext, knownConnectorLabel, mcpToolServer } from "./approvalToolLabel";
 import { Icon } from "./Icon";
+import { SidePanelContext } from "./sidepanel/context";
 import { useApprovalProgressPoll } from "./useApprovalProgressPoll";
 import { EmailSendResult } from "./ToolChips";
 import { asEmailAnswered, parseEmailSendPayload, readEmailSendAnswer } from "./emailSendAnswer";
@@ -101,7 +102,7 @@ import { cn } from "@/lib/utils";
 // canonical desktop email width (matches the design-system viewer we
 // lifted this pattern from). Anything wider than ~800 is unrealistic for
 // real email clients, so we don't expose it.
-type PreviewViewport = "mobile" | "desktop";
+export type PreviewViewport = "mobile" | "desktop";
 const PREVIEW_WIDTHS: Record<PreviewViewport, number> = {
   mobile: 375,
   desktop: 700,
@@ -112,7 +113,7 @@ const PREVIEW_WIDTHS: Record<PreviewViewport, number> = {
 // do NOT try to simulate Outlook/Gmail's forced color inversion — that
 // needs same-origin iframe scripting, which conflicts with the sandbox
 // attribute we rely on for safety.
-type PreviewInbox = "light" | "dark";
+export type PreviewInbox = "light" | "dark";
 
 // useApprovalCountdown ticks once a second while a pending approval carries a
 // future expires_at (#225), returning the seconds remaining and whether the
@@ -644,6 +645,7 @@ export function ApprovalCard({
   const [viewport, setViewport] = useState<PreviewViewport>("desktop");
   const [inbox, setInbox] = useState<PreviewInbox>("light");
   const [showRaw, setShowRaw] = useState(false);
+  const sidePanel = useContext(SidePanelContext);
   // Batch approval (#300): when checked, the decision applies to every
   // subsequent call to this tool in the conversation (approve-all / deny-all)
   // so the agent isn't gated per call.
@@ -1203,7 +1205,18 @@ export function ApprovalCard({
 
       {/* While its text is edited, an HTML email is previewed as it is typed;
           plain text is the text box itself. */}
-      {inForm("body") ? (
+      {sidePanel?.shownEmailId === approval.id && hasBody ? (
+        <div
+          data-testid="email-in-side-panel"
+          className="mt-2 flex items-center gap-2 rounded-[0.6rem] border border-[var(--color-border-strong)] bg-[var(--color-overlay-soft)] px-2.5 py-1.5 text-[0.75rem] text-[var(--color-text-secondary)]"
+        >
+          <Icon name="panel-left" className="size-3.5 shrink-0 -scale-x-100 rtl:scale-x-100" />
+          <span className="min-w-0 flex-1">{tr("Showing in the side panel")}</span>
+          <button type="button" className="underline hover:text-[var(--color-text-primary)]" onClick={sidePanel.close}>
+            {tr("Show here")}
+          </button>
+        </div>
+      ) : inForm("body") ? (
         draft?.base.bodyFormat === "html" ? (
           <EmailPreview
             html={draft.values.body ?? ""}
@@ -1214,6 +1227,7 @@ export function ApprovalCard({
             contentOverflow={false}
             onViewportChange={setViewport}
             onInboxChange={setInbox}
+            onOpenBeside={sidePanel ? () => sidePanel.openEmail(approval.id) : undefined}
           />
         ) : null
       ) : effectiveExpanded && hasBody ? (
@@ -1227,6 +1241,7 @@ export function ApprovalCard({
           onViewportChange={setViewport}
           onInboxChange={setInbox}
           onShowRawChange={setShowRaw}
+          onOpenBeside={sidePanel ? () => sidePanel.openEmail(approval.id) : undefined}
         />
       ) : null}
 
@@ -2986,7 +3001,7 @@ function SuggestAdvancedModelCard({
 // the stage background around the iframe — we intentionally don't try
 // to fake client-side color inversion (which requires same-origin
 // scripting and conflicts with sandboxing).
-function EmailPreview({
+export function EmailPreview({
   html,
   isHtml,
   viewport,
@@ -2996,6 +3011,8 @@ function EmailPreview({
   onViewportChange,
   onInboxChange,
   onShowRawChange,
+  onOpenBeside,
+  fill = false,
 }: {
   html: string;
   isHtml: boolean;
@@ -3007,6 +3024,11 @@ function EmailPreview({
   onInboxChange: (i: PreviewInbox) => void;
   // Absent hides the source toggle: the source is already on screen.
   onShowRawChange?: (v: boolean) => void;
+  // Present when the email can open in the side panel (docs/SIDE-PANEL.md).
+  onOpenBeside?: () => void;
+  // The side panel's own preview: it fills the height it is given, and the
+  // email scrolls inside it, so there is nothing to expand.
+  fill?: boolean;
 }) {
   const viewportPx = PREVIEW_WIDTHS[viewport];
   // The stage is chrome AROUND the iframe, not part of the email, so it tracks
@@ -3028,7 +3050,7 @@ function EmailPreview({
     return () => window.removeEventListener("resize", handler);
   }, []);
   // Reserve a bit of room for padding around the preview stage.
-  const canShowDesktop = windowWidth >= PREVIEW_WIDTHS.desktop + 40;
+  const canShowDesktop = fill || windowWidth >= PREVIEW_WIDTHS.desktop + 40;
   // If the user picked Desktop on a wide window and then resized the
   // window narrow, fall back to Mobile so nothing looks broken.
   useEffect(() => {
@@ -3115,17 +3137,30 @@ function EmailPreview({
     applyInboxMode();
   }, [applyInboxMode, html]);
 
+  const openBeside = onOpenBeside ? (
+    <button
+      type="button"
+      data-testid="email-open-beside"
+      className="inline-flex items-center gap-1 underline text-[var(--color-card-text-muted)] hover:text-[var(--color-text-primary)]"
+      onClick={onOpenBeside}
+    >
+      <Icon name="panel-left" className="size-3.5 -scale-x-100 rtl:scale-x-100" />
+      {tr("Open in side panel")}
+    </button>
+  ) : null;
+
   if (!isHtml) {
     // Plain-text emails: stick with the simple monospaced view and
     // skip the viewport toolbar. Still wrap in a bordered box so it
     // visually matches the approval card styling.
     return (
-      <div className="mt-2 min-w-0 max-w-full">
+      <div className={fill ? "flex min-h-0 min-w-0 flex-1 flex-col p-3" : "mt-2 min-w-0 max-w-full"}>
+        {openBeside ? <div className="mb-1 flex justify-end text-[0.7rem]">{openBeside}</div> : null}
         {overflowNotice ? (
           <p className="mb-1 text-[0.7rem] text-[var(--color-card-text-muted)]">{overflowNotice}</p>
         ) : null}
         <pre
-          className="max-h-[16rem] min-w-0 max-w-full overflow-auto rounded-[0.6rem] border border-[var(--color-border)] bg-[var(--color-surface-inset)] px-2 py-1.5 text-[0.75rem] leading-[1.45] text-[var(--color-text-secondary)] whitespace-pre-wrap break-all"
+          className={`${fill ? "min-h-0 flex-1" : "max-h-[16rem]"} min-w-0 max-w-full overflow-auto rounded-[0.6rem] border border-[var(--color-border)] bg-[var(--color-surface-inset)] px-2 py-1.5 text-[0.75rem] leading-[1.45] text-[var(--color-text-secondary)] whitespace-pre-wrap ${fill ? "break-words" : "break-all"}`}
           style={{ fontFamily: "var(--font-code)" }}
         >
           {html}
@@ -3135,7 +3170,7 @@ function EmailPreview({
   }
 
   return (
-    <div className="mt-2 min-w-0 max-w-full overflow-hidden rounded-[0.6rem] border border-[var(--color-border)]">
+    <div className={fill ? "flex min-h-0 min-w-0 flex-1 flex-col" : "mt-2 min-w-0 max-w-full overflow-hidden rounded-[0.6rem] border border-[var(--color-border)]"}>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface-inset)] px-2 py-1.5 text-[0.7rem]">
         <div className="flex flex-wrap items-center gap-2">
           <SegGroup label={tr("Inbox")}>
@@ -3149,15 +3184,18 @@ function EmailPreview({
             </SegGroup>
           ) : null}
         </div>
-        {onShowRawChange ? (
-          <button
-            type="button"
-            className="underline text-[var(--color-card-text-muted)] hover:text-[var(--color-text-primary)]"
-            onClick={() => onShowRawChange(!showRaw)}
-          >
-            {showRaw ? tr("Hide source") : tr("Show source")}
-          </button>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-3">
+          {openBeside}
+          {onShowRawChange ? (
+            <button
+              type="button"
+              className="underline text-[var(--color-card-text-muted)] hover:text-[var(--color-text-primary)]"
+              onClick={() => onShowRawChange(!showRaw)}
+            >
+              {showRaw ? tr("Hide source") : tr("Show source")}
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {overflowNotice ? (
@@ -3167,7 +3205,7 @@ function EmailPreview({
       ) : null}
 
       <div
-        className="flex justify-center px-1.5 py-2 transition-colors sm:px-2 sm:py-3"
+        className={`flex justify-center px-1.5 py-2 transition-colors sm:px-2 sm:py-3 ${fill ? "min-h-0 flex-1" : ""}`}
         style={{ background: stageBg }}
       >
         <iframe
@@ -3184,12 +3222,14 @@ function EmailPreview({
           sandbox="allow-same-origin"
           srcDoc={html}
           className={`rounded-[0.4rem] border border-black/10 bg-white transition-[width,height] duration-base ${
-            expanded ? "pointer-events-auto" : "pointer-events-none sm:pointer-events-auto"
+            expanded || fill ? "pointer-events-auto" : "pointer-events-none sm:pointer-events-auto"
           }`}
           style={{
             width: `${viewportPx}px`,
             maxWidth: "100%",
-            height: expanded
+            height: fill
+              ? "100%"
+              : expanded
               ? `${Math.min(Math.max(contentHeight ?? 680, 448), 2400)}px`
               : contentHeight
                 ? `${Math.min(Math.max(contentHeight, 160), windowWidth < 640 ? 320 : 448)}px`
@@ -3200,7 +3240,7 @@ function EmailPreview({
         />
       </div>
 
-      {windowWidth < 640 || (contentHeight ?? 0) > 448 ? (
+      {!fill && (windowWidth < 640 || (contentHeight ?? 0) > 448) ? (
         <div className="flex items-center justify-center border-t border-[var(--color-border)] bg-[var(--color-surface-inset)] px-2 py-1">
           <button
             type="button"
@@ -3430,7 +3470,7 @@ export function emailAttachmentNames(value: unknown): Array<{ name: string; path
   return out;
 }
 
-function toRecipientList(...groups: Array<string | string[] | undefined>): string {
+export function toRecipientList(...groups: Array<string | string[] | undefined>): string {
   const all: string[] = [];
   for (const g of groups) {
     if (!g) continue;

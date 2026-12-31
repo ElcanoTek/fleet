@@ -3,6 +3,7 @@ import { t as tr } from "@/app/lib/i18n";
 import { findHeldUploads, uploadFiles } from "@/app/chat/lib/attachmentUpload";
 import { isNotRunResult } from "@/app/shared/lib/notRun";
 import { isSessionExpired, notifySessionExpired, SessionExpiredError } from "@/app/shared/sessionExpiry";
+import type { OpenItem } from "./sidepanel/model";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -620,6 +621,8 @@ export interface TurnStreamDeps {
    * view:"dashboard" so the agent can tell which card "this chart" is.
    */
   dashboardBoard?: { title: string; card_id: string; panel?: string; pinned?: boolean }[];
+  /** What is open in the side panel (docs/SIDE-PANEL.md), sent as `open_item`. */
+  openItem?: OpenItem;
   // Per-conversation message store + assorted component callbacks.
   setConvMessages: (
     convId: string,
@@ -944,6 +947,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     pendingLockdown,
     dashboardView,
     dashboardBoard,
+    openItem,
     userEmail,
     modelError,
     markConvStreaming,
@@ -5245,6 +5249,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
             // card's answer keeps its own turn (docs/INPUT-QUEUE.md).
             mode: fromCard ? "queue" : "steer",
             ...(dashboardView ? { view: "dashboard", board: dashboardBoard ?? [] } : {}),
+            ...(openItem ? { open_item: openItem } : {}),
           }),
         });
         if (res.status === 401) {
@@ -5530,6 +5535,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       body.view = "dashboard";
       body.board = dashboardBoard ?? [];
     }
+    if (openItem) body.open_item = openItem;
     if (uploadedAttachments.length > 0) {
       body.attachments = uploadedAttachments;
     }

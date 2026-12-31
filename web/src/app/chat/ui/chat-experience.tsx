@@ -317,6 +317,9 @@ import { boardManifest } from "./dashboard/board";
 import { DashboardTranscriptContext } from "./dashboard/context";
 import { DashboardBoard, DashboardHud } from "./dashboard/DashboardView";
 import { useDashboardViewState } from "./dashboard/useDashboardViewState";
+import { SidePanelContext } from "./sidepanel/context";
+import { SidePanel } from "./sidepanel/SidePanel";
+import { useSidePanel } from "./sidepanel/useSidePanel";
 import type { UserPersonaOption } from "./userPersonas";
 import { personaLabel } from "./userPersonas";
 import { readPref, writePref } from "@/app/shared/lib/storage";
@@ -4883,6 +4886,19 @@ export function ChatExperience({
     setSidebarOpen,
   });
 
+  // ── Side panel (docs/SIDE-PANEL.md) ──────────────────────────────────
+  // One email, chart or file beside the chat. Not in dashboard view, whose
+  // board already draws the charts beside it.
+  const focusComposer = useCallback(() => promptRef.current?.focus(), []);
+  const sidePanel = useSidePanel({
+    enabled: !dashboardActive && !fullPageOverlay,
+    currentConvKey,
+    messages,
+    cardMessages,
+    isStreaming,
+    focusComposer,
+  });
+
   // In dashboard view the sidebar stays beside the board as its icon strip
   // (docs/SIDEBAR.md), so there is always a way back to a chat; opening it
   // slides the whole sidebar in over the board. Neither touches the person's
@@ -6899,6 +6915,7 @@ export function ChatExperience({
   const turnStreamDeps = {
     dashboardView: dashboardActive,
     dashboardBoard: board ? boardManifest(board.panels) : undefined,
+    openItem: sidePanel.openItem,
     setConvMessages,
     getConvMessages,
     renameConvKey,
@@ -7275,6 +7292,13 @@ export function ChatExperience({
     setApprovalJumpConvId(activeConversationId);
     setApprovalJumpRequest(null);
   }
+  // The side panel's "Go to card": the same jump, to the card it names.
+  const goToApprovalCard = (approvalId: string) => {
+    const held = messages.find((m) => m.approvals?.some((a) => a.id === approvalId));
+    if (!held) return;
+    approvalJumpNonceRef.current += 1;
+    setApprovalJumpRequest({ messageId: held.id, approvalId, nonce: approvalJumpNonceRef.current });
+  };
   const reviewPendingApproval = () => {
     setPatrolsOpen(false);
     for (const m of messages) {
@@ -10003,7 +10027,7 @@ export function ChatExperience({
               this column and narrows the column to a rail. The wrapper is
               always rendered (display: contents outside dashboard view) so
               toggling the view never remounts the transcript or composer. */}
-          <div className={dashboardActive ? "dash-shell" : "contents"}>
+          <div className={dashboardActive ? "dash-shell" : sidePanel.target ? "side-shell" : "contents"}>
           {board ? (
             <DashboardBoard
               className={dashboardPane === "chat" ? "max-lg:hidden" : ""}
@@ -10036,6 +10060,7 @@ export function ChatExperience({
             />
           ) : null}
           <DashboardTranscriptContext.Provider value={dashboardTranscript}>
+          <SidePanelContext.Provider value={sidePanel.controls}>
           <div
             className={[
               "grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] gap-2 overflow-hidden px-3 pb-3 pt-2",
@@ -10429,7 +10454,20 @@ export function ChatExperience({
               />
             </section>
           </div>
+          </SidePanelContext.Provider>
           </DashboardTranscriptContext.Provider>
+          {sidePanel.target && sidePanel.controls ? (
+            <SidePanel
+              target={sidePanel.target}
+              email={sidePanel.email}
+              chart={sidePanel.chart}
+              fileRevision={sidePanel.fileRevision}
+              storageScope={dashboardConvId ?? currentConvKey ?? ""}
+              onOpenEmail={sidePanel.controls.openEmail}
+              onGoToCard={goToApprovalCard}
+              onClose={sidePanel.controls.close}
+            />
+          ) : null}
           </div>
         </main>
       </div>

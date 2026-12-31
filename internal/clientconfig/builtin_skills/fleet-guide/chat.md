@@ -964,6 +964,31 @@ The toolbar beneath the message box keeps everyday controls upfront and groups s
 
 While a chat you picked is still opening (from the sidebar, **New chat** in a project, or **Branch** under a reply), the message box is read-only and its controls are off until that chat is on screen. Anything typed, pasted or dragged in meanwhile is not kept, so nothing goes to the chat you are leaving.
 
+### Side panel
+
+On a computer, one thing from a conversation can stay open beside it while you
+keep talking: an email, a chart, a picture, or a CSV file as a table.
+
+- **Open it from where it is.** An email preview and a chart have **Open in
+  side panel**; click a picture or a CSV file's name to open it. The chat shows
+  a short line in its place, with **Show here** to put it back. Opening
+  something else replaces what is in the panel.
+- **Ask for changes.** The assistant is told what you have open, so "make the
+  subject shorter" is enough. When it makes a new version, the panel shows it
+  and says **Updated**. If you opened an older email, it stays, with a link to
+  the newer one.
+- **Sending stays on the card.** The panel only shows; **Go to card** takes you
+  to the email's **Send** and **Cancel** buttons.
+- **Make room.** Drag the divider between the chat and the panel, or use
+  **Full screen** (`Esc` leaves it). The width is kept in this browser.
+- **Download** is at the top for a picture or a CSV file. A long table shows
+  its first 1,000 rows; the download is always the whole file.
+- **Prefer downloading?** Turn off **Settings → General → Open files beside the
+  chat**, and clicking a file downloads it as before. Word, PowerPoint, Excel
+  and PDF files always download.
+
+Phones and [Dashboard view](#dashboard-view) have no side panel.
+
 ### Dashboard view
 
 Dashboard view turns a conversation into a live board: the assistant's charts,

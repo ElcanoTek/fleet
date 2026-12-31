@@ -118,6 +118,7 @@ import { ReplyBubble, SubmissionBubble } from "./genui/SubmissionBubble";
 import type { AutoSubmitPauseResult, UIAutoSubmitState } from "./genui/model";
 import { answerOf, cardSpecOf, deriveGenUiState, GenUiContext, isRenderableCardCall } from "./genui/transcript";
 import { DashboardTranscriptContext } from "./dashboard/context";
+import { SidePanelContext } from "./sidepanel/context";
 import type { TranscriptModelCatalog } from "./useChatModelCatalog";
 // Generative-UI cards (show_ui) carry their own renderer and the markdown
 // pipeline; lazy-loaded like AssistantMarkdown so chats without a card never
@@ -736,6 +737,7 @@ export function ChatTranscript({
     [derivedGenUi, uiAutoSubmits, onPauseAutoSubmit, onAutoSubmitDue],
   );
   const dashboard = useContext(DashboardTranscriptContext);
+  const sidePanel = useContext(SidePanelContext);
 
   // Dashboard view's "approvals waiting" light asks for a message that may
   // not be mounted (virtualized): scroll its row in, then centre the card.
@@ -1291,6 +1293,28 @@ export function ChatTranscript({
                                         </button>
                                       );
                                     }
+                                    // The same, for a card open in the side panel.
+                                    const besideSlot =
+                                      owns && !genUi.superseded.has(tc.id) ? sidePanel?.chartSlots.get(tc.id) : undefined;
+                                    if (sidePanel && besideSlot && besideSlot === sidePanel.shownChartSlot) {
+                                      return (
+                                        <button
+                                          key={tc.id}
+                                          type="button"
+                                          data-testid="chart-in-side-panel"
+                                          data-card-id={tc.id}
+                                          className="dash-pointer"
+                                          onClick={sidePanel.close}
+                                        >
+                                          <Icon name="panel-left" className="size-3.5 shrink-0 -scale-x-100 text-[var(--color-accent)] rtl:scale-x-100" />
+                                          <span className="min-w-0 flex-1 truncate">
+                                            <span className="font-medium text-[var(--color-text-primary)]">{spec.title}</span>
+                                            {tr(" · in the side panel")}
+                                          </span>
+                                          <span className="shrink-0 underline">{tr("Show here")}</span>
+                                        </button>
+                                      );
+                                    }
                                     const pinnable =
                                       dashboard && owns && !genUi.superseded.has(tc.id) && !isPreSummary;
                                     return (
@@ -1329,6 +1353,17 @@ export function ChatTranscript({
                                           >
                                             <Icon name="pin" className="size-3.5" />
                                             {tr("Pin to board")}
+                                          </button>
+                                        ) : null}
+                                        {sidePanel && besideSlot ? (
+                                          <button
+                                            type="button"
+                                            data-testid="chart-open-beside"
+                                            className="mt-1 inline-flex items-center gap-1.5 self-start justify-self-start rounded-full px-2 py-1 text-[0.75rem] text-[var(--color-text-muted)] transition hover:bg-[var(--color-overlay-soft)] hover:text-[var(--color-accent)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]"
+                                            onClick={() => sidePanel.openChart(besideSlot)}
+                                          >
+                                            <Icon name="panel-left" className="size-3.5 -scale-x-100 rtl:scale-x-100" />
+                                            {tr("Open in side panel")}
                                           </button>
                                         ) : null}
                                       </Suspense>

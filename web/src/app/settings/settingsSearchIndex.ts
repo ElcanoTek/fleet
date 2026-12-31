@@ -51,6 +51,14 @@ export function getSettingsSearchEntries(isAdmin: boolean, demoMode = false): Se
       keywords: ["enter", "keyboard", "shortcut", "send", "composer", "ctrl+enter", "newline"],
     },
     {
+      id: "general-files-beside",
+      href: "/settings",
+      title: tr("Open files beside the chat"),
+      section: tr("General"),
+      description: tr("Choose whether clicking a file opens it in the side panel or downloads it."),
+      keywords: ["side panel", "preview", "csv", "image", "picture", "download", "split"],
+    },
+    {
       id: "general-browser-notifications",
       href: "/settings",
       title: tr("Browser notifications"),
