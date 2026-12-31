@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup as cleanupRender, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import GenerativeCard, { resetPendingHolds } from "./GenerativeCard";
-import { parseCardSpec, RESEND_EVENT, type CardSpec, type ResendDetail } from "./model";
+import { noteRetryHold, parseCardSpec, RESEND_EVENT, type CardSpec, type ResendDetail } from "./model";
 
 // "Edit and resend" on a card answer with a password field, changing only the
 // password. The server stores every answer to this card with the password
@@ -515,6 +515,87 @@ describe("the input_id of a card answer", () => {
     expect(onSubmit.mock.calls[1][0]).toBe(sent);
     expect(onSubmit.mock.calls[1][5]?.inputId).toBeTruthy();
     expect(onSubmit.mock.calls[1][5]?.inputId).not.toBe(inputId);
+  });
+});
+
+// F-268 rework (agy on 523fda49): every other way a hold ends without its
+// send settling kept the id too. The card keeps no id past its send.
+describe("a card send's input_id after its hold ended unsettled", () => {
+  const named = spec({
+    title: "Name",
+    components: [{ type: "text_input", id: "name", label: "Name" }],
+    actions: [{ id: "go", label: "Save" }],
+  });
+  const nameAnswer = (name: string, messageId: number) => ({ cardId: "nm", actionId: "go", values: { name }, messageId });
+
+  // P1: a queued answer drains into the transcript before the watch says it
+  // ran; the card unlocks, and the same answer sent again must run.
+  it("is new for the same answer resent once the transcript shows it", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn<OnSubmit>(async (_m, _u, onHeld, _s, _model, card) => {
+      onHeld?.("conv1", card?.inputId ?? "");
+      return true;
+    });
+    const view = render(<GenerativeCard cardId="nm" spec={named} submission={nameAnswer("ann", 1)} onSubmit={onSubmit} />);
+    await user.click(screen.getByRole("button", { name: "Edit and resend" }));
+    await user.clear(screen.getByLabelText(/Name/));
+    await user.type(screen.getByLabelText(/Name/), "bob");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByTestId("genui-awaiting")).toBeTruthy();
+    view.rerender(<GenerativeCard cardId="nm" spec={named} submission={nameAnswer("bob", 2)} onSubmit={onSubmit} />);
+    expect(screen.queryByTestId("genui-awaiting")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Edit and resend" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+    expect(onSubmit.mock.calls[1][0]).toBe(onSubmit.mock.calls[0][0]);
+    expect(onSubmit.mock.calls[1][5]?.inputId).toBeTruthy();
+    expect(onSubmit.mock.calls[1][5]?.inputId).not.toBe(onSubmit.mock.calls[0][5]?.inputId);
+  });
+
+  // P2: another tab pressed Unlock (its storage event clears the hold here).
+  it("is new for the same answer resent after another tab unlocked it", async () => {
+    const user = userEvent.setup();
+    const { inputId, onSubmit } = await resendNewPassword();
+    window.localStorage.removeItem("fleet.genui.pending.pw");
+    act(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key: "fleet.genui.pending.pw" }));
+    });
+    expect(screen.queryByTestId("genui-awaiting")).toBeNull();
+    const box = screen.getByLabelText(/Password/);
+    await user.clear(box);
+    await user.type(box, "hunter3");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+    expect(onSubmit.mock.calls[1][5]?.inputId).toBeTruthy();
+    expect(onSubmit.mock.calls[1][5]?.inputId).not.toBe(inputId);
+  });
+
+  // P2: a Retry sent while the card was scrolled off screen, taken over when
+  // it mounts again; once that retry ran, Edit and resend of the same answer
+  // must run too.
+  it("is new for an Edit and resend after an off-screen Retry ran", async () => {
+    const user = userEvent.setup();
+    const { inputId, sent } = await resendNewPassword();
+    cleanupRender();
+    noteRetryHold("pw", { conv: "conv1", sid: "retry-1", actionId: "go", message: sent });
+    let landed: (() => void) | undefined;
+    const onResumeHeld = vi.fn<OnResumeHeld>((...args) => {
+      landed = args[4];
+    });
+    const onSubmit = vi.fn<OnSubmit>(async () => true);
+    const view = render(<GenerativeCard cardId="pw" spec={portal} submission={answer(1)} onSubmit={onSubmit} onResumeHeld={onResumeHeld} />);
+    expect(screen.getByTestId("genui-awaiting")).toBeTruthy();
+    await act(async () => landed?.());
+    view.rerender(<GenerativeCard cardId="pw" spec={portal} submission={answer(2)} onSubmit={onSubmit} onResumeHeld={onResumeHeld} />);
+    expect(screen.queryByTestId("genui-awaiting")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Edit and resend" }));
+    await user.clear(screen.getByLabelText(/Password/));
+    await user.type(screen.getByLabelText(/Password/), "hunter3");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0][0]).toBe(sent);
+    expect(onSubmit.mock.calls[0][5]?.inputId).toBeTruthy();
+    expect(onSubmit.mock.calls[0][5]?.inputId).not.toBe(inputId);
   });
 });
 

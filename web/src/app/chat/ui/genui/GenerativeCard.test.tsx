@@ -17,7 +17,7 @@ import { panelBeside } from "@/test/panelBeside";
 
 // What a card hands the chat with each send: its test for a copy of the
 // answer, and how to end the send's hold once it landed.
-const cardOptions = expect.objectContaining({ inputId: expect.any(String), onInputId: expect.any(Function), onLanded: expect.any(Function) });
+const cardOptions = expect.objectContaining({ inputId: expect.any(String), onLanded: expect.any(Function) });
 
 // A send the chat ran in a turn of its own: the chat reports it landed
 // before the send resolves (its stream showed the turn store the answer).
