@@ -61,6 +61,35 @@ func lastUserText(t *testing.T, messages []fantasy.Message) string {
 	return ""
 }
 
+// The server's note reaches the model after the person's words, is recorded
+// beside them, and does not make a later step inject the message twice.
+func TestSteeringStep_CarriesTheServersNote(t *testing.T) {
+	source := &fakeSteerSource{pending: []SteerMessage{{ID: "in-1", Text: "change this title\n", Injected: "\n\n[note]"}}}
+	state := &steerState{}
+	sink := newStreamSink(nil)
+	step := steeringStep(source, state, sink)
+	base := []fantasy.Message{fantasy.NewUserMessage("original ask")}
+	// The last step's input already has it, as a rebuilt prompt may.
+	rebuilt := []fantasy.Message{base[0], fantasy.NewUserMessage("change this title\n\n[note]")}
+	for i, in := range [][]fantasy.Message{base, base, rebuilt} {
+		_, res, err := step(context.Background(), steerOpts(in))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := res.Messages
+		if got == nil {
+			got = in
+		}
+		if len(got) != 2 || lastUserText(t, got) != "change this title\n\n[note]" {
+			t.Fatalf("step %d: the model reads %+v", i, got)
+		}
+	}
+	entries, _ := sink.snapshot()
+	if len(entries) != 1 || entries[0].Text != "change this title\n" || entries[0].Injected != "\n\n[note]" {
+		t.Fatalf("recorded: %+v", entries)
+	}
+}
+
 func TestSteeringStep_InjectsAfterAcknowledge(t *testing.T) {
 	source := &fakeSteerSource{pending: []SteerMessage{{ID: "in-1", Text: "also check the logs"}}}
 	state := &steerState{}

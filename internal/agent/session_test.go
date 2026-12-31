@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"testing"
@@ -557,4 +558,13 @@ func contains(haystack []byte, needle string) bool {
 		}
 	}
 	return false
+}
+
+// A steered message is stored like any other: the person's words, with the
+// server's note beside them, so a later turn replays what the model read.
+func TestMapRunEntries_SteeredMessageKeepsItsNoteApart(t *testing.T) {
+	got := mapRunEntriesWithSender([]agentcore.RunEntry{{Role: "user", Type: "user_text", Text: "shorter", SteerID: "s1", Injected: "\n\n[note]"}}, "a@x.com")
+	if len(got) != 1 || got[0].InjectedContext != "\n\n[note]" || bytes.Contains(got[0].Content, []byte("note")) {
+		t.Fatalf("stored: %+v", got)
+	}
 }

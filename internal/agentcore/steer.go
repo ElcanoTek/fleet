@@ -2,6 +2,7 @@ package agentcore
 
 import (
 	"context"
+	"strings"
 	"sync"
 
 	"charm.land/fantasy"
@@ -28,6 +29,19 @@ type SteerSource interface {
 type SteerMessage struct {
 	ID   string
 	Text string
+	// Injected is the server's own note for the model (what the sender had open
+	// beside the chat). It follows Text in what the model reads, and is stored
+	// beside the person's text, never in it.
+	Injected string
+}
+
+// modelText is what the model reads. The join is agent.ComposeUserMessage's, so
+// a later turn replays the same bytes from the stored pair.
+func (m steeredMessage) modelText() string {
+	if m.injected == "" {
+		return m.text
+	}
+	return strings.TrimRight(m.text, "\n") + m.injected
 }
 
 // steerState carries a run's accepted steer messages across steps, rounds,
@@ -53,9 +67,10 @@ type steerState struct {
 }
 
 type steeredMessage struct {
-	id   string
-	text string
-	pos  int
+	id       string
+	text     string
+	injected string
+	pos      int
 }
 
 // steeringStep is the #785 injection boundary, chained FIRST so the budget
@@ -108,7 +123,7 @@ func steeringStep(source SteerSource, state *steerState, sink *streamSink) fanta
 			// provider-valid at the cost of, at worst, one cache-miss step.
 			// (Same boundary rule as compaction — see snapCutForward.)
 			pos = snapCutForward(messages, pos)
-			if idx, present := findInjectedSteer(messages, m.text, pos, floor, claimed); present {
+			if idx, present := findInjectedSteer(messages, m.modelText(), pos, floor, claimed); present {
 				claimed[idx] = true
 				// Re-record the transcript entry on the found path too: the
 				// sink dedupes by SteerID, so this is idempotent when the
@@ -116,13 +131,13 @@ func steeringStep(source SteerSource, state *steerState, sink *streamSink) fanta
 				// erased the entry while the injected copy itself survived
 				// in the slice.
 				if sink != nil {
-					sink.onUserInjected(m.id, m.text)
+					sink.onUserInjected(m.id, m.text, m.injected)
 				}
 				continue
 			}
 			injected := make([]fantasy.Message, 0, len(messages)+1)
 			injected = append(injected, messages[:pos]...)
-			injected = append(injected, fantasy.NewUserMessage(m.text))
+			injected = append(injected, fantasy.NewUserMessage(m.modelText()))
 			injected = append(injected, messages[pos:]...)
 			messages = injected
 			changed = true
@@ -145,7 +160,7 @@ func steeringStep(source SteerSource, state *steerState, sink *streamSink) fanta
 			// the committed transcript never shows. The sink dedupes by
 			// SteerID, so intact entries are not duplicated.
 			if sink != nil {
-				sink.onUserInjected(m.id, m.text)
+				sink.onUserInjected(m.id, m.text, m.injected)
 			}
 		}
 
@@ -153,11 +168,12 @@ func steeringStep(source SteerSource, state *steerState, sink *streamSink) fanta
 		// queued->injected flip must land before the model can see the text.
 		if msg, ok := source.Poll(); ok {
 			if err := source.Acknowledge(ctx, msg.ID); err == nil {
-				messages = append(messages, fantasy.NewUserMessage(msg.Text))
-				state.accepted = append(state.accepted, steeredMessage{id: msg.ID, text: msg.Text, pos: len(messages) - 1})
+				m := steeredMessage{id: msg.ID, text: msg.Text, injected: msg.Injected, pos: len(messages)}
+				messages = append(messages, fantasy.NewUserMessage(m.modelText()))
+				state.accepted = append(state.accepted, m)
 				changed = true
 				if sink != nil {
-					sink.onUserInjected(msg.ID, msg.Text)
+					sink.onUserInjected(m.id, m.text, m.injected)
 				}
 			}
 		}
