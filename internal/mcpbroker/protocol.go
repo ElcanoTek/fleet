@@ -78,11 +78,14 @@ const (
 // ToolDescriptor is one entry of the broker's tool catalog — the public shape of
 // an MCP tool (no credentials). It mirrors what GetAllTools yields in-process.
 type ToolDescriptor struct {
-	Server      string         `json:"server"`
-	Tool        string         `json:"tool"`
-	Description string         `json:"description,omitempty"`
-	InputSchema map[string]any `json:"inputSchema,omitempty"`
-	Critical    bool           `json:"critical,omitempty"`
+	Server string `json:"server"`
+	// CatalogServer is the bundle catalog entry Server was bound from
+	// (mcp.ServerTool.CatalogServer); empty means Server.
+	CatalogServer string         `json:"catalogServer,omitempty"`
+	Tool          string         `json:"tool"`
+	Description   string         `json:"description,omitempty"`
+	InputSchema   map[string]any `json:"inputSchema,omitempty"`
+	Critical      bool           `json:"critical,omitempty"`
 }
 
 // ScopeChoice selects one named account for a server. Both fields are public

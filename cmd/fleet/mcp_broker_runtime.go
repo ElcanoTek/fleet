@@ -403,7 +403,8 @@ func brokerToolCatalog(descriptors []mcpbroker.ToolDescriptor) []mcp.ServerTool 
 	out := make([]mcp.ServerTool, 0, len(descriptors))
 	for _, descriptor := range descriptors {
 		out = append(out, mcp.ServerTool{
-			ServerName: descriptor.Server,
+			ServerName:    descriptor.Server,
+			CatalogServer: descriptor.CatalogServer,
 			Tool: mcp.Tool{
 				Name:        descriptor.Tool,
 				Description: descriptor.Description,

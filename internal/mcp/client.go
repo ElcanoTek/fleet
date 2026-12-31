@@ -520,7 +520,11 @@ func (c *Client) AddHTTPServerWithOptions(ctx context.Context, name, url string,
 // ServerTool pairs an MCP tool with the name of the server that provides it.
 type ServerTool struct {
 	ServerName string
-	Tool       Tool
+	// CatalogServer is the bundle catalog entry the server was bound from
+	// (ServerDef.CatalogName): "pages" for the named-account seat registered
+	// as "pages_acct2". Empty means ServerName.
+	CatalogServer string
+	Tool          Tool
 	// RemoteOverlay marks a tool provided by a per-user hosted remote MCP
 	// overlay rather than the deployment's bundle catalog, so bundle-only
 	// post-processing (such as minting fleet-download:// handles for bundled
@@ -556,8 +560,9 @@ func (c *Client) GetAllTools() []ServerTool {
 		server := c.servers[name]
 		for _, tool := range server.toolsSnapshot() {
 			allTools = append(allTools, ServerTool{
-				ServerName: server.name,
-				Tool:       tool,
+				ServerName:    server.name,
+				CatalogServer: server.def.CatalogName(),
+				Tool:          tool,
 			})
 		}
 	}

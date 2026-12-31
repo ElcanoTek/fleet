@@ -23,6 +23,14 @@ import (
 // ${API_KEY}). Never log a ServerDef — diff it in memory only.
 type ServerDef struct {
 	Name string
+	// Catalog is the bundle catalog entry this server was bound from, when
+	// that differs from Name: a named-account seat registers as
+	// "<server>_<account>" but is still the catalog's <server>. Empty means
+	// Name is the catalog entry. It travels with the server's tools
+	// (ServerTool.CatalogServer) so bundle-specific handling keys on what the
+	// server IS, never on a registration name that a prefix match could
+	// confuse with an independent server.
+	Catalog string
 	// stdio
 	Command string
 	Args    []string
@@ -36,6 +44,15 @@ type ServerDef struct {
 	URL     string
 	Headers map[string]string
 	TLS     *TLSOptions
+}
+
+// CatalogName returns the bundle catalog entry the def was bound from:
+// Catalog when set, else Name.
+func (d ServerDef) CatalogName() string {
+	if d.Catalog != "" {
+		return d.Catalog
+	}
+	return d.Name
 }
 
 // ReloadSummary reports what a Reload changed. Names are sorted for
@@ -52,6 +69,7 @@ type ReloadSummary struct {
 // an empty-vs-nil difference doesn't force a spurious restart).
 func serverDefEqual(a, b ServerDef) bool {
 	return a.Name == b.Name &&
+		a.CatalogName() == b.CatalogName() &&
 		a.Command == b.Command &&
 		a.Dir == b.Dir &&
 		a.URL == b.URL &&

@@ -39,7 +39,8 @@ const (
 // mcpLeaseKey is everything a process's reach depends on. Two scopes share a
 // process, one after the other, only when all of it is equal: the
 // conversation, the signed-in user, the workspace, the server (its account
-// variant included, which is part of the registration name), the exact
+// variant included, which is part of the registration name) and the catalog
+// entry it was bound from (which its tools report), the exact
 // credentials and command it was started with, and the bundle generation
 // those came from.
 type mcpLeaseKey struct {
@@ -47,6 +48,7 @@ type mcpLeaseKey struct {
 	user         string
 	workspace    string
 	server       string
+	catalog      string
 	credential   [sha256.Size]byte
 	generation   uint64
 }
@@ -311,6 +313,7 @@ type scopeLeases struct {
 func (s *scopeLeases) start(ctx context.Context, def mcp.ServerDef) (*mcp.Server, error) {
 	key := s.key
 	key.server = def.Name
+	key.catalog = def.CatalogName()
 	var err error
 	if key.credential, err = mcpCredentialFingerprint(def); err != nil {
 		return nil, fmt.Errorf("fingerprint server %q: %w", def.Name, err)

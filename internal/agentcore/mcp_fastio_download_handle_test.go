@@ -98,6 +98,26 @@ func TestMCPHouseConnectorDownloads_VaultBundledAndRejectRemoteOverlay(t *testin
 				t.Fatalf("bundled response leaked secret %q: %s", tc.secret, resp.Content)
 			}
 
+			// A named-account seat of the same bundled connector registers as
+			// "<server>_<account>" but is bound from the same catalog entry,
+			// so it must be vaulted exactly like the default seat (F-242).
+			seat := &mcpTool{
+				serverName:    tc.server + "_client_a",
+				catalogServer: tc.server,
+				tool:          mcp.Tool{Name: tc.tool, Description: tc.tool},
+				broker:        &recordingBroker{text: tc.payload},
+			}
+			seatResp, err := seat.Run(context.Background(), fantasy.ToolCall{ID: "tc-seat", Input: `{}`})
+			if err != nil || seatResp.IsError {
+				t.Fatalf("seat Run = (%+v, %v)", seatResp, err)
+			}
+			if gotHandle := strings.Contains(seatResp.Content, "fleet-download://"); gotHandle != tc.wantHandle {
+				t.Fatalf("seat handle presence = %v, want %v; content=%s", gotHandle, tc.wantHandle, seatResp.Content)
+			}
+			if tc.wantHandle && strings.Contains(seatResp.Content, tc.secret) {
+				t.Fatalf("seat response leaked secret %q: %s", tc.secret, seatResp.Content)
+			}
+
 			// A user-mounted hosted remote MCP overlay server sharing the same
 			// server/tool name must NEVER be trusted to mint egress-exempt handles.
 			overlay := &mcpTool{

@@ -455,6 +455,7 @@ func buildFantasyTools(
 		// a governance message.
 		mt := &mcpTool{
 			serverName:        st.ServerName,
+			catalogServer:     st.CatalogServer,
 			tool:              st.Tool,
 			remoteOverlay:     st.RemoteOverlay,
 			broker:            broker,
@@ -755,8 +756,12 @@ type mcpTool struct {
 	prepareEmail func(args map[string]any) (func(), error)
 	// requestMeta is Deps.MCPRequestMeta (nil = none): `_meta` entries every
 	// call of this tool carries.
-	requestMeta     map[string]any
-	serverName      string
+	requestMeta map[string]any
+	serverName  string
+	// catalogServer is the bundle catalog entry the server was bound from
+	// (mcp.ServerTool.CatalogServer): "pages" for the named-account seat
+	// registered as "pages_acct2". Empty means serverName.
+	catalogServer   string
 	tool            mcp.Tool
 	broker          MCPBroker
 	policy          Policy
@@ -769,6 +774,14 @@ type mcpTool struct {
 	// remoteOverlay is true when this tool comes from a user's hosted remote
 	// MCP overlay rather than the deployment's bundle catalog.
 	remoteOverlay bool
+}
+
+// catalogName is the bundle catalog entry this tool's server was bound from.
+func (m *mcpTool) catalogName() string {
+	if m.catalogServer != "" {
+		return m.catalogServer
+	}
+	return m.serverName
 }
 
 func (m *mcpTool) Name() string {
@@ -950,9 +963,11 @@ func (m *mcpTool) call(ctx context.Context, toolName string, params fantasy.Tool
 	// the response enters provider context, SSE streams, or logs, so sealed
 	// scheduled runs and Lockdown chats can fetch brokered connector files
 	// without opening arbitrary URL egress or trusting a user-mounted remote
-	// overlay server sharing the same registration name.
+	// overlay server sharing the same registration name. The connector is
+	// identified by its catalog entry, so a named-account seat (pages_acct2)
+	// is vaulted exactly like its default seat (F-242).
 	if !isErr && !m.remoteOverlay {
-		resultText = tools.ProtectConnectorDownloadURLs(ctx, m.serverName, m.tool.Name, resultText)
+		resultText = tools.ProtectConnectorDownloadURLs(ctx, m.catalogName(), m.tool.Name, resultText)
 	}
 	// Scrub/screen/cap MCP output before it is recorded, returned to the model,
 	// or streamed/persisted downstream.

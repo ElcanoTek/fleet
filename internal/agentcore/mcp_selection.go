@@ -369,7 +369,7 @@ func BindMCPSelectionUsing(ctx context.Context, client *mcp.Client, selection MC
 				prev.Server, prev.Account, choice.Server, choice.Account, name)
 		}
 		byName[name] = choice
-		plans = append(plans, mcpBindPlan{name: name, base: base, env: variantEnv})
+		plans = append(plans, mcpBindPlan{name: name, server: choice.Server, base: base, env: variantEnv})
 	}
 
 	// A Required failure cancels the connects still in flight; the run is
@@ -483,8 +483,11 @@ const mcpBindConcurrency = 8
 // the default-seat or account-variant env it starts with.
 type mcpBindPlan struct {
 	name string
-	base MCPServerBase
-	env  map[string]string
+	// server is the catalog entry the plan was resolved from; it differs
+	// from name for a named-account seat.
+	server string
+	base   MCPServerBase
+	env    map[string]string
 }
 
 // bindMCPServer makes one attempt to connect a resolved server onto client. Errors carry the
@@ -510,7 +513,7 @@ func bindMCPServer(ctx context.Context, client *mcp.Client, plan mcpBindPlan, wo
 	// caller so the rest of the selection still registers and the run proceeds
 	// with the tools that did come up. A Required server still aborts the run.
 	def := mcp.ServerDef{
-		Name: name, Command: base.Command, Args: base.Args,
+		Name: name, Catalog: plan.server, Command: base.Command, Args: base.Args,
 		Env:                SpawnEnv(plan.env, workdir, base.TaskID, base.User),
 		Dir:                StdioCwd(base.Dir, base.DirPinned, workdir),
 		MaxConcurrentCalls: base.MaxConcurrentCalls,
