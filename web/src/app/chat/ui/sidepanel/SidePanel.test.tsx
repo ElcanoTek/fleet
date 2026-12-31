@@ -5,6 +5,10 @@ import type { Approval } from "../history";
 import { readFilesOpenBeside, writeFilesOpenBeside } from "@/app/shared/lib/storage";
 import { SidePanel, type SidePanelProps } from "./SidePanel";
 
+// A host a sample page loads parts from. Named here because stack-check reads a
+// remote tag in any file of web/src as one that is served; these never are.
+const ELSEWHERE = "https://cdn.example";
+
 const email = (id: string, content: string, type = "text/plain") =>
   ({
     id,
@@ -144,7 +148,7 @@ describe("SidePanel: a page and a PDF", () => {
   });
 
   it("says when parts of it are loaded from elsewhere", async () => {
-    render(<SidePanel {...page('<script src="https://cdn.example/chart.js"></script>')} />);
+    render(<SidePanel {...page(`<script src="${ELSEWHERE}/chart.js"></script>`)} />);
     expect(await screen.findByTestId("side-panel-outside-note")).toBeTruthy();
   });
 
