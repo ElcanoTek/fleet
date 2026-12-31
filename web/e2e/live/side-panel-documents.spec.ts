@@ -101,3 +101,21 @@ test("live: Made here lists the files a reply linked to, and opens one", async (
   await panel.getByTestId("side-panel-list").click();
   await expect(made).toBeVisible();
 });
+
+test("live: an Excel workbook the sandbox saved opens as its cells show it", async ({ page, login }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await login();
+  const composer = page.getByPlaceholder(/message .* ai/i);
+  await composer.fill("save the workbook [[scenario:workbook]]");
+  await composer.press("Enter");
+  const link = page.getByRole("link", { name: "deals.xlsx" });
+  await expect(link).toBeVisible({ timeout: 90_000 });
+  await link.click();
+  const panel = page.getByTestId("side-panel");
+  await expect(panel.getByRole("cell")).toHaveText(["Deal", "Start", "Spend", "Display", "Dec 31, 2026", "$1,234.50", "Total", "", "=SUM(C2:C2)"]);
+  await expect(panel.getByTestId("side-panel-table-size")).toContainText("hidden in the file");
+  await panel.getByRole("button", { name: "By day" }).click();
+  await expect(panel.getByRole("cell", { name: "Monday" })).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Notes" })).toHaveCount(0);
+});

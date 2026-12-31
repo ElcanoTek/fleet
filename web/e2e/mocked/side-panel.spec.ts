@@ -3,6 +3,7 @@ import type { Page, Route } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { loginViaCookie } from "./_session";
 import { fulfillRecordedTurn, mockChatBoot } from "./_mocks";
+import { workbookBytes } from "../../src/app/chat/ui/sidepanel/xlsx.testkit";
 
 // Mocked e2e for the side panel (docs/SIDE-PANEL.md): an email, a chart, a
 // CSV file and a picture, each opened beside the chat from where it is.
@@ -13,6 +14,27 @@ const CSV_V2 = "Partner,Spend,Note\nAcme,1300,New total\n";
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"><rect width="400" height="200" fill="#6262a0"/></svg>';
 
 const REPORT = '<!doctype html><html lang="en"><title>Report</title><style>body{font-family:sans-serif;margin:2rem}</style><main><h1>October report</h1><p>Spend was up 12%.</p><img src="chart.png" alt=""></main>';
+
+const text = (ref: string, value: string, style = 0) => `<c r="${ref}" s="${style}" t="inlineStr"><is><t>${value}</t></is></c>`;
+// Styles: 0 plain, 1 bold, 2 a date, 3 money, 4 percent, 5 thousands.
+const BOOK = workbookBytes({
+  styles:
+    '<numFmts><numFmt numFmtId="164" formatCode="MMM dd, yyyy"/><numFmt numFmtId="165" formatCode="[$$-en-US]#,##0.00"/></numFmts><fonts><font/><font><b/></font></fonts><cellXfs><xf/><xf fontId="1"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="10"/><xf numFmtId="3"/></cellXfs>',
+  sheets: [
+    {
+      name: "Deal summary",
+      rows:
+        `<row r="1">${text("A1", "Channel summary, December 2026, by deal and start date", 1)}</row><row r="3">${["Deal", "Start", "Impressions", "Spend", "CTR"].map((h, i) => text(`${"ABCDE"[i]}3`, h, 1)).join("")}</row>` +
+        Array.from({ length: 40 }, (_, i) => {
+          const r = i + 4;
+          return `<row r="${r}">${text(`A${r}`, `Display ${i + 1}`)}<c r="B${r}" s="2"><v>${46357 + (i % 31)}</v></c><c r="C${r}" s="5"><v>${41_250 * (i + 1)}</v></c><c r="D${r}" s="3"><v>${188.4 * (i + 1)}</v></c><c r="E${r}" s="4"><v>${0.00086 * ((i % 5) + 1)}</v></c></row>`;
+        }).join(""),
+      after: '<mergeCells count="1"><mergeCell ref="A1:E1"/></mergeCells>',
+    },
+    { name: "By day", rows: `<row r="1">${text("A1", "Monday")}<c r="B1"><f>SUM(C1:C9)</f></c></row>` },
+    { name: "Notes", rows: "", state: "hidden" },
+  ],
+});
 
 const SPEND = {
   title: "Spend by week",
@@ -37,7 +59,7 @@ const HISTORY = [
   {
     role: "assistant",
     type: "text",
-    content: { text: "Here is the file: [spend.csv](spend.csv), the report: [report.html](report.html), and the deck: [recap.pptx](recap.pptx).\n\n![Spend chart](spend.svg)" },
+    content: { text: "Here is the file: [spend.csv](spend.csv), the report: [report.html](report.html), the workbook: [deals.xlsx](deals.xlsx), and the deck: [recap.pptx](recap.pptx).\n\n![Spend chart](spend.svg)" },
   },
 ].map((entry, i) => ({ id: i + 1, ...entry }));
 
@@ -67,7 +89,9 @@ async function openChat(page: Page, csv: () => string = () => CSV_V1) {
       ? r.fulfill({ contentType: "image/svg+xml", body: SVG })
       : r.request().url().endsWith(".html")
         ? r.fulfill({ contentType: "text/html", body: REPORT })
-        : r.fulfill({ contentType: "text/csv", body: csv() }),
+        : r.request().url().endsWith(".xlsx")
+          ? r.fulfill({ contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", body: Buffer.from(BOOK) })
+          : r.fulfill({ contentType: "text/csv", body: csv() }),
   );
   await page.route(`**/api/conversations/${CONV}/outputs`, (r: Route) =>
     r.fulfill({
@@ -174,6 +198,41 @@ for (const scheme of ["light", "dark"] as const) {
     await expect(panel).toHaveCount(0);
     await expect(page.getByTestId("image-open-beside")).toBeFocused();
     info.annotations.push({ type: "scheme", description: scheme });
+  });
+}
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`an Excel workbook opens beside the chat, a sheet at a time (${scheme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await openChat(page);
+    const panel = page.getByTestId("side-panel");
+    const shot = async (name: string) => {
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}-${scheme}.png` });
+    };
+    await page.getByRole("link", { name: "deals.xlsx" }).click();
+    await expect(panel.getByTestId("side-panel-files-notice")).toContainText("Excel");
+    await panel.getByRole("button", { name: "Got it" }).click();
+    const row = panel.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "4", exact: true }) });
+    await expect(row.getByRole("cell")).toHaveText(["Display 1", "Dec 01, 2026", "41,250", "$188.40", "0.09%"]);
+    await expect(panel.getByTestId("side-panel-table-size")).toContainText("42 rows");
+    await expect(panel.getByTestId("side-panel-table-size")).toContainText("hidden in the file");
+    await shot("workbook");
+    const axe = await new AxeBuilder({ page }).include('[data-testid="side-panel"]').analyze();
+    expect(axe.violations, JSON.stringify(axe.violations, null, 2)).toEqual([]);
+
+    // The letters and the numbers stay in view, and the keyboard can scroll.
+    const sheet = panel.getByTestId("side-panel-sheet");
+    await sheet.focus();
+    await page.keyboard.press("End");
+    await expect.poll(() => sheet.evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
+    await expect(panel.getByRole("columnheader", { name: "A", exact: true })).toBeInViewport();
+    await shot("workbook-scrolled");
+
+    await panel.getByRole("button", { name: "By day" }).click();
+    await expect(panel.getByRole("cell", { name: "=SUM(C1:C9)" })).toBeVisible();
+    await expect(panel.getByTestId("side-panel-table-size")).toContainText("shown as written");
+    await expect(panel.getByRole("button", { name: "Notes" })).toHaveCount(0);
+    await shot("workbook-sheet");
   });
 }
 

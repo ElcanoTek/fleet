@@ -69,6 +69,22 @@ func withProviderSwitch(s *fakellm.Server) http.Handler {
 	return mux
 }
 
+// workbookCommand saves deals.xlsx in the chat's workspace.
+const workbookCommand = `python3 - <<'PY'
+import datetime, openpyxl
+book = openpyxl.Workbook()
+deals = book.active
+deals.title = "Deals"
+deals.append(["Deal", "Start", "Spend"])
+deals.append(["Display", datetime.date(2026, 12, 31), 1234.5])
+deals.append(["Total", None, "=SUM(C2:C2)"])
+deals["B2"].number_format = "MMM dd, yyyy"
+deals["C2"].number_format = "$#,##0.00"
+book.create_sheet("By day").append(["Monday", 7])
+book.create_sheet("Notes").sheet_state = "hidden"
+book.save("deals.xlsx")
+PY`
+
 // registerLiveScenarios wires the scenarios the live specs select by marker.
 func registerLiveScenarios(s *fakellm.Server) {
 	// tool-loop: a real multi-step tool loop exercised against the Podman
@@ -148,6 +164,12 @@ func registerLiveScenarios(s *fakellm.Server) {
 		fakellm.ToolStep(fakellm.ToolCall{ID: "call_pdf", Name: "write_file", Arguments: jsonArgs(map[string]any{
 			"path": "report.pdf", "content": onePagePDF})}),
 		fakellm.TextStep("The report: [report.html](report.html), and to print: [report.pdf](report.pdf)."),
+	}})
+	// workbook: the sandbox's own Python saves an Excel file, as the assistant
+	// does, with a date, money, a formula nobody has worked out and a hidden sheet.
+	s.Scenario("workbook", fakellm.Scenario{Steps: []fakellm.Step{
+		fakellm.BashStep("call_workbook", workbookCommand),
+		fakellm.TextStep("The workbook: [deals.xlsx](deals.xlsx)."),
 	}})
 	s.Scenario("stop-turn", fakellm.Scenario{Steps: []fakellm.Step{
 		{Kind: fakellm.StepText, Text: "FAKELLM_STOP_TURN_SHOULD_NEVER_RENDER", Delay: 10 * time.Minute},

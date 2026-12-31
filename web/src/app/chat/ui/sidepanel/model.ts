@@ -21,7 +21,7 @@ export type SidePanelTarget =
   // Everything made in the chat, to open one of them from.
   | { kind: "list" };
 
-export type SidePanelFileType = "image" | "table" | "page" | "pdf";
+export type SidePanelFileType = "image" | "table" | "workbook" | "page" | "pdf";
 
 const FILE_TYPES: Record<string, SidePanelFileType> = {
   png: "image",
@@ -33,6 +33,8 @@ const FILE_TYPES: Record<string, SidePanelFileType> = {
   svg: "image",
   csv: "table",
   tsv: "table",
+  xlsx: "workbook",
+  xlsm: "workbook",
   html: "page",
   htm: "page",
   pdf: "pdf",

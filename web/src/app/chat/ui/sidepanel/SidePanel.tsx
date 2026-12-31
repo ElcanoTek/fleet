@@ -1,4 +1,4 @@
-// One email, chart, picture or table, beside the chat (docs/SIDE-PANEL.md).
+// One email, chart or file, beside the chat (docs/SIDE-PANEL.md).
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { t as tr, tCount } from "@/app/lib/i18n";
 import { CloseButton } from "@/app/shared/ui/CloseButton";
@@ -13,12 +13,16 @@ import { useEmailDraft } from "../emailEdit";
 import { decodeText, MAX_TABLE_COLUMNS, parseTable } from "./csv";
 import { loadsOutsideParts, previewUrl, resolveEmail, sidePanelFileType, type SidePanelTarget } from "./model";
 import { MadeHere } from "./MadeHere";
+import { CannotShow, Loading } from "./states";
 import { useWorkspaceFile } from "./useWorkspaceFile";
 
 const GenerativeCard = lazy(() => import("../genui/GenerativeCard"));
+const WorkbookView = lazy(() => import("./WorkbookView"));
 
 const WIDTH_KEY = "fleet.sidePanel.width";
 const NOTICE_KEY = "fleet.sidePanel.filesNotice";
+// Excel files came later: whoever had seen the first notice is told of them too.
+const EXCEL_NOTICE_KEY = "fleet.sidePanel.excelNotice";
 const MIN_SHARE = 30;
 const MAX_SHARE = 70;
 const DEFAULT_SHARE = 50;
@@ -336,10 +340,10 @@ function FileItem({ path, url, revision, frame }: { path: string; url: string; r
           <Icon name="download" className="size-4" />
         </a>
       </Header>
-      <FilesNotice url={url} name={name} onClose={frame.onClose} />
+      <FilesNotice excel={type === "workbook"} url={url} name={name} onClose={frame.onClose} />
       {file.state === "loading" ? (
         <Loading />
-      ) : file.state === "failed" || (type === "image" && !file.complete) ? (
+      ) : file.state === "failed" || ((type === "image" || type === "workbook") && !file.complete) ? (
         <CannotShow />
       ) : type === "page" ? (
         <HtmlPage key={file.version} bytes={file.bytes} url={url} name={name} />
@@ -347,6 +351,10 @@ function FileItem({ path, url, revision, frame }: { path: string; url: string; r
         <Pdf key={file.version} url={url} name={name} />
       ) : type === "image" ? (
         <Picture bytes={file.bytes} name={name} />
+      ) : type === "workbook" ? (
+        <Suspense fallback={<Loading />}>
+          <WorkbookView bytes={file.bytes} name={name} />
+        </Suspense>
       ) : (
         <TableView bytes={file.bytes} complete={file.complete} name={name} />
       )}
@@ -354,30 +362,23 @@ function FileItem({ path, url, revision, frame }: { path: string; url: string; r
   );
 }
 
-function Loading() {
-  return <p className="p-4 text-[0.8125rem] text-[var(--color-text-muted)]">{tr("Loading…")}</p>;
-}
-
-function CannotShow() {
-  return (
-    <p role="alert" className="p-4 text-[0.8125rem] text-[var(--color-text-secondary)]">
-      {tr("This file can’t be shown here. Try downloading it.")}
-    </p>
-  );
-}
-
 // Clicking a file used to download it, so the first one opened here says so
 // and offers the old way back. Settings → General has the same switch.
-function FilesNotice({ url, name, onClose }: { url: string; name: string; onClose: () => void }) {
-  const [told, setTold] = useState(() => readPref(NOTICE_KEY) === "1");
+function FilesNotice({ excel, url, name, onClose }: { excel: boolean; url: string; name: string; onClose: () => void }) {
+  const key = excel ? EXCEL_NOTICE_KEY : NOTICE_KEY;
+  const [told, setTold] = useState(() => readPref(key) === "1");
   if (told) return null;
   const done = () => {
-    writePref(NOTICE_KEY, "1");
+    writePref(key, "1");
     setTold(true);
   };
   return (
     <div role="note" className="side-panel-note" data-testid="side-panel-files-notice">
-      <span>{tr("New: pictures, tables, PDFs and HTML files open here when you click them.")}</span>
+      <span>
+        {excel
+          ? tr("New: Excel files open here when you click them.")
+          : tr("New: pictures, tables, PDFs and HTML files open here when you click them.")}
+      </span>
       <span className="whitespace-nowrap">
         <a
           className={LINK}
@@ -477,7 +478,7 @@ function TableView({ bytes, complete, name }: { bytes: Uint8Array; complete: boo
   const at = Array.from({ length: columns }, (_, i) => i);
   return (
     <>
-      <ScrollRegion className="side-panel-table" label={name}>
+      <ScrollRegion axis="both" className="side-panel-table" label={name}>
         <table>
           <thead>
             <tr>

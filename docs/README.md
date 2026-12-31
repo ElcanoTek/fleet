@@ -341,7 +341,7 @@ above fails otherwise.
 - [`CREDITS-EXHAUSTED-NOTICE.md`](CREDITS-EXHAUSTED-NOTICE.md) — Out-of-credits notice (`credits_exhausted`): OpenRouter 402/403 key-limit and upstream quota detection, friendly top-up / licensing card
 - [`CRITICAL-TOOL-ALIASES.md`](CRITICAL-TOOL-ALIASES.md) — Critical tool aliases: one audited action under two tool names (ADR-0071)
 - [`CUTOVER.md`](CUTOVER.md) — v1 → fleet cutover runbook (a box already running the legacy chat + moc stack)
-- [`SIDE-PANEL.md`](SIDE-PANEL.md) — The side panel: one email, chart, picture or CSV table open beside the chat, following the newest version, and what the assistant is told about it (`open_item`)
+- [`SIDE-PANEL.md`](SIDE-PANEL.md) — The side panel: one email, chart, picture, CSV table, Excel workbook, PDF or HTML file open beside the chat, following the newest version, and what the assistant is told about it (`open_item`)
 - [`DASHBOARD-VIEW.md`](DASHBOARD-VIEW.md) — Dashboard view: the chat as a live board of show_ui panels beside a chat rail (`panel` key, `view: "dashboard"`)
 - [`DEAD-LETTER-RECURRENCE.md`](DEAD-LETTER-RECURRENCE.md) — A dead-lettered recurring occurrence spawns its successor (ADR-0070)
 - [`DEAD-TASK-SWEEP.md`](DEAD-TASK-SWEEP.md) — Dead-Task & Patrol Sweep (Cost-Overrun Protector)
