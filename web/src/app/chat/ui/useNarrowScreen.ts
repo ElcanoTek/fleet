@@ -5,25 +5,27 @@ import { useSyncExternalStore } from "react";
 // different STRUCTURE, not just different CSS — the reply footer renders its
 // occasional actions inline on a desktop and inside a bottom menu on a phone.
 // Where matchMedia is missing (tests, old engines) it answers "not narrow".
-const QUERY = "(max-width: 640px)";
+const NARROW = mediaStore("(max-width: 640px)");
+// Below Tailwind's `lg:`: dashboard view shows the board or the chat, not both.
+const ONE_PANE = mediaStore("(max-width: 1023.98px)");
 
-function subscribe(onChange: () => void): () => void {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-    return () => {};
-  }
-  const mq = window.matchMedia(QUERY);
-  mq.addEventListener("change", onChange);
-  return () => mq.removeEventListener("change", onChange);
-}
-
-function snapshot(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia(QUERY).matches
-  );
+function mediaStore(query: string) {
+  const mq = () =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia(query) : null;
+  return {
+    subscribe(onChange: () => void): () => void {
+      const m = mq();
+      m?.addEventListener("change", onChange);
+      return () => m?.removeEventListener("change", onChange);
+    },
+    snapshot: () => mq()?.matches ?? false,
+  };
 }
 
 export function useNarrowScreen(): boolean {
-  return useSyncExternalStore(subscribe, snapshot, () => false);
+  return useSyncExternalStore(NARROW.subscribe, NARROW.snapshot, () => false);
+}
+
+export function useOnePaneScreen(): boolean {
+  return useSyncExternalStore(ONE_PANE.subscribe, ONE_PANE.snapshot, () => false);
 }

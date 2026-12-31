@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { dbRows } from "./liveDb";
+import { conversation, send, turnOver } from "./support/chat";
 import { sentMail } from "./support/slack";
 
 // LIVE: an approved action whose answer never came (docs/APPROVAL-CARDS.md,
@@ -9,16 +10,10 @@ import { sentMail } from "./support/slack";
 // The connector's calls have five seconds in this run (e2e-boot-server.sh).
 // What it was given, and the stored row, decide each test, not the page alone.
 
-const conversation = (page: Page) => page.getByRole("region", { name: "Conversation" });
-
 async function approve(page: Page, scenario: string): Promise<string> {
-  const composer = page.getByPlaceholder(/message .* ai/i);
-  await composer.fill(`mail the numbers [[scenario:${scenario}]]`);
-  await composer.press("Enter");
+  await send(page, `mail the numbers [[scenario:${scenario}]]`);
   await expect(conversation(page)).toContainText("FAKELLM_EMAIL_STAGED", { timeout: 90_000 });
-  // The finished reply gains its action row, which moves the card: a press in
-  // that moment lands beside the button.
-  await expect(conversation(page).getByRole("button", { name: "Regenerate" })).toBeVisible();
+  await turnOver(page);
   const card = conversation(page).locator("[data-approval-id]");
   const id = (await card.getAttribute("data-approval-id")) ?? "";
   await card.getByRole("button", { name: "Send", exact: true }).click();
@@ -67,9 +62,7 @@ test.describe("live: an approved action with no answer", () => {
     await page.getByRole("region", { name: "Chats" }).getByRole("group", { name: "Today" }).getByRole("button").first().click();
     await reads();
 
-    const composer = page.getByPlaceholder(/message .* ai/i);
-    await composer.fill("did it go out? [[quote:The outcome is unknown]]");
-    await composer.press("Enter");
+    await send(page, "did it go out? [[quote:The outcome is unknown]]");
     const reply = conversation(page).getByText("FAKELLM_QUOTE:");
     await expect(reply).toContainText("First look up whether it did. Do not run it again unless", { timeout: 60_000 });
     expect((await sentMail(page.request)).length).toBe(before + 1);

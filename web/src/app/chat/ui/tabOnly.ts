@@ -51,7 +51,7 @@ export function parseSentInputs(v: unknown): SentInputs | undefined {
 const MAX_ASKED = 100;
 
 /** The chat read's URL, asking what became of each send with no known row. */
-export function askingAfterSends(url: string, messages: readonly Message[]): string {
+export function askingAfterSends(url: string, messages: ReadonlyArray<Pick<Message, "sentAs" | "dbId">>): string {
   const asked = messages.flatMap((m) => (m.sentAs && m.dbId === undefined ? [`sent=${encodeURIComponent(m.sentAs)}`] : []));
   if (asked.length === 0) return url;
   return `${url}${url.includes("?") ? "&" : "?"}${asked.slice(-MAX_ASKED).join("&")}`;
@@ -414,6 +414,28 @@ export function unsentPrompts(messages: readonly Message[]): Map<number, number>
     for (let j = i + 1; j < unsentEnd(messages, i); j++) out.set(messages[j].id, m.id);
   });
   return out;
+}
+
+/**
+ * The transcript with a send only this tab has the text of, and its failed
+ * reply, in its place: above the first of the `later` sends that is on screen,
+ * else above a reply still in progress, which is a later turn's. `row` is what
+ * the server stored that send as: a message's text can be in the chat before.
+ */
+export function withUnsentSend(
+  messages: Message[],
+  prompt: Message,
+  reply: Message,
+  later: ReadonlyArray<{ id: string; row?: number }>,
+): Message[] {
+  if (messages.some((m) => m.sentAs === prompt.sentAs)) return messages;
+  let at = later
+    .map(({ id, row }) => messages.findIndex((m) => m.sentAs === id || (row && m.dbId === row)))
+    .find((i) => i >= 0) ?? -1;
+  const last = turnsOf(messages).at(-1);
+  if (at < 0 && last?.rest.some(inProgress)) at = last.rest.some(settledReply) ? messages.length - 1 : last.at;
+  if (at < 0) at = messages.length;
+  return [...messages.slice(0, at), prompt, reply, ...messages.slice(at)];
 }
 
 /** The transcript split into its unsent messages and all the rest. */

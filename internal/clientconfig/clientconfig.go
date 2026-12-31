@@ -136,7 +136,11 @@ func EnvFileDir(envFile string) string {
 // via Dir(). It does NOT fail when the optional content dirs are absent — a
 // minimal bundle may carry only a manifest — but a missing/invalid manifest.yaml
 // is an error.
-func Load(dir string) (*Bundle, error) {
+func Load(dir string) (*Bundle, error) { return loadBundle(dir, nil) }
+
+// loadBundle is Load, with placed set for a copy that stands in for another
+// folder (PlacedCopy).
+func loadBundle(dir string, placed *PlacedCopy) (*Bundle, error) {
 	if strings.TrimSpace(dir) == "" {
 		dir = Dir()
 	}
@@ -276,6 +280,7 @@ func Load(dir string) (*Bundle, error) {
 		SkillsDir:                      filepath.Join(abs, "skills"),
 		MCPDir:                         filepath.Join(abs, "mcp"),
 	}
+	placed.placeManifest(&m, &b.SandboxConfig)
 	if err := b.resolveBranding(); err != nil {
 		return nil, err
 	}

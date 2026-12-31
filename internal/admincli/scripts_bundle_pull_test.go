@@ -178,8 +178,8 @@ func TestUpdateFailsWhenTheBundlePullFails(t *testing.T) {
 			t.Errorf("update.sh is missing %q", want)
 		}
 	}
-	if n := strings.Count(script, "BUNDLE_PULL_FAILED=1"); n != 2 {
-		t.Errorf("BUNDLE_PULL_FAILED=1 appears %d times; only the refused pull and the still-behind check may set it", n)
+	if n := strings.Count(script, "BUNDLE_PULL_FAILED=1"); n != 5 {
+		t.Errorf("BUNDLE_PULL_FAILED=1 appears %d times; only the refused pull, a pin that cannot be checked out, submodules that did not follow, the still-behind check and a commit held by the bundle check may set it", n)
 	}
 	trust := strings.Index(script, "git_trust_dir \"$CLIENT_DIR\"\n  bundle_sha_before=")
 	read := strings.Index(script, `bundle_sha_before="$(git -C "$CLIENT_DIR" rev-parse HEAD`)

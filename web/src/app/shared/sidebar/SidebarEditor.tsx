@@ -1003,6 +1003,7 @@ function SectionsSection({ layout, onChange }: { layout: SidebarLayout; onChange
   const statusId = useId();
   const projectsId = useId();
   const projectChatsId = useId();
+  const readyId = useId();
   const team = teamChatsMode(layout);
   // Team chats is a list of its own only when the person asks for one; then
   // it is ordered, named and folded like the others.
@@ -1126,6 +1127,14 @@ function SectionsSection({ layout, onChange }: { layout: SidebarLayout; onChange
         detail={tr("Patrol next check, sharing, Live, days left")}
         checked={!layout.status_off}
         onChange={(on) => onChange({ ...layout, status_off: on ? undefined : true })}
+      />
+      <SwitchRow
+        id={readyId}
+        testId="sidebar-editor-ready"
+        title={tr("Ready on finished replies")}
+        detail={tr("Until you open the chat")}
+        checked={!layout.ready_off}
+        onChange={(on) => onChange({ ...layout, ready_off: on ? undefined : true })}
       />
       <SwitchRow
         id={projectsId}

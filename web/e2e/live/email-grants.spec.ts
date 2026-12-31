@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
+import { conversation as conversationOf, idle, sendNow as say } from "./support/chat";
 
 // LIVE: "Don't ask again" for an email's recipients (docs/EMAIL-GRANTS.md).
 // The fake model sends one email per message that carries a "[[mail:...]]"
@@ -19,29 +20,13 @@ function outbox(): Sent[] {
     .map((line) => (JSON.parse(line) as { arguments: Sent }).arguments);
 }
 
-const conversationOf = (page: Page) => page.getByRole("region", { name: "Conversation" });
 /** The card waiting for an answer: a new one replaces the last. */
 const pending = (page: Page) => conversationOf(page).locator("[data-approval-id]").filter({ hasText: "Send this email?" });
-
-async function say(page: Page, message: string) {
-  const composer = page.getByPlaceholder(/message .* ai/i);
-  await composer.fill(message);
-  await composer.press("Enter");
-}
 
 /** Opens a chat and waits until no turn of it runs. */
 async function openChat(page: Page, id: string) {
   await page.goto(`/chat?c=${id}`);
   await idle(page, id);
-}
-
-async function idle(page: Page, id: string) {
-  await expect
-    .poll(async () => ((await (await page.request.get(`/api/conversations/${id}/inflight`)).json()) as { inflight: boolean }).inflight, { timeout: 60_000 })
-    .toBe(false);
-  // The tab hears of the end a moment later. A message typed before that is
-  // sent as an addition to a turn the server has already ended.
-  await expect(page.getByRole("button", { name: "Stop generating" })).toHaveCount(0);
 }
 
 /** The finished reply gains its action row, which moves the card: a press in

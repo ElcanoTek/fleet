@@ -145,6 +145,7 @@ import {
   formatScheduleCadence,
   liveSchedules,
 } from "./PatrolBanner";
+import { noteReplyShown, refreshReadyReplies, useSeeOpenReply } from "@/app/shared/lib/readyReplies";
 import { formatCountdown } from "@/app/shared/lib/timeLeft";
 import { PatrolsDialog, type CreatePatrolInput } from "./PatrolsDialog";
 import { readPatrolBarHidden, writePatrolBarHidden } from "./patrolBarPrefs";
@@ -312,12 +313,16 @@ import {
 import { readChatSession, writeChatSession } from "./chatSessionStore";
 import { takeChatHandoff, type ChatHandoff } from "@/app/shared/sidebar/chatHandoff";
 import { useSidebar } from "@/app/shared/sidebar/store";
+import { useOnePaneScreen } from "./useNarrowScreen";
 import { rememberSidebarLibrary } from "@/app/shared/sidebar/useSidebarLibrary";
 import { markPatrolsSeen, patrolsChanged } from "@/app/shared/sidebar/targets";
 import { boardManifest } from "./dashboard/board";
 import { DashboardTranscriptContext } from "./dashboard/context";
 import { DashboardBoard, DashboardHud } from "./dashboard/DashboardView";
 import { useDashboardViewState } from "./dashboard/useDashboardViewState";
+import { SidePanelContext } from "./sidepanel/context";
+import { SidePanel } from "./sidepanel/SidePanel";
+import { useSidePanel } from "./sidepanel/useSidePanel";
 import type { UserPersonaOption } from "./userPersonas";
 import { personaLabel } from "./userPersonas";
 import { readPref, writePref } from "@/app/shared/lib/storage";
@@ -1775,6 +1780,11 @@ export function ChatExperience({
   // like the viewer; opening any conversation dismisses it.
   const [teamLinkNotice, setTeamLinkNotice] =
     useState<TeamLinkNoticeState | null>(null);
+  // This page was opened by a team link the server has not answered yet: the
+  // chat drawn meanwhile is not the one the person came for.
+  const [teamLinkPending, setTeamLinkPending] = useState(
+    () => typeof window !== "undefined" && new URLSearchParams(window.location.search).has("team"),
+  );
   // branch_origin from GET /conversations/{id}, per conversation: present
   // only on a teammate's branch, it drives the B20 banner and which files
   // the branch transcript renders as locked names.
@@ -3277,6 +3287,7 @@ export function ChatExperience({
   }, [teamListReads, loadSharedList, loadTeamChatCounts]);
 
   const refreshConversations = async () => {
+    void refreshReadyReplies();
     conversationsRefreshSeqRef.current += 1;
     const refreshSeq = conversationsRefreshSeqRef.current;
     const seqAtStart = new Map(autoApproveSeqRef.current);
@@ -3891,8 +3902,10 @@ export function ChatExperience({
         });
       });
       const mark = parseHistoryMark(data.history_mark);
-      if (mark) heldMarksRef.current.set(data.conversation.id, mark);
-      else heldMarksRef.current.delete(data.conversation.id);
+      if (mark) {
+        heldMarksRef.current.set(data.conversation.id, mark);
+        noteReplyShown(data.conversation.id, mark.lastId);
+      } else heldMarksRef.current.delete(data.conversation.id);
       caughtUpToRef.current.delete(data.conversation.id);
       // What is held of the conversation now: its newest window with more
       // behind it, or (no page) all of it.
@@ -4885,6 +4898,20 @@ export function ChatExperience({
     cardMessages,
     isStreaming,
     setSidebarOpen,
+  });
+
+  // ── Side panel (docs/SIDE-PANEL.md) ──────────────────────────────────
+  // One email, chart or file beside the chat. Not in dashboard view, whose
+  // board already draws the charts beside it.
+  const focusComposer = useCallback(() => promptRef.current?.focus(), []);
+  const sidePanel = useSidePanel({
+    enabled: !dashboardActive && !fullPageOverlay,
+    currentConvKey,
+    messages,
+    cardMessages,
+    earlierApprovals: heldWindow?.deferredApprovals,
+    isStreaming,
+    focusComposer,
   });
 
   // In dashboard view the sidebar stays beside the board as its icon strip
@@ -6056,6 +6083,13 @@ export function ChatExperience({
   const activeSharedProjectId = activeConversation?.project_id ?? "";
   const shareDialogOpen = shareDialog !== null;
   const projectHomeOpen = projectHome !== null;
+  // The chat on screen is looked at, so it is never "Ready" (docs/READY-REPLIES.md): not
+  // under a project, a teammate's chat or a team link's notice, which cover the transcript,
+  // nor while a team link is still being looked up.
+  // On a phone, dashboard view shows either the board or the transcript.
+  const onePane = useOnePaneScreen();
+  const boardCoversChat = dashboardActive && dashboardPane === "board" && onePane;
+  useSeeOpenReply(fullPageOverlay || teamLinkPending || boardCoversChat ? null : activeConversationId);
   const outputShares = useOutputShareStates({
     conversationId: activeConversationId,
     enabled: activeTeamShared,
@@ -6903,6 +6937,7 @@ export function ChatExperience({
   const turnStreamDeps = {
     dashboardView: dashboardActive,
     dashboardBoard: board ? boardManifest(board.panels) : undefined,
+    openItem: sidePanel.openItem,
     setConvMessages,
     getConvMessages,
     renameConvKey,
@@ -7031,6 +7066,7 @@ export function ChatExperience({
     onHistoryPersisted: (convId, ids) => {
       const held = heldMarksRef.current.get(convId);
       if (held) heldMarksRef.current.set(convId, advanceHeldMark(held, ids));
+      noteReplyShown(convId, Math.max(0, ...ids));
       caughtUpToRef.current.delete(convId);
     },
     onHistoryRemoved: (convId) => {
@@ -7279,6 +7315,13 @@ export function ChatExperience({
     setApprovalJumpConvId(activeConversationId);
     setApprovalJumpRequest(null);
   }
+  // The side panel's "Go to card": the same jump, to the card it names.
+  const goToApprovalCard = (approvalId: string) => {
+    const held = messages.find((m) => m.approvals?.some((a) => a.id === approvalId));
+    if (!held) return;
+    approvalJumpNonceRef.current += 1;
+    setApprovalJumpRequest({ messageId: held.id, approvalId, nonce: approvalJumpNonceRef.current });
+  };
   const reviewPendingApproval = () => {
     setPatrolsOpen(false);
     for (const m of messages) {
@@ -8254,7 +8297,7 @@ export function ChatExperience({
         .get(convId)
         ?.some((m) => m.state === "streaming" || m.state === "thinking");
       if (midTurn) {
-        await reattachToConvRef.current(convId, undefined, true);
+        await reattachToConvRef.current(convId, undefined, { ownReplyOnly: true });
         if (attachedConvIdsRef.current.has(convId)) return;
       }
 
@@ -8494,6 +8537,7 @@ export function ChatExperience({
     // A failed lookup falls back to the viewer, which reports its own error.
     let teamLinkId: string | null = null;
     let teamLink: Promise<TeamLinkStatus | null> | null = null;
+    let teamLinkAnswered: Promise<unknown> = Promise.resolve();
     {
       const params = new URLSearchParams(window.location.search);
       const t = params.get("team");
@@ -8510,6 +8554,7 @@ export function ChatExperience({
         const id = t;
         teamLinkId = id;
         teamLink = fetchTeamLinkStatus(id).catch(() => null);
+        teamLinkAnswered = teamLink;
         void teamLink.then((status) => {
           const route = teamLinkRoute(status);
           if (cancelled || route === "boot" || route === "live") return;
@@ -8531,6 +8576,10 @@ export function ChatExperience({
           );
         });
       }
+      // After the handler above, so what it opened is drawn in the same step.
+      void teamLinkAnswered.then(() => {
+        if (!cancelled) setTeamLinkPending(false);
+      });
     }
 
     // Project link (?project=<id>): a sidebar project shortcut followed from
@@ -9846,6 +9895,19 @@ export function ChatExperience({
                   hideShareButton
                 />
               ) : null}
+              {sidePanel.controls?.openList ? (
+                <button
+                  type="button"
+                  data-testid="chat-header-made"
+                  title={tr("Everything made in this chat")}
+                  aria-pressed={sidePanel.target?.kind === "list"}
+                  onClick={sidePanel.target?.kind === "list" ? sidePanel.controls.close : sidePanel.controls.openList}
+                  className="inline-flex h-[1.625rem] shrink-0 items-center gap-1.5 rounded-full border border-[var(--color-border)] px-2.5 text-[0.75rem] text-[var(--color-text-secondary)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-text-primary)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] aria-pressed:border-[var(--color-border-strong)] aria-pressed:text-[var(--color-text-primary)]"
+                >
+                  <Icon name="layers" className="size-3" />
+                  {tr("Made here")}
+                </button>
+              ) : null}
             </div>
           ) : null}
 
@@ -10007,7 +10069,7 @@ export function ChatExperience({
               this column and narrows the column to a rail. The wrapper is
               always rendered (display: contents outside dashboard view) so
               toggling the view never remounts the transcript or composer. */}
-          <div className={dashboardActive ? "dash-shell" : "contents"}>
+          <div className={dashboardActive ? "dash-shell" : sidePanel.target ? "side-shell" : "contents"}>
           {board ? (
             <DashboardBoard
               className={dashboardPane === "chat" ? "max-lg:hidden" : ""}
@@ -10040,6 +10102,7 @@ export function ChatExperience({
             />
           ) : null}
           <DashboardTranscriptContext.Provider value={dashboardTranscript}>
+          <SidePanelContext.Provider value={sidePanel.controls}>
           <div
             className={[
               "grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] gap-2 overflow-hidden px-3 pb-3 pt-2",
@@ -10433,7 +10496,25 @@ export function ChatExperience({
               />
             </section>
           </div>
+          </SidePanelContext.Provider>
           </DashboardTranscriptContext.Provider>
+          {sidePanel.target && sidePanel.controls ? (
+            <SidePanel
+              target={sidePanel.target}
+              email={sidePanel.email}
+              chart={sidePanel.chart}
+              fileRevision={sidePanel.fileRevision}
+              storageScope={dashboardConvId ?? currentConvKey ?? ""}
+              made={{ convId: sidePanel.convId, emails: sidePanel.emails, charts: sidePanel.charts }}
+              canOpenFile={sidePanel.controls.canOpenFile}
+              onOpenFile={sidePanel.controls.openFile}
+              onOpenChart={sidePanel.controls.openChart}
+              onOpenList={sidePanel.controls.openList}
+              onOpenEmail={sidePanel.controls.openEmail}
+              onGoToCard={messages.some((m) => m.approvals?.some((a) => a.id === sidePanel.email?.email.id)) ? goToApprovalCard : null}
+              onClose={sidePanel.controls.close}
+            />
+          ) : null}
           </div>
         </main>
       </div>

@@ -282,6 +282,7 @@ above fails otherwise.
 - [`api-versioning.md`](api-versioning.md) — HTTP API versioning (#321)
 - [`APPROVAL-ALERTS.md`](APPROVAL-ALERTS.md) — Direct-MCP approval alerts (email, Slack, or any configured MCP) when a blocking approval card is staged
 - [`NEEDS-APPROVAL-FILTER.md`](NEEDS-APPROVAL-FILTER.md) — Sidebar **Needs approval** conversation filter and pending-approval row status indicator
+- [`READY-REPLIES.md`](READY-REPLIES.md) — the sidebar's **Ready** mark: a reply finished in a chat its person has not looked at since; what marks a chat, what clears it, and the folded project that speaks for its chats
 - [`APPROVAL-CARDS.md`](APPROVAL-CARDS.md) — Approval cards: the human-review surface in chat
 - [`APPROVAL-CARD-DESCRIBERS.md`](APPROVAL-CARD-DESCRIBERS.md) — Approval-card describers: a bundle-declared read turns a critical call into a readable card (ADR-0082)
 - [`APPROVAL-RESULT-CARDS.md`](APPROVAL-RESULT-CARDS.md) — Approval result cards: a settled card reads the outcome card the call's own result carries (ids, status, link, Retry failed), and the readable pending card's layout (ADR-0084)
@@ -340,6 +341,7 @@ above fails otherwise.
 - [`CREDITS-EXHAUSTED-NOTICE.md`](CREDITS-EXHAUSTED-NOTICE.md) — Out-of-credits notice (`credits_exhausted`): OpenRouter 402/403 key-limit and upstream quota detection, friendly top-up / licensing card
 - [`CRITICAL-TOOL-ALIASES.md`](CRITICAL-TOOL-ALIASES.md) — Critical tool aliases: one audited action under two tool names (ADR-0071)
 - [`CUTOVER.md`](CUTOVER.md) — v1 → fleet cutover runbook (a box already running the legacy chat + moc stack)
+- [`SIDE-PANEL.md`](SIDE-PANEL.md) — The side panel: one email, chart, picture or CSV table open beside the chat, following the newest version, and what the assistant is told about it (`open_item`)
 - [`DASHBOARD-VIEW.md`](DASHBOARD-VIEW.md) — Dashboard view: the chat as a live board of show_ui panels beside a chat rail (`panel` key, `view: "dashboard"`)
 - [`DEAD-LETTER-RECURRENCE.md`](DEAD-LETTER-RECURRENCE.md) — A dead-lettered recurring occurrence spawns its successor (ADR-0070)
 - [`DEAD-TASK-SWEEP.md`](DEAD-TASK-SWEEP.md) — Dead-Task & Patrol Sweep (Cost-Overrun Protector)
@@ -396,7 +398,7 @@ above fails otherwise.
 - [`MODEL-DEFAULTS.md`](MODEL-DEFAULTS.md) — Gemini Helium as primary default (2026-12-19) with Gemini 4 Neon as advanced/fallback frontier tier (2026-11-30), operator model rollout across chats & recurring tasks, and the history of default swaps; plus the self-correcting refusal a lockdown conversation returns for a model its allow-list forbids
 - [`MS365-MCP.md`](MS365-MCP.md) — Built-in Microsoft 365 OAuth and Graph MCP Surface (`internal/ms365mcp`)
 - [`MULTIPLAYER-CHAT.md`](MULTIPLAYER-CHAT.md) — Multiplayer chat mode: collaborative team conversations with per-turn sender identity and optional default-on sharing
-- [`RELEASE-ARTIFACTS.md`](RELEASE-ARTIFACTS.md) — Signed release artifacts: what each release publishes (binaries, GHCR images, SBOMs, provenance), how `fleet update` verifies, swaps and rolls back (undoing the failed release's migrations first, ADR-0123), the operator files a box gets from the binary instead of a source checkout (ADR-0132), and how client bundles get their sandbox image (#2051, ADR-0100)
+- [`RELEASE-ARTIFACTS.md`](RELEASE-ARTIFACTS.md) — Signed release artifacts: what each release publishes (binaries, GHCR images, SBOMs, provenance), how `fleet update` verifies, swaps and rolls back (undoing the failed release's migrations first, ADR-0123, and putting the client bundle back, ADR-0140), the operator files a box gets from the binary instead of a source checkout (ADR-0132), and how client bundles get their sandbox image (#2051, ADR-0100)
 - [`NOTIFICATIONS.md`](NOTIFICATIONS.md) — Task notifications (email + webhook) & admin management, including the `blocked` status
 - [`ONE-DATABASE.md`](ONE-DATABASE.md) — One persistence plane: both stores in one database (schemas `chat` and `sched`), configured by `DATABASE_URL` alone; the legacy two-database layout and `fleet db consolidate` were removed in phase 2 (#2049, ADR-0098)
 - [`IDENTITY.md`](IDENTITY.md) — One identity table: `core.users`, role + `ops_scope`, the merge and its report, what changed for operators (#2049 M4, ADR-0105)

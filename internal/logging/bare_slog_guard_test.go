@@ -84,7 +84,7 @@ var bareSlogAllowed = map[string]string{
 	"internal/agentcore.toolInputSchemaProblem":         "compiles the JSON Schema metaschema once per process (sync.Once); the failure disables the check process-wide",
 	"internal/clientconfig.Bundle.resolveEmailLogo":     reasonConfig,
 	"internal/clientconfig.Bundle.validate":             reasonConfig,
-	"internal/clientconfig.Load":                        reasonConfig,
+	"internal/clientconfig.loadBundle":                  reasonConfig,
 	"internal/clientconfig.mergeRemoteCatalog":          reasonConfig,
 	"internal/clientconfig.warnRetiredManifestRefs":     reasonConfig,
 	"internal/clientconfig.warnUserTokenAssembled":      reasonConfig,

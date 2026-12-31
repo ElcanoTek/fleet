@@ -12,7 +12,11 @@
 #      the operator files it carries (`fleet extract-deploy`: these scripts, the
 #      systemd units, the generic bundle) to a private staging dir and continue
 #      from THAT release's update.sh, so scripts, units and binary always match;
-#   2. pull the client-config bundle checkout;
+#   2. pull the client-config bundle checkout. The new commit is checked first,
+#      in a private copy, by the release being installed: a commit that release
+#      does not start with is not taken (the update goes on with the bundle the
+#      box runs, and exits 3). When the bundle the box runs would not start
+#      either, the update stops with nothing installed (ADR-0140);
 #   3. sandbox image: a bundle that ships no Containerfile, or the generic one,
 #      gets the release's signed image (`fleet release sandbox`, then a podman
 #      pull BY DIGEST and a retag to the bundle's sandbox.tag); a bundle with its
@@ -25,7 +29,8 @@
 #      start; this script runs none — wait for /readyz, and roll back to
 #      fleet.prev automatically when the new binary does not become ready
 #      (the install first undoes any migration the new binary applied, with
-#      its down migrations, since fleet.prev refuses a newer schema). Once it is
+#      its down migrations, since fleet.prev refuses a newer schema, and puts the
+#      client bundle back to the commit it was on). Once it is
 #      live, its operator files replace /usr/local/lib/fleet in one rename; a
 #      release that was rolled back leaves that directory alone.
 #
@@ -123,7 +128,8 @@
 #
 # Exit status: 0 = updated (a bundle held back on purpose — --no-pull, --pin, a
 # chosen branch — is a warning, not a failure); 3 = fleet was installed but the
-# client-config bundle pull failed or left it behind its upstream (the warning
+# client-config bundle pull failed (or the pin could not be checked out), left it behind its upstream, or brought a
+# commit this release does not start with, which was not taken (the warning
 # above the exit says why); any other non-zero = the update stopped, including
 # a new release that did not become ready and was rolled back (message above).
 #
@@ -148,6 +154,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/sandbox-bundle.sh"
 # shellcheck source=lib/retired-bundle.sh
 . "$SCRIPT_DIR/lib/retired-bundle.sh"
+# shellcheck source=lib/bundle-check.sh
+. "$SCRIPT_DIR/lib/bundle-check.sh"
 # The fleet-managed Caddyfile (marker, renderer, drift helpers) — the same
 # implementation bootstrap.sh writes from and doctor.sh repairs against.
 # shellcheck source=lib/caddyfile.sh
@@ -449,7 +457,29 @@ fi
 # key-by-key via env_get. Resolved before step 1 so both the pre-update idle
 # check and step 2's bundle reconcile can read it.
 backend_env_file="${FLEET_ENV_FILE:-/etc/fleet/fleet.env}"
-trap 'fleet_clear_drain "${backend_env_file:-/etc/fleet/fleet.env}"' EXIT
+# The client bundle as this run found it (`fleet release bundle save`, step 2),
+# handed to the install in step 5. Until then a run that stops puts it back. The
+# file is in the state directory: when this run is killed, the next one goes on
+# with it instead of taking the half-updated bundle for the one from before.
+BUNDLE_RECORD=""
+BUNDLE_HANDED=0 # `release install` ended on its own: it dealt with the bundle
+BUNDLE_MOVING=0
+BUNDLE_TOUCHED=0 # step 2 fetched; what follows can have changed something
+BUNDLE_FETCHED=0 # git wrote to the checkout as root, and it was not given back yet
+CHECK_TMP=""
+on_exit() {
+  trap '' INT TERM HUP
+  set +e # a line that cannot be printed (the terminal is gone) must not end this
+  fleet_clear_drain "${backend_env_file:-/etc/fleet/fleet.env}"
+  if [[ -n "$BUNDLE_RECORD" && -f "$BUNDLE_RECORD" && "$BUNDLE_HANDED" != "1" ]]; then
+    [[ "$BUNDLE_MOVING" != "1" ]] || "$NEW_FLEET" release bundle moved --file "$BUNDLE_RECORD" || true
+    [[ "$BUNDLE_TOUCHED" == "0" ]] || printf '%s\n' "» putting back what this update changed (the client bundle, its sandbox image and connector packages) — up to 5 minutes, please wait" >&2
+    "$NEW_FLEET" release bundle restore --file "$BUNDLE_RECORD" --install-dir "$INSTALL_DIR" || true
+  fi
+  [[ "$BUNDLE_FETCHED" == "0" ]] || bundle_give_back >/dev/null
+  [[ -z "$CHECK_TMP" ]] || rm -rf "$CHECK_TMP"
+}
+trap on_exit EXIT
 trap 'fleet_clear_drain "${backend_env_file:-/etc/fleet/fleet.env}"; exit 130' INT TERM
 
 # ── active-work gate (before downloading or pulling) ──────────────────────────
@@ -662,6 +692,45 @@ if [[ -n "$svc_client_dir" && "$(norm_dir "$svc_client_dir")" != "$(norm_dir "$C
   fi
 fi
 
+# bundle_save — write the record; _recorded is the commit it goes back to.
+bundle_save() {
+  local file="$STATE_DIR/client-bundle.before"
+  BUNDLE_RECORD=""
+  _recorded="$("$NEW_FLEET" release bundle save --file "$file" --bundle-dir "$_record_dir" --state-dir "$STATE_DIR" \
+    --service "$SERVICE_NAME" --install-dir "$INSTALL_DIR" 2>"$CHECK_TMP/save.log")" && [[ -s "$file" ]] || return 1
+  BUNDLE_RECORD="$file"
+  [[ ! -s "$CHECK_TMP/save.log" ]] || info "$(cat "$CHECK_TMP/save.log")"
+}
+# Record the bundle before anything below changes it: what a rollback puts back
+# (ADR-0140). A release from before that does without.
+if [[ "$DRY_RUN" != "1" ]]; then
+  rm -rf "$CACHE_ROOT"/bundle-check.* # of a run that was killed; update.lock is held
+  CHECK_TMP="$(mktemp -d "$CACHE_ROOT/bundle-check.XXXXXX")" || die "cannot create a temporary directory in ${CACHE_ROOT} — nothing was changed"
+  # shellcheck disable=SC2034 # read by lib/bundle-check.sh
+  FLEET_BUNDLE_CHECK_BIN="$NEW_FLEET" FLEET_BUNDLE_CHECK_ENV="$backend_env_file" FLEET_BUNDLE_CHECK_SERVICE="$SERVICE_NAME"
+  _record_dir="$CLIENT_DIR"
+  if bundle_is_generic "$CLIENT_DIR" "${GENERIC_TREES[@]}"; then
+    # The one the service loads: this run may have started from another copy, and
+    # the operator tree is not there yet on a box that runs from a checkout.
+    _record_dir="$LIVE_TREE/config/default"
+    for _tree in "$FLEET_DEPLOY_ROOT" "$STARTED_FROM" "$INSTALL_DIR/src"; do
+      [[ -d "$_record_dir" ]] || _record_dir="$_tree/config/default"
+    done
+    if [[ "$svc_client_dir" == /* && -d "$svc_client_dir" ]] && bundle_is_generic "$svc_client_dir" "${GENERIC_TREES[@]}"; then
+      _record_dir="$svc_client_dir"
+    fi
+  fi
+  bundle_save || warn "the client bundle at ${_record_dir} could not be recorded, so a rollback of this update will not put it back: $(head -n 1 "$CHECK_TMP/save.log")"
+fi
+
+# bundle_staging — the service is about to load $_stage: noted first, so that a
+# rollback puts the previous bundle there, wherever this run ends.
+bundle_staging() {
+  BUNDLE_TOUCHED=1
+  [[ -z "$BUNDLE_RECORD" ]] || "$NEW_FLEET" release bundle staging --file "$BUNDLE_RECORD" --bundle-dir "$_stage" \
+    || warn "could not note that ${SERVICE_NAME} moves to ${_stage}, so a rollback of this update will not put the previous generic bundle there"
+}
+
 # A bare install runs on a staged, service-owned copy of the generic bundle
 # (scripts/lib/bundle.sh, #1655). Refresh it from the release step 1 verified;
 # and a box installed before staging existed — its service still pointed at a
@@ -705,7 +774,7 @@ if [[ -n "$svc_client_dir" && "$CLIENT_DIR_EXPLICIT" != "1" ]]; then
       # it names the package rather than installing it.
       warn "rsync is not installed, so the default bundle cannot be staged — ${SERVICE_NAME} keeps loading ${svc_client_dir}, where the sandbox's SELinux relabel fails on an enforcing host."
       warn "  fix it:  sudo dnf install rsync   (or: sudo apt-get install rsync), then re-run: sudo fleet update"
-    elif stage_default_bundle "$GENERIC_BUNDLE" "$_stage" "$_stage_owner" "$LIVE_TREE/config/default"; then
+    elif bundle_staging; stage_default_bundle "$GENERIC_BUNDLE" "$_stage" "$_stage_owner" "$LIVE_TREE/config/default"; then
       if [[ "$(norm_dir "$svc_client_dir")" != "$(norm_dir "$_stage")" ]]; then
         upsert_env_file "$backend_env_file" FLEET_CLIENT_CONFIG_DIR "$_stage"
         ok "default bundle staged: ${LIVE_TREE}/config/default → ${_stage}; ${SERVICE_NAME} now loads it (was ${svc_client_dir}, where the sandbox's SELinux relabel fails)"
@@ -754,14 +823,118 @@ BUNDLE_STALE_WHY=""
 # installed and live when it fires.
 BUNDLE_PULL_FAILED=0
 BUNDLE_PULL_FAILED_EXIT=3
+# A commit that failed the check and was not taken.
+BUNDLE_HELD=0
 bundle_sha_before=""
+_state_before=""
 if [[ -e "$CLIENT_DIR/.git" ]]; then
   # Trusted before the first read: root reads a checkout the service user owns.
   git_trust_dir "$CLIENT_DIR"
   bundle_sha_before="$(git -C "$CLIENT_DIR" rev-parse HEAD 2>/dev/null || true)"
+  # An earlier run that was killed may have moved it already.
+  if [[ -n "$BUNDLE_RECORD" && "$_record_dir" == "$CLIENT_DIR" ]]; then bundle_sha_before="${_recorded:-$bundle_sha_before}"; fi
+  _state_before="$(fleet_bundle_state "$CLIENT_DIR")"
 fi
 
+# The unit's User= — the rootless account whose podman image store the running
+# service reads (root's rootful store is a separate namespace), and who owns the
+# bundle. Empty when the unit (or systemd) is absent, in which case podman runs
+# as the invoking user — the same rule build-sandbox-image.sh applies to the
+# build itself.
+service_user=""
+if command -v systemctl >/dev/null 2>&1; then
+  service_user="$(systemctl show -p User --value "${SERVICE_NAME}.service" 2>/dev/null || true)"
+fi
+
+# bundle_give_back — re-apply service-user ownership after the pull, mirroring
+# bootstrap.sh: this script runs as root, so every file the pull creates/rewrites
+# comes out root-owned — and the sandbox bind-mounts bundle dirs with an SELinux
+# relabel (:z), which rootless podman may only apply to files the service user
+# OWNS. One root-owned protocols/*.yaml is enough to kill every container start
+# with `lsetxattr … operation not permitted` (exit 126) until the next chown. A
+# run that stops after the fetch does it too (on_exit): git's new objects are
+# root's then. Skipped for the generic bundle (the operator tree stays root's).
+bundle_owned_by_service() { [[ -d "$CLIENT_DIR/.git" && "$CLIENT_DIR" != "$REPO_ROOT"/* && "$CLIENT_DIR" != "config/default" ]]; }
+bundle_give_back() {
+  bundle_owned_by_service || return 0
+  if chown -R "${service_user:-fleet}": "$CLIENT_DIR" 2>/dev/null; then
+    BUNDLE_FETCHED=0
+    ok "bundle ${CLIENT_DIR} owned by ${service_user:-fleet} (so the rootless sandbox :z relabel is permitted)"
+  else
+    warn "could not chown ${CLIENT_DIR} to ${service_user:-fleet} — sandbox relabel may fail (EPERM) on files the pull rewrote"
+  fi
+}
+
+# bundle_hold COMMIT WHY — COMMIT is not taken, for FLEET_BUNDLE_WHY in full and
+# WHY in short: say so, and end the run as a failed pull, with the box on the
+# bundle it already runs.
+bundle_hold() {
+  warn "client bundle commit ${1:0:12} was NOT taken: ${2}."
+  printf '%s\n' "$FLEET_BUNDLE_WHY" | sed 's/^/    /' >&2
+  warn "  ${CLIENT_DIR} stays at ${bundle_sha_before:0:12}. Fix the bundle and re-run: sudo fleet update"
+  BUNDLE_HELD=1
+  BUNDLE_STALE=1
+  BUNDLE_PULL_FAILED=1
+  BUNDLE_STALE_WHY="its commit ${1:0:12} was not taken (${2}; the reason is above), so ${CLIENT_DIR} stays at ${bundle_sha_before:0:12}"
+}
+
+# bundle_unknown WHAT — the check has no certain answer: say so and go on, as an
+# update without the check does. What is left is the readiness gate, where
+# there is one, and the rollback, which takes the bundle back too.
+bundle_unknown() {
+  warn "could not check whether ${RELEASE_TAG} starts with ${1} — going on without knowing:"
+  printf '%s\n' "$FLEET_BUNDLE_WHY" | sed 's/^/    /' >&2
+}
+
+# bundle_may_move COMMIT — the check of a commit the checkout is not on yet, and
+# the note, for a run that is cut off, that it is about to go there. Returns 1
+# when it is not taken.
+bundle_may_move() {
+  local rc=0
+  if [[ "$1" != "$(git -C "$CLIENT_DIR" rev-parse HEAD 2>/dev/null || true)" ]] || fleet_bundle_recurses "$CLIENT_DIR"; then
+    fleet_bundle_vet "$CLIENT_DIR" "$1" "$CHECK_TMP" || rc=$?
+  fi
+  case "$rc" in
+    0) ;;
+    2) bundle_unknown "client bundle commit ${1:0:12}" ;;
+    3) bundle_hold "$1" "a submodule cannot follow it"; return 1 ;;
+    *) bundle_hold "$1" "${RELEASE_TAG} does not start with it"; return 1 ;;
+  esac
+  bundle_moving "$1"
+}
+bundle_moving() { [[ -z "$BUNDLE_RECORD" ]] || "$NEW_FLEET" release bundle moving --file "$BUNDLE_RECORD" --commit "$1" || true; }
+
+# bundle_pull — git pull --ff-only, with the check between the fetch and the
+# move (scripts/lib/bundle-check.sh lists how it differs). git's messages go to
+# $1. Returns 1 when git refused, 2 when the check did, 3 when the submodules
+# did not follow.
+bundle_pull() {
+  local target rc=0
+  BUNDLE_FETCHED=1 BUNDLE_TOUCHED=1
+  git -C "$CLIENT_DIR" fetch >"$1" 2>&1 || return 1
+  target="$(fleet_bundle_fetched "$CLIENT_DIR")"
+  if [[ -z "$target" ]]; then
+    # git has the message. Should it move after all, the bundle in place is
+    # checked below like every other.
+    GIT_REFLOG_ACTION="fleet update" git -C "$CLIENT_DIR" pull --ff-only >"$1" 2>&1 || return 1
+    bundle_moving "$(git -C "$CLIENT_DIR" rev-parse HEAD)"
+    return 0
+  fi
+  # Nothing newer (or local commits on top): only submodules can move.
+  if git -C "$CLIENT_DIR" merge-base --is-ancestor "$target" HEAD 2>/dev/null; then
+    target="$(git -C "$CLIENT_DIR" rev-parse HEAD)"
+  fi
+  bundle_may_move "$target" || return 2
+  fleet_bundle_advance "$CLIENT_DIR" "$target" >"$1" 2>&1 || rc=$?
+  case "$rc" in
+    0) ;;
+    2) return 3 ;;
+    *) return 1 ;;
+  esac
+}
+
 step "2/5  Updating the client-config bundle"
+BUNDLE_MOVING=1
 if bundle_is_generic "$CLIENT_DIR" "${GENERIC_TREES[@]}"; then
   info "using the generic bundle (config/default) — no separate checkout to pull."
   # Only a finding when the box is SUPPOSED to run a client bundle. A generic
@@ -798,10 +971,12 @@ elif [[ "$DRY_RUN" == "1" ]]; then
   else
     info "[dry-run] would: git -C ${CLIENT_DIR} pull --ff-only"
   fi
+  info "[dry-run] would first check the new commit in a private copy (fleet validate-config --boot-bundle of ${RELEASE_TAG:-the new release}) and keep the current one if that release does not start with it"
 elif [[ -n "$CLIENT_CONFIG_PIN" ]]; then
   # Pinned: advance ONLY to the configured ref (a deliberate operator action),
   # never a silent fast-forward to whatever HEAD became.
   git_trust_dir "$CLIENT_DIR"
+  BUNDLE_FETCHED=1 BUNDLE_TOUCHED=1
   if ! git -C "$CLIENT_DIR" fetch --quiet --tags origin; then
     warn "git fetch failed in ${CLIENT_DIR} — checking out the pinned ref from the existing objects"
   fi
@@ -815,7 +990,10 @@ elif [[ -n "$CLIENT_CONFIG_PIN" ]]; then
       die "FLEET_CLIENT_CONFIG_VERIFY is set but ${CLIENT_CONFIG_PIN} is not a validly signed tag/commit — refusing to advance the bundle"
     fi
   fi
-  if git -C "$CLIENT_DIR" checkout --quiet "$CLIENT_CONFIG_PIN"; then
+  _target="$(git -C "$CLIENT_DIR" rev-parse --verify --quiet "${CLIENT_CONFIG_PIN}^{commit}" || true)"
+  if [[ -n "$_target" ]] && ! bundle_may_move "$_target"; then
+    : # said why; the checkout stays
+  elif GIT_REFLOG_ACTION="fleet update" git -C "$CLIENT_DIR" checkout --quiet --no-overwrite-ignore "$CLIENT_CONFIG_PIN"; then
     ok "client config pinned to ${CLIENT_CONFIG_PIN} (${CLIENT_DIR})"
     # A pin is a deliberate hold, but it is ALSO the most common reason a
     # bundle never picks up a change the operator just merged, so say when the
@@ -830,6 +1008,7 @@ elif [[ -n "$CLIENT_CONFIG_PIN" ]]; then
   else
     warn "could not check out pinned ref ${CLIENT_CONFIG_PIN} in ${CLIENT_DIR} — leaving the existing checkout"
     BUNDLE_STALE=1
+    BUNDLE_PULL_FAILED=1
     BUNDLE_STALE_WHY="pinned ref ${CLIENT_CONFIG_PIN} could not be checked out"
   fi
 else
@@ -839,8 +1018,18 @@ else
   # Swallowing it left the operator a bare "could not fast-forward" and no way
   # to tell which of those it was.
   _pull_err_file="$(mktemp 2>/dev/null || printf '/dev/null')"
-  if git -C "$CLIENT_DIR" pull --ff-only >"$_pull_err_file" 2>&1; then
+  _pull_rc=0
+  bundle_pull "$_pull_err_file" || _pull_rc=$?
+  if [[ "$_pull_rc" == "0" ]]; then
     ok "client config pulled (${CLIENT_DIR})"
+  elif [[ "$_pull_rc" == "2" ]]; then
+    : # said why; the checkout stays
+  elif [[ "$_pull_rc" == "3" ]]; then
+    warn "${CLIENT_DIR} moved, but not all of its submodules did. git said:"
+    [[ -s "$_pull_err_file" ]] && sed 's/^/    /' "$_pull_err_file" >&2
+    BUNDLE_STALE=1
+    BUNDLE_PULL_FAILED=1
+    BUNDLE_STALE_WHY="git submodule update failed in ${CLIENT_DIR}"
   else
     warn "could not fast-forward ${CLIENT_DIR} — leaving the existing checkout. git said:"
     [[ -s "$_pull_err_file" ]] && sed 's/^/    /' "$_pull_err_file" >&2
@@ -851,6 +1040,49 @@ else
     BUNDLE_STALE_WHY="git pull --ff-only was refused in ${CLIENT_DIR}"
   fi
   [[ "$_pull_err_file" != "/dev/null" ]] && rm -f "$_pull_err_file"
+fi
+
+# The bundle the restarted service loads, as it is on disk now, whichever way it
+# got there: --no-pull, a plain folder, a refused commit, the generic copy. If
+# this run moved it, it goes back and is asked about again; if the release does
+# not start with what the box runs, stop here.
+bundle_moved() { [[ -z "$BUNDLE_RECORD" ]] || "$NEW_FLEET" release bundle moved --file "$BUNDLE_RECORD" || true; }
+fleet_update_boot_check() {
+  local dir rc=0 now
+  dir="$(env_get FLEET_CLIENT_CONFIG_DIR "$backend_env_file")"
+  dir="${dir:-$CLIENT_DIR}"
+  fleet_bundle_starts "$dir" || rc=$?
+  if [[ "$rc" == 1 && -n "$BUNDLE_RECORD" && -n "$bundle_sha_before" && "$(norm_dir "$dir")" == "$(norm_dir "$CLIENT_DIR")" ]]; then
+    now="$(git -C "$CLIENT_DIR" rev-parse HEAD 2>/dev/null || true)"
+    if [[ "$now" != "$bundle_sha_before" || "$(fleet_bundle_state "$CLIENT_DIR")" != "$_state_before" ]] \
+       && "$NEW_FLEET" release bundle restore --file "$BUNDLE_RECORD" --install-dir "$INSTALL_DIR"; then
+      bundle_save || true # restoring used the record up
+      bundle_hold "$now" "${RELEASE_TAG} does not start with it"
+      rc=0
+      fleet_bundle_starts "$dir" || rc=$?
+    fi
+  fi
+  case "$rc" in
+    0) ok "${RELEASE_TAG} starts with the client bundle at ${dir}" ;;
+    2) bundle_unknown "the client bundle at ${dir}" ;;
+    3)
+      if [[ "${FLEET_BUNDLE_NEW_GAP:-0}" == "1" ]]; then
+        warn "this bundle commit leaves the LLM providers to the admin UI: ${SERVICE_NAME} starts only with one configured there (Settings), which this check cannot see:"
+        printf '%s\n' "$FLEET_BUNDLE_WHY" | sed 's/^/    /' >&2
+      else
+        info "the client bundle at ${dir} loads; its LLM providers come from the admin UI, as before"
+      fi ;;
+    *)
+      printf '%s\n' "$FLEET_BUNDLE_WHY" | sed 's/^/    /' >&2
+      die "${RELEASE_TAG} does not start with the client bundle this box runs, ${dir} (above) — nothing was installed and ${SERVICE_NAME} was not restarted; fix the bundle and re-run: sudo fleet update" ;;
+  esac
+}
+if [[ "$DRY_RUN" == "1" ]]; then
+  info "[dry-run] would stop before installing if ${RELEASE_TAG:-the new release} does not start with the client bundle ${SERVICE_NAME} loads"
+else
+  bundle_moved
+  BUNDLE_MOVING=0
+  fleet_update_boot_check
 fi
 
 # Report what the bundle actually IS now, and whether it moved. "✓ client config
@@ -884,7 +1116,7 @@ if [[ -e "$CLIENT_DIR/.git" ]]; then
   # branch is a legitimate operator choice, so this names the situation and the
   # distance rather than treating it as an error — but it never stays silent,
   # because indistinguishable-from-current is precisely the failure.
-  if true; then
+  if [[ "$BUNDLE_HELD" == "0" ]]; then
     _bundle_default="$(git -C "$CLIENT_DIR" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
     _bundle_default="${_bundle_default#origin/}"
     if [[ -n "$_bundle_default" && -n "$bundle_branch" && "$bundle_branch" != "$_bundle_default" && "$bundle_branch" != "HEAD" ]]; then
@@ -899,33 +1131,12 @@ if [[ -e "$CLIENT_DIR/.git" ]]; then
   fi
 fi
 
-# The unit's User= — the rootless account whose podman image store the running
-# service reads (root's rootful store is a separate namespace). Resolved once
-# for the bundle chown below and the step-3 store probe/prune; empty when the
-# unit (or systemd) is absent, in which case podman runs as the invoking user —
-# the same rule build-sandbox-image.sh applies to the build itself.
-service_user=""
-if command -v systemctl >/dev/null 2>&1; then
-  service_user="$(systemctl show -p User --value "${SERVICE_NAME}.service" 2>/dev/null || true)"
-fi
-
-# Re-apply service-user ownership after the pull, mirroring bootstrap.sh: this
-# script runs as root, so every file the pull creates/rewrites comes out
-# root-owned — and the sandbox bind-mounts bundle dirs with an SELinux relabel
-# (:z), which rootless podman may only apply to files the service user OWNS.
-# One root-owned protocols/*.yaml is enough to kill every container start with
-# `lsetxattr … operation not permitted` (exit 126) until the next chown.
-# Skipped for the generic bundle (the operator tree stays root's); runs even in no-pull mode to heal a checkout a previous
-# root-run pull broke. Idempotent.
-if [[ -d "$CLIENT_DIR/.git" && "$CLIENT_DIR" != "$REPO_ROOT"/* && "$CLIENT_DIR" != "config/default" ]]; then
-  bundle_owner="${service_user:-fleet}"
-  if [[ "$DRY_RUN" == "1" ]]; then
-    info "[dry-run] would chown -R ${bundle_owner}: ${CLIENT_DIR} (rootless sandbox relabel needs service-user ownership)"
-  elif chown -R "$bundle_owner": "$CLIENT_DIR" 2>/dev/null; then
-    ok "bundle ${CLIENT_DIR} owned by ${bundle_owner} (so the rootless sandbox :z relabel is permitted)"
-  else
-    warn "could not chown ${CLIENT_DIR} to ${bundle_owner} — sandbox relabel may fail (EPERM) on files the pull rewrote"
-  fi
+# Runs even in no-pull mode, to heal a checkout a previous root-run pull broke.
+# Idempotent.
+if [[ "$DRY_RUN" != "1" ]]; then
+  bundle_give_back
+elif bundle_owned_by_service; then
+  info "[dry-run] would chown -R ${service_user:-fleet}: ${CLIENT_DIR} (rootless sandbox relabel needs service-user ownership)"
 fi
 
 # ── record the pre-build sandbox gate inputs (build-context hash + tag) ──
@@ -1378,7 +1589,7 @@ else
       else
         warn "nothing was installed and the ${SERVICE_NAME} service was NOT restarted — the box keeps running the pre-update binaries with the bundle it loaded at boot."
         warn "recover: fix the build error above, then run: sudo FLEET_CLIENT_CONFIG_DIR=${CLIENT_DIR} FLEET_SERVICE_NAME=${SERVICE_NAME} ${SCRIPT_DIR}/build-sandbox-image.sh"
-        warn "finish:  fleet update --no-pull   (runs the remaining update steps + the restart)"
+        warn "finish:  sudo fleet update   (pulls the client bundle again, which goes back with this run, then installs and restarts)"
         die "sandbox image build failed and ${ref_now:-the resolved image} is not known to exist in the service user's store — refusing to install an update whose every sandboxed tool call would fail"
       fi
     fi
@@ -1837,12 +2048,23 @@ install_operator_tree() {
     warn "could not install ${RELEASE_TAG}'s operator scripts at ${FLEET_DEPLOY_ROOT} (above) — fix that, then run: sudo ${INSTALL_DIR}/fleet extract-deploy ${FLEET_DEPLOY_ROOT}"
   fi
 }
+# before_install — from here on a terminal that closes does not stop the update:
+# `release install` finishes, and so does what belongs to it. The rest of the
+# output goes to a file then.
+before_install() { trap 'exec >>"$STATE_DIR/update.log" 2>&1' HUP; }
+# bundle_handed RC — `release install` ended with RC. Killed, it left the record:
+# on_exit then puts the bundle back, unless the new binary is live already.
+bundle_handed() { [[ "$1" -ge 128 ]] || BUNDLE_HANDED=1; }
 # artifact_swap_only WHY — install the verified binary with an atomic swap but
 # no restart (no systemd here, or no unit): the supervisor that runs fleet is
 # the operator's, so is the restart. Never reported as a finished update.
 artifact_swap_only() {
-  if "$NEW_FLEET" release install --tag "$RELEASE_TAG" --dir "$RELEASE_DIR" \
-      --install-dir "$INSTALL_DIR" --service "$SERVICE_NAME" --no-restart; then
+  local record=(${BUNDLE_RECORD:+--bundle-record "$BUNDLE_RECORD"}) rc=0
+  before_install
+  "$NEW_FLEET" release install --tag "$RELEASE_TAG" --dir "$RELEASE_DIR" \
+    --install-dir "$INSTALL_DIR" --service "$SERVICE_NAME" --no-restart "${record[@]}" || rc=$?
+  bundle_handed "$rc"
+  if [[ "$rc" == 0 ]]; then
     INSTALL_STATE=swapped
     install_operator_tree
     warn "$1 — ${RELEASE_TAG} is installed at ${INSTALL_DIR}/fleet but NOT running: restart fleet with your supervisor now."
@@ -1905,17 +2127,21 @@ else
   # binary (any migration the new one applied undone first); 7 / 10 NOT rolled
   # back — those migrations could not be undone and the previous binary
   # refuses a newer schema, so the new binary was kept and restarted (7 ready,
-  # 10 not ready); 8 refused before changing anything (the previous binary
-  # still runs); 5 anything else (docs/RELEASE-ARTIFACTS.md). The drain is handed
+  # 10 not ready); 11 the release was already live and did not come up with the
+  # new client bundle, which was put back; 8 refused before changing anything
+  # (the previous binary still runs); 5 anything else (docs/RELEASE-ARTIFACTS.md). The drain is handed
   # to it (the marker's path and this run's owner token): it stops the old
   # process, removes the marker, and only then starts the new binary — and
   # does the same for the previous binary if it has to roll back.
+  _record=(${BUNDLE_RECORD:+--bundle-record "$BUNDLE_RECORD"})
+  before_install
   FLEET_UPDATE_DRAIN_FILE="$(fleet_drain_file "$backend_env_file")" \
   FLEET_DRAIN_OWNER_TOKEN="$FLEET_DRAIN_OWNER_TOKEN" \
   "$NEW_FLEET" release install --tag "$RELEASE_TAG" --dir "$RELEASE_DIR" \
     --install-dir "$INSTALL_DIR" --service "$SERVICE_NAME" \
     --server-addr "$(env_get FLEET_SERVER_ADDR "$backend_env_file")" \
-    --health-timeout "${FLEET_HEALTH_TIMEOUT:-90}s" || _install_rc=$?
+    --health-timeout "${FLEET_HEALTH_TIMEOUT:-90}s" "${_record[@]}" || _install_rc=$?
+  bundle_handed "$_install_rc"
   fleet_clear_drain "$backend_env_file"
   if [[ "$_install_rc" == "0" ]]; then
     INSTALL_STATE=restarted
@@ -1954,13 +2180,16 @@ else
     if [[ "$_install_rc" == "7" || "$_install_rc" == "10" ]]; then install_operator_tree; fi
     case "$_install_rc" in
       4)
-        die "${RELEASE_TAG} did not become ready, so ${SERVICE_NAME} was rolled back to the previous binary (now live again, with any database migration ${RELEASE_TAG} applied undone; the failed one is ${INSTALL_DIR}/fleet.failed) — journalctl -u ${SERVICE_NAME} -n 100"
+        die "${RELEASE_TAG} did not become ready, so ${SERVICE_NAME} was rolled back to the previous binary (now live again, with any database migration ${RELEASE_TAG} applied undone, and on the client bundle it ran before unless a line above says otherwise; the failed one is ${INSTALL_DIR}/fleet.failed) — journalctl -u ${SERVICE_NAME} -n 100"
         ;;
       7)
         die "${RELEASE_TAG} failed its first readiness check and was NOT rolled back: the rollback could not take the database back to the schema the previous binary runs on (above), and that binary refuses a newer one. ${SERVICE_NAME} was restarted on ${RELEASE_TAG} and is ready now — journalctl -u ${SERVICE_NAME} -n 100; docs/RELEASE-ARTIFACTS.md (Roll back)"
         ;;
       10)
         die "${RELEASE_TAG} did not become ready and was NOT rolled back: the rollback could not take the database back to the schema the previous binary runs on (above), and that binary refuses a newer one. ${SERVICE_NAME} stays on ${RELEASE_TAG}, which is still not ready — journalctl -u ${SERVICE_NAME} -n 100; docs/RELEASE-ARTIFACTS.md (Roll back)"
+        ;;
+      11)
+        die "${RELEASE_TAG} did not become ready with the client bundle this update pulled, so ${CLIENT_DIR} was put back and ${SERVICE_NAME} runs on it again — journalctl -u ${SERVICE_NAME} -n 100"
         ;;
       8)
         die "the install of ${RELEASE_TAG} was refused before anything changed (above): ${SERVICE_NAME} still runs the binary it ran before"
@@ -2039,6 +2268,6 @@ if [[ "$TREE_FAILED" == "1" ]]; then
 fi
 if [[ "$BUNDLE_PULL_FAILED" == "1" ]]; then
   say
-  warn "exiting ${BUNDLE_PULL_FAILED_EXIT}: fleet ${RELEASE_TAG} is live, but the client-config bundle pull failed (see above)."
+  warn "exiting ${BUNDLE_PULL_FAILED_EXIT}: fleet ${RELEASE_TAG} is live, but its client bundle did not advance (see above)."
   exit "$BUNDLE_PULL_FAILED_EXIT"
 fi

@@ -172,6 +172,11 @@ type TurnInput struct {
 	TurnJournal    agentcore.TurnJournal
 	CommitUser     func(ctx context.Context, entry HistoryEntry) error
 	CommitTerminal func(entries []HistoryEntry, cancelled bool) error
+	// OnReplyStored, when set, is called once a turn that ran to completion has
+	// its reply in canonical history, BEFORE turn.completed is emitted, so what
+	// it records is there when a client hears the reply is done. A stopped or
+	// failed turn never calls it, though both may commit rows.
+	OnReplyStored func()
 
 	// SteerSource feeds mid-turn steer inputs (#785) into the run's
 	// PrepareStep boundary. nil = no steering.
@@ -2402,7 +2407,7 @@ func (m *Manager) RunTurn(ctx context.Context, in TurnInput, sink EventSink) (*T
 		if carry != nil && (res.SleepNotes == "" || carry.Text == "") {
 			carry = nil
 		}
-		tr, trErr = m.completedTurnResult(res, userEntry, in.SenderEmail, effectiveModelSlug, startedAt, carry, sink, in.CommitTerminal)
+		tr, trErr = m.completedTurnResult(res, userEntry, in.SenderEmail, effectiveModelSlug, startedAt, carry, sink, in.CommitTerminal, in.OnReplyStored)
 	}
 	if tr != nil {
 		tr.FellBack = effectiveModelSlug != modelSlug
@@ -2578,7 +2583,7 @@ func (m *Manager) failedTurnResult(ctx context.Context, runErr error, res agentc
 // accumulated transcript to history entries, appends the turn_summary, commits
 // canonical history behind the terminal gate, emits turn.completed, and builds
 // the TurnResult. Mirrors cancelledTurnResult for the completed path.
-func (m *Manager) completedTurnResult(res agentcore.Result, userEntry HistoryEntry, senderEmail, modelSlug string, startedAt time.Time, carry *CarryForward, sink EventSink, commitTerminal func([]HistoryEntry, bool) error) (*TurnResult, error) {
+func (m *Manager) completedTurnResult(res agentcore.Result, userEntry HistoryEntry, senderEmail, modelSlug string, startedAt time.Time, carry *CarryForward, sink EventSink, commitTerminal func([]HistoryEntry, bool) error, onReplyStored func()) (*TurnResult, error) {
 	newHistory := make([]HistoryEntry, 0, len(res.Entries)+2)
 	newHistory = append(newHistory, userEntry)
 	newHistory = append(newHistory, mapRunEntriesWithSender(res.Entries, resolveTurnSender(userEntry, senderEmail))...)
@@ -2612,6 +2617,9 @@ func (m *Manager) completedTurnResult(res agentcore.Result, userEntry HistoryEnt
 		if err := commitTerminal(newHistory[1:], false); err != nil {
 			return spentTurnResult(usage, modelSlug, false), fmt.Errorf("%w: %w", ErrHistoryCommitFailed, err)
 		}
+	}
+	if onReplyStored != nil {
+		onReplyStored()
 	}
 
 	completed := map[string]any{
@@ -2662,7 +2670,9 @@ func mapRunEntriesWithSender(entries []agentcore.RunEntry, senderEmail string) [
 		case "user_text":
 			// A steered mid-turn user message (#785): persisted in stream order
 			// like every other entry, exactly once (the sink dedupes by SteerID).
-			out = append(out, mustEntry("user", "text", TextContent{Text: e.Text, Steered: true, SenderEmail: senderEmail}))
+			steered := mustEntry("user", "text", TextContent{Text: e.Text, Steered: true, SenderEmail: senderEmail})
+			steered.InjectedContext = e.Injected
+			out = append(out, steered)
 		case "tool_call":
 			out = append(out, mustEntry("assistant", entryTypeToolCall, ToolCallContent{
 				ID: e.ToolCallID, Name: e.ToolName, Input: e.ToolInput,

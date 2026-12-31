@@ -5,9 +5,13 @@ package admincli
 
 import (
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // TestUpdateWithoutAUnitSwapsButNeverClaimsARestart — a fleet run by a
@@ -44,4 +48,64 @@ func TestUpdateWithoutAUnitSwapsButNeverClaimsARestart(t *testing.T) {
 			t.Errorf("update.sh must contain %q", want)
 		}
 	}
+}
+
+// TestStoppedUpdateMayFinishItsCleanup — Ctrl-C reaches `fleet update`, which
+// tells the script to stop. The script then puts the client bundle back, which
+// can take minutes; it must not be killed half-way, and the terminal must say
+// what it waits for.
+func TestStoppedUpdateMayFinishItsCleanup(t *testing.T) {
+	done := filepath.Join(t.TempDir(), "done")
+	_, out := signalUpdate(t, "trap 'sleep 7; touch \""+done+"\"; exit 130' TERM", syscall.SIGINT)
+	if _, err := os.Stat(done); err != nil {
+		t.Errorf("the script was killed before it had finished\n%s", out)
+	}
+	if !strings.Contains(out, "waiting for it to put back what it changed") {
+		t.Errorf("the output does not say what it waits for\n%s", out)
+	}
+}
+
+// A closed terminal is told to `fleet update` alone; the script, in a process
+// group of its own, decides what to do about it.
+func TestUpdatePassesAClosedTerminalOn(t *testing.T) {
+	// See TestUpdateWhoseTerminalCloses.
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	t.Cleanup(func() { signal.Stop(hup) })
+	if rc, out := signalUpdate(t, "trap 'exit 7' HUP", syscall.SIGHUP); rc != 7 {
+		t.Errorf("exit %d, want the script's 7\n%s", rc, out)
+	}
+}
+
+// signalUpdate runs `fleet update` with an update.sh that sets trap and waits,
+// and sends sig to the first only.
+func signalUpdate(t *testing.T, trap string, sig os.Signal) (int, string) {
+	t.Helper()
+	root := t.TempDir()
+	started := filepath.Join(root, "started")
+	script := trap + "\ntouch '" + started + "'\nfor _ in $(seq 100); do sleep 0.1; done\n"
+	if err := os.MkdirAll(filepath.Join(root, "scripts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "scripts", "update.sh"), []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(), "ADMINCLI_UPDATE=1", "FLEET_ROOT="+root, "FLEET_ENV_FILE="+filepath.Join(root, "none"))
+	var out strings.Builder
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for range 200 {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := cmd.Process.Signal(sig); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	return cmd.ProcessState.ExitCode(), out.String()
 }

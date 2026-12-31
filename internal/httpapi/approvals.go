@@ -108,6 +108,11 @@ type approvalStager struct {
 	// (#292), so a backgrounded tab still learns the turn is blocked on them.
 	// nil = feature off.
 	push *webpush.Service
+	// chatPushTitle and connectorName word that notification: the chat's name
+	// as user may see it, and a server's display name (approval_push.go). nil
+	// leaves the chat unnamed and the server under its id.
+	chatPushTitle func(ctx context.Context, user, convID string) string
+	connectorName func(server string) string
 	// bg tracks the detached push send so shutdown waits for it rather than
 	// fireAlert invokes the server's declarative approval_alerts[] rules
 	// (docs/APPROVAL-ALERTS.md) whenever a blocking approval card is staged.
@@ -1592,38 +1597,11 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 		reqEv["no_session_approval"] = true
 	}
 	a.emitUserScoped("tool.approval_required", reqEv)
-	a.firePushNotification(toolName)
+	a.firePushNotification(approval)
 	if a.fireAlert != nil {
 		a.fireAlert(approval)
 	}
 	return approval.ID, nil
-}
-
-// firePushNotification sends the "approval needed" Web Push (#292) to the
-// conversation owner, fire-and-forget: a detached, time-bounded goroutine so
-// the turn is never blocked on a push relay, with the error only logged. The
-// payload is low-detail by design — the TOOL NAME only, never the staged
-// arguments. No-op when push is unconfigured or the approval trigger flag
-// (FLEET_PUSH_ON_APPROVAL_REQUEST) is off.
-func (a *approvalStager) firePushNotification(toolName string) {
-	if !a.push.ApprovalPushEnabled() { // nil-safe
-		return
-	}
-	push, email, convID := a.push, a.userEmail, a.conversationID
-	send := func() {
-		// Independent of the turn context on purpose: the staged card outlives
-		// the turn, so the notification should too.
-		ctx, cancel := context.WithTimeout(detachedCtx(a.userEmail, a.conversationID, ""), 30*time.Second)
-		defer cancel()
-		if err := push.NotifyApprovalRequired(ctx, email, convID, toolName); err != nil {
-			logging.From(ctx).Error("push: approval notification failed", "tool", safe.LogSafe(toolName), "conv_id", safe.LogSafe(convID), "err", safe.LogSafe(err.Error()))
-		}
-	}
-	if a.bg != nil {
-		a.bg.Go("httpapi.approval_push", send)
-		return
-	}
-	go send()
 }
 
 // validateEmailHasContent rejects a preview_email / send_email call
@@ -2552,16 +2530,38 @@ func requestedChoices(a *store.Approval, req approvalRequest) (*approvalNarrowin
 
 // decideAdmittedApproval is decideApproval once the decision has been
 // admitted (beginApprovalDecision).
-func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{}, user, convID, approvalID string, req approvalRequest) approvalDecision {
+// decidableApproval loads the caller's card approvalID in convID for a
+// decision, or answers why there is none to decide. The card is the
+// caller's own, but the chat may no longer be open to them: a participant
+// taken off it, or one of a chat shared before FLEET_LOCKDOWN_ONLY was turned
+// on. Reading a settled card's result or rejecting a pending one writes
+// into, or reads from, that chat, so it needs the access every other route
+// of the chat needs (the Slack and Teams cards check the same). The card
+// stays pending for the expiry sweep's default deny.
+func (s *Server) decidableApproval(ctx context.Context, user, convID, approvalID string) (*store.Approval, *approvalDecision) {
+	refuse := func(d approvalDecision) (*store.Approval, *approvalDecision) { return nil, &d }
 	approval, err := s.store.GetApproval(ctx, user, approvalID)
 	if err != nil {
-		return approvalInternalError(ctx, err)
+		return refuse(approvalInternalError(ctx, err))
 	}
 	if approval == nil {
-		return approvalError(http.StatusNotFound, "approval not found")
+		return refuse(approvalError(http.StatusNotFound, "approval not found"))
 	}
 	if approval.ConversationID != convID {
-		return approvalError(http.StatusBadRequest, "approval/conversation mismatch")
+		return refuse(approvalError(http.StatusBadRequest, "approval/conversation mismatch"))
+	}
+	if conv, err := s.getOwnedOrMultiplayerConversation(ctx, user, convID); err != nil {
+		return refuse(approvalInternalError(ctx, err))
+	} else if conv == nil {
+		return refuse(approvalError(http.StatusNotFound, "approval not found"))
+	}
+	return approval, nil
+}
+
+func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{}, user, convID, approvalID string, req approvalRequest) approvalDecision {
+	approval, refused := s.decidableApproval(ctx, user, convID, approvalID)
+	if refused != nil {
+		return *refused
 	}
 	if approval.Status != "pending" {
 		// Idempotent: return the already-resolved state without re-firing.

@@ -564,7 +564,15 @@ type chatStore interface {
 	FinishPatrolTurn(ctx context.Context, ref store.PatrolRunRef, turnID string, status store.TurnStatus, finishedAt int64, lossy bool, end store.PatrolTurnEnd) (*store.PatrolAlert, error)
 	MarkPatrolAlertsSeen(ctx context.Context, userEmail string, scheduleIDs []string) (int, error)
 	PatrolAlertsMuted(ctx context.Context, userEmail string) (bool, error)
+	// The sidebar's "Ready" marks (docs/READY-REPLIES.md); times are unix ms.
+	MarkReplyReady(ctx context.Context, userEmail, convID string, r store.ReadyReply) error
+	ClearReplyReady(ctx context.Context, userEmail, convID string, throughMs int64) error
+	ListReadyReplies(ctx context.Context, userEmail string) (map[string]store.ReadyReply, error)
 	SetPatrolAlertsMuted(ctx context.Context, userEmail string, muted bool) error
+	// The notification that a long reply finished (docs/PUSH-NOTIFICATIONS.md).
+	ReplyAlertDue(ctx context.Context, userEmail, convID string, finishedAtMs int64) (bool, error)
+	ReplyAlertsMuted(ctx context.Context, userEmail string) (bool, error)
+	SetReplyAlertsMuted(ctx context.Context, userEmail string, muted bool) error
 	ChatOrders(ctx context.Context, userEmail string) (map[string][]string, error)
 	SetChatOrder(ctx context.Context, userEmail, scope string, ids []string) ([]string, error)
 	// Saved left-rail layouts (migration 0202): the user's own and the

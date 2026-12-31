@@ -50,7 +50,8 @@ import { isTemporaryChat } from "./deleteAllUnpinnedScope";
 import { expiresInDays, retentionPolicy, useNowSeconds } from "./chatRetention";
 import { TeamGlyph } from "./ShareGlyphs";
 import { ChatReorderList, ReorderDoneButton } from "./ChatReorderList";
-import { RowStatus, type RowStatusInput } from "@/app/shared/sidebar/RowStatus";
+import { NO_READY_REPLIES, useReadyReplies } from "@/app/shared/lib/readyReplies";
+import { RowStatus, describeRowStatus, rowIsUnread, type RowStatusInput } from "@/app/shared/sidebar/RowStatus";
 import { openPatrolWizard } from "@/app/launchpad/patrolWizard";
 import { sectionOf, topItems, updateSection, type SectionId } from "@/app/shared/sidebar/layout";
 import { updateSidebarLayout, useSidebar } from "@/app/shared/sidebar/store";
@@ -64,7 +65,7 @@ import {
 import { useCanCustomize } from "@/app/shared/sidebar/useCanCustomize";
 import { BulkBar } from "./sidebar/BulkBar";
 import { ChatRow } from "./sidebar/ChatRow";
-import { ProjectOrderNotice } from "./sidebar/ProjectOrderNotice";
+import { ChangeNotice } from "./sidebar/ChangeNotice";
 import { RetentionNotices } from "./sidebar/RetentionNotices";
 import {
   CONV_DRAG_MIME,
@@ -562,11 +563,14 @@ export function ConversationSidebar({
     isTemporary(c) ? expiresInDays(c.updated_at, retention, nowSeconds) : null;
   // What a row says for itself, most pressing first (RowStatus).
   const showStatus = !railLayout.status_off;
+  const allReady = useReadyReplies();
+  const readyReplies = railLayout.ready_off ? NO_READY_REPLIES : allReady;
   const rowStatus = (c: ConversationSummary, own: boolean): RowStatusInput => {
     const patrol = isPatrol(c.id) ? patrolInfo.get(c.id) : undefined;
     return {
       streaming: streamingConvs.has(c.id),
       pendingApprovals: c.pending_approval_count,
+      readyAt: readyReplies.get(c.id)?.at,
       expiresIn: own ? expiresIn(c) : null,
       patrol: isPatrol(c.id) ? { status: patrol?.status ?? "active", nextRunAt: patrol?.next_run_at } : null,
       live: Boolean(c.multiplayer),
@@ -929,6 +933,15 @@ export function ConversationSidebar({
     // difference decides whether the empty state may quote a number at all.
     const sharedChats = teamSharedChatCounts ? (teamSharedChatCounts[project.id] ?? 0) : undefined;
     const emptyState = railProjectEmptyState({ teamShared, teamSharedChatCount: sharedChats });
+    // Folded, the project speaks for the chats it hides: what waits for the
+    // person in them would otherwise be out of sight.
+    const hidden: RowStatusInput = expanded
+      ? {}
+      : {
+          pendingApprovals: chats.reduce((n, c) => n + (c.pending_approval_count ?? 0), 0),
+          readyChats: chats.filter((c) => readyReplies.has(c.id)).length,
+        };
+    const hiddenText = describeRowStatus(hidden, nowSeconds);
     const openHome = () => {
       setSidebarOpen(false);
       onOpenProjectHome(project.id);
@@ -1036,7 +1049,19 @@ export function ConversationSidebar({
               ].join(" ")}
               onClick={openHome}
             >
-              <span className="min-w-0 flex-1 truncate">{project.name}</span>
+              <span
+                className={[
+                  "min-w-0 flex-1 truncate",
+                  showStatus && rowIsUnread(hidden, nowSeconds) ? "font-semibold text-[var(--color-text-primary)]" : "",
+                ].join(" ")}
+              >
+                {project.name}
+              </span>
+              {hiddenText && showStatus ? (
+                <span className={`ms-auto inline-flex shrink-0 ${STATUS_YIELDS_TO_ACTIONS}`}>
+                  <RowStatus status={hidden} now={nowSeconds} />
+                </span>
+              ) : null}
               {teamShared && showStatus ? (
                 // Decorative HERE on purpose: this button carries its own
                 // aria-label, which swallows any label nested inside it. The
@@ -1048,6 +1073,7 @@ export function ConversationSidebar({
               ) : null}
             </button>
             {teamShared ? <span className="sr-only">{teamSharedLabel}</span> : null}
+            {hiddenText ? <span className="sr-only">{hiddenText}</span> : null}
             <div className="absolute inset-y-0 end-1 flex items-center">
               {projectKebab(project, {
                 onOpen: () => expandProject(project.id),
@@ -1193,7 +1219,9 @@ export function ConversationSidebar({
       ) : (
         <>
           {projectsMoved && canCustomize ? (
-            <ProjectOrderNotice
+            <ChangeNotice
+              id="project-order"
+              text={tr("The projects you used last now come first.")}
               account={userEmail}
               now={nowSeconds}
               onUndo={() => updateSidebarLayout((l) => ({ ...l, projects_by_edit: true }))}
@@ -1988,6 +2016,18 @@ export function ConversationSidebar({
     />
   ) : null;
 
+  const readyNotice =
+    readyReplies.size > 0 && showStatus && canCustomize ? (
+      <ChangeNotice
+        key="ready-notice"
+        id="ready-mark"
+        text={tr("New: Ready marks a chat whose reply finished while you were elsewhere.")}
+        account={userEmail}
+        now={nowSeconds}
+        onUndo={() => updateSidebarLayout((l) => ({ ...l, ready_off: true }))}
+      />
+    ) : null;
+
   return (
     <SidebarTargetsContext.Provider value={sidebarTargets}>
       <NavRail
@@ -2034,7 +2074,9 @@ export function ConversationSidebar({
               </>
             )
           ) : (
-            railLayout.sections.map((s) => sectionNodes[s.id])
+            // One flat keyed list, the notice in it: the Chats section keeps
+            // its place, and its open menu, when a label filter starts.
+            [readyNotice, ...railLayout.sections.map((s) => sectionNodes[s.id])]
           )}
         </div>
       </NavRail>

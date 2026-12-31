@@ -305,6 +305,8 @@ func chatRoutes() []chatRoute {
 		{"POST /api/patrol-draft", fixed("/patrol-draft"), jsonBodyAlways, textJSON},
 		{"GET /api/patrols", fixed("/patrols"), noBody, textJSON},
 		{"POST /api/patrols/seen", fixed("/patrols/seen"), jsonBodyAlways, textJSON},
+		{"GET /api/ready-replies", fixed("/ready-replies"), noBody, textJSON},
+		{"POST /api/ready-replies/seen", fixed("/ready-replies/seen"), jsonBodyAlways, textJSON},
 		{"GET /api/patrols/{id}", func(r *http.Request) string { return "/patrols/" + p(r, "id") }, noBody, textJSON},
 		{"GET /api/connector-prefs", fixed("/connector-prefs"), noBody, textJSON},
 		{"PUT /api/connector-prefs", fixed("/connector-prefs"), jsonBodyAlways, textJSON},
@@ -358,6 +360,8 @@ func chatRoutes() []chatRoute {
 		{"PUT /api/approval-alert-prefs", fixed("/approval-alert-prefs"), jsonBodyIfAny, passthroughJSON},
 		{"GET /api/patrol-alert-prefs", fixed("/patrol-alert-prefs"), noBody, passthroughJSON},
 		{"PUT /api/patrol-alert-prefs", fixed("/patrol-alert-prefs"), jsonBodyIfAny, passthroughJSON},
+		{"GET /api/reply-alert-prefs", fixed("/reply-alert-prefs"), noBody, passthroughJSON},
+		{"PUT /api/reply-alert-prefs", fixed("/reply-alert-prefs"), jsonBodyIfAny, passthroughJSON},
 		// Linking a chat app that approval cards are answered from
 		// (docs/SLACK-APPROVALS.md).
 		{"GET /api/approval-messengers", fixed("/approval-messengers"), noBody, passthroughJSON},

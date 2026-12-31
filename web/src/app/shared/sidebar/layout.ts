@@ -80,6 +80,8 @@ export type SidebarLayout = {
   projects_by_edit?: boolean;
   /** Chats also lists the person's chats that are filed in a project, each with its project's name. */
   project_chats?: boolean;
+  /** No Ready mark on chats whose reply finished while the person was elsewhere. */
+  ready_off?: boolean;
 };
 
 export const MAX_ITEMS = 60;
@@ -251,6 +253,7 @@ export function normalizeLayout(raw: unknown): SidebarLayout {
   if (r.dates_off === true) layout.dates_off = true;
   if (r.projects_by_edit === true) layout.projects_by_edit = true;
   if (r.project_chats === true) layout.project_chats = true;
+  if (r.ready_off === true) layout.ready_off = true;
   layout.home = validHome(layout, typeof r.home === "string" ? r.home : "");
   return layout;
 }
@@ -564,6 +567,7 @@ function arrange(
     dates_off: layout.dates_off || undefined,
     projects_by_edit: layout.projects_by_edit || undefined,
     project_chats: layout.project_chats || undefined,
+    ready_off: layout.ready_off || undefined,
   };
   return normalizeLayout(next);
 }

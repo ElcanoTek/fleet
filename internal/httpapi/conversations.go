@@ -576,21 +576,8 @@ func (s *Server) conversationByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Approval resolution lives at /conversations/{id}/approvals/{approvalId}.
-	if sub == "approvals" && subArg != "" {
-		// Stop a running approved call (docs/APPROVAL-STOP.md):
-		// /conversations/{id}/approvals/{approvalId}/stop.
-		if approvalID, ok := strings.CutSuffix(subArg, "/stop"); ok && approvalID != "" && !strings.Contains(approvalID, "/") {
-			s.handleApprovalStop(w, r, id, approvalID)
-			return
-		}
-		s.handleApproval(w, r, id, subArg)
-		return
-	}
-	// One decision for a turn's grouped approval cards
-	// (docs/GROUPED-APPROVALS.md): /conversations/{id}/approval-groups/{groupId}.
-	if sub == "approval-groups" && subArg != "" {
-		s.handleApprovalGroup(w, r, id, subArg)
+	if (sub == "approvals" || sub == "approval-groups") && subArg != "" {
+		s.conversationApprovalRoute(w, r, user, id, sub, subArg)
 		return
 	}
 
@@ -786,4 +773,32 @@ var conversationSubroutes = map[conversationSubroute]conversationSubrouteHandler
 	{sub: "summarize", method: http.MethodPost}: func(s *Server, w http.ResponseWriter, r *http.Request, user, id string) {
 		s.handleSummarize(w, r, user, id)
 	},
+}
+
+// conversationApprovalRoute serves a card's routes under
+// /conversations/{id}: a decision (approvals/{approvalId}), Stop on a
+// running approved call (approvals/{approvalId}/stop, docs/APPROVAL-STOP.md)
+// and one decision for a turn's grouped cards (approval-groups/{groupId},
+// docs/GROUPED-APPROVALS.md).
+//
+// They act on the chat the card was staged in, so they take the access every
+// other route of the chat takes before anything about a card is read: a
+// participant taken off the chat, or one of a chat shared before
+// FLEET_LOCKDOWN_ONLY was turned on, gets 404 whether or not the card exists
+// or is pending, and learns nothing from a group's or a choice's validation.
+// The card is theirs (every handler scopes it to the caller); the chat no
+// longer is.
+func (s *Server) conversationApprovalRoute(w http.ResponseWriter, r *http.Request, user, id, sub, subArg string) {
+	if _, ok := s.conversationOr404(w, r, user, id, true, "approval not found"); !ok {
+		return
+	}
+	if sub == "approval-groups" {
+		s.handleApprovalGroup(w, r, id, subArg)
+		return
+	}
+	if approvalID, ok := strings.CutSuffix(subArg, "/stop"); ok && approvalID != "" && !strings.Contains(approvalID, "/") {
+		s.handleApprovalStop(w, r, id, approvalID)
+		return
+	}
+	s.handleApproval(w, r, id, subArg)
 }

@@ -175,10 +175,42 @@ none, in the most recently used fleet tab; see the click note below).
 | Task terminal: success with a recorded blocked outcome ([ADR-0092](adr/0092-blocked-is-a-notification-status.md)) | `FLEET_PUSH_ON_TASK_COMPLETE` | `⚠ Blocked: <name> (<duration>)` (the reason stays off the lock screen) |
 | A user-scoped budget crossed its soft threshold (`internal/sched/budget`) | `FLEET_PUSH_ON_TASK_COMPLETE` | `⚠ Budget alert: user <email> (<window> window)` |
 | A user-scoped budget that stops everything reached its hard limit and held something nobody was watching: a queued message, a patrol, a scheduled run ([BUDGETS.md](BUDGETS.md)), once per window | `FLEET_PUSH_ON_TASK_COMPLETE` | `⏸ Budget limit reached: user <email> (<window> window)` |
-| Chat approval card staged (#292) | `FLEET_PUSH_ON_APPROVAL_REQUEST` | `⚠ Approval needed: <tool name>` (high urgency) |
-| An approved call of a tool in `agent_policy.critical_tool_progress` finished ([APPROVAL-PROGRESS.md](APPROVAL-PROGRESS.md)) | `FLEET_PUSH_ON_APPROVAL_REQUEST` | `✓ Done: <card title or tool name>` / `✗ Not applied: …` / `⚠ May have been applied, please check: …` (normal urgency) |
-| The automatic continue after approvals was skipped over its hourly cap or a full queue ([RESUME-AFTER-APPROVAL.md](RESUME-AFTER-APPROVAL.md)) | `FLEET_PUSH_ON_APPROVAL_REQUEST` | `⏸ Waiting for you: the chat did not continue on its own` (high urgency) |
+| Chat approval card staged (#292) | `FLEET_PUSH_ON_APPROVAL_REQUEST` | `⚠ Approval needed: <chat>`, with the action as the body (high urgency). Not for an email preview: a draft on display waits for nobody's approval |
+| An approved call of a tool in `agent_policy.critical_tool_progress` finished ([APPROVAL-PROGRESS.md](APPROVAL-PROGRESS.md)) | `FLEET_PUSH_ON_APPROVAL_REQUEST` | `✓ Done: <chat>` / `✗ Not applied: …` / `⚠ May have been applied, please check: …`, with the action as the body (normal urgency) |
+| The automatic continue after approvals was skipped over its hourly cap or a full queue ([RESUME-AFTER-APPROVAL.md](RESUME-AFTER-APPROVAL.md)) | `FLEET_PUSH_ON_APPROVAL_REQUEST` | `⏸ Waiting for you: <chat>`, with the reason as the body (high urgency) |
 | A patrol's or timer's run failed, or finished without a connector that needs signing in ([PATROL-ALERTS.md](PATROL-ALERTS.md)) | none: the person's **Patrol alerts** switch | `✗ Patrol failed: <name>` / `⚠ Patrol needs attention: <name>` / `⏸ Patrol paused after repeated failures: <name>` (`✗ Timer failed: …`, `⚠ Timer needs attention: …`), with the reason as the body: one of fleet's own sentences, never what a provider answered |
+| A reply finished after more than two minutes, and its person has not looked at it 20 seconds later | none: the person's **Long replies** switch | `✓ Reply finished: <chat>` |
+
+**Long replies.** The person is the one the reply is for, as for the Ready mark
+([READY-REPLIES.md](READY-REPLIES.md)): who sent the message, or whose approval
+the assistant carried on from; never a patrol, timer or webhook run. Whether
+they looked is the mark itself: a visible tab that shows the reply clears it as
+the reply ends, on any of their devices, so 20 seconds later
+(`internal/httpapi/reply_alerts.go`) a mark still there means nobody saw it. A
+card of theirs waiting in the chat sent its own notification, so there is no
+second one. On by default for people who turned browser notifications on; until
+2027-03-01 the body says it is new and where to turn it off (**Settings →
+General → Long replies**, `reply_alerts_muted`, `GET`/`PUT /reply-alert-prefs`).
+A restart inside the 20 seconds loses the notification, not the mark; a stopped
+or failed reply sends none.
+
+**Chat pushes name the chat.** `<chat>` is the conversation's title, on one
+line and cut to 120 characters, because a person with several chats running
+first needs to know which one to open. The action is the approval card's
+plain-words title when the bundle declared a describer, else the tool as the web
+card words it: `Update deal · PubMatic` (`approvalPushLabel`,
+`internal/httpapi/approval_push.go`). It is sent in English. The title is not
+shown (`chatPushTitle`), and the action takes its place after the prefix, or the
+"Waiting for you" push is one sentence, when:
+
+- the chat is Lockdown, or `FLEET_LOCKDOWN_ONLY` is on: its title is not put on
+  a lock screen;
+- the chat still has its placeholder title;
+- the person can no longer open the chat, or its row cannot be read.
+
+The prefix comes first and the name after a colon, rather than "Approval needed
+in <chat>", so that `sw.js` can translate the prefix and leave the name alone in
+every language.
 
 Notes on honest scope:
 
@@ -251,7 +283,8 @@ unconfigured. The browser reaches them through the Next.js proxies under
 
 - **Payloads are low-detail by design.** A push carries a title, an optional
   short body, and a deep-link URL — never raw model output, tool arguments,
-  message content, or a secret. Payloads are additionally end-to-end
+  message content, or a secret. A chat's title is shown, except a Lockdown
+  chat's. Payloads are additionally end-to-end
   encrypted to the browser (RFC 8291), so the push relay (Google's, Mozilla's,
   Apple's or Microsoft's) never sees plaintext; the low-detail rule holds
   anyway.

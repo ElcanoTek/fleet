@@ -118,6 +118,10 @@ type chatRequest struct {
 	// dashboardBoardLines. Display metadata the user's own browser derived
 	// from this conversation's transcript: it grants nothing.
 	Board []dashboardBoardPanel `json:"board,omitempty"`
+	// OpenItem is what the sender has open in the side panel beside the chat
+	// (docs/SIDE-PANEL.md), so "make the title shorter" can be resolved to it.
+	// Bounded and sanitized by sidePanelNote; it grants nothing.
+	OpenItem *sidePanelItem `json:"open_item,omitempty"`
 
 	// inputKind is set only by the server, never decoded from a request (it
 	// is unexported, so encoding/json cannot fill it): agent.
@@ -1012,6 +1016,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, user string, 
 		injected = s.applyConnectorRecommendations(injected, req.Message, s.effectiveOptionalMCPServersForCaller(turnCtx, user, conv), req.EnabledOptional)
 		injected = appendMultiplayerSenderBlock(injected, conv, user)
 		injected = appendDashboardViewBlock(injected, req.View, req.Board)
+		injected = appendSidePanelBlock(injected, req.OpenItem)
 	}
 	// A patrol turn, or a turn in a multiplayer chat outside dashboard view,
 	// is told which cards the chat is showing: its own replay may not hold
@@ -1409,7 +1414,8 @@ func (s *Server) runTurnAsync(
 	// Turn-start timestamp, for the turn's tool-call audit rows whose call
 	// never reached a tool (every other row carries the call's own start; see
 	// deriveToolCallEntries).
-	startedAtUnix := time.Now().Unix()
+	startedAt := time.Now()
+	startedAtUnix := startedAt.Unix()
 	buf.inputKind = inputKind
 	// The shared turn boundary (#2052): whatever launched the turn (a /chat
 	// request, a queue drain, a webhook), its log lines carry conv_id,
@@ -1520,6 +1526,14 @@ func (s *Server) runTurnAsync(
 	// The model the turn runs on, kept for its spend row: conv.Model can be
 	// changed for the chat's next turn while this one runs.
 	turnModel := conv.Model
+	onReplyStored := func() {
+		// Only a webhook's turn has no steer mailbox.
+		if replyIsForSomeone(inputKind, steer == nil) {
+			finishedAt := time.Now().UnixMilli()
+			s.markReplyReady(turnCtx, user, conv.ID, commits.lastID(), finishedAt)
+			s.scheduleReplyAlert(user, conv.ID, startedAt, finishedAt)
+		}
+	}
 	res, err := s.agent.RunTurn(turnCtx, TurnInput{
 		UserMessage:                 userInput,
 		InjectedContext:             injectedContext,
@@ -1553,6 +1567,7 @@ func (s *Server) runTurnAsync(
 		TurnJournal:    journal,
 		CommitUser:     commits.commitUser,
 		CommitTerminal: commits.commitTerminal,
+		OnReplyStored:  onReplyStored,
 		SteerSource:    steerSourceOrNil(steer),
 		Finish:         buf.finish,
 		LiveProgress:   true,
@@ -1938,6 +1953,8 @@ func (s *Server) newTurnStager(ctx context.Context, conv *store.Conversation, us
 		},
 		autoApproveInTest: s.cfg.AutoApproveInTest,
 		push:              s.push,
+		chatPushTitle:     s.chatPushTitle,
+		connectorName:     s.connectorDisplayName,
 		fireAlert: func(approval *store.Approval) {
 			s.fireApprovalAlerts(approval, ownerEmail, conv.Title)
 			s.announceApproval(approval)

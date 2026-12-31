@@ -122,12 +122,11 @@ throw away the very decision being asked for.
 The issue named three client uses. One shipped; the other two are entangled
 with its siblings and are **not** in this change:
 
-- **Dropping the prompt-text matching in the deferred hand-off.**
-  `performDirectHandoff` compares its submitted prompt against the newest user
-  row because it has no turn id to ask about — the direct response's body is
-  cancelled unread, so `turn.started` never reaches it. What that path needs is
-  a client-supplied submission id the server echoes back, which is **#1592**.
-  A turn-outcome read cannot help a caller that cannot name a turn.
+- **Dropping the prompt-text matching in the deferred hand-off.** Done since:
+  the direct response names its turn in `X-Fleet-Turn-Id`, and
+  `performDirectHandoff` attaches to that turn
+  ([CHAT-STREAM-RECOVERY.md](CHAT-STREAM-RECOVERY.md#a-message-sent-just-as-an-answer-ends)).
+  The comparison is left only for a response without the header.
 - **Using `user_committed` to stop re-probing the commit window.**
   The field is returned and documented, but no client path reads it yet. The
   chase that re-probes (`followSuccessor`) is deciding between *two* turns, so

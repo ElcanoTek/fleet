@@ -153,6 +153,9 @@ var ErrTurnHistoryCommitted = errors.New("turn history already committed")
 // Terminal turn status (turn.completed / history.persisted) must not be
 // advertised until this commits: a failure here is a visible non-success
 // terminal state, never a completed answer that disappears on reload.
+//
+// With ErrTurnHistoryCommitted it returns the ids the first commit wrote, in
+// entry order.
 func (s *Store) CommitTurnHistory(ctx context.Context, convID, turnID string, entries []agent.HistoryEntry) ([]int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -169,7 +172,12 @@ func (s *Store) CommitTurnHistory(ctx context.Context, convID, turnID string, en
 		return nil, fmt.Errorf("CommitTurnHistory: lock turn %s: %w", turnID, err)
 	}
 	if committed.Valid {
-		return nil, ErrTurnHistoryCommitted
+		ids, err := projectedTurnIDs(ctx, tx, turnID)
+		if err != nil {
+			// The turn is stored either way; only the ids stay unknown.
+			return nil, fmt.Errorf("%w (its row ids could not be read: %w)", ErrTurnHistoryCommitted, err)
+		}
+		return ids, ErrTurnHistoryCommitted
 	}
 
 	var ids []int64
@@ -185,6 +193,25 @@ func (s *Store) CommitTurnHistory(ctx context.Context, convID, turnID string, en
 		return nil, err
 	}
 	return ids, tx.Commit()
+}
+
+// projectedTurnIDs is the rows CommitTurnHistory wrote for a turn, in order.
+func projectedTurnIDs(ctx context.Context, tx *sql.Tx, turnID string) ([]int64, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id FROM messages WHERE turn_id = $1 AND turn_seq >= 2 ORDER BY turn_seq`, turnID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // appendHistoryProvenanceTx is appendHistoryTx with projection provenance:

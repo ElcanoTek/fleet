@@ -2,9 +2,10 @@
 //
 // fleet runs git host-side only in checkouts the operator owns: the fleet
 // checkout (`fleet update --check`, which also fetches) and the client-bundle
-// checkout (its freshness check and the residue note). Nothing fleet runs can
-// write them. hostgit keeps the operator's credential helpers, ssh command and
-// transports there, and turns off what a read-only check has no use for:
+// checkout (its freshness check, the residue note, and the rollback that takes
+// it back to the commit before an update). Nothing the agent runs can write
+// them. hostgit keeps the operator's credential helpers, ssh command and
+// transports there, and turns off what neither a check nor that move needs:
 // hooks (scripts and hooks defined in configuration), core.fsmonitor, pagers,
 // editors, submodule recursion and background maintenance.
 //
@@ -35,10 +36,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/ElcanoTek/fleet/internal/procgroup"
 )
 
 // gitBinary is the program every command runs, resolved through PATH.
@@ -87,6 +92,7 @@ var commonConfig = func() []string {
 // subcommands are the git subcommands fleet runs in an operator checkout.
 var subcommands = map[string]bool{
 	"rev-parse": true, "rev-list": true, "symbolic-ref": true, "status": true, "fetch": true,
+	"ls-files": true, "ls-tree": true,
 }
 
 // clearedEnv are environment variables removed before git runs: each would
@@ -118,6 +124,11 @@ func command(ctx context.Context, dir string, args ...string) (*exec.Cmd, error)
 	if len(args) == 0 || !subcommands[args[0]] {
 		return nil, fmt.Errorf("hostgit: git %q: %w", strings.Join(args, " "), ErrRefused)
 	}
+	return build(ctx, dir, args), nil
+}
+
+// build is the hardened git command itself.
+func build(ctx context.Context, dir string, args []string) *exec.Cmd {
 	full := make([]string, 0, 3+2*len(commonConfig)+len(args))
 	full = append(full, "--no-pager", "-C", dir)
 	for _, kv := range commonConfig {
@@ -128,7 +139,152 @@ func command(ctx context.Context, dir string, args ...string) (*exec.Cmd, error)
 	cmd := exec.CommandContext(ctx, gitBinary, full...)
 	cmd.Env = environ([]string{"GIT_EDITOR=:", "GIT_SEQUENCE_EDITOR=:"})
 	cmd.WaitDelay = waitDelay
-	return cmd, nil
+	return cmd
+}
+
+// owned is the hardened git command in a checkout another account may own, in a
+// process group of its own: a rollback puts the client bundle back while the
+// operator's Ctrl-C goes to the whole foreground group, and git ends on it
+// whatever its parent ignores.
+func owned(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	cmd := build(ctx, dir, append([]string{"-c", "safe.directory=" + dir}, args...))
+	procgroup.Detach(cmd)
+	return cmd
+}
+
+// ReflogAction is how fleet signs its moves of the client bundle in the
+// checkout's reflog (scripts/lib/bundle-check.sh does the same): it tells them
+// from a person's pull of the same commit.
+const ReflogAction = "fleet update"
+
+// Move takes the checkout at dir to commit: the one write fleet makes there, a
+// rollback returning the client bundle, or a submodule of it, to where an
+// update found it (ADR-0140). With branch it checks that branch out; with
+// keepBranch it moves the branch (or detached HEAD) that is checked out; else
+// it detaches at commit. None of them overwrites a local edit (git refuses) or
+// a file git does not track (InTheWay, asked first: git itself replaces an
+// ignored one without a word). Like OutputOwned it trusts dir whoever owns it.
+func Move(ctx context.Context, dir, commit, branch string, keepBranch bool) error {
+	if strings.TrimSpace(dir) == "" || commit == "" || strings.HasPrefix(commit, "-") || strings.HasPrefix(branch, "-") {
+		return fmt.Errorf("hostgit: move %q to %q %q: %w", dir, commit, branch, ErrRefused)
+	}
+	path, err := InTheWay(ctx, dir, commit)
+	if err != nil {
+		return err
+	}
+	if path != "" {
+		return fmt.Errorf("%s is not tracked by git there and would be overwritten", path)
+	}
+	args := []string{"checkout", "--quiet", "--detach", commit}
+	switch {
+	case keepBranch:
+		args = []string{"reset", "--quiet", "--keep", commit}
+	case branch != "":
+		args = []string{"checkout", "--quiet", branch, "--"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, MaxDuration)
+	defer cancel()
+	// A file the index has other times for (the update's chown, a rewrite with
+	// the same content) counts as edited until the index is refreshed. It exits
+	// non-zero when a file really is; the move decides.
+	_ = owned(ctx, dir, "update-index", "-q", "--refresh").Run()
+	move := owned(ctx, dir, args...)
+	move.Env = append(move.Env, "GIT_REFLOG_ACTION="+ReflogAction)
+	if out, err := move.CombinedOutput(); err != nil {
+		return fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// PopulateSubmodule checks the submodule at path out again, at the commit its
+// superproject names, from the objects the checkout already has. git forces that
+// checkout over whatever files are at path: ask Untracked first.
+func PopulateSubmodule(ctx context.Context, dir, path string) error {
+	ctx, cancel := context.WithTimeout(ctx, MaxDuration)
+	defer cancel()
+	if out, err := owned(ctx, dir, "-c", "safe.directory="+filepath.Join(dir, path), "submodule", "--quiet", "update", "--no-fetch", "--checkout", "--", path).CombinedOutput(); err != nil {
+		return fmt.Errorf("git submodule update %s: %w: %s", path, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// InTheWay names a path that commit puts in dir and that exists there without
+// git tracking it, ignored or not: what a move to commit would destroy. ""
+// means none.
+func InTheWay(ctx context.Context, dir, commit string) (string, error) {
+	tracked, err := trackedIn(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	tree, err := OutputOwned(ctx, dir, "ls-tree", "-r", "-z", "--full-tree", commit)
+	if err != nil {
+		return "", fmt.Errorf("git ls-tree %s in %s: %w", commit, dir, err)
+	}
+	for _, entry := range strings.Split(string(tree), "\x00") {
+		meta, p, ok := strings.Cut(entry, "\t")
+		// A submodule's directory may be there, with its own repository in it.
+		if !ok || tracked[p] || strings.HasPrefix(meta, "160000 ") {
+			continue
+		}
+		if hit := untrackedAt(dir, p, tracked); hit != "" {
+			return hit, nil
+		}
+	}
+	return "", nil
+}
+
+// Untracked names a file at or under path in dir that git does not track, ""
+// for none.
+func Untracked(ctx context.Context, dir, path string) (string, error) {
+	tracked, err := trackedIn(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	return untrackedAt(dir, path, tracked), nil
+}
+
+// trackedIn is the set of paths in the index of the checkout at dir.
+func trackedIn(ctx context.Context, dir string) (map[string]bool, error) {
+	index, err := OutputOwned(ctx, dir, "ls-files", "-z")
+	if err != nil {
+		return nil, fmt.Errorf("git ls-files in %s: %w", dir, err)
+	}
+	tracked := map[string]bool{}
+	for _, p := range strings.Split(string(index), "\x00") {
+		tracked[p] = true
+	}
+	return tracked, nil
+}
+
+// untrackedAt is the untracked file a checkout of p under dir would replace:
+// p itself, a file where p needs a directory, or one inside a directory that is
+// where p goes.
+func untrackedAt(dir, p string, tracked map[string]bool) string {
+	for i := range p {
+		if p[i] != '/' {
+			continue
+		}
+		info, err := os.Lstat(filepath.Join(dir, p[:i]))
+		if err != nil || (!info.IsDir() && tracked[p[:i]]) {
+			return "" // git makes the directory, in place of nothing or of a file it tracks
+		}
+		if !info.IsDir() {
+			return p[:i]
+		}
+	}
+	hit := ""
+	_ = filepath.WalkDir(filepath.Join(dir, p), func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil //nolint:nilerr // not there, or unreadable: git says so itself
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err == nil && !d.IsDir() && !tracked[filepath.ToSlash(rel)] {
+			hit = filepath.ToSlash(rel)
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return hit
 }
 
 // Output runs command, bounded by MaxDuration, and returns its stdout. On a
@@ -141,6 +297,20 @@ func Output(ctx context.Context, dir string, args ...string) ([]byte, error) {
 		return nil, err
 	}
 	return cmd.Output()
+}
+
+// OutputOwned is Output in a checkout another account owns: a rollback runs as
+// root, the client bundle belongs to the service user, and git refuses that
+// without being told to trust dir. `fleet update` trusts the same directory for
+// its own git (scripts/lib/git.sh); a rollback may run without the HOME that
+// setting is read from.
+func OutputOwned(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, MaxDuration)
+	defer cancel()
+	if _, err := command(ctx, dir, args...); err != nil {
+		return nil, err
+	}
+	return owned(ctx, dir, args...).Output()
 }
 
 // environ is fleet's environment with clearedEnv removed and set applied.

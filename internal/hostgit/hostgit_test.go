@@ -3,6 +3,7 @@ package hostgit
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -153,5 +154,108 @@ func TestCommandRunsOnlyFleetsSubcommands(t *testing.T) {
 	}
 	if _, err := command(context.Background(), "", "status"); err == nil {
 		t.Error("empty dir: want an error")
+	}
+}
+
+// TestMove: the three ways back, and that a local edit in the way is kept.
+func TestMove(t *testing.T) {
+	repo := fixtureRepo(t)
+	ctx := context.Background()
+	at := func(ref string) string {
+		out, err := Output(ctx, repo, "rev-parse", ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	branch, err := Output(ctx, repo, "symbolic-ref", "--short", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	main, first := strings.TrimSpace(string(branch)), at("HEAD")
+	file := filepath.Join(repo, "moved.txt")
+	if err := os.WriteFile(file, []byte("new\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run(t, repo, "add", "moved.txt")
+	run(t, repo, "commit", "-q", "-m", "second")
+	second := at("HEAD")
+
+	if err := os.WriteFile(file, []byte("edited\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Move(ctx, repo, first, "", true); err == nil {
+		t.Fatal("Move went over a local edit")
+	}
+	if b, _ := os.ReadFile(file); string(b) != "edited\n" || at("HEAD") != second {
+		t.Fatalf("after a refused Move: %q at %s", b, at("HEAD"))
+	}
+	if err := os.WriteFile(file, []byte("new\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Move(ctx, repo, first, "", true); err != nil || at("refs/heads/"+main) != first {
+		t.Fatalf("keepBranch: %v, branch at %s, want %s", err, at("refs/heads/"+main), first)
+	}
+	if err := Move(ctx, repo, second, "", false); err != nil || at("HEAD") != second || at("refs/heads/"+main) != first {
+		t.Fatalf("detach: %v, HEAD %s, branch %s", err, at("HEAD"), at("refs/heads/"+main))
+	}
+	if err := Move(ctx, repo, first, main, false); err != nil || at("HEAD") != first {
+		t.Fatalf("branch: %v, HEAD %s", err, at("HEAD"))
+	}
+	if err := Move(ctx, repo, "--force", "", false); !errors.Is(err, ErrRefused) {
+		t.Fatalf("an option as commit: %v, want ErrRefused", err)
+	}
+}
+
+// A move brings a file git does not track into its way: git replaces an ignored
+// one without a word (`reset --keep`, `checkout`), so Move must not get there.
+func TestMoveKeepsFilesGitDoesNotTrack(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		tracked, mine, ignore, inTheWay string
+	}{
+		"ignored":                  {"local.yaml", "local.yaml", "local.yaml", "local.yaml"},
+		"untracked":                {"local.yaml", "local.yaml", "", "local.yaml"},
+		"a file for a directory":   {"conf/a.yaml", "conf", "conf", "conf"},
+		"a directory for a file":   {"conf", "conf/mine.yaml", "conf", "conf/mine.yaml"},
+		"beside it in a directory": {"conf/a.yaml", "conf/mine.yaml", "conf", ""},
+		"not in the way":           {"local.yaml", "other.yaml", "", ""},
+	} {
+		for _, keepBranch := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s keepBranch=%v", name, keepBranch), func(t *testing.T) {
+				repo := fixtureRepo(t)
+				write(t, filepath.Join(repo, ".gitignore"), tc.ignore+"\n", 0o600)
+				run(t, repo, "add", ".gitignore")
+				run(t, repo, "commit", "-q", "-m", "ignore")
+				if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, tc.tracked)), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				write(t, filepath.Join(repo, tc.tracked), "from git\n", 0o600)
+				run(t, repo, "add", "-f", tc.tracked)
+				run(t, repo, "commit", "-q", "-m", "tracks it")
+				out, err := Output(ctx, repo, "rev-parse", "HEAD")
+				if err != nil {
+					t.Fatal(err)
+				}
+				run(t, repo, "rm", "-q", tc.tracked)
+				run(t, repo, "commit", "-q", "-m", "no longer")
+				mine := filepath.Join(repo, tc.mine)
+				if err := os.MkdirAll(filepath.Dir(mine), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				write(t, mine, "mine\n", 0o600)
+
+				err = Move(ctx, repo, strings.TrimSpace(string(out)), "", keepBranch)
+				if tc.inTheWay == "" && err != nil {
+					t.Errorf("refused: %v", err)
+				}
+				if tc.inTheWay != "" && (err == nil || !strings.Contains(err.Error(), tc.inTheWay+" is not tracked by git there")) {
+					t.Errorf("err = %v, want a refusal that names %s", err, tc.inTheWay)
+				}
+				if b, _ := os.ReadFile(mine); string(b) != "mine\n" {
+					t.Errorf("the file now holds %q", b)
+				}
+			})
+		}
 	}
 }

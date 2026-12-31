@@ -60,3 +60,15 @@ export function readSendOnEnter(): boolean {
 export function writeSendOnEnter(sendOnEnter: boolean): boolean {
   return writePref(SEND_KEY_STORAGE, sendOnEnter ? "enter" : "ctrl+enter");
 }
+
+// Whether clicking a picture or CSV file in a chat opens it in the side panel
+// (docs/SIDE-PANEL.md) rather than downloading it. On unless turned off.
+const FILES_BESIDE_STORAGE = "fleet.sidePanel.files";
+
+export function readFilesOpenBeside(): boolean {
+  return readPref(FILES_BESIDE_STORAGE) !== "off";
+}
+
+export function writeFilesOpenBeside(beside: boolean): boolean {
+  return writePref(FILES_BESIDE_STORAGE, beside ? "on" : "off");
+}

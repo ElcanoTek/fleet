@@ -303,6 +303,7 @@ export function BrowserNotificationsRow() {
             <ul className="mb-0 mt-[0.35rem] list-disc pl-[1.1rem] leading-[1.55]">
               <li>{tr("A task you created finishes.")}</li>
               <li>{tr("An action in one of your chats needs your approval.")}</li>
+              <li>{tr("A reply that took more than two minutes finishes, and you are not looking at that chat.")}</li>
               <li>
                 {tr("Some approved actions finish, or a chat is waiting for you after an approval card is approved, declined, or times out.")}
               </li>

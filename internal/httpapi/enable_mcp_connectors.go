@@ -827,7 +827,7 @@ func (s *Server) stageEnableMCPConnectorsApproval(
 		buf.Emit("tool.approval_required", ev)
 	}
 	if turnStager != nil {
-		turnStager.firePushNotification(tools.EnableMCPConnectorsToolName)
+		turnStager.firePushNotification(approval)
 	}
 	s.announceApproval(approval)
 

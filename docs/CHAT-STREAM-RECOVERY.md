@@ -176,15 +176,79 @@ chain discovered, because two queued inputs can drain in quick succession and
 an unbound attach would take the later turn and replay its answer under the
 earlier one's committed prompt.
 
-Two callers attach **unbound**, and both are deliberate. The queue follower
-looks for whatever ran a queued row, and stands down entirely while recovery
-owns the conversation. And a chase ending with a **deferred direct hand-off**
-takes whatever the server is running: that is a submission the server started
-directly while the chase was busy with another turn, and its id never reaches
-the client, because the direct response's body is cancelled unread. That
-hand-off reloads the canonical transcript before it attaches, so a submission
-that finished in the meantime keeps its prompt and its answer rather than
-being replaced by the next turn.
+The same goes for whoever takes up a reply whose own stream was lost: the
+send's error path, the retry after an evicted stream and the reconnect after a
+dead one all name the turn that reply belongs to. A message sent in that moment
+has a turn of its own by the time they ask.
+
+Four callers attach **unbound**, to whatever is running. The queue follower
+(looking for whatever ran a queued row) and the follower of a settled card
+(`followApprovalResume`) look for a new turn. A return to the tab and
+`followOpenReply` after a reload do have an open reply, and do not know its
+turn: they decline a turn the server names another send for, or whose prompt is
+stored as another row than the one above that reply. All of them stand aside
+while recovery owns the conversation or a hand-off is pending (next section).
+
+## A message sent just as an answer ends
+
+The server finishes a turn a moment before the tab has closed that turn's
+stream. A message sent in that moment goes out as one for the queue
+(`mode: "steer"`, or `"queue"` for a card's answer), and the server, with
+nothing to queue it behind, starts its turn on that very response. Until
+2026-12 the tab then tried to attach once, was refused because the old stream
+still held the conversation, and nobody tried again: the message ran, and the
+open chat showed neither it nor its answer nor its approval card until a
+reload.
+
+The tab now records the turn (`recordDirectHandoff`: its id is on the response,
+`X-Fleet-Turn-Id`) and `performDirectHandoff` puts it on screen as soon as
+nothing else holds the conversation. There is no poll: whatever lets go calls
+it. A stream's end, a chain and a chase do so through `followQueueDrain`, an
+attach that came to nothing through `reattachToConv`. A chain hands over on
+every way out, one that finds its reply settled already included. Until then the
+conversation stays busy, so Stop is offered throughout.
+
+**While a hand-off is pending nobody else attaches.** Only the hand-off knows
+whether an older reply is open or a turn is missing before the running one;
+anybody else (a settled card's follower, a tab return, the retry of an older
+send) would show the running turn without that, or twice. `reattachToConv`
+declines them, and a chase ends and hands over.
+
+- The attach is **bound** to that turn and replays it from its first event, a
+  turn that is already over included: one that failed before it stored its
+  prompt exists nowhere else.
+- When other work may be missing before it (a chase, a queued message this tab
+  has not shown, a second message whose turn the server also started), or the
+  turn can no longer be attached to, the stored transcript is adopted first.
+- Only the newest such turn is pending, because the server starts one directly
+  only once the turn before it is over: the stored transcript shows that one.
+  Newest means sent last. The sends are numbered, so an answer that arrives
+  after a later send's does not take its place.
+- **A turn that failed before it stored its prompt** is in no transcript. When
+  nobody watched it (a later message took its place, the server went on to
+  another turn, or Stop was pressed), `keepUnsentSends` asks what became of the
+  send (`?sent=<input_id>` on the chat read, without its history) and keeps its
+  text as an unsent message with the turn's reason and **Retry**, above the
+  messages sent after it. Those are found by their input or by the row the same
+  answer names, never by their text, which can be in the chat before.
+- A reply the old stream left unfinished is settled first, or the new turn
+  would be written into it.
+- **A stream that never closes** (a half-open connection) is retired:
+  `checkStreamLiveness` runs when the message is sent and on every sweep. The
+  server has already said that the old turn is over, so only the grace window
+  below is waited out, not the silence before it.
+- The browser gateway rebuilds a stream's response headers, so the turn's name
+  arrives only because `ssePassthroughHeaders` lists it
+  (`scripts/check_sse_passthrough_headers_test.go` compares that list with what
+  `internal/httpapi` names). For a response without it the tab asks for the turn
+  by the send's `input_id`, with the same read.
+- **Every hand-off ends**: with its turn on screen, with that turn over, with
+  Stop (which drops it and reads the stored transcript), or with a chat that is
+  gone. The server answers 404 for a chat that was deleted or is no longer
+  shared with this person, and 403 for an account that may read none; the
+  conversation goes idle then, and the text stays as an unsent message. Only a
+  server that cannot be reached is asked again, on the ladder above. A chain that
+  has the conversation goes first, though, and takes a 403 for such a server.
 
 ## Chasing a successor
 
@@ -831,6 +895,17 @@ itself, because a chain must never hang on a grant that is not coming.
   nudge's claim, the fail-open on a refused lock, the parked beat's deadline,
   the chain's report of what its probe learned, or the election-leave in
   `releaseRecovery` each fails a named test.
+
+- `useTurnStream.directHandoff.test.ts` — a message sent just as an answer ends,
+  against a small model of the server: the old stream closes after the hand-off,
+  before it, or never; the chat is switched; a second message follows at once;
+  the turn finishes, or fails before it stored its prompt, before the stream
+  closes; a card's send; Stop; recovery, a chase or another path has the chat;
+  two answers arrive in the other order. `web/e2e/live/message-as-answer-ends.spec.ts`
+  does the same in a real browser by holding back the end of the first stream.
+  `useTurnStream.sendOrder.test.ts` sends three to five messages in random orders
+  from fixed seeds, with lost requests, broken streams and failing turns, and
+  expects each message and each answer on screen once and the chat idle.
 
 - `catchUp.test.ts` and `chat-experience.catchUp.test.tsx` — an idle chat
   catching up: a turn from another device, a deleted turn, a card settled

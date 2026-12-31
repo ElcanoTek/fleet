@@ -639,7 +639,11 @@ Clear the field and the rail returns exactly as you left it.
 
 A row is its title, with at most one status at its right edge, shown only
 when it matters and explained when you hover. The first of these that applies
-is the one shown: a pulsing dot while a reply is being written (in Chat only: the sidebar on other pages does not show it); the days left
+is the one shown: a pulsing dot while a reply is being written (in Chat only: the sidebar on other pages does not show it); an amber dot when
+a card waits for your approval; a check and **Ready**, with the title in bold,
+when a reply finished and you have not looked at it yet (opening the chat
+clears it, on your other devices too; patrol runs and replies that failed or
+that you stopped never set it); the days left
 on a temporary chat that is about to be deleted; a pulse line on a **patrol**
 chat, with the time until its next check (or **Paused**); a green dot on a
 **Multiplayer** chat; a team glyph on a chat
@@ -649,7 +653,8 @@ is kept, not deleted for inactivity. A temporary chat shows nothing until it
 is close to being deleted, and labels are not drawn on rows: a chat's labels
 are in its tooltip and under **Labels** in its menu, and **Filter by label**
 in the Chats menu shows only the chats that carry them. Click a project's
-name to open its home (and expand it); the chevron only folds it. Hovering a
+name to open its home (and expand it); the chevron only folds it. A folded
+project shows the amber dot or **Ready** for the chats inside it. Hovering a
 project shows its menu: **Open project**, **New chat**, **Reorder chats**
 (when it holds two or more of your chats), **Move to the top** and **Set as
 start page**, and, for the owner, **Pin**, **Rename**, **Share…**, **Project
@@ -738,7 +743,9 @@ but not change anything.
 **Settings → General → Browser notifications** turns on alerts in the browser
 you are using, even while the tab is in the background. By default you get one
 when a task you created finishes, when an action in one of your chats needs your
-approval, and, if your account has a usage budget, when new work of yours
+approval, when a reply that took more than two minutes finishes and you are not
+looking at that chat (**✓ Reply finished** and the chat's name; turn it off
+under **Long replies**, just below), and, if your account has a usage budget, when new work of yours
 starts while your spending is past its soft limit (**⚠ Budget alert**: creating
 a task, and with a budget that stops everything also a message, patrol or
 scheduled run; it is checked then, not the moment spending crosses the limit),
@@ -747,10 +754,13 @@ and once when
 something you are not watching. You also get one when
 [a patrol goes wrong](#when-a-patrol-goes-wrong), and
 [Cards that ask for a decision](#6-cards-that-ask-for-a-decision) describes the
-others. The browser asks for permission the first time. An alert shows only a
-short title (the start of the task's prompt and how it went, the action
-waiting on you, or the budget and its window), and for a patrol the reason in
-one of Fleet's own sentences, never the conversation or a result. The switch is per browser and per account, so turn it on in each
+others. The browser asks for permission the first time. An alert about a chat
+names the chat, then the action waiting on you or finished there, so you know
+which one to open; a sealed (Lockdown) chat's name is left out. Other alerts
+show only a short title (the start of the task's prompt and how it went, or the
+budget and its window), and for a patrol the reason in one of Fleet's own
+sentences. No alert shows the conversation or a result. An email draft the
+assistant only shows you sends none. The switch is per browser and per account, so turn it on in each
 browser you want alerts in. A **Viewer** account cannot turn them on: the
 switch is greyed out and the line under it says so (if they were on before the
 account became a Viewer, it can still turn them off). They work in Chrome,
@@ -850,6 +860,8 @@ anything.
 - **Group chats by date** turns the **Today**, **Yesterday**, **This week**
   and **Older** headings in Chats on or off, and **Status on rows** does the
   same for the status at the right of each row.
+- **Ready on finished replies** turns the **Ready** mark on or off, and leaves
+  the other statuses as they are.
 - **Projects you used last first** orders **Projects** by your own latest
   activity. Turn it off for the ones edited last first.
 - **Project chats in Chats too** also lists your chats that are in a project
@@ -968,6 +980,39 @@ The toolbar beneath the message box keeps everyday controls upfront and groups s
 | Send | At the far right. While the assistant is working it becomes **Stop**, with **Answer now** beside it. See [While a turn is running](#while-a-turn-is-running). |
 
 While a chat you picked is still opening (from the sidebar, **New chat** in a project, or **Branch** under a reply), the message box is read-only and its controls are off until that chat is on screen. Anything typed, pasted or dragged in meanwhile is not kept, so nothing goes to the chat you are leaving.
+
+### Side panel
+
+On a computer, one thing from a conversation can stay open beside it while you
+keep talking: an email, a chart, a picture, a CSV file as a table, a PDF, or an
+HTML report or deck.
+
+- **Open it from where it is.** An email preview and a chart have **Open in
+  side panel**; click a picture or a file's name to open it. The chat shows
+  a short line in its place, with **Show here** to put it back. Opening
+  something else replaces what is in the panel.
+- **Find anything again.** **Made here**, beside the chat's name, lists every
+  email, chart and file from the chat, newest first. Click one to open it, or to
+  download it if it cannot be shown.
+- **Ask for changes.** The assistant is told what you have open, so "make the
+  subject shorter" is enough. When it makes a new version, the panel shows it
+  and says **Updated**. If you opened an older email, it stays, with a link to
+  the newer one.
+- **Sending stays on the card.** The panel only shows; **Go to card** takes you
+  to the email's **Send** and **Cancel** buttons.
+- **Make room.** Drag the divider between the chat and the panel, or use
+  **Full screen** (`Esc` leaves it). The width is kept in this browser.
+- **HTML reports and decks run here, cut off from everything else.** They cannot
+  read your chat or reach the internet, so parts they load from elsewhere are
+  missing (the panel says so) and their links do not open. What you change
+  inside a deck here is not saved: ask the assistant, or download it.
+- **Download** is at the top for a file. A long table shows
+  its first 1,000 rows; the download is always the whole file.
+- **Prefer downloading?** Turn off **Settings → General → Open files beside the
+  chat**, and clicking a file downloads it as before. Word, PowerPoint and
+  Excel files always download.
+
+Phones and [Dashboard view](#dashboard-view) have no side panel.
 
 ### Dashboard view
 
@@ -1604,7 +1649,7 @@ after a reload, and it switches to the outcome by itself when the action ends,
 without **Check result**. If you have turned on browser notifications
 (**Settings → General → Browser notifications**), you also get one when
 such an action finishes (**✓ Done**, **✗ Not applied**, or **⚠ May have been applied, please check**,
-named by the card's title), and one when the assistant could not carry on by itself after a card
+with the chat's name and the action), and one when the assistant could not carry on by itself after a card
 was approved, declined or timed out; clicking it opens the conversation, in
 your Chat tab if you have one open (it reloads, so an unsent message there is
 lost) or in a new one. Safari on

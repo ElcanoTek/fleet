@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { railIconClass } from "@/app/shared/ui/railStyles";
 import { Icon } from "../Icon";
 import type { ConversationSummary } from "../chat-experience";
-import { RowStatus, describeRowStatus, type RowStatusInput } from "@/app/shared/sidebar/RowStatus";
+import { RowStatus, describeRowStatus, rowIsUnread, type RowStatusInput } from "@/app/shared/sidebar/RowStatus";
 import { ROW_CLEAR_FOR_ACTIONS, STATUS_YIELDS_TO_ACTIONS } from "./classes";
 import { RenameInput } from "./RenameInput";
 
@@ -153,7 +153,12 @@ export function ChatRow({
           ) : icon ? (
             <Icon name={icon} className={railIconClass(active)} />
           ) : null}
-          <span className="block min-w-0 flex-1 truncate">
+          <span
+            className={[
+              "block min-w-0 flex-1 truncate",
+              showStatus && rowIsUnread(status, now) ? "font-semibold text-[var(--color-text-primary)]" : "",
+            ].join(" ")}
+          >
             {context ? (
               // A long project name leaves room for the title.
               <span className="inline-block max-w-[45%] truncate align-bottom text-[var(--color-text-muted)]">{context}</span>

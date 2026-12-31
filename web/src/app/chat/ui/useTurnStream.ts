@@ -3,6 +3,7 @@ import { t as tr } from "@/app/lib/i18n";
 import { findHeldUploads, uploadFiles } from "@/app/chat/lib/attachmentUpload";
 import { isNotRunResult } from "@/app/shared/lib/notRun";
 import { isSessionExpired, notifySessionExpired, SessionExpiredError } from "@/app/shared/sessionExpiry";
+import type { OpenItem } from "./sidepanel/model";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -60,6 +61,7 @@ import {
   unsentEnd,
   withSentRows,
   withTurnLast,
+  withUnsentSend,
   type RunningTurn,
 } from "./tabOnly";
 import {
@@ -362,6 +364,32 @@ type TurnOutcomeProbe =
 // that dies before that frame still leaves an id the recovery chain can probe.
 const conversationIdHeader = "X-Fleet-Conversation-Id";
 
+// The response header naming the turn a POST /chat response streams.
+const turnIdHeader = "X-Fleet-Turn-Id";
+
+// A send this tab took for a queued one and the server started directly.
+type DirectSend = {
+  // The place it was sent in (sendOrderRef), which need not be the place its
+  // answer came in.
+  order: number;
+  // Its input_id.
+  id: string;
+  text: string;
+  // "" until the server has named it (showDirectTurn).
+  turnID: string;
+  // Its turn is over and was not watched here (keepUnsentSends).
+  missed?: boolean;
+};
+
+// Such a send whose turn is not on screen yet (performDirectHandoff).
+type DirectHandoff = {
+  send: DirectSend;
+  // Other work may be missing before it, so the database is read first.
+  reload: boolean;
+  running?: boolean;
+  timer?: number;
+};
+
 // answersOurSubmission compares the submission id /inflight reported against
 // the one this client sent. `null` = no evidence either way (one side is
 // silent — an older server, a turn nobody's submission named). Only an
@@ -620,6 +648,8 @@ export interface TurnStreamDeps {
    * view:"dashboard" so the agent can tell which card "this chart" is.
    */
   dashboardBoard?: { title: string; card_id: string; panel?: string; pinned?: boolean }[];
+  /** What is open in the side panel (docs/SIDE-PANEL.md), sent as `open_item`. */
+  openItem?: OpenItem;
   // Per-conversation message store + assorted component callbacks.
   setConvMessages: (
     convId: string,
@@ -769,7 +799,7 @@ export interface UseTurnStream {
   cancelRecovery: (convId: string) => void;
   // Resolves true when this call attached to a turn and pumped its stream
   // (so the caller knows the conversation was, and may still be, ours).
-  reattachToConv: (convId: string, expectTurnID?: string, ownReplyOnly?: boolean) => Promise<boolean>;
+  reattachToConv: (convId: string, expectTurnID?: string, how?: { ownReplyOnly?: boolean }) => Promise<boolean>;
   // Finds an owner for a reply left in progress with none, and otherwise
   // follows whatever turn is running.
   followOpenReply: (convId: string) => Promise<void>;
@@ -944,6 +974,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     pendingLockdown,
     dashboardView,
     dashboardBoard,
+    openItem,
     userEmail,
     modelError,
     markConvStreaming,
@@ -1076,20 +1107,23 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   // both before recovery starts and while a chase (unattached, and about to
   // use the slot) is running, so a load spanning exactly that handover saw no
   // change at all (#1584).
-  // Conversations whose submission the server started DIRECTLY while a chase
-  // was busy with a different turn. The chase is bound to the turn it
-  // discovered, so it will not attach ours, and the queue follower has
-  // nothing to find because ours is running rather than queued. The chase
-  // hands over to it on the way out instead (#1584).
-  //
-  // The value is the submitted TEXT, because the hand-off has to know when
-  // that submission has actually reached the canonical transcript: the server
-  // registers a turn before its user row is committed, so a reload can
-  // succeed and still hold only the predecessor. Clearing the hand-off there
-  // would let a later turn be attached over a transcript missing ours.
-  const pendingDirectHandoffRef = useRef<Map<string, string>>(
-    new Map<string, string>(),
+  // Conversations whose submission the server started DIRECTLY while this tab
+  // still had the conversation in other hands: the previous turn's stream was
+  // closing, or a chase was busy with a different turn (#1584). Neither will
+  // show ours, and the queue follower has nothing to find because ours is
+  // running rather than queued. Whoever holds the conversation hands over to
+  // it on the way out instead (performDirectHandoff). An entry goes when its
+  // turn is attached (reattachToConv), when the database has shown it, or on
+  // Stop. Only the newest is kept: the server starts a turn directly only once
+  // the one before it is over, so a reload shows the older ones, but for one
+  // that failed before it stored its prompt (keepUnsentSends).
+  const pendingDirectHandoffRef = useRef<Map<string, DirectHandoff>>(
+    new Map<string, DirectHandoff>(),
   );
+  // The sends of a chat the server started directly, in the order they were
+  // sent: the newest, and the ones keepUnsentSends has yet to ask about.
+  const directSendsRef = useRef(new Map<string, DirectSend[]>());
+  const sendOrderRef = useRef(0);
   const recoveryEpochRef = useRef<Map<string, number>>(
     new Map<string, number>(),
   );
@@ -1394,6 +1428,30 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     }
   };
 
+  // askAfterSends asks what became of direct sends: one chat read without its
+  // history. "gone" is a chat that is not there or not ours any more (404), or
+  // an account that may not read any (403): asking again would never end.
+  // undefined is a read that could not be made.
+  const askAfterSends = async (
+    convId: string,
+    sends: readonly DirectSend[],
+  ): Promise<SentInputs | "gone" | undefined> => {
+    const url = conversationApiUrl(convId, "?omit_history=1");
+    if (!url) return "gone";
+    try {
+      const res = await fetch(askingAfterSends(url, sends.map((send) => ({ sentAs: send.id }))), {
+        cache: "no-store",
+        signal: recoveryRequestSignal(),
+      });
+      if (res.status === 401) notifySessionExpired();
+      if (res.status === 404 || res.status === 403) return "gone";
+      if (!res.ok) return undefined;
+      return parseSentInputs(((await res.json()) as { sent?: unknown }).sent);
+    } catch {
+      return undefined;
+    }
+  };
+
   // probeInflightTurn asks the server whether the conversation's turn is still
   // running (or finished within the SSE retain window). Like
   // reconcileFromPersisted it separates "the server said" from "we could not
@@ -1675,77 +1733,185 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   const chasingSuccessor = (convId: string): boolean =>
     recoveryChaseRef.current.has(convId);
 
-  // handOffAfterChase is what a chase does on its way out. Normally that is
-  // the queue follower, whose start this chase displaced; when a submission
-  // was started directly while the chase was busy, it is that turn instead,
-  // because nothing else will ever put it on screen.
-  const handOffAfterChase = (convId: string): void => {
-    if (recoveryUnmountedRef.current) return;
-    if (!pendingDirectHandoffRef.current.has(convId)) {
-      void followQueueDrain(convId);
+  // recordDirectHandoff notes a turn the server started directly for a send,
+  // for performDirectHandoff to put on screen.
+  const recordDirectHandoff = (convId: string, send: DirectSend): void => {
+    const sends = [...(directSendsRef.current.get(convId) ?? []), send].sort((a, b) => a.order - b.order);
+    directSendsRef.current.set(convId, sends);
+    const earlier = pendingDirectHandoffRef.current.get(convId);
+    if (sends.at(-1) !== send) {
+      // Its answer came after a later send's, so its turn is over: the database
+      // has it, or nobody.
+      send.missed = true;
+      if (earlier) earlier.reload = true;
+      else void keepUnsentSends(convId);
+      void followQueueDrain(convId, { unseen: true });
       return;
     }
-    // The hand-off is recovery work until it lands: a turn IS running on the
-    // server, so the conversation stays busy rather than offering Send —
-    // endSuccessorChase has just idled it — and isRecoveringConv covers it,
-    // so the tab-return handler's generic unbound reattach cannot take a
-    // later turn before ours is adopted.
-    markConvStreaming(convId);
-    void performDirectHandoff(convId, 0);
+    if (earlier) {
+      earlier.send.missed = true;
+      window.clearTimeout(earlier.timer);
+    }
+    pendingDirectHandoffRef.current.set(convId, {
+      send,
+      reload: earlier !== undefined || recoveryOwns(convId) || chasingSuccessor(convId) || owedUnseenRef.current.has(convId),
+    });
+    bumpRecoveryEpoch(convId);
+  };
+
+  // keepUnsentSends asks what became of the direct sends whose turns were not
+  // watched here. The database shows a stored one. A turn that failed before it
+  // stored its prompt left the person's text nowhere, so the text stays in this
+  // tab as any failed send does: an unsent message, with the reason and Retry
+  // (tabOnly.ts).
+  const keepUnsentSends = async (convId: string, attempt = 0): Promise<void> => {
+    const asked = directSendsRef.current.get(convId) ?? [];
+    const missed = asked.filter((send) => send.missed);
+    const found = missed.length > 0 ? await askAfterSends(convId, asked) : undefined;
+    let again = false;
+    for (const send of missed) {
+      if (recoveryUnmountedRef.current) return;
+      const input = found === "gone" ? undefined : found?.get(send.id);
+      const landed = found === undefined || input ? inputOutcome(input?.state) : "no";
+      if (landed === "no") {
+        const outcome = await fetchTurnOutcome(convId, send.turnID);
+        if (recoveryUnmountedRef.current) return;
+        if (outcome.kind === "unreachable" && found !== "gone") {
+          again = true;
+          continue;
+        }
+        const promptId = allocMessageIds(2);
+        const reply: Message = { id: promptId + 1, role: "assistant", content: "", state: "thinking", madeHere: true };
+        const ended = outcome.kind === "answer" && (outcome.state === "failed" || outcome.state === "cancelled");
+        const later = (directSendsRef.current.get(convId) ?? [])
+          .filter((s) => s.order > send.order)
+          .map(({ id }) => ({ id, row: found === "gone" ? undefined : found?.get(id)?.messageId }));
+        setConvMessages(convId, (current) =>
+          withUnsentSend(
+            current,
+            { id: promptId, role: "user", content: send.text, sentAs: send.id, notSent: true, state: "done" },
+            ended ? applyTurnOutcome(reply, outcome) : cutOff(reply),
+            later,
+          ),
+        );
+      } else if (landed !== "yes") {
+        again = true;
+        continue;
+      }
+      send.missed = false;
+    }
+    if (recoveryUnmountedRef.current) return;
+    const sends = directSendsRef.current.get(convId) ?? [];
+    directSendsRef.current.set(convId, sends.filter((s) => s.missed || s === sends.at(-1)));
+    if (again) window.setTimeout(() => void keepUnsentSends(convId, attempt + 1), recoveryDelayFor(attempt));
+  };
+
+  const dropDirectHandoff = (convId: string): boolean => {
+    window.clearTimeout(pendingDirectHandoffRef.current.get(convId)?.timer);
+    if (!pendingDirectHandoffRef.current.delete(convId)) return false;
+    bumpRecoveryEpoch(convId);
+    return true;
   };
 
   // performDirectHandoff puts a submission the server started directly on
-  // screen once the chase that displaced it has ended.
+  // screen once nothing else holds the conversation. Everything that lets go of
+  // a conversation ends here: a stream and a chain or chase through
+  // followQueueDrain, an attach that came to nothing through reattachToConv.
+  // So while one of them has it, this only returns.
   //
-  // It adopts the database BEFORE it follows anything. That submission can
-  // itself have finished while the chase was winding down, with a further
-  // queued turn starting behind it, and attaching that later turn over a
-  // transcript predating ours would drop our prompt and our answer.
-  //
-  // Adoption rather than a turn id, because the id is not knowable here: the
-  // direct response's body is cancelled unread — nobody at that call site is
-  // set up to consume a stream — so its turn.started never reaches us.
-  //
-  // The hand-off stays pending until that adoption actually lands. The reload
-  // is bounded and can also reject, and following the newest turn over either
-  // outcome is the mistake above; exiting instead would leave the submission
-  // with no stream at all.
+  // The hand-off is recovery work until it lands: a turn IS running on the
+  // server, so the conversation stays busy rather than offering Send, and
+  // isRecoveringConv covers it, so the tab-return handler's generic unbound
+  // reattach cannot take a later turn before ours is shown. It comes back on
+  // the recovery ladder until then; Stop ends it by dropping the record, and so
+  // does a chat that is gone. Only a server that cannot be asked keeps it.
   const performDirectHandoff = async (
     convId: string,
     attempt: number,
   ): Promise<void> => {
-    if (recoveryUnmountedRef.current) return;
-    // Stop drops the hand-off, which is also how this retry ends.
-    if (!pendingDirectHandoffRef.current.has(convId)) return;
-    let adopted: "adopted" | "unreachable" = "unreachable";
+    const handoff = pendingDirectHandoffRef.current.get(convId);
+    if (!handoff || handoff.running || recoveryUnmountedRef.current) return;
+    if (recoveryOwns(convId) || chasingSuccessor(convId)) return;
+    if (attachedConvIdsRef.current.has(convId) || reattachInFlightRef.current.has(convId)) return;
+    window.clearTimeout(handoff.timer);
+    handoff.running = true;
+    markConvStreaming(convId);
+    let shown = false;
     try {
-      adopted = await reloadCanonical(convId);
+      shown = await showDirectTurn(convId, handoff);
     } catch {
-      adopted = "unreachable";
+      // Could not be read: come back.
     }
     if (recoveryUnmountedRef.current) return;
-    if (!pendingDirectHandoffRef.current.has(convId)) return;
-    // A successful reload is not proof that OUR submission is in it. The
-    // server registers a turn before committing its user row, so the
-    // transcript can still end at the predecessor; clearing the hand-off
-    // there would let a later turn be attached over a transcript missing
-    // ours. Wait until our prompt is the newest question on record.
-    const submitted = pendingDirectHandoffRef.current.get(convId);
-    const local = messagesByConvRef.current.get(convId) ?? [];
-    // An unsent message can stand below it and has no row, ever.
-    const lastAsked = local.findLast((m) => m.role === "user" && m.dbId !== undefined);
-    const landed = lastAsked?.content === submitted;
-    if (adopted !== "adopted" || !landed) {
-      window.setTimeout(() => {
+    if (pendingDirectHandoffRef.current.get(convId) !== handoff) return;
+    const gone = !shown && (await askAfterSends(convId, [handoff.send])) === "gone";
+    handoff.running = false;
+    if (recoveryUnmountedRef.current) return;
+    if (pendingDirectHandoffRef.current.get(convId) !== handoff) return;
+    if (!shown && !gone) {
+      handoff.timer = window.setTimeout(() => {
         void performDirectHandoff(convId, attempt + 1);
       }, recoveryDelayFor(attempt));
       return;
     }
-    pendingDirectHandoffRef.current.delete(convId);
-    bumpRecoveryEpoch(convId);
+    dropDirectHandoff(convId);
+    handoff.send.missed = true;
+    void keepUnsentSends(convId);
+    if (gone) {
+      if (!recoveryOwns(convId)) markConvIdle(convId);
+      return;
+    }
     // Then take whatever is running, which is the newest turn. It inherits
     // the busy flag the hand-off has been holding.
     void followSuccessor(convId, 0);
+  };
+
+  // showDirectTurn attaches to the hand-off's turn, which takes the record off
+  // (reattachToConv), or answers true once the database has shown that turn.
+  //
+  // The attach is bound to the turn the response named. When other work may be
+  // missing before it, or the turn cannot be attached (it is over and the
+  // server went on, a request was lost), the database is adopted first: a
+  // later turn attached over a transcript predating ours would drop our prompt
+  // and our answer.
+  const showDirectTurn = async (convId: string, handoff: DirectHandoff): Promise<boolean> => {
+    const { send } = handoff;
+    const superseded = () =>
+      recoveryUnmountedRef.current ||
+      pendingDirectHandoffRef.current.get(convId) !== handoff ||
+      attachedConvIdsRef.current.has(convId);
+    // A reply the previous stream left open is that turn's, and an attach
+    // would write ours into it. Its turn is over, so it can be settled; if the
+    // server cannot be asked, the chain has it now and hands over at its end.
+    const open = lastUnsettledAssistant(convId);
+    if (open) {
+      await settleStreamedSlot(convId, open.assistantId, open.gap, 0, true);
+      if (superseded() || recoveryOwns(convId)) return false;
+    }
+    let over = false;
+    // A response can come without the turn's name (a proxy that drops the
+    // header). The send's own record has it, unless its turn never got one.
+    if (!send.turnID) {
+      const found = await askAfterSends(convId, [send]);
+      if (found === undefined || found === "gone" || superseded()) return false;
+      const input = found.get(send.id);
+      send.turnID = input?.turnId ?? "";
+      over = !input || ["yes", "no"].includes(inputOutcome(input.state));
+    }
+    const { turnID } = send;
+    if (turnID && !handoff.reload && (await reattachToConv(convId, turnID, { handoff: true }))) return false;
+    if (superseded()) return false;
+    if (turnID) {
+      const probe = await probeInflightTurn(convId);
+      if (probe.kind === "unreachable" || superseded()) return false;
+      over = !(probe.inflight && probe.turnID === turnID);
+    }
+    if ((await reloadCanonical(convId)) !== "adopted" || superseded()) return false;
+    handoff.reload = false;
+    // Still running, or over with something only its events tell: a turn can
+    // fail before it stores its prompt.
+    if (turnID && (await reattachToConv(convId, turnID, { handoff: true }))) return false;
+    return over;
   };
 
   // endSuccessorChase drops the chase and frees the conversation it was
@@ -1855,7 +2021,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       endSuccessorChase(convId);
       // Same reason as above: the follower this stream's end already tried to
       // start was turned away by the chase that is only now ending.
-      handOffAfterChase(convId);
+      void followQueueDrain(convId);
       return;
     }
     if (recoveryUnmountedRef.current || !stillMine()) return;
@@ -1863,6 +2029,15 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       endSuccessorChase(convId);
       return;
     }
+    // A direct send's turn is the newest, and only its hand-off may attach. It
+    // reads the database first, which has the turn this chase was for.
+    if (pendingDirectHandoffRef.current.has(convId)) {
+      endSuccessorChase(convId);
+      void followQueueDrain(convId);
+      return;
+    }
+    // An attach that failed to connect idled the conversation on its way out.
+    markConvStreaming(convId);
     // A reattach fails for two very different reasons and only the server can
     // tell them apart: the connectivity flap that started all this, or a
     // successor that finished and whose retained buffer has since expired.
@@ -1937,7 +2112,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         // this turn's end tried to start was turned away while the chase
         // still owned the conversation, and the reload above deliberately
         // suppresses loadConversation's own trailing attach.
-        handOffAfterChase(convId);
+        void followQueueDrain(convId);
       }
       if (persisted === "adopted") {
         // The answer came from the database, so no turn is running: the
@@ -1950,7 +2125,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         // A further queued input may still be waiting, and the hand-off that
         // this turn's end already attempted was turned away by the chase that
         // is only now ending.
-        handOffAfterChase(convId);
+        void followQueueDrain(convId);
         return;
       }
     }
@@ -2016,7 +2191,9 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           recoveryOwnedRef.current.get(convId)?.gen !== gen;
         if (recoveryUnmountedRef.current) return;
         if (!slotNeedsSettling(convId, assistantId, gap)) {
+          // Settled meanwhile, by a send that found its reply open, say.
           releaseRecovery(convId);
+          void followQueueDrain(convId);
           return;
         }
         if (attachedConvIdsRef.current.has(convId)) {
@@ -2237,7 +2414,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       return;
     }
     const owned = recoveryOwnedRef.current.get(convId);
-    if (!owned) return;
+    if (!owned) {
+      void performDirectHandoff(convId, 0);
+      return;
+    }
     const timer = recoveryRetriesRef.current.get(convId);
     if (timer !== undefined) {
       window.clearTimeout(timer);
@@ -2274,7 +2454,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   // Called after every reload, whatever asked for it (tabOnly.ts). Only for a
   // reply in progress: a stored one can be empty, or a mere notice, and is over.
   const followOpenReply = async (convId: string): Promise<void> => {
-    await reattachToConv(convId, undefined, true);
+    await reattachToConv(convId, undefined, { ownReplyOnly: true });
     if (lastUnsettledAssistant(convId)?.gap === false) armRecoveryForUnsettled(convId);
   };
 
@@ -2299,15 +2479,17 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // local to settle, and the successor's prompt and its cancelled outcome
     // exist only in the database. Ending the chase here would leave no path
     // that repairs that until a manual reload, so adopt it on the way out.
-    const needsCanonical = chasing && chasedSlot === null;
+    // The same goes for a hand-off: its turn is not on screen at all.
+    const needsCanonical = pendingHandoff || (chasing && chasedSlot === null);
     // Dropping the chase is what stops it re-marking the conversation busy,
     // reattaching after the cancellation, or polling for ever once the
     // cancelled turn's buffer expires.
     // The user has stopped waiting for this conversation, so a hand-off
     // recorded for it is dropped rather than performed. That also ends its
     // retry, which checks the record before every step.
-    if (pendingDirectHandoffRef.current.delete(convId))
-      bumpRecoveryEpoch(convId);
+    const unwatched = pendingDirectHandoffRef.current.get(convId)?.send;
+    if (unwatched) unwatched.missed = true;
+    dropDirectHandoff(convId);
     endSuccessorChase(convId);
     if (owned) releaseRecovery(convId);
     // releaseRecovery leaves the election for an owned chain; a conversation
@@ -2338,10 +2520,12 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     attachedConvIdsRef.current.delete(convId);
     markConvIdle(convId);
     if (needsCanonical) {
-      void reloadCanonical(convId).catch(() => {
-        // Best effort: the user has stopped waiting, so a transcript we
-        // cannot fetch is not worth holding the conversation busy for.
-      });
+      void reloadCanonical(convId)
+        .catch(() => {
+          // Best effort: the user has stopped waiting, so a transcript we
+          // cannot fetch is not worth holding the conversation busy for.
+        })
+        .then(() => keepUnsentSends(convId));
     }
   };
 
@@ -2375,6 +2559,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         if (chase.timer !== undefined) window.clearTimeout(chase.timer);
       }
       chases.clear();
+      for (const handoff of pending.values()) window.clearTimeout(handoff.timer);
       pending.clear();
       for (const timer of timers.values()) {
         window.clearTimeout(timer);
@@ -3653,10 +3838,15 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   const reattachToConv = async (
     convId: string,
     expectTurnID?: string,
-    // Do not write a turn into an open reply whose prompt is not known to be
-    // stored, unless the server names that prompt's submission: it may be the
-    // turn before, which the server still remembers. The chain finds out.
-    ownReplyOnly = false,
+    // ownReplyOnly: do not write a turn into an open reply whose prompt is not
+    // known to be stored, unless the server names that prompt's submission: it
+    // may be the turn before, which the server still remembers. The chain finds
+    // out.
+    // handoff: the pending direct hand-off attaches to its turn. While there is
+    // one nobody else may attach: only the hand-off knows whether an older
+    // reply is open or a turn is missing before the running one, and anybody
+    // else would show the running turn without that.
+    { ownReplyOnly = false, handoff = false } = {},
   ): Promise<boolean> => {
     if (attachedConvIdsRef.current.has(convId)) return false;
     if (reattachInFlightRef.current.has(convId)) return false;
@@ -3749,7 +3939,12 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         row: info.prompt_id ?? (info.history_mark ? 0 : undefined),
         sentAs: info.submission_id,
       };
-      if (info.turn_id) {
+      const pending = pendingDirectHandoffRef.current.get(convId);
+      if (handoff ? pending?.send.turnID !== expectTurnID : pending) return false;
+      // The hand-off's turn can be over already, and its retained events are
+      // then all there is to show of it if it failed before it stored its
+      // prompt.
+      if (info.turn_id && !handoff) {
         const alreadyStreamedThisTurn =
           currentTurnIdByConvRef.current.get(convId) === info.turn_id &&
           (lastEventIdByConvRef.current.get(convId) ?? 0) > 0;
@@ -3780,6 +3975,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       const open = ownReplyOnly ? lastUnsettledAssistant(convId) : null;
       const ask = open && !open.gap ? promptOf(convId, open.assistantId) : undefined;
       if (ask?.sentAs && ask.dbId === undefined && ask.sentAs !== info.submission_id) return false;
+      // Nor into the reply to a prompt stored as another row than this turn's.
+      if (ask?.dbId !== undefined && running.row !== undefined && ask.dbId !== running.row) return false;
 
       // Align the idempotency baseline with the turn we're reattaching
       // to. If the server reports a turn_id we've never seen, this
@@ -3827,6 +4024,12 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       const qs = info.turn_id
         ? `?turn_id=${encodeURIComponent(info.turn_id)}`
         : "";
+      // A hand-off whose events cannot be had is as it was: not shown yet.
+      const stillOwed = (): boolean => {
+        if (!handoff || slot !== undefined) return false;
+        setConvMessages(convId, (curr) => curr.filter((m) => m.id !== assistantId));
+        return true;
+      };
       // Registered like a live turn's controller so unmount cleanup closes
       // this socket too — without it every /chat visit during a long turn
       // opened another reader that outlived the tree it patched.
@@ -3867,8 +4070,9 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           // composer and routes every next submit down the queue path
           // against a turn that no longer exists, until a full reload.
           attachedConvIdsRef.current.delete(convId);
-          markConvIdle(convId);
           abortControllersRef.current.delete(convId);
+          if (stillOwed()) return false;
+          markConvIdle(convId);
           // The slot was created before this request, so a proxy's 502 or a
           // server bounce strands a thinking bubble exactly as a blackholed
           // connect does. The generic callers own no chain and the watchdog
@@ -3880,12 +4084,19 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         const neverConnected = !connected;
         window.clearTimeout(connectTimer);
         attachedConvIdsRef.current.delete(convId);
-        markConvIdle(convId);
         abortControllersRef.current.delete(convId);
+        if (stillOwed()) return false;
+        markConvIdle(convId);
         // The slot was created before this fetch, so a connect that never
         // established leaves a thinking bubble with nothing behind it.
         if (neverConnected) armRecoveryForUnsettled(convId);
         throw err;
+      }
+
+      // A later send can have taken the hand-off over meanwhile.
+      if (handoff && pendingDirectHandoffRef.current.get(convId) === pending) {
+        dropDirectHandoff(convId);
+        void keepUnsentSends(convId);
       }
 
       const ctx = {
@@ -3953,7 +4164,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           if (
             wasAttached &&
             !recoveryOwns(convId) &&
-            !chasingSuccessor(convId)
+            !chasingSuccessor(convId) &&
+            !pendingDirectHandoffRef.current.has(convId)
           ) {
             markConvIdle(convId);
           }
@@ -3968,7 +4180,13 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       if (ctx.evicted) {
         // Outside the finally so the in-flight guard (cleared by our caller's
         // finally) is released before the retry fires.
-        setTimeout(() => void reattachToConv(convId), 150);
+        setTimeout(() => {
+          void reattachToConv(convId, info.turn_id).then((resumed) => {
+            // Its probe was lost, or that turn is over and the next one runs:
+            // the reply is open with nobody on it.
+            if (!resumed) armRecoveryForUnsettled(convId);
+          });
+        }, 150);
       }
       return true;
     } catch {
@@ -3987,6 +4205,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       return false;
     } finally {
       reattachInFlightRef.current.delete(convId);
+      // A hand-off recorded while this attach was under way.
+      void performDirectHandoff(convId, 0);
     }
   };
 
@@ -4029,6 +4249,13 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // follow that chain runs (owedUnseenRef): it does not know of it.
     if (recoveryOwns(convId) || chasingSuccessor(convId)) {
       if (opts?.unseen === true) owedUnseenRef.current.add(convId);
+      return;
+    }
+    // A send whose turn runs already, not in any queue, goes on screen first;
+    // that turn's end follows the queue.
+    if (pendingDirectHandoffRef.current.has(convId)) {
+      if (opts?.unseen === true) owedUnseenRef.current.add(convId);
+      void performDirectHandoff(convId, 0);
       return;
     }
     if (queueFollowInFlightRef.current.has(convId)) {
@@ -4170,6 +4397,9 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       return;
     }
     resumeFollowDeadlineRef.current.set(convId, deadline);
+    // The turn on screen when the card was settled: its stream may still be
+    // closing, and it is not the one looked for.
+    const settledIn = currentTurnIdByConvRef.current.get(convId);
     let attached = false;
     try {
       for (let attempt = 0; ; attempt++) {
@@ -4181,7 +4411,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         if (nowMs() + delay > until) break;
         await new Promise((resolve) => window.setTimeout(resolve, delay));
         if (recoveryUnmountedRef.current) return;
-        if (attachedConvIdsRef.current.has(convId)) return;
+        if (attachedConvIdsRef.current.has(convId)) {
+          if (currentTurnIdByConvRef.current.get(convId) !== settledIn) return;
+          continue;
+        }
         if (recoveryOwns(convId) || chasingSuccessor(convId)) return;
         if (typeof document !== "undefined" && document.visibilityState !== "visible") continue;
         if (await reattachToConv(convId)) {
@@ -4275,6 +4508,34 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     }
   };
 
+  // retireOutlivedStream is the check for a conversation whose next turn waits
+  // for the attached stream to close (performDirectHandoff). The server started
+  // that turn, so the attached one is over there and its reply usually reads as
+  // finished here, which the test below would call idle: a half-open connection
+  // would hide the new turn until the idle timeout. What is left to find out is
+  // whether bytes are still on their way, so the socket gets the same grace
+  // window. A stream on a turn that does run (a later one another path attached
+  // to) is left alone.
+  const retireOutlivedStream = async (
+    convId: string,
+  ): Promise<"idle" | "healthy" | "reconnected"> => {
+    const pulse = streamPulseRef.current.get(convId)?.seq;
+    livenessInFlightRef.current.add(convId);
+    try {
+      const probe = await probeInflightTurn(convId);
+      if (probe.kind === "unreachable") return "healthy";
+      if (probe.inflight && probe.turnID === currentTurnIdByConvRef.current.get(convId)) return "healthy";
+      await delay(streamLivenessGraceMs);
+      if (recoveryUnmountedRef.current || !attachedConvIdsRef.current.has(convId)) return "idle";
+      if (streamPulseRef.current.get(convId)?.seq !== pulse) return "healthy";
+      await supersedeStream(convId, abortControllersRef.current.get(convId) ?? null);
+      void performDirectHandoff(convId, 0);
+      return "reconnected";
+    } finally {
+      livenessInFlightRef.current.delete(convId);
+    }
+  };
+
   // checkStreamLiveness is the single entry point for the tab-return listener
   // and the watchdog interval. `force` skips the silence gate: an explicit
   // return to the tab is always worth a probe, whereas the periodic watchdog
@@ -4293,6 +4554,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     if (isPendingKey(convId)) return "idle";
     if (!attachedConvIdsRef.current.has(convId)) return "idle";
     if (livenessInFlightRef.current.has(convId)) return "idle";
+    if (pendingDirectHandoffRef.current.has(convId)) return retireOutlivedStream(convId);
     const local = messagesByConvRef.current.get(convId) ?? [];
     const last = local[local.length - 1];
     if (!last || last.role !== "assistant") return "idle";
@@ -4421,7 +4683,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       // reuses the mid-flight slot and replays from our last applied event id,
       // so the partial answer on screen is kept and nothing is rendered twice.
       await supersedeStream(convId, doomed);
-      await reattachToConv(convId);
+      const turnID = currentTurnIdByConvRef.current.get(convId);
+      if (!(await reattachToConv(convId, turnID || undefined))) armRecoveryForUnsettled(convId);
       return "reconnected";
     } finally {
       livenessInFlightRef.current.delete(convId);
@@ -5228,6 +5491,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       // This submission's identity (#1592), stored on the queue row: if the
       // response is lost, the queue snapshot is how we learn it was taken.
       const queueSubmissionId = sendId;
+      const order = ++sendOrderRef.current;
       // What the acknowledgement says of the send (inputOutcome): a resend's
       // replay can report one that already settled.
       let queuedOutcome: ReturnType<typeof inputOutcome> = "queued";
@@ -5245,6 +5509,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
             // card's answer keeps its own turn (docs/INPUT-QUEUE.md).
             mode: fromCard ? "queue" : "steer",
             ...(dashboardView ? { view: "dashboard", board: dashboardBoard ?? [] } : {}),
+            ...(openItem ? { open_item: openItem } : {}),
           }),
         });
         if (res.status === 401) {
@@ -5284,6 +5549,18 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           // normally). Cancelling this body is safe: the turn deliberately
           // outlives its originating request (server.go startTurn).
           void res.body?.cancel().catch(() => {});
+          // Another path is on this turn already.
+          const turnID = res.headers.get(turnIdHeader)?.trim() ?? "";
+          if (turnID && attachedConvIdsRef.current.has(convId) && currentTurnIdByConvRef.current.get(convId) === turnID)
+            return true;
+          // Usually the previous turn's stream is still closing here, or a
+          // chase is running, BOUND to a turn that is not this one. An attach
+          // is refused then, and neither will show our turn: the queue
+          // follower each starts on the way out finds nothing, because our
+          // turn is running rather than queued. So the turn is recorded, and
+          // shown now or when the conversation is let go. Before anything is
+          // awaited: until it is, any attach may take the turn.
+          recordDirectHandoff(convId, { order, id: sendId, text: value, turnID });
           // The busy flag was stale because the predecessor had already
           // finished — and if recovery still owns that predecessor's slot it
           // is mid-flight on screen, which makes it the slot an unbound
@@ -5304,8 +5581,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
             // settleStreamedSlot re-arms the chain when Postgres itself was
             // unreachable: the predecessor's outcome is still UNKNOWN, so
             // releasing here would throw that chain away and let the attach
-            // below reuse its slot. Leave it to the chain, which chases this
-            // new turn itself once it settles.
+            // below reuse its slot. The chain keeps the conversation, and the
+            // hand-off runs once it settles.
             //
             // Judged by the GENERATION, not by the presence of a timer: a
             // chain waiting for its next tick always has one, so testing for
@@ -5316,20 +5593,9 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
             if (after && after.gen !== owned.gen) return true;
             releaseRecovery(convId);
           }
-          // A chase is running, and it is BOUND to the turn it discovered —
-          // which is not this one. Racing it for the same slot is wrong, and
-          // so is assuming it will pick our turn up: it will not, and the
-          // queue follower it starts on the way out finds nothing, because
-          // our turn is running rather than queued. Record the hand-off and
-          // let the chase perform it when it ends.
-          if (chasingSuccessor(convId)) {
-            if (!pendingDirectHandoffRef.current.has(convId)) {
-              pendingDirectHandoffRef.current.set(convId, value);
-              bumpRecoveryEpoch(convId);
-            }
-            return true;
-          }
-          await reattachToConv(convId);
+          // A stream that never closes would never let go.
+          void checkStreamLiveness(convId);
+          await performDirectHandoff(convId, 0);
           return true;
         }
       } catch {
@@ -5354,6 +5620,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           noteHeld(convId);
           const w = cardWatch(convId);
           if (w) watchHeldSend(queueSubmissionId, w, landed === "unknown");
+          // Its turn may be running already, with this tab on another stream.
+          if (landed === "queued") void followQueueDrain(convId, { unseen: true });
           return true;
         }
         restoreComposer();
@@ -5530,6 +5798,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       body.view = "dashboard";
       body.board = dashboardBoard ?? [];
     }
+    if (openItem) body.open_item = openItem;
     if (uploadedAttachments.length > 0) {
       body.attachments = uploadedAttachments;
     }
@@ -5679,11 +5948,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         // User clicked Stop. Mark the turn cancelled — the server's
         // turn.cancelled event may or may not reach us before the socket
         // closes, so we set the flag defensively on the client side too.
-        patchAssistantMessage(target, assistantId, (m) => ({
-          ...m,
-          state: "done",
-          cancelled: true,
-        }));
+        // A reply that had already ended was not what Stop stopped.
+        patchAssistantMessage(target, assistantId, (m) =>
+          m.state === "done" ? m : { ...m, state: "done", cancelled: true },
+        );
       } else {
         // Probe /inflight before declaring the turn failed. When a
         // phone backgrounds mid-stream, iOS/Android often sever the
@@ -5796,8 +6064,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           // mistaken for it (#1584).
           // Release the attach handle so reattachToConv can re-claim
           // it; the finally below will only reset state we still own.
+          // Bound to the turn the probe named: a message sent meanwhile can
+          // have a turn of its own, which is not to be written into this reply.
           attachedConvIdsRef.current.delete(target);
-          await reattachToConv(target);
+          await reattachToConv(target, probe.turnID || undefined);
           if (
             slotNeedsSettling(target, assistantId, false) &&
             !attachedConvIdsRef.current.has(target)
@@ -5934,7 +6204,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       await refreshConversations();
     } finally {
       const finalTarget = resolveTarget();
-      if (abortControllersRef.current.get(finalTarget) === abortController) {
+      const holder = abortControllersRef.current.get(finalTarget);
+      if (holder === abortController) {
         abortControllersRef.current.delete(finalTarget);
       }
       // Superseded: a replacement stream owns this conversation's handles and
@@ -5950,7 +6221,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         // it owns the attach handle and the busy flag: releasing them here
         // would drop that stream from the liveness checks and free the
         // composer mid-turn.
-        const letGo = accepted.queued === true;
+        //
+        // The same goes for a stream another path attached while the catch
+        // above was still asking: it registered its own controller.
+        const letGo = accepted.queued === true || (holder !== undefined && holder !== abortController);
         if (!letGo) {
           attachedConvIdsRef.current.delete(finalTarget);
           // Last resort: if every path above missed this slot it is still
@@ -5971,7 +6245,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         if (
           !recoveryOwns(finalTarget) &&
           !chasingSuccessor(finalTarget) &&
-          !(letGo && attachedConvIdsRef.current.has(finalTarget))
+          !pendingDirectHandoffRef.current.has(finalTarget) &&
+          !attachedConvIdsRef.current.has(finalTarget)
         ) {
           markConvIdle(finalTarget);
         }

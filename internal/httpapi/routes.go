@@ -87,6 +87,10 @@ func (s *Server) Routes() http.Handler {
 	// Having looked is not a change to anything, so a Viewer may say so too.
 	mux.Handle("/patrols/seen", auth(member(http.HandlerFunc(s.handlePatrolsSeen))))
 	mux.Handle("/patrols/", auth(member(http.HandlerFunc(s.handlePatrolByID))))
+	// The sidebar's "Ready" marks (docs/READY-REPLIES.md). Having looked is not
+	// a change to anything, so a Viewer may say so here too.
+	mux.Handle("/ready-replies", auth(member(http.HandlerFunc(s.handleReadyReplies))))
+	mux.Handle("/ready-replies/seen", auth(member(http.HandlerFunc(s.handleReadyReplySeen))))
 	// Trust-labeled MCP directory (#538): bundled connectors vs curated
 	// third-party hosted servers, for the settings catalog UI.
 	mux.Handle("/mcp-catalog", auth(member(http.HandlerFunc(s.mcpCatalog))))
@@ -100,6 +104,7 @@ func (s *Server) Routes() http.Handler {
 	// The same for patrol alerts (docs/PATROL-ALERTS.md). A Viewer is sent
 	// those about the patrols they set up before, so they may turn them off.
 	mux.Handle("/patrol-alert-prefs", auth(member(http.HandlerFunc(s.handlePatrolAlertPrefs))))
+	mux.Handle("/reply-alert-prefs", auth(member(http.HandlerFunc(s.handleReplyAlertPrefs))))
 	mux.Handle("/approval-messengers", auth(member(http.HandlerFunc(s.handleApprovalMessengers))))
 	mux.Handle("/approval-messengers/{name}", auth(member(mutate(http.HandlerFunc(s.handleApprovalMessenger)))))
 	mux.Handle("/approval-messengers/{name}/code", auth(member(mutate(http.HandlerFunc(s.handleApprovalMessengerCode)))))

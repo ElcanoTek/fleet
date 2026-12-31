@@ -1,4 +1,5 @@
 import { test, expect } from "./fixtures";
+import { conversation as conversationRegion, send, stopButton } from "./support/chat";
 
 // LIVE turn journeys the tool-loop spec does not reach, each driven by a
 // fake-LLM scenario (cmd/fake-llm) against the fully real stack:
@@ -12,16 +13,6 @@ import { test, expect } from "./fixtures";
 //                    reply can only arrive once the stopped turn has ended.
 //   provider-error — a provider that rejects the request fails the turn
 //                    visibly instead of leaving a spinner.
-
-function conversationRegion(page: import("@playwright/test").Page) {
-  return page.getByRole("region", { name: "Conversation" });
-}
-
-async function send(page: import("@playwright/test").Page, text: string) {
-  const composer = page.getByPlaceholder(/message .* ai/i);
-  await composer.fill(text);
-  await composer.press("Enter");
-}
 
 test.describe("live turn lifecycle (real chat server + sandbox)", () => {
   test("write_file, bash and view_file see the same sandbox workspace", async ({ page, login }) => {
@@ -60,7 +51,7 @@ test.describe("live turn lifecycle (real chat server + sandbox)", () => {
     await login();
     await send(page, "start a turn that stalls [[scenario:stop-turn]]");
 
-    const stop = page.getByRole("button", { name: "Stop generating" });
+    const stop = stopButton(page);
     await expect(stop).toBeVisible({ timeout: 30_000 });
     await stop.click();
 
@@ -89,6 +80,6 @@ test.describe("live turn lifecycle (real chat server + sandbox)", () => {
       timeout: 60_000,
     });
     await expect(conversation).toContainText(/Turn failed/);
-    await expect(page.getByRole("button", { name: "Stop generating" })).toBeHidden();
+    await expect(stopButton(page)).toBeHidden();
   });
 });

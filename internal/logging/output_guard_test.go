@@ -17,20 +17,21 @@ import (
 // stdout/stderr directly. Everything else logs through slog, so its output
 // takes the configured format, level, redactor and sinks. Each entry says why.
 var directOutputAllowed = map[string]string{
-	"internal/logging/":               "the logging package owns the process streams (the locked stderr sink)",
-	"internal/safe/":                  "the panic logger's last-resort fallback when the configured handler fails",
-	"internal/admincli/":              "the operator CLI: its output IS the user interface of each subcommand",
-	"internal/chattui/":               "`fleet chat`, an interactive terminal UI drawn on stdout",
-	"internal/acp/run.go":             "`fleet acp` speaks the Agent Client Protocol over stdin/stdout",
-	"internal/taskrun/":               "`fleet task run`: a one-shot CLI reporting its progress to the terminal",
-	"internal/testdb/":                "test-database harness for TestMain, outside the server process",
-	"internal/mcpbroker/supervise.go": "the broker child's protocol frames ride its own stdin/stdout",
-	"cmd/fleet/main.go":               "bootstrap: version and usage output before logging is configured",
-	"cmd/fleet/mcp_probe.go":          "`fleet mcp test` CLI report",
-	"cmd/fleet/validate_config.go":    "`fleet validate-config` CLI report",
-	"cmd/fleet-bench/":                "benchmark harness binary, prints its results",
-	"cmd/fake-mail/":                  "test-only MCP server: its protocol frames ride its own stdin/stdout",
-	"cmd/sandbox-probe/":              "sandbox probe harness binary, prints its results",
+	"internal/logging/":                 "the logging package owns the process streams (the locked stderr sink)",
+	"internal/safe/":                    "the panic logger's last-resort fallback when the configured handler fails",
+	"internal/admincli/":                "the operator CLI: its output IS the user interface of each subcommand",
+	"internal/chattui/":                 "`fleet chat`, an interactive terminal UI drawn on stdout",
+	"internal/acp/run.go":               "`fleet acp` speaks the Agent Client Protocol over stdin/stdout",
+	"internal/taskrun/":                 "`fleet task run`: a one-shot CLI reporting its progress to the terminal",
+	"internal/testdb/":                  "test-database harness for TestMain, outside the server process",
+	"internal/mcpbroker/supervise.go":   "the broker child's protocol frames ride its own stdin/stdout",
+	"cmd/fleet/main.go":                 "bootstrap: version and usage output before logging is configured",
+	"cmd/fleet/mcp_probe.go":            "`fleet mcp test` CLI report",
+	"cmd/fleet/validate_config.go":      "`fleet validate-config` CLI report",
+	"cmd/fleet/validate_boot_bundle.go": "`fleet validate-config --boot-bundle` CLI report",
+	"cmd/fleet-bench/":                  "benchmark harness binary, prints its results",
+	"cmd/fake-mail/":                    "test-only MCP server: its protocol frames ride its own stdin/stdout",
+	"cmd/sandbox-probe/":                "sandbox probe harness binary, prints its results",
 }
 
 // TestNoDirectProcessOutput is the guard for "every line goes through the

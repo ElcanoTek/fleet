@@ -31,6 +31,8 @@ import (
 // unlinkat), and a dot import of package os. That is a review matter.
 var plainRemoveAllUses = map[string]reviewedRemoval{
 	"cmd/fleet/mcp_broker_runtime.go:startProductionMCPRuntime":  {4, "the broker's attachment-socket directory: a temporary directory the server creates, holding only the socket"},
+	"cmd/fleet/validate_boot_bundle.go:loadBundleAside":          {1, "the bundle check's private temporary directory, where the loader merges the skills: no sandbox runs in that process, and the bundle itself is not in it"},
+	"internal/admincli/release_bundle.go:bundleKeeper.restage":   {2, "the previous release's operator files, extracted by root beside the install dir for the staging script to copy from: a sandbox mounts the staged copy, never this tree"},
 	"internal/deployfiles/deployfiles.go:extract":                {1, "the staging directory (or swapped-out previous release tree) beside dst, written only by root"},
 	"internal/deployfiles/deployfiles.go:swapIn":                 {1, "the renamed previous release tree on the non-RENAME_EXCHANGE fallback, written only by root"},
 	"internal/release/fetch.go:Fetch":                            {1, "the release download's private temporary directory, written only by the server"},

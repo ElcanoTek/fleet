@@ -9,6 +9,7 @@
 
 import { useState } from "react";
 import { ApprovalAlertsRow } from "./ApprovalAlertsRow";
+import { LongRepliesRow } from "./LongRepliesRow";
 import { PatrolAlertsRow } from "./PatrolAlertsRow";
 import { ApprovalMessengersRow } from "./ApprovalMessengersRow";
 import { BrowserNotificationsRow } from "./BrowserNotificationsRow";
@@ -17,7 +18,7 @@ import { SetRow, SetSwitch, Segmented } from "./ui/atoms";
 import { SetSection } from "./ui/panels";
 import { Card } from "@/components/ui/card";
 import { useTheme, type ThemePreference } from "@/app/shared/hooks/useTheme";
-import { readSendOnEnter, writeSendOnEnter } from "@/app/shared/lib/storage";
+import { readFilesOpenBeside, readSendOnEnter, writeFilesOpenBeside, writeSendOnEnter } from "@/app/shared/lib/storage";
 import { t } from "@/app/lib/i18n";
 import { LanguageSelect } from "@/app/shared/ui/LanguageSelect";
 
@@ -53,6 +54,25 @@ function SendOnEnterRow() {
   );
 }
 
+function OpenFilesBesideRow() {
+  const [beside, setBeside] = useState<boolean>(readFilesOpenBeside);
+  return (
+    <SetRow
+      label={t("Open files beside the chat")}
+      desc={t("On: clicking a picture, table, PDF or HTML file in a chat opens it in the side panel. Off: clicking a file link downloads it.")}
+    >
+      <SetSwitch
+        on={beside}
+        onToggle={() => {
+          setBeside(!beside);
+          writeFilesOpenBeside(!beside);
+        }}
+        label={t("Open files beside the chat")}
+      />
+    </SetRow>
+  );
+}
+
 export default function GeneralSettingsPage() {
   const { themePreference, setTheme } = useTheme();
 
@@ -77,7 +97,9 @@ export default function GeneralSettingsPage() {
           />
         </SetRow>
         <SendOnEnterRow />
+        <OpenFilesBesideRow />
         <BrowserNotificationsRow />
+        <LongRepliesRow />
         <ApprovalAlertsRow />
         <PatrolAlertsRow />
         <ApprovalMessengersRow />

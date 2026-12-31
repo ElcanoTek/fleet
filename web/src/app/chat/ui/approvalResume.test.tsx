@@ -201,4 +201,25 @@ describe("followApprovalResume", () => {
     // Bounded: it stopped looking and read the canonical transcript once.
     expect(base.loadConversationCalls).toEqual([CONV]);
   });
+
+  it("keeps looking while the stream of the turn that asked is still closing", async () => {
+    vi.useFakeTimers();
+    const base = createTurnStreamHarness({ conversationId: CONV, initial: answered(), persisted });
+    base.deps.currentTurnIdByConvRef.current.set(CONV, "t1");
+    base.deps.attachedConvIdsRef.current.add(CONV);
+    const calls = stub([{ inflight: true, turn_id: "t2" }], () =>
+      closedStream([sse(1, "turn.started", { turn_id: "t2" }), sse(2, "turn.completed", {})]),
+    );
+    const { result } = renderHook(() => useTurnStream(base.deps));
+    let done: Promise<void> = Promise.resolve();
+    act(() => {
+      done = result.current.followApprovalResume(CONV, 30_000);
+    });
+    await vi.advanceTimersByTimeAsync(approvalResumeFollowDelaysMs[0] + 100);
+    expect(calls.attaches()).toBe(0);
+    base.deps.attachedConvIdsRef.current.delete(CONV);
+    await vi.advanceTimersByTimeAsync(approvalResumeFollowDelaysMs[1] + 100);
+    await done;
+    expect(calls.attaches()).toBe(1);
+  });
 });

@@ -61,6 +61,11 @@ type narrowStore struct {
 	result         string
 }
 
+// Get answers the access check every decision makes
+// (getOwnedOrMultiplayerConversation): the card's own person owns its chat.
+func (*narrowStore) Get(_ context.Context, user, id string) (*store.Conversation, error) {
+	return &store.Conversation{ID: id, UserEmail: user}, nil
+}
 func (n *narrowStore) GetApproval(context.Context, string, string) (*store.Approval, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()

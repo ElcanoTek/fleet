@@ -32,6 +32,8 @@ var execSitesAllowed = map[string]string{
 	"internal/admincli/env.go.envEdit":                                  "the operator's own $EDITOR on the env file, at the operator's request",
 	"internal/admincli/extract_deploy.go.refreshDeployTree":             "the live fleet binary a rollback just restored, `extract-deploy` only",
 	"internal/admincli/release.go.checkReleaseBinary":                   "a downloaded fleet release binary after signature verification, `version --build-info` only",
+	"internal/admincli/release_bundle.go.bundleKeeper.extract":          "the live fleet binary a rollback just restored, `extract-deploy` only",
+	"internal/admincli/release_bundle.go.bundleKeeper.restage":          "bash running stage_default_bundle from the operator files the restored binary just wrote; the paths are its arguments",
 	"internal/admincli/status.go.checkSSHPasswords":                     "sshd resolved through PATH, `-T` only",
 	"internal/admincli/update.go.cmdUpdate":                             "bash running fleet's own scripts/update.sh, which updates the client bundle checkout (not sandbox-writable) at the operator's request",
 	"internal/mcp/client.go.newStdioTransport":                          "a stdio MCP server's command from the client-config bundle: host-side connectors run by design (ADR-0036)",

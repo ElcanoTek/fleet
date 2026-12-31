@@ -40,13 +40,53 @@ type UnitEnv struct {
 	// Origin says where each Env value was set: "Environment=" or
 	// "EnvironmentFile=<path>".
 	Origin map[string]string `json:"-"`
-	// Unset lists the names UnsetEnvironment= removes.
+	// Unset lists the names UnsetEnvironment= removes whatever their value.
 	Unset map[string]bool `json:"-"`
 	// Files are the EnvironmentFile= paths, in order.
 	Files []string `json:"environment_files"`
 	// Unreadable lists EnvironmentFile= paths the CLI could not read (run as
 	// root to include them).
 	Unreadable []string `json:"unreadable_environment_files,omitempty"`
+
+	unset   []string        // UnsetEnvironment= as written: NAME or NAME=VALUE
+	removed map[string]bool // what the unit set and unset again
+}
+
+// SourceManager is the Origin of a variable the service manager gives every
+// unit (Inherit).
+const SourceManager = "service manager"
+
+// Inherit adds the service manager's own environment, as `systemctl
+// show-environment` prints it: what the unit sets wins, and what it unsets goes
+// here too.
+func (u *UnitEnv) Inherit(managerEnv string) {
+	for _, ln := range strings.Split(managerEnv, "\n") {
+		for _, a := range splitShownWords(ln) {
+			k, v, ok := strings.Cut(a, "=")
+			if _, set := u.Env[k]; ok && k != "" && !set && !u.removed[k] {
+				u.Env[k], u.Origin[k] = v, SourceManager
+			}
+		}
+	}
+	u.applyUnset()
+}
+
+// applyUnset removes what UnsetEnvironment= names: NAME, or NAME=VALUE where
+// that is the value.
+func (u *UnitEnv) applyUnset() {
+	for _, n := range u.unset {
+		k, v, pair := strings.Cut(n, "=")
+		if !pair {
+			u.Unset[k] = true
+		} else if have, set := u.Env[k]; !set || have != v {
+			continue
+		}
+		if _, set := u.Env[k]; set {
+			u.removed[k] = true
+		}
+		delete(u.Env, k)
+		delete(u.Origin, k)
+	}
 }
 
 // unitDirectives is the raw [Service] list state before files are read.
@@ -58,7 +98,7 @@ type unitDirectives struct {
 
 // buildUnitEnv reads the EnvironmentFile= files and applies the lists.
 func buildUnitEnv(unit string, d unitDirectives, readFile func(string) ([]byte, error)) *UnitEnv {
-	u := &UnitEnv{Unit: unit, Env: map[string]string{}, Origin: map[string]string{}, Unset: map[string]bool{}, Files: d.files}
+	u := &UnitEnv{Unit: unit, Env: map[string]string{}, Origin: map[string]string{}, Unset: map[string]bool{}, Files: d.files, unset: d.unset, removed: map[string]bool{}}
 	for _, a := range d.environment {
 		if k, v, ok := strings.Cut(a, "="); ok && k != "" {
 			u.Env[k], u.Origin[k] = v, "Environment="
@@ -78,15 +118,7 @@ func buildUnitEnv(unit string, d unitDirectives, readFile func(string) ([]byte, 
 			}
 		}
 	}
-	for _, n := range d.unset {
-		// UnsetEnvironment= also takes KEY=VALUE (unset only on a match);
-		// fleet's unit uses bare names, which is all this models.
-		if !strings.Contains(n, "=") {
-			u.Unset[n] = true
-			delete(u.Env, n)
-			delete(u.Origin, n)
-		}
-	}
+	u.applyUnset()
 	return u
 }
 
@@ -106,14 +138,14 @@ func UnitEnvFromSystemctl(unit, show string, readFile func(string) ([]byte, erro
 				return nil
 			}
 		case "Environment":
-			d.environment = append(d.environment, splitUnitWords(val)...)
+			d.environment = append(d.environment, splitShownWords(val)...)
 		case "EnvironmentFiles":
 			// systemd prints one line per file ("<path> (ignore_errors=yes)"),
 			// but accept several members on one line too, so no file is lost
 			// whichever way a systemd version serializes the array.
 			d.files = append(d.files, environmentFilesMembers(val)...)
 		case "UnsetEnvironment":
-			d.unset = append(d.unset, splitUnitWords(val)...)
+			d.unset = append(d.unset, splitShownWords(val)...)
 		}
 	}
 	return buildUnitEnv(unit, d, readFile)
@@ -254,24 +286,39 @@ func applyUnitFile(d *unitDirectives, path string) {
 // splitUnitWords splits a systemd value into words the way systemd does for
 // Environment=: whitespace-separated, with "double" or 'single' quotes
 // grouping a word and backslash escaping the next character.
-func splitUnitWords(s string) []string {
+func splitUnitWords(s string) []string { return splitWords(s, false) }
+
+// splitShownWords is splitUnitWords for what systemctl prints: it writes a word,
+// or a value, that holds a control character as $'A=x\ty'.
+func splitShownWords(s string) []string { return splitWords(s, true) }
+
+var ansiEscapes = map[rune]rune{'a': '\a', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t', 'v': '\v'}
+
+func splitWords(s string, shown bool) []string {
 	var (
 		out   []string
 		cur   strings.Builder
 		quote rune
 		esc   bool
 		in    bool
+		ansi  bool // inside $'…'
 	)
-	for _, r := range s {
+	runes := []rune(s)
+	for i, r := range runes {
 		switch {
 		case esc:
+			if c, ok := ansiEscapes[r]; ok && ansi {
+				r = c
+			}
 			cur.WriteRune(r)
 			esc, in = false, true
+		case shown && quote == 0 && r == '$' && i+1 < len(runes) && runes[i+1] == '\'':
+			ansi = true // the quote is next
 		case r == '\\':
 			esc, in = true, true
 		case quote != 0:
 			if r == quote {
-				quote = 0
+				quote, ansi = 0, false
 			} else {
 				cur.WriteRune(r)
 			}

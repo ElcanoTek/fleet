@@ -35,6 +35,16 @@ export function formatTimeFirst(dateStr: string | null | undefined): string {
   return `${time} · ${d.toLocaleDateString(getLanguage())}`;
 }
 
+// When something happened, for a tooltip: the time alone today, else the day
+// with it ("4:12 PM", "Dec 29, 4:12 PM").
+export function formatWhen(ms: number, nowMs: number): string {
+  const d = new Date(ms);
+  const time = { hour: "numeric", minute: "2-digit" } as const;
+  return d.toDateString() === new Date(nowMs).toDateString()
+    ? d.toLocaleTimeString(getLanguage(), time)
+    : d.toLocaleString(getLanguage(), { month: "short", day: "numeric", ...time });
+}
+
 export function truncate(str: string | null | undefined, maxLength = 60): string {
   if (!str) return "";
   return str.length > maxLength ? str.slice(0, maxLength) + "..." : str;

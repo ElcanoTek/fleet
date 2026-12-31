@@ -45,8 +45,38 @@ case "$1" in
         chmod 0755 "$dir/fleet-linux-@ARCH"; echo "$dir/fleet-linux-@ARCH" ;;
       install)
         [[ -n "${STUB_INSTALL_FAILS:-}" ]] && exit 5
+        while [[ $# -gt 0 ]]; do [[ "$1" == --bundle-record ]] && rec="$2"; shift; done
+        [[ -n "${STUB_INSTALL_ROLLS_BACK:-}" ]] && { "$0" release bundle restore --file "$rec" --install-dir "@INSTALL"; exit 4; }
+        [[ -n "${STUB_INSTALL_KILLED:-}" ]] && kill -9 $$
+        [[ -n "${STUB_INSTALL_HANGUP:-}" ]] && kill -HUP "$(cat "@LOG.pid")"
+        rm -f "$rec"
         cp "$0" "@INSTALL/fleet.new" && mv "@INSTALL/fleet.new" "@INSTALL/fleet" ;;
+      bundle)
+        [[ -n "${STUB_NO_BUNDLE_VERBS:-}" ]] && { echo "unknown command" >&2; exit 2; }
+        shift 2; ADMINCLI_RELEASE_BUNDLE=1 "@TESTBIN" "$@" || exit ;;
     esac ;;
+  validate-config)
+    # A manifest says what is wrong with it: REFUSED, UNKNOWN, PROVIDERS or
+    # RETIRED; SUBREFUSED does in a file of the submodule mcp.
+    [[ -n "${STUB_NO_BUNDLE_VERBS:-}" && "$2" == --boot-bundle ]] && { echo "flag provided but not defined: -boot-bundle" >&2; exit 2; }
+    [[ -n "${STUB_LOADER:-}" && "$2" == --boot-bundle ]] && { ADMINCLI_LOAD_BUNDLE=1 "@TESTBIN" "$4" "$6"; exit; }
+    m="$(cat "$4/manifest.yaml")"
+    [[ "$4" == "@CLIENT" || "$4" == */home/bundle ]] && loaded=1 # what the service loads, not a private copy
+    echo "checked $2 $4 live=$(grep -hos 'REFUSED' "@CLIENT/manifest.yaml" "@CLIENT/mcp/server.py")" >> "@LOG"
+    if [[ "$2" == --retired-only ]]; then
+      [[ -n "$loaded" && -n "${STUB_LATE_FAILURE:-}" ]] && { echo "cannot read" >&2; exit 1; }
+      [[ "$4" == "@CLIENT" && -n "${STUB_LATE_COMMIT:-}" ]] && git -C "$4" commit -q --allow-empty -m "by hand"
+      [[ -n "$loaded" && -n "${STUB_LATE_KILL:-}" ]] && kill -9 "$(cat "@LOG.pid")"
+      [[ "$4" == "@CLIENT" && -n "${STUB_LATE_HANGUP:-}" ]] && kill -HUP "$(cat "@LOG.pid")"
+      [[ "$m" == *RETIRED* ]] && { echo "$4/manifest.yaml uses CHAT_X"; exit 7; }
+    else
+      [[ "$m" == *REFUSED* ]] && { echo "this release does not start with the client bundle $4:"; echo '  - unknown field "brandng"'; exit 8; }
+      grep -qs SUBREFUSED "$4/mcp/server.py" && { echo "this release does not start with the client bundle $4:"; echo "  - mcp/server.py"; exit 8; }
+      [[ "$m" == *UNKNOWN* ]] && { echo "not known whether this release starts with the client bundle $4:"; echo "  - ACME_REF is not set"; exit 10; }
+      [[ "$m" == *CRASH* ]] && { echo "cannot make a temporary directory" >&2; exit 1; }
+      [[ "$m" == *PROVIDERS* ]] && { echo "  - provider has no key"; exit 9; }
+    fi
+    exit 0 ;;
   extract-deploy)
     [[ -n "${STUB_NO_EXTRACT:-}" ]] && { echo "unknown command" >&2; exit 2; }
     [[ "$2" == --help ]] && exit 0
@@ -129,7 +159,7 @@ func newUpdateBox(t *testing.T) *updateBox {
 	git(b.clientOrigin, "commit", "-q", "-m", "B")
 
 	tmpl := filepath.Join(base, "fleet.tmpl")
-	stub := strings.NewReplacer("@LOG", b.log, "@TEMPLATE", tmpl, "@ARCH", runtime.GOARCH, "@INSTALL", b.install,
+	stub := strings.NewReplacer("@LOG", b.log, "@TESTBIN", os.Args[0], "@CLIENT", b.client, "@TEMPLATE", tmpl, "@ARCH", runtime.GOARCH, "@INSTALL", b.install,
 		"@REPO", root, "@NEWVER", strings.TrimPrefix(fixtureTag, "v")).Replace(stubFleet)
 	put(tmpl, stub, 0o644)
 	put(filepath.Join(b.install, "fleet"), strings.ReplaceAll(stub, "STUB_VERSION", "2026.11.01.1"), 0o755)
