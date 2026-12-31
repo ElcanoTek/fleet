@@ -56,6 +56,8 @@ type RunEntry struct {
 	// SteerID marks a mid-turn injected user message (#785, Type "user_text");
 	// the sink dedupes on it across resilience re-drives.
 	SteerID string
+	// Injected is SteerMessage.Injected, stored beside Text. "user_text" only.
+	Injected string
 }
 
 // SSE event-payload field keys, matching the names the chat frontend reads off
@@ -273,7 +275,7 @@ func (s *streamSink) emit(eventType string, payload map[string]any) {
 // commit (persisted once, like every other entry), and the event tells live +
 // replayed streams to render the user bubble mid-turn. Idempotent by SteerID
 // so a resilience rollback + re-drive cannot double-record it.
-func (s *streamSink) onUserInjected(id, text string) {
+func (s *streamSink) onUserInjected(id, text, injected string) {
 	s.mu.Lock()
 	for _, e := range s.entries {
 		if e.Type == "user_text" && e.SteerID == id {
@@ -281,7 +283,7 @@ func (s *streamSink) onUserInjected(id, text string) {
 			return
 		}
 	}
-	s.entries = append(s.entries, RunEntry{Role: "user", Type: "user_text", Text: text, SteerID: id})
+	s.entries = append(s.entries, RunEntry{Role: "user", Type: "user_text", Text: text, SteerID: id, Injected: injected})
 	s.mu.Unlock()
 	s.emit("user.message", map[string]any{evtFieldText: text, "steered": true, "input_id": id})
 }

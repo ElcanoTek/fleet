@@ -1450,7 +1450,7 @@ function EditedChip() {
 }
 
 // asEdited lays an edited email's fields over the staged summary.
-function asEdited(summary: Approval["summary"], edit: EmailEdit | undefined): Approval["summary"] {
+export function asEdited(summary: Approval["summary"], edit: EmailEdit | undefined): Approval["summary"] {
   if (!edit) return summary;
   const { body, ...rest } = edit;
   return { ...summary, ...rest, ...(body !== undefined ? { content: body, preview: body, content_overflow: false } : {}) };

@@ -146,7 +146,7 @@ export function useSidePanel({
     : shownTarget.kind === "file"
       ? { kind: "file", title: shownTarget.path.split("/").pop() ?? "", ref: shownTarget.path }
       : email
-        ? { kind: "email", title: email.email.summary?.subject ?? "", ref: email.email.id }
+        ? { kind: "email", title: email.email.emailEdit?.subject ?? email.email.summary?.subject ?? "", ref: email.email.id }
         : chart
           ? { kind: "chart", title: chart.spec.title, ref: chart.cardId }
           : undefined;

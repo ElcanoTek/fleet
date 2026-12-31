@@ -29,7 +29,8 @@ its card ([APPROVAL-EMAIL-EDIT.md](APPROVAL-EMAIL-EDIT.md)) shows in the panel
 as it is typed, from the same draft store.
 
 **What the assistant is told.** Each message sent with the panel open carries
-`open_item: {kind, title, ref}`, a queued one included (`view_context`).
+`open_item: {kind, title, ref}`, a queued one included (`view_context`), and
+one that steers a running turn (`agentcore.SteerMessage.Injected`).
 `appendSidePanelBlock` turns it into one bracketed sentence in the turn's
 injected context: what is open, and how to change it so that the panel follows
 (stage the email again, `show_ui` with `replaces`, save under the same path).

@@ -53,6 +53,15 @@ describe("SidePanel: an email", () => {
     act(() => setEmailDraft("a", undefined));
   });
 
+  it("shows a sent email as it was sent, not as it was staged", () => {
+    const sent = { ...email("a", "Staged"), status: "approved", emailEdit: { to: ["bea@example.com"], subject: "Corrected", body: "As sent" } } as Approval;
+    render(<SidePanel {...props({ email: { email: sent, newer: null } })} />);
+    expect(screen.getByRole("heading", { name: "Corrected" })).toBeTruthy();
+    expect(screen.getByText("As sent")).toBeTruthy();
+    expect(screen.getByText("bea@example.com")).toBeTruthy();
+    expect(screen.queryByText("Staged")).toBeNull();
+  });
+
   it("links to its card and to a newer email", () => {
     const p = props({ email: { email: email("a", "First"), newer: email("b", "Second") } });
     render(<SidePanel {...p} />);

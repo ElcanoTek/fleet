@@ -5,7 +5,7 @@ import { CloseButton } from "@/app/shared/ui/CloseButton";
 import { ScrollRegion } from "@/app/shared/ui/ScrollRegion";
 import { useDialogA11y } from "@/app/shared/ui/useDialogA11y";
 import { readPref, writeFilesOpenBeside, writePref } from "@/app/shared/lib/storage";
-import { EmailPreview, toRecipientList, type PreviewInbox, type PreviewViewport } from "../ApprovalCards";
+import { asEdited, EmailPreview, toRecipientList, type PreviewInbox, type PreviewViewport } from "../ApprovalCards";
 import type { Approval } from "../history";
 import type { BoardPanel } from "../dashboard/board";
 import { Icon } from "../Icon";
@@ -228,7 +228,8 @@ function EmailItem({
   const [viewport, setViewport] = useState<PreviewViewport>("desktop");
   const [inbox, setInbox] = useState<PreviewInbox>("light");
   const [showRaw, setShowRaw] = useState(false);
-  const summary = email.summary ?? {};
+  // A sent email reads as it was sent, on its card and here.
+  const summary = asEdited(email.summary, email.emailEdit) ?? {};
   // What the person has typed into the card so far, as the card shows it.
   const edit = useEmailDraft(email.id)?.values;
   const body = edit?.body ?? summary.content ?? summary.preview ?? "";

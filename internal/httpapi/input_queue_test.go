@@ -69,6 +69,7 @@ func (f *gatedEngine) RunTurn(ctx context.Context, in TurnInput, sink agent.Even
 				if err := in.SteerSource.Acknowledge(ctx, msg.ID); err == nil {
 					newHistory = append(newHistory, agent.HistoryEntry{
 						Role: "user", Type: "text", Content: json.RawMessage(`{"text":"` + msg.Text + `"}`),
+						InjectedContext: msg.Injected,
 					})
 				}
 				break
@@ -1167,7 +1168,8 @@ func TestQueue_SteerInjectsMidTurnExactlyOnce(t *testing.T) {
 	go postChatJSON(t, s, user, map[string]any{"message": "start work", "conversation_id": conv.ID})
 	<-eng.started
 
-	w := postChatJSON(t, s, user, map[string]any{"message": "steer: also include Q3", "conversation_id": conv.ID, "mode": "steer", "input_id": "steer-1"})
+	w := postChatJSON(t, s, user, map[string]any{"message": "steer: also include Q3", "conversation_id": conv.ID, "mode": "steer", "input_id": "steer-1",
+		"open_item": map[string]any{"kind": "file", "title": "q3.csv", "ref": "out/q3.csv"}})
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("steer submit: %d %s", w.Code, w.Body.String())
 	}
@@ -1195,6 +1197,10 @@ func TestQueue_SteerInjectsMidTurnExactlyOnce(t *testing.T) {
 		for _, e := range h {
 			if strings.Contains(string(e.Content), "steer: also include Q3") {
 				n++
+				// What was open beside the chat when it was sent (docs/SIDE-PANEL.md).
+				if !strings.Contains(e.InjectedContext, `the file "out/q3.csv"`) {
+					t.Errorf("the running turn was not told what is open: %q", e.InjectedContext)
+				}
 			}
 		}
 		return n == 1
