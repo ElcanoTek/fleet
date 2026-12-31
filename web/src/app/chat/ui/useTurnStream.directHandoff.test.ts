@@ -35,10 +35,13 @@ function fakeServer() {
   const turns: Turn[] = [];
   const history: HistoryEntry[] = [];
   let lost: RegExp | null = null;
+  let refused: { what: RegExp; status: number } | undefined;
   const holdPost = new Map<string, Promise<void>>();
   let endless = false;
   let unnamed = false;
   const posts: string[] = [];
+  const asked: string[] = [];
+  let unrecorded = false;
   const latest = () => turns.at(-1);
 
   const start = (prompt: string, submission: string) => {
@@ -126,13 +129,15 @@ function fakeServer() {
     const url = String(input);
     const json = (body: unknown, status = 200) =>
       new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    asked.push(url);
     if (lost?.test(url)) throw new TypeError("Failed to fetch");
+    if (refused?.what.test(url)) return json({}, refused.status);
     if (url === "/api/chat") {
       const body = JSON.parse(String(init?.body)) as { message: string; submission_id: string };
       posts.push(body.message);
       if (latest()?.running) return json({ queued: true, input: { state: "queued" } }, 202);
       const turn = start(body.message, body.submission_id);
-      const first = turns.length === 1;
+      const first = posts.length === 1;
       await holdPost.get(body.message);
       return sse(turn, init?.signal, first ? (endless ? new Promise(() => {}) : holdFirst) : undefined);
     }
@@ -166,21 +171,25 @@ function fakeServer() {
       const error = turn?.frames.find(([event]) => event === "turn.error")?.[1];
       return json(turn?.running ? { state: "running" } : error ? { state: "failed", detail: error } : { state: "completed" });
     }
-    if (url.includes("/api/conversations/")) return json({ history, sent: sent() });
+    if (url.includes("/api/conversations/")) return json({ history, sent: unrecorded ? {} : sent() });
     return json({}, 404);
   });
 
   return {
-    turns, history, posts, sent, start, emit, answer, end, storePrompt,
+    turns, history, posts, asked, sent, start, emit, answer, end, storePrompt,
     holdFirstUntil: (p: Promise<void>) => (holdFirst = p),
     // The next stream the tab comes back to stays open after its turn.
     holdReplayUntil: (p: Promise<void>) => (holdReplay = p),
     holdPostUntil: (p: Promise<void>, prompt = "second") => holdPost.set(prompt, p),
     neverCloseFirst: () => (endless = true),
     nameNoTurn: () => (unnamed = true),
+    // It has no record of any send.
+    forgetSends: () => (unrecorded = true),
     // Its events are gone as soon as a turn is over.
     forgetTurns: () => (forgetful = true),
     lose: (what: RegExp | null) => (lost = what),
+    refuse: (what: RegExp, status: number) => (refused = { what, status }),
+    serveAgain: () => (refused = undefined),
   };
 }
 
@@ -209,6 +218,7 @@ function setup(overrides: { refreshConversations?: () => Promise<void> } = {}) {
   h.deps.loadConversation = async (convId, options) => {
     reloads.push(convId);
     if (h.deps.attachedConvIdsRef.current.has(convId)) return;
+    if (!(await fetch(`/api/conversations/${convId}`)).ok) throw new Error("Unable to load conversation.");
     const loaded = historyToMessages(server.history);
     h.deps.setConvMessages(convId, (before) => mergeReload(before, loaded, { adopt: options?.adopt, sent: parseSentInputs(server.sent()) }));
     options?.onApplied?.();
@@ -443,24 +453,158 @@ describe("a message sent while the previous answer's stream is closing", () => {
     expect(t.h.store.get(CONV)?.at(-1)).toMatchObject({ role: "assistant", failed: true });
   });
 
-  it("appears once the database has its prompt when the response names no turn", async () => {
+  // The new message says what the one before it said.
+  for (const ok of [true, false])
+    it(`is found by its send when the response names no turn (the turn stored its prompt: ${ok})`, async () => {
+      const t = setup();
+      const close = gate();
+      t.server.nameNoTurn();
+      t.server.holdFirstUntil(close.opened);
+      await t.firstAnswered();
+      await t.submit("first");
+      const [, second] = t.server.turns;
+      if (!ok) {
+        t.server.emit(second, ["turn.error", { message: "no such model" }]);
+        t.server.end(second);
+      }
+      close.open();
+      await settle(500);
+      if (ok) {
+        expect(t.transcript()).toEqual(withSecond("", "thinking", "first"));
+        expect(t.h.streaming.has(CONV)).toBe(true);
+        t.server.answer(second, "two");
+        t.server.end(second);
+        await settle(500);
+      }
+      expect(t.transcript()).toEqual(withSecond(ok ? "two" : expect.anything(), "done", "first"));
+      expect(t.h.store.get(CONV)?.at(-1)?.failed ?? false).toBe(!ok);
+      expect(t.h.streaming.has(CONV)).toBe(false);
+    });
+
+  // Neither answer changes, however often the server is asked.
+  for (const [what, status] of [["deleted", 404], ["closed to us", 403]] as const)
+    for (const named of [true, false])
+      it(`ends when the chat is ${what} (the response named the turn: ${named})`, async () => {
+        const t = setup();
+        const close = gate();
+        if (!named) t.server.nameNoTurn();
+        t.server.holdFirstUntil(close.opened);
+        await t.firstAnswered();
+        await t.submit("second");
+        t.server.refuse(/conversations/, status);
+        close.open();
+        await settle(60_000);
+        expect(t.h.streaming.has(CONV)).toBe(false);
+        expect(t.result.current.isRecoveringConv(CONV)).toBe(false);
+        // The text is not lost with it.
+        expect(t.transcript().slice(0, 3)).toEqual([...FIRST, ["user", "second", "done"]]);
+        expect(unsentEnd(t.h.store.get(CONV) ?? [], 2)).toBe(4);
+        expect(vi.getTimerCount()).toBe(0);
+      });
+
+  it("ends when the server names neither its turn nor its send", async () => {
     const t = setup();
     const close = gate();
     t.server.nameNoTurn();
+    t.server.forgetSends();
     t.server.holdFirstUntil(close.opened);
     await t.firstAnswered();
     await t.submit("second");
+    t.server.end(t.server.turns[1]);
     close.open();
-    await settle(500);
+    await settle(60_000);
+    expect(t.h.streaming.has(CONV)).toBe(false);
+    expect(t.transcript().slice(0, 3)).toEqual([...FIRST, ["user", "second", "done"]]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  // Recovery settles that reply first, and hands over at its end.
+  describe("with an older reply still open", () => {
+    // Its stream is about to be retired, so the hand-off finds it.
+    const halfAnswered = async () => {
+      const t = setup();
+      t.server.neverCloseFirst();
+      void t.submit("first");
+      await settle();
+      const [first] = t.server.turns;
+      t.server.storePrompt(first);
+      t.server.emit(first, ["text.delta", { text: "on" }]);
+      t.server.history.push({ id: 2, role: "assistant", type: "text", content: { text: "one" } } as HistoryEntry);
+      t.server.end(first);
+      await settle(300);
+      void t.submit("second");
+      await settle(2_400);
+      return t;
+    };
+
+    it("does not ask beside recovery", async () => {
+      const t = await halfAnswered();
+      t.server.lose(/conversations/);
+      await settle(120_000);
+      expect(t.result.current.isRecoveringConv(CONV)).toBe(true);
+      expect(t.server.asked.filter((url) => url.includes("omit_history")).length).toBeLessThan(2);
+      t.server.lose(null);
+      t.server.answer(t.server.turns[1], "two");
+      t.server.end(t.server.turns[1]);
+      await settle(60_000);
+      expect(t.transcript()).toEqual(withSecond("two", "done"));
+      expect(t.h.streaming.has(CONV)).toBe(false);
+    });
+
+    it("does not idle the chat recovery has when the chat is closed to us", async () => {
+      const t = await halfAnswered();
+      t.server.refuse(/conversations/, 403);
+      await settle(5_000);
+      expect(t.result.current.isRecoveringConv(CONV)).toBe(true);
+      expect(t.h.streaming.has(CONV)).toBe(true);
+    });
+  });
+
+  it("shows no empty reply while its events cannot be had", async () => {
+    const t = setup();
+    const close = gate();
+    t.server.holdFirstUntil(close.opened);
+    await t.firstAnswered();
+    await t.submit("second");
+    t.server.refuse(/\/stream/, 502);
+    close.open();
+    await settle(300);
     expect(t.transcript()).toEqual(FIRST);
     expect(t.h.streaming.has(CONV)).toBe(true);
-    t.server.storePrompt(t.server.turns[1]);
+    t.server.serveAgain();
     await settle(5_000);
+    expect(t.transcript()).toEqual(withSecond("", "thinking"));
+  });
+
+  it("leaves the quiet stream of a turn that still runs alone", async () => {
+    const t = setup();
+    const close = gate();
+    const answered = gate();
+    t.server.holdFirstUntil(close.opened);
+    await t.firstAnswered();
+    t.server.holdPostUntil(answered.opened);
+    void t.submit("second");
+    close.open();
+    await settle(300);
     t.server.answer(t.server.turns[1], "two");
     t.server.end(t.server.turns[1]);
-    await settle(500);
-    expect(t.transcript()).toEqual(withSecond("two", "done"));
-    expect(t.h.streaming.has(CONV)).toBe(false);
+    const other = t.server.start("a patrol's", "not-ours");
+    t.server.storePrompt(other);
+    void t.result.current.reattachToConv(CONV);
+    await settle(300);
+    const stream = t.h.deps.abortControllersRef.current.get(CONV);
+    expect(stream).toBeDefined();
+    answered.open();
+    await settle(10_000);
+    expect(stream?.signal.aborted).toBe(false);
+    t.server.answer(other, "patrolled");
+    t.server.end(other);
+    await settle(5_000);
+    expect(t.transcript()).toEqual([
+      ...withSecond("two", "done"),
+      ["user", "a patrol's", "done"],
+      ["assistant", "patrolled", "done"],
+    ]);
   });
 
   it("shows both of two messages when the server started each directly", async () => {
@@ -932,13 +1076,13 @@ describe("a direct send whose turn failed before it stored its prompt", () => {
     return { t, close };
   };
 
-  for (const lost of [false, true])
-    it(`stays as an unsent message above the next one (the server could not be asked at first: ${lost})`, async () => {
+  for (const lost of [null, /omit_history/, /turns/])
+    it(`stays as an unsent message above the next one (lost at first: ${lost})`, async () => {
       const { t, close } = await closing();
       await t.submit("second");
       fail(t, 1);
       await t.submit("third");
-      if (lost) t.server.lose(/queue\/inputs|turns/);
+      t.server.lose(lost);
       close.open();
       await settle(300);
       t.server.answer(t.server.turns[2], "three");
@@ -979,6 +1123,44 @@ describe("a direct send whose turn failed before it stored its prompt", () => {
       ["assistant", "five", "done"],
     ]);
   });
+
+  // The person has said "go on" before: in an old turn, or in the one whose
+  // stream is closing.
+  for (const before of ["old", "last"])
+    it(`stays above a later one whose text was in the chat before (in the ${before} turn)`, async () => {
+      const t = setup();
+      const close = gate();
+      const prompts = before === "old" ? ["go on", "first"] : ["first", "go on"];
+      t.server.answer(t.server.start(prompts[0], "elsewhere"), "one");
+      t.server.end(t.server.turns[0]);
+      await t.h.deps.loadConversation(CONV);
+      t.server.holdFirstUntil(close.opened);
+      void t.submit(prompts[1]);
+      await settle();
+      t.server.answer(t.server.turns[1], "two");
+      t.server.end(t.server.turns[1]);
+      await settle(300);
+      await t.submit("try X");
+      fail(t, 2);
+      await t.submit("go on");
+      fail(t, 3);
+      await t.submit("third");
+      close.open();
+      await settle(2_000);
+      t.server.answer(t.server.turns[4], "three");
+      t.server.end(t.server.turns[4]);
+      await settle(20_000);
+      expect(t.transcript()).toEqual([
+        ["user", prompts[0], "done"],
+        ["assistant", "one", "done"],
+        ["user", prompts[1], "done"],
+        ["assistant", "two", "done"],
+        ...failed("try X"),
+        ...failed("go on"),
+        ["user", "third", "done"],
+        ["assistant", "three", "done"],
+      ]);
+    });
 
   it("stays when the server went on to somebody else's turn", async () => {
     const { t, close } = await closing();
@@ -1164,6 +1346,27 @@ describe("a reply whose stream was lost just as the next message was sent", () =
     await settle(20);
     over({ t, first });
     await notWrittenInto(t, sendUnanswered(t));
+  });
+
+  // The reply's prompt came with a reload, so it names no send.
+  it("does not take the new turn's answer when the person returns to the tab", async () => {
+    const { t, first } = await halfWritten();
+    t.server.lose(/inflight/);
+    first.evict = true;
+    t.server.emit(first);
+    await settle(10);
+    t.result.current.cancelRecovery(CONV);
+    t.h.store.set(CONV, [
+      { id: 1, role: "user", content: "first", state: "done", dbId: 1 },
+      { id: 2, role: "assistant", content: "on", state: "streaming", madeHere: true },
+    ]);
+    t.server.lose(null);
+    over({ t, first });
+    const answered = sendUnanswered(t);
+    await settle();
+    t.server.storePrompt(t.server.turns[1]);
+    void t.result.current.followOpenReply(CONV);
+    await notWrittenInto(t, answered);
   });
 
   it("does not take the new turn's answer while recovery is settling it", async () => {

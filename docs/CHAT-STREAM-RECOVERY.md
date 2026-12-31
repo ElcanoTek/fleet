@@ -181,12 +181,13 @@ send's error path, the retry after an evicted stream and the reconnect after a
 dead one all name the turn that reply belongs to. A message sent in that moment
 has a turn of its own by the time they ask.
 
-Four callers attach **unbound**, to whatever is running, and none of them has an
-open reply of its own: the queue follower (looking for whatever ran a queued
-row), the follower of a settled card (`followApprovalResume`), a return to the
-tab, and `followOpenReply` after a reload, which declines a turn the server names
-another send for. All of them stand aside while recovery owns the conversation or
-a hand-off is pending (next section).
+Four callers attach **unbound**, to whatever is running. The queue follower
+(looking for whatever ran a queued row) and the follower of a settled card
+(`followApprovalResume`) look for a new turn. A return to the tab and
+`followOpenReply` after a reload do have an open reply, and do not know its
+turn: they decline a turn the server names another send for, or whose prompt is
+stored as another row than the one above that reply. All of them stand aside
+while recovery owns the conversation or a hand-off is pending (next section).
 
 ## A message sent just as an answer ends
 
@@ -226,8 +227,10 @@ declines them, and a chase ends and hands over.
 - **A turn that failed before it stored its prompt** is in no transcript. When
   nobody watched it (a later message took its place, the server went on to
   another turn, or Stop was pressed), `keepUnsentSends` asks what became of the
-  send (`GET …/queue/inputs/{input_id}`) and keeps its text as an unsent message
-  with the turn's reason and **Retry**, above the messages sent after it.
+  send (`?sent=<input_id>` on the chat read, without its history) and keeps its
+  text as an unsent message with the turn's reason and **Retry**, above the
+  messages sent after it. Those are found by their input or by the row the same
+  answer names, never by their text, which can be in the chat before.
 - A reply the old stream left unfinished is settled first, or the new turn
   would be written into it.
 - **A stream that never closes** (a half-open connection) is retired:
@@ -237,11 +240,15 @@ declines them, and a chase ends and hands over.
 - The browser gateway rebuilds a stream's response headers, so the turn's name
   arrives only because `ssePassthroughHeaders` lists it
   (`scripts/check_sse_passthrough_headers_test.go` compares that list with what
-  `internal/httpapi` names). A response without it still works, a few seconds
-  later: the stored transcript is read until the sent text is its newest
-  question.
-- If the server cannot be reached, the hand-off comes back on the ladder above.
-  Stop drops it and reads the stored transcript.
+  `internal/httpapi` names). For a response without it the tab asks for the turn
+  by the send's `input_id`, with the same read.
+- **Every hand-off ends**: with its turn on screen, with that turn over, with
+  Stop (which drops it and reads the stored transcript), or with a chat that is
+  gone. The server answers 404 for a chat that was deleted or is no longer
+  shared with this person, and 403 for an account that may read none; the
+  conversation goes idle then, and the text stays as an unsent message. Only a
+  server that cannot be reached is asked again, on the ladder above. A chain that
+  has the conversation goes first, though, and takes a 403 for such a server.
 
 ## Chasing a successor
 

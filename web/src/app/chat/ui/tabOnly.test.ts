@@ -17,6 +17,7 @@ import {
   unsentPrompts,
   withSentRows,
   withTurnLast,
+  withUnsentSend,
   type RunningTurn,
   type SentInput,
 } from "./tabOnly";
@@ -480,5 +481,21 @@ describe("an unsent message", () => {
     expect(unsentPrompts(messages)).toEqual(new Map([[101, 100], [201, 200]]));
     expect(texts(splitUnsent(messages).unsent)).toEqual(["x", "x failed", "y", "y failed"]);
     expect(texts(splitUnsent(messages).rest)).toEqual(["t1", "a1", "t3", "a3"]);
+  });
+
+  it("goes above the later send, known by its input or its row and never by its text", () => {
+    const [prompt, failed] = unsent(100, "x");
+    const place = (messages: Message[], later: Parameters<typeof withUnsentSend>[3]) =>
+      texts(withUnsentSend(messages, prompt, failed, later));
+    const X = ["x", "x failed"];
+    const chat = [...turn(1, "go on"), ...turn(3), ...turn(5, "go on")];
+    const go = { id: "in-200", row: 5 };
+    expect(place(chat, [go])).toEqual(["go on", "a1", "t3", "a3", ...X, "go on", "a5"]);
+    expect(place([...turn(1, "go on"), ...unsent(200, "go on")], [go])).toEqual(["go on", "a1", ...X, "go on", "go on failed"]);
+    // Not stored, and not on screen.
+    expect(place(chat, [{ id: "in-200", row: 0 }])).toEqual([...texts(chat), ...X]);
+    expect(place([...turn(1), user(7, "go on"), reply(8, "", { state: "streaming" })], [])).toEqual(["t1", "a1", ...X, "go on", ""]);
+    // Once.
+    expect(place([...turn(1), prompt, failed], [])).toEqual(["t1", "a1", ...X]);
   });
 });

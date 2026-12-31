@@ -374,8 +374,8 @@ type DirectSend = {
   order: number;
   // Its input_id.
   id: string;
-  // What tells the turn's prompt when the server named no turn.
   text: string;
+  // "" until the server has named it (showDirectTurn).
   turnID: string;
   // Its turn is over and was not watched here (keepUnsentSends).
   missed?: boolean;
@@ -1428,6 +1428,30 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     }
   };
 
+  // askAfterSends asks what became of direct sends: one chat read without its
+  // history. "gone" is a chat that is not there or not ours any more (404), or
+  // an account that may not read any (403): asking again would never end.
+  // undefined is a read that could not be made.
+  const askAfterSends = async (
+    convId: string,
+    sends: readonly DirectSend[],
+  ): Promise<SentInputs | "gone" | undefined> => {
+    const url = conversationApiUrl(convId, "?omit_history=1");
+    if (!url) return "gone";
+    try {
+      const res = await fetch(askingAfterSends(url, sends.map((send) => ({ sentAs: send.id }))), {
+        cache: "no-store",
+        signal: recoveryRequestSignal(),
+      });
+      if (res.status === 401) notifySessionExpired();
+      if (res.status === 404 || res.status === 403) return "gone";
+      if (!res.ok) return undefined;
+      return parseSentInputs(((await res.json()) as { sent?: unknown }).sent);
+    } catch {
+      return undefined;
+    }
+  };
+
   // probeInflightTurn asks the server whether the conversation's turn is still
   // running (or finished within the SSE retain window). Like
   // reconcileFromPersisted it separates "the server said" from "we could not
@@ -1741,17 +1765,27 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   // tab as any failed send does: an unsent message, with the reason and Retry
   // (tabOnly.ts).
   const keepUnsentSends = async (convId: string, attempt = 0): Promise<void> => {
+    const asked = directSendsRef.current.get(convId) ?? [];
+    const missed = asked.filter((send) => send.missed);
+    const found = missed.length > 0 ? await askAfterSends(convId, asked) : undefined;
     let again = false;
-    for (const send of (directSendsRef.current.get(convId) ?? []).filter((s) => s.missed)) {
-      const landed = await submissionLanded(convId, send.id);
+    for (const send of missed) {
       if (recoveryUnmountedRef.current) return;
+      const input = found === "gone" ? undefined : found?.get(send.id);
+      const landed = found === undefined || input ? inputOutcome(input?.state) : "no";
       if (landed === "no") {
         const outcome = await fetchTurnOutcome(convId, send.turnID);
         if (recoveryUnmountedRef.current) return;
+        if (outcome.kind === "unreachable" && found !== "gone") {
+          again = true;
+          continue;
+        }
         const promptId = allocMessageIds(2);
         const reply: Message = { id: promptId + 1, role: "assistant", content: "", state: "thinking", madeHere: true };
         const ended = outcome.kind === "answer" && (outcome.state === "failed" || outcome.state === "cancelled");
-        const later = (directSendsRef.current.get(convId) ?? []).filter((s) => s.order > send.order);
+        const later = (directSendsRef.current.get(convId) ?? [])
+          .filter((s) => s.order > send.order)
+          .map(({ id }) => ({ id, row: found === "gone" ? undefined : found?.get(id)?.messageId }));
         setConvMessages(convId, (current) =>
           withUnsentSend(
             current,
@@ -1766,6 +1800,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       }
       send.missed = false;
     }
+    if (recoveryUnmountedRef.current) return;
     const sends = directSendsRef.current.get(convId) ?? [];
     directSendsRef.current.set(convId, sends.filter((s) => s.missed || s === sends.at(-1)));
     if (again) window.setTimeout(() => void keepUnsentSends(convId, attempt + 1), recoveryDelayFor(attempt));
@@ -1788,7 +1823,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   // server, so the conversation stays busy rather than offering Send, and
   // isRecoveringConv covers it, so the tab-return handler's generic unbound
   // reattach cannot take a later turn before ours is shown. It comes back on
-  // the recovery ladder until then; Stop ends it by dropping the record.
+  // the recovery ladder until then; Stop ends it by dropping the record, and so
+  // does a chat that is gone. Only a server that cannot be asked keeps it.
   const performDirectHandoff = async (
     convId: string,
     attempt: number,
@@ -1806,10 +1842,13 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     } catch {
       // Could not be read: come back.
     }
+    if (recoveryUnmountedRef.current) return;
+    if (pendingDirectHandoffRef.current.get(convId) !== handoff) return;
+    const gone = !shown && (await askAfterSends(convId, [handoff.send])) === "gone";
     handoff.running = false;
     if (recoveryUnmountedRef.current) return;
     if (pendingDirectHandoffRef.current.get(convId) !== handoff) return;
-    if (!shown) {
+    if (!shown && !gone) {
       handoff.timer = window.setTimeout(() => {
         void performDirectHandoff(convId, attempt + 1);
       }, recoveryDelayFor(attempt));
@@ -1818,6 +1857,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     dropDirectHandoff(convId);
     handoff.send.missed = true;
     void keepUnsentSends(convId);
+    if (gone) {
+      if (!recoveryOwns(convId)) markConvIdle(convId);
+      return;
+    }
     // Then take whatever is running, which is the newest turn. It inherits
     // the busy flag the hand-off has been holding.
     void followSuccessor(convId, 0);
@@ -1832,7 +1875,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   // later turn attached over a transcript predating ours would drop our prompt
   // and our answer.
   const showDirectTurn = async (convId: string, handoff: DirectHandoff): Promise<boolean> => {
-    const { turnID } = handoff.send;
+    const { send } = handoff;
     const superseded = () =>
       recoveryUnmountedRef.current ||
       pendingDirectHandoffRef.current.get(convId) !== handoff ||
@@ -1845,9 +1888,19 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       await settleStreamedSlot(convId, open.assistantId, open.gap, 0, true);
       if (superseded() || recoveryOwns(convId)) return false;
     }
+    let over = false;
+    // A response can come without the turn's name (a proxy that drops the
+    // header). The send's own record has it, unless its turn never got one.
+    if (!send.turnID) {
+      const found = await askAfterSends(convId, [send]);
+      if (found === undefined || found === "gone" || superseded()) return false;
+      const input = found.get(send.id);
+      send.turnID = input?.turnId ?? "";
+      over = !input || ["yes", "no"].includes(inputOutcome(input.state));
+    }
+    const { turnID } = send;
     if (turnID && !handoff.reload && (await reattachToConv(convId, turnID, { handoff: true }))) return false;
     if (superseded()) return false;
-    let over = false;
     if (turnID) {
       const probe = await probeInflightTurn(convId);
       if (probe.kind === "unreachable" || superseded()) return false;
@@ -1855,20 +1908,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     }
     if ((await reloadCanonical(convId)) !== "adopted" || superseded()) return false;
     handoff.reload = false;
-    if (turnID) {
-      // Still running, or over with something only its events tell: a turn can
-      // fail before it stores its prompt.
-      if (await reattachToConv(convId, turnID, { handoff: true })) return false;
-      return over;
-    }
-    // The server named no turn, and a successful reload is not proof that OUR
-    // submission is in it. The server registers a turn before committing its
-    // user row, so the transcript can still end at the predecessor. Wait until
-    // our prompt is the newest question on record.
-    const local = messagesByConvRef.current.get(convId) ?? [];
-    // An unsent message can stand below it and has no row, ever.
-    const lastAsked = local.findLast((m) => m.role === "user" && m.dbId !== undefined);
-    return lastAsked?.content === handoff.send.text;
+    // Still running, or over with something only its events tell: a turn can
+    // fail before it stores its prompt.
+    if (turnID && (await reattachToConv(convId, turnID, { handoff: true }))) return false;
+    return over;
   };
 
   // endSuccessorChase drops the chase and frees the conversation it was
@@ -1953,15 +1996,6 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // its answer under the earlier one's committed prompt — the first answer
     // missing, the second misattributed, until a reload (#1584).
     const expect = recoveryChaseRef.current.get(convId)?.turnID;
-    // A direct send's turn is the newest, and only its hand-off may attach. It
-    // reads the database first, which has the turn this chase was for.
-    const yielded = (): boolean => {
-      if (!pendingDirectHandoffRef.current.has(convId)) return false;
-      endSuccessorChase(convId);
-      void followQueueDrain(convId);
-      return true;
-    };
-    if (yielded()) return;
     // A turn IS running on the server; we simply have no stream on it yet.
     // Releasing recovery marked the conversation idle, so hold it busy for
     // the chase — otherwise the UI hides Stop and offers to clear a
@@ -1995,7 +2029,13 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       endSuccessorChase(convId);
       return;
     }
-    if (yielded()) return;
+    // A direct send's turn is the newest, and only its hand-off may attach. It
+    // reads the database first, which has the turn this chase was for.
+    if (pendingDirectHandoffRef.current.has(convId)) {
+      endSuccessorChase(convId);
+      void followQueueDrain(convId);
+      return;
+    }
     // An attach that failed to connect idled the conversation on its way out.
     markConvStreaming(convId);
     // A reattach fails for two very different reasons and only the server can
@@ -3935,6 +3975,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       const open = ownReplyOnly ? lastUnsettledAssistant(convId) : null;
       const ask = open && !open.gap ? promptOf(convId, open.assistantId) : undefined;
       if (ask?.sentAs && ask.dbId === undefined && ask.sentAs !== info.submission_id) return false;
+      // Nor into the reply to a prompt stored as another row than this turn's.
+      if (ask?.dbId !== undefined && running.row !== undefined && ask.dbId !== running.row) return false;
 
       // Align the idempotency baseline with the turn we're reattaching
       // to. If the server reports a turn_id we've never seen, this
@@ -4477,7 +4519,6 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   const retireOutlivedStream = async (
     convId: string,
   ): Promise<"idle" | "healthy" | "reconnected"> => {
-    const doomed = abortControllersRef.current.get(convId) ?? null;
     const pulse = streamPulseRef.current.get(convId)?.seq;
     livenessInFlightRef.current.add(convId);
     try {
@@ -4486,10 +4527,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       if (probe.inflight && probe.turnID === currentTurnIdByConvRef.current.get(convId)) return "healthy";
       await delay(streamLivenessGraceMs);
       if (recoveryUnmountedRef.current || !attachedConvIdsRef.current.has(convId)) return "idle";
-      if (!pendingDirectHandoffRef.current.has(convId)) return "idle";
-      if ((abortControllersRef.current.get(convId) ?? null) !== doomed) return "healthy";
       if (streamPulseRef.current.get(convId)?.seq !== pulse) return "healthy";
-      await supersedeStream(convId, doomed);
+      await supersedeStream(convId, abortControllersRef.current.get(convId) ?? null);
       void performDirectHandoff(convId, 0);
       return "reconnected";
     } finally {
