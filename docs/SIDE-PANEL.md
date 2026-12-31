@@ -1,0 +1,59 @@
+# Side panel: one item open beside the chat
+
+Asked for at the December 2026 workflow workshop: reviewing an email, a chart
+or a file meant scrolling between it and the message box. On a screen of 64rem
+or wider the chat can now keep one item open beside it, as Claude does.
+
+## What shipped
+
+**What opens.** An email card's preview (**Open in side panel** on its
+toolbar), a `show_ui` card with nothing to fill in, a picture, and a CSV or TSV
+file as a table. A picture or a file opens on a plain click of it in a reply;
+Ctrl, ⌘, Shift or Alt with the click keep the browser's own meaning. Every other file
+downloads as before.
+
+**The panel holds a target, not a copy** (`web/src/app/chat/ui/sidepanel/`).
+What it draws is worked out from the transcript on every render, so there is no
+new table, endpoint or event, and nothing tells it to update:
+
+| Item | What it follows |
+| --- | --- |
+| Email | The newest email card in the chat, if the one opened was the newest. An older one opened on purpose stays, and the panel links to the newer one. |
+| Chart | Its slot on the dashboard's board model ([DASHBOARD-VIEW.md](DASHBOARD-VIEW.md)), which already knows which card replaced which. |
+| File | Its path. It is read again (`cache: no-cache`) after each finished tool call and at the end of the turn, and redrawn only if its bytes changed: the agent overwrites a file under its own name and nothing records it ([SHARED-FILES.md](SHARED-FILES.md)). |
+
+**An item is drawn once.** While it is in the panel, its place in the chat is a
+one-line pointer with **Show here**. An email's card keeps its recipients and
+its buttons: sending and approving stay on the card. An email being edited in
+its card ([APPROVAL-EMAIL-EDIT.md](APPROVAL-EMAIL-EDIT.md)) shows in the panel
+as it is typed, from the same draft store.
+
+**What the assistant is told.** Each message sent with the panel open carries
+`open_item: {kind, title, ref}`, a queued one included (`view_context`), and
+one that steers a running turn (`agentcore.SteerMessage.Injected`).
+`appendSidePanelBlock` turns it into one bracketed sentence in the turn's
+injected context: what is open, and how to change it so that the panel follows
+(stage the email again, `show_ui` with `replaces`, save under the same path).
+It is display metadata from the sender's own browser: bounded, cleaned of
+anything that could close the bracket, and it grants nothing.
+
+**Safety.** An email is the card's own sandboxed preview, without scripts. A
+picture is drawn by an `<img>` from its bytes, where a script inside an SVG
+does not run. A CSV file is parsed as text and its cells are text nodes. HTML
+and PDF files are not shown: they need a review of their own first.
+
+**The change to file links says so.** Clicking a picture or a CSV file used to
+do nothing or download it. The first one opened in the panel carries a notice
+with **Download files instead**, which is also **Settings → General → Open
+files beside the chat**. That choice, the notice and the panel's width are kept
+in the browser (`fleet.sidePanel.*`).
+
+## Honest scope
+
+- One item at a time, and no history: a file is always its latest copy.
+- A table draws 1,000 rows and 60 columns, and the panel reads the first 10 MB
+  of a file. It says when it shows only part. A larger picture is not shown.
+- A card with fields or buttons does not open here: it is answered in the chat.
+- Not on a phone, in dashboard view, in a project's page or in a read-only or
+  shared transcript: links there work as before.
+- The open item is not kept across a reload or a switch to another chat.

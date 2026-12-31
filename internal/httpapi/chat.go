@@ -118,6 +118,10 @@ type chatRequest struct {
 	// dashboardBoardLines. Display metadata the user's own browser derived
 	// from this conversation's transcript: it grants nothing.
 	Board []dashboardBoardPanel `json:"board,omitempty"`
+	// OpenItem is what the sender has open in the side panel beside the chat
+	// (docs/SIDE-PANEL.md), so "make the title shorter" can be resolved to it.
+	// Bounded and sanitized by sidePanelNote; it grants nothing.
+	OpenItem *sidePanelItem `json:"open_item,omitempty"`
 
 	// inputKind is set only by the server, never decoded from a request (it
 	// is unexported, so encoding/json cannot fill it): agent.
@@ -1012,6 +1016,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, user string, 
 		injected = s.applyConnectorRecommendations(injected, req.Message, s.effectiveOptionalMCPServersForCaller(turnCtx, user, conv), req.EnabledOptional)
 		injected = appendMultiplayerSenderBlock(injected, conv, user)
 		injected = appendDashboardViewBlock(injected, req.View, req.Board)
+		injected = appendSidePanelBlock(injected, req.OpenItem)
 	}
 	// A patrol turn, or a turn in a multiplayer chat outside dashboard view,
 	// is told which cards the chat is showing: its own replay may not hold

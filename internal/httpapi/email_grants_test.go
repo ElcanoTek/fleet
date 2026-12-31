@@ -126,7 +126,7 @@ func TestEmailGrant_OnlyTheOwnersOwnTurns(t *testing.T) {
 	steer := func(row store.InputQueueRow) func(TurnInput, *Server, string) {
 		return func(_ TurnInput, s *Server, convID string) {
 			entry, _ := s.getInflight(convID)
-			entry.steer.offer(context.Background(), "steered", "and also", steerFromPerson(row))
+			entry.steer.offer(context.Background(), "steered", "and also", "", steerFromPerson(row))
 		}
 	}
 	for _, tc := range []struct {
@@ -574,12 +574,12 @@ func TestEmailGrant_AMessageFromElsewhereReachesWaitingCards(t *testing.T) {
 		}},
 		{name: "one from the web", want: true, run: func(t *testing.T, s *Server, a *approvalStager, box *steerMailbox) *store.Approval {
 			row := card(t, s, a)
-			box.offer(context.Background(), "row-1", "Also this.", true)
+			box.offer(context.Background(), "row-1", "Also this.", "", true)
 			return row
 		}},
 		{name: "after the card", run: func(t *testing.T, s *Server, a *approvalStager, box *steerMailbox) *store.Approval {
 			row := card(t, s, a)
-			box.offer(context.Background(), "row-1", "Also this.", false)
+			box.offer(context.Background(), "row-1", "Also this.", "", false)
 			return row
 		}},
 		{name: "while the card is written", run: func(t *testing.T, s *Server, a *approvalStager, box *steerMailbox) *store.Approval {
@@ -629,7 +629,7 @@ func TestEmailGrant_AMessageIsNotTakenWhenTheCardsCannotBeTold(t *testing.T) {
 	s := serverFixture(t)
 	box := grantMailbox(s, "c1")
 	box.store = noGrantEndStore{s.store}
-	box.offer(context.Background(), "row-1", "Also this.", false)
+	box.offer(context.Background(), "row-1", "Also this.", "", false)
 	if msg, ok := box.Poll(); ok || box.emailGrants.Load() {
 		t.Errorf("Poll = %+v, %v, may use the grants: %v", msg, ok, box.emailGrants.Load())
 	}
@@ -643,7 +643,7 @@ type steeringBroker struct {
 }
 
 func (b *steeringBroker) CallMCP(ctx context.Context, server, tool string, args map[string]any) (string, bool, error) {
-	b.box.offer(ctx, "row-1", "Also this.", false)
+	b.box.offer(ctx, "row-1", "Also this.", "", false)
 	return b.describerBroker.CallMCP(ctx, server, tool, args)
 }
 

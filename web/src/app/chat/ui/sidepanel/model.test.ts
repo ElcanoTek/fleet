@@ -1,0 +1,47 @@
+import { describe, expect, it } from "vitest";
+import type { Approval, Message } from "../history";
+import { emailCards, resolveEmail, sidePanelFileType } from "./model";
+
+const approval = (id: string, tool = "mcp_sendgrid_send_email") => ({ id, tool, status: "pending" }) as Approval;
+
+describe("sidePanelFileType", () => {
+  it.each([
+    ["out/Chart.PNG", "image"],
+    ["logo.svg", "image"],
+    ["spend.csv", "table"],
+    ["a.b.tsv", "table"],
+    ["report.html", null],
+    ["deck.pdf", null],
+    ["book.xlsx", null],
+    ["csv", null],
+    [".csv", null],
+    ["out.csv/readme", null],
+  ])("%s → %s", (path, type) => expect(sidePanelFileType(path)).toBe(type));
+});
+
+describe("emails", () => {
+  const messages = [
+    { id: 1, approvals: [approval("a"), approval("x", "bash")] },
+    { id: 2 },
+    { id: 3, approvals: [approval("b", "preview_email")] },
+  ] as Message[];
+  const emails = emailCards(messages);
+
+  it("lists the email cards only, oldest first", () => {
+    expect(emails.map((a) => a.id)).toEqual(["a", "b"]);
+  });
+
+  it("follows the newest when that is what was opened", () => {
+    const next = [...emails, approval("c")];
+    expect(resolveEmail({ kind: "email", id: "b", follow: true }, next)).toEqual({ email: next[2], newer: null });
+  });
+
+  it("keeps an older one opened on purpose, and names the newer", () => {
+    expect(resolveEmail({ kind: "email", id: "a", follow: false }, emails)).toEqual({ email: emails[0], newer: emails[1] });
+    expect(resolveEmail({ kind: "email", id: "b", follow: false }, emails)?.newer).toBeNull();
+  });
+
+  it("closes when its card is gone", () => {
+    expect(resolveEmail({ kind: "email", id: "z", follow: true }, emails)).toBeNull();
+  });
+});

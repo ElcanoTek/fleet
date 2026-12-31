@@ -8,6 +8,7 @@ import { t as tr } from "@/app/lib/i18n";
 import { memo, useMemo } from "react";
 import type { PythonStream } from "./history";
 import { WithheldFileGate } from "./LockedFiles";
+import { OpenBesideImage } from "./sidepanel/OpenBesideImage";
 import { WorkspaceImage } from "./WorkspaceImage";
 import { resolveWorkspaceHref } from "./workspaceHref";
 
@@ -74,7 +75,9 @@ export const MessageFigures = memo(function MessageFigures({
     <div data-testid="message-figures" className="grid min-w-0 gap-1.5">
       {figures.map((f) => (
         <WithheldFileGate key={f.href} href={f.href} name={f.name}>
-          <WorkspaceImage src={f.href} alt={tr("figure")} />
+          <OpenBesideImage url={f.href} name={f.name}>
+            <WorkspaceImage src={f.href} alt={tr("figure")} />
+          </OpenBesideImage>
         </WithheldFileGate>
       ))}
     </div>
