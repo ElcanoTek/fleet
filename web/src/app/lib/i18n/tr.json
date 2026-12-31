@@ -7149,6 +7149,8 @@
   "this connection's saved credential cannot be read on this server (its encryption key changed, for example after a restore) — remove the connection and add it again, or ask your administrator to put the previous key back": "bu bağlantının kayıtlı kimlik bilgisi bu sunucuda okunamıyor (örneğin bir geri yükleme sonrasında şifreleme anahtarı değişti) — bağlantıyı kaldırıp yeniden ekleyin veya yöneticinizden önceki anahtarı geri koymasını isteyin",
   "this conversation has no active or paused patrol/timer schedules": "bu görüşmede etkin veya duraklatılmış devriye/zamanlayıcı zamanlaması yok",
   "this delivery is already being processed": "bu teslimat zaten işleniyor",
+  "this file has no preview": "bu dosyanın önizlemesi yok",
+  "this file opens in the chat's side panel": "bu dosya sohbetin yan panelinde açılır",
   "this live browser session is no longer available": "bu canlı tarayıcı oturumu artık kullanılamıyor",
   "this project": "bu proje",
   "this project’s team": "bu projenin ekibi",

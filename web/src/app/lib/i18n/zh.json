@@ -7149,6 +7149,8 @@
   "this connection's saved credential cannot be read on this server (its encryption key changed, for example after a restore) — remove the connection and add it again, or ask your administrator to put the previous key back": "无法在此服务器上读取此连接保存的凭据（其加密密钥已更改，例如在恢复之后）— 请删除此连接并重新添加，或请管理员恢复之前的密钥",
   "this conversation has no active or paused patrol/timer schedules": "此对话没有活跃或已暂停的巡检/计时器计划",
   "this delivery is already being processed": "此投递已在处理中",
+  "this file has no preview": "此文件没有预览",
+  "this file opens in the chat's side panel": "此文件在聊天的侧边面板中打开",
   "this live browser session is no longer available": "此实时浏览器会话已不可用",
   "this project": "当前项目",
   "this project’s team": "此项目所属团队",

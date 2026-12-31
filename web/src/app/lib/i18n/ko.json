@@ -7149,6 +7149,8 @@
   "this connection's saved credential cannot be read on this server (its encryption key changed, for example after a restore) — remove the connection and add it again, or ask your administrator to put the previous key back": "이 서버에서 이 연결의 저장된 자격 증명을 읽을 수 없습니다(복원 후 등으로 암호화 키가 변경됨) — 연결을 삭제하고 다시 추가하거나 관리자에게 이전 키를 복원하도록 요청하세요",
   "this conversation has no active or paused patrol/timer schedules": "이 대화에는 활성 상태이거나 일시 중지된 순찰/타이머 일정이 없습니다",
   "this delivery is already being processed": "이 전송은 이미 처리 중입니다",
+  "this file has no preview": "이 파일은 미리 볼 수 없습니다",
+  "this file opens in the chat's side panel": "이 파일은 채팅의 사이드 패널에서 열립니다",
   "this live browser session is no longer available": "이 실시간 브라우저 세션은 더 이상 사용할 수 없습니다",
   "this project": "이 프로젝트",
   "this project’s team": "이 프로젝트의 팀",

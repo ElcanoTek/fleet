@@ -7149,6 +7149,8 @@
   "this connection's saved credential cannot be read on this server (its encryption key changed, for example after a restore) — remove the connection and add it again, or ask your administrator to put the previous key back": "इस कनेक्शन का सहेजा गया क्रेडेंशियल इस सर्वर पर पढ़ा नहीं जा सकता (इसकी एन्क्रिप्शन कुंजी बदल गई है, उदाहरण के लिए रीस्टोर के बाद) — कनेक्शन हटाएँ और उसे फिर से जोड़ें, या अपने व्यवस्थापक से पिछली कुंजी वापस लगाने को कहें",
   "this conversation has no active or paused patrol/timer schedules": "इस वार्तालाप में कोई सक्रिय या रोका गया पैट्रोल/टाइमर शेड्यूल नहीं है",
   "this delivery is already being processed": "यह डिलीवरी पहले से ही संसाधित की जा रही है",
+  "this file has no preview": "इस फ़ाइल का प्रीव्यू उपलब्ध नहीं है",
+  "this file opens in the chat's side panel": "यह फ़ाइल चैट के साइड पैनल में खुलती है",
   "this live browser session is no longer available": "यह लाइव ब्राउज़र सत्र अब उपलब्ध नहीं है",
   "this project": "यह प्रोजेक्ट",
   "this project’s team": "इस प्रोजेक्ट की टीम",

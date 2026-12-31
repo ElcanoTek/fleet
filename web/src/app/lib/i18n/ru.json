@@ -7149,6 +7149,8 @@
   "this connection's saved credential cannot be read on this server (its encryption key changed, for example after a restore) — remove the connection and add it again, or ask your administrator to put the previous key back": "сохранённые учётные данные этого подключения невозможно прочитать на этом сервере (ключ шифрования изменился, например после восстановления) — удалите подключение и добавьте его заново или попросите администратора вернуть прежний ключ",
   "this conversation has no active or paused patrol/timer schedules": "в этой беседе нет активных или приостановленных расписаний патрулей и таймеров",
   "this delivery is already being processed": "эта доставка уже обрабатывается",
+  "this file has no preview": "у этого файла нет предпросмотра",
+  "this file opens in the chat's side panel": "этот файл открывается в боковой панели чата",
   "this live browser session is no longer available": "эта активная сессия браузера больше недоступна",
   "this project": "этот проект",
   "this project’s team": "команда этого проекта",

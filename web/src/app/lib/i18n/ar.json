@@ -7149,6 +7149,8 @@
   "this connection's saved credential cannot be read on this server (its encryption key changed, for example after a restore) — remove the connection and add it again, or ask your administrator to put the previous key back": "تعذّر قراءة بيانات الاعتماد المحفوظة لهذا الاتصال على هذا الخادم (تغيّر مفتاح التشفير، مثلاً بعد الاستعادة) — احذف الاتصال وأضفه مجدداً، أو اطلب من المسؤول إعادة المفتاح السابق",
   "this conversation has no active or paused patrol/timer schedules": "لا تحتوي هذه المحادثة على جداول زمنية نشطة أو متوقفة مؤقتًا للدوريات أو المؤقتات",
   "this delivery is already being processed": "جارٍ معالجة هذا التسليم بالفعل",
+  "this file has no preview": "لا تتوفر معاينة لهذا الملف",
+  "this file opens in the chat's side panel": "يُفتح هذا الملف في اللوحة الجانبية للمحادثة",
   "this live browser session is no longer available": "لم تعد جلسة المتصفح المباشرة هذه متاحة",
   "this project": "هذا المشروع",
   "this project’s team": "فريق هذا المشروع",

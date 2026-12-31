@@ -7149,6 +7149,8 @@
   "this connection's saved credential cannot be read on this server (its encryption key changed, for example after a restore) — remove the connection and add it again, or ask your administrator to put the previous key back": "het opgeslagen inloggegeven van deze verbinding kan niet op deze server worden gelezen (de versleutelingssleutel is gewijzigd, bijvoorbeeld na een herstel) — verwijder de verbinding en voeg deze opnieuw toe, of vraag je beheerder om de vorige sleutel terug te zetten",
   "this conversation has no active or paused patrol/timer schedules": "dit gesprek heeft geen actieve of gepauzeerde patrouille-/timerschema's",
   "this delivery is already being processed": "deze aflevering wordt al verwerkt",
+  "this file has no preview": "dit bestand heeft geen voorbeeldweergave",
+  "this file opens in the chat's side panel": "dit bestand opent in het zijpaneel van de chat",
   "this live browser session is no longer available": "deze live browsersessie is niet meer beschikbaar",
   "this project": "dit project",
   "this project’s team": "het team van dit project",

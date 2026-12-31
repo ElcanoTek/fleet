@@ -7149,6 +7149,8 @@
   "this connection's saved credential cannot be read on this server (its encryption key changed, for example after a restore) — remove the connection and add it again, or ask your administrator to put the previous key back": "এই সংযোগের সংরক্ষিত ক্রেডেনশিয়াল এই সার্ভারে পড়া যাচ্ছে না (এর এনক্রিপশন কী পরিবর্তিত হয়েছে, যেমন পুনরুদ্ধারের পরে) — সংযোগটি মুছে আবার যোগ করুন, অথবা আপনার অ্যাডমিনিস্ট্রেটরকে আগের কী ফিরিয়ে দিতে বলুন",
   "this conversation has no active or paused patrol/timer schedules": "এই কথোপকথনে কোনো সক্রিয় বা বিরতি দেওয়া প্যাট্রোল/টাইমার শিডিউল নেই",
   "this delivery is already being processed": "এই ডেলিভারিটি ইতিমধ্যে প্রক্রিয়াকরণ করা হচ্ছে",
+  "this file has no preview": "এই ফাইলের কোনো প্রিভিউ নেই",
+  "this file opens in the chat's side panel": "এই ফাইলটি চ্যাটের পাশের প্যানেলে খোলে",
   "this live browser session is no longer available": "এই লাইভ ব্রাউজার সেশনটি আর উপলব্ধ নেই",
   "this project": "এই প্রজেক্টটি",
   "this project’s team": "এই প্রজেক্টের টিম",

@@ -7149,6 +7149,8 @@
   "this connection's saved credential cannot be read on this server (its encryption key changed, for example after a restore) — remove the connection and add it again, or ask your administrator to put the previous key back": "לא ניתן לקרוא את פרטי ההתחברות השמורים של חיבור זה בשרת זה (מפתח ההצפנה השתנה, למשל לאחר שחזור) — הסר את החיבור והוסף אותו מחדש, או בקש ממנהל המערכת להחזיר את המפתח הקודם",
   "this conversation has no active or paused patrol/timer schedules": "לשיחה זו אין תזמוני סיור או טיימר פעילים או מושהים",
   "this delivery is already being processed": "משלוח זה כבר נמצא בעיבוד",
+  "this file has no preview": "אין תצוגה מקדימה לקובץ הזה",
+  "this file opens in the chat's side panel": "הקובץ הזה נפתח בחלונית הצד של הצ׳אט",
   "this live browser session is no longer available": "הפעלת דפדפן חיה זו אינה זמינה עוד",
   "this project": "פרויקט זה",
   "this project’s team": "הצוות של פרויקט זה",

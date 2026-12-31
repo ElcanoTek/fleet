@@ -7149,6 +7149,8 @@
   "this connection's saved credential cannot be read on this server (its encryption key changed, for example after a restore) — remove the connection and add it again, or ask your administrator to put the previous key back": "nie można odczytać zapisanych poświadczeń tego połączenia na tym serwerze (zmienił się klucz szyfrowania, np. po przywróceniu kopii) — usuń połączenie i dodaj je ponownie lub poproś administratora o przywrócenie poprzedniego klucza",
   "this conversation has no active or paused patrol/timer schedules": "ta rozmowa nie ma żadnych aktywnych ani wstrzymanych harmonogramów patroli lub timerów",
   "this delivery is already being processed": "ta dostawa jest już przetwarzana",
+  "this file has no preview": "ten plik nie ma podglądu",
+  "this file opens in the chat's side panel": "ten plik otwiera się w panelu bocznym czatu",
   "this live browser session is no longer available": "ta sesja przeglądarki na żywo nie jest już dostępna",
   "this project": "ten projekt",
   "this project’s team": "zespół tego projektu",
