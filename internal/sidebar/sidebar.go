@@ -130,6 +130,9 @@ type Layout struct {
 	// ProjectsByEdit lists Projects by when each was last edited, the order
 	// before 2027, instead of by the person's own latest activity.
 	ProjectsByEdit bool `json:"projects_by_edit,omitempty"`
+	// ProjectChats also lists the person's chats that are filed in a project
+	// in the Chats section. Unset, a project's chats are only under it.
+	ProjectChats bool `json:"project_chats,omitempty"`
 	// ReadyOff leaves off the Ready mark of a chat whose reply finished while
 	// the person was elsewhere, and only that status.
 	ReadyOff bool `json:"ready_off,omitempty"`
@@ -166,8 +169,8 @@ func Normalize(l Layout) (Layout, error) {
 	out := Layout{
 		Version: Version, Compact: l.Compact, SeparateLists: l.SeparateLists,
 		StatusOff: l.StatusOff, DatesOff: l.DatesOff, ProjectsByEdit: l.ProjectsByEdit,
-		ReadyOff: l.ReadyOff,
-		Items:    make([]Item, 0, len(l.Items)+len(BuiltinIDs)),
+		ReadyOff: l.ReadyOff, ProjectChats: l.ProjectChats,
+		Items: make([]Item, 0, len(l.Items)+len(BuiltinIDs)),
 	}
 	seen := map[string]bool{}
 	for i, in := range l.Items {

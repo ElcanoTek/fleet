@@ -22,6 +22,7 @@ export function ChatRow({
   icon,
   active,
   focused,
+  repeat = false,
   editing = false,
   selecting = false,
   checked = false,
@@ -47,6 +48,9 @@ export function ChatRow({
   // focused = the keyboard j/k cursor is on this row (distinct from active =
   // the open conversation). Renders a ring so the cursor is visible.
   focused?: boolean;
+  // The same chat has its row in Chats too, and that is the one the j/k cursor
+  // walks and marks.
+  repeat?: boolean;
   editing?: boolean;
   selecting?: boolean;
   checked?: boolean;
@@ -87,7 +91,7 @@ export function ChatRow({
   return (
     <div
       data-conversation-id={conversation.id}
-      data-own-row={own ? "" : undefined}
+      data-own-row={own && !repeat ? "" : undefined}
       data-focused={focused ? "true" : undefined}
       draggable={Boolean(onDragStart)}
       onDragStart={onDragStart}
@@ -155,7 +159,11 @@ export function ChatRow({
               showStatus && rowIsUnread(status, now) ? "font-semibold text-[var(--color-text-primary)]" : "",
             ].join(" ")}
           >
-            {context ? <span className="text-[var(--color-text-muted)]">{context} › </span> : null}
+            {context ? (
+              // A long project name leaves room for the title.
+              <span className="inline-block max-w-[45%] truncate align-bottom text-[var(--color-text-muted)]">{context}</span>
+            ) : null}
+            {context ? <span className="text-[var(--color-text-muted)]"> › </span> : null}
             {titleNode ?? conversation.title}
           </span>
           {showStatus ? (
