@@ -213,7 +213,7 @@ in come last, by the project's own `updated_at` (set on create and on
 a project in anyone else's list. It used to be `updated_at` alone, so a busy
 older project sank out of the first eight while an idle one that had been
 renamed rose. People whose list changed are told once over it
-(`ProjectOrderNotice`, until 2027-03-01), with **Undo**; Customize keeps the
+(`ChangeNotice`, until 2027-03-01), with **Undo**; Customize keeps the
 same choice as **Projects you used last first** (`projects_by_edit` in the
 layout, off by default). Each project is an
 expandable group holding the viewer's chats filed in it.

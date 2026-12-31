@@ -167,6 +167,8 @@ var accountColumns = map[string]accountColumnRule{
 		seed: `INSERT INTO chat.memory_dismissals (id, user_email, conversation_id, content, created_at) VALUES ('guard-dismissal', $1, 'guard-mate', 'c', 1)`},
 	"chat.email_grants.user_email": {kind: "deleted",
 		seed: `INSERT INTO chat.email_grants (id, conversation_id, user_email, tool_name, mcp_server, kind, value, created_at) VALUES ('guard-grant', 'guard-mate', $1, 't', 's', 'address', 'a@b.example', 1)`},
+	"chat.ready_replies.user_email": {kind: "deleted",
+		seed: `INSERT INTO chat.ready_replies (user_email, conversation_id, finished_at, last_message_id) VALUES ($1, 'guard-mate', 1, 1)`},
 	"chat.user_memory_prefs.user_email": {kind: "deleted",
 		seed: `INSERT INTO chat.user_memory_prefs (user_email, auto_save_preferences, updated_at) VALUES ($1, TRUE, 1)`},
 	"chat.memory_entities.user_email": {kind: "deleted",
@@ -1030,7 +1032,7 @@ var accountWriterExempt = map[string]string{
 
 // accountTablesWithForeignKey reference core.users(email), so an insert for a
 // missing account fails on its own and waits on the same row lock.
-var accountTablesWithForeignKey = map[string]bool{"shared_conversation_pins": true, "project_user_state": true, "memory_dismissals": true, "email_grants": true}
+var accountTablesWithForeignKey = map[string]bool{"shared_conversation_pins": true, "project_user_state": true, "memory_dismissals": true, "email_grants": true, "ready_replies": true}
 
 // accountTableConstants are the Go constants an INSERT names its table by.
 var accountTableConstants = map[string]string{

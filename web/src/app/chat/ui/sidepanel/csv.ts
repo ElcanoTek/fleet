@@ -35,11 +35,12 @@ function separatorOf(text: string): string {
 }
 
 /**
- * Parses the file's text. `complete` is false for a file that was cut at the
+ * Parses the file's text. A .tsv file is split at tabs whatever its text holds;
+ * a .csv file may use a comma, a semicolon or a tab. `complete` is false for a file that was cut at the
  * size limit: its last line may be half a row, so it is left out.
  */
-export function parseTable(text: string, complete = true): ParsedTable {
-  const separator = separatorOf(text);
+export function parseTable(text: string, name: string, complete = true): ParsedTable {
+  const separator = /\.tsv$/i.test(name) ? "\t" : separatorOf(text);
   const kept: string[][] = [];
   let row: string[] = [];
   let cell = "";
