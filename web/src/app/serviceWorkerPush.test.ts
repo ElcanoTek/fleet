@@ -65,6 +65,8 @@ async function push(data: { json: () => unknown } | undefined, worker = loadWork
 
 // The body of the "Waiting for you: <chat>" push (internal/webpush).
 const CHAT_STOPPED = "The chat did not continue on its own.";
+// The introduction under the first "Reply finished" pushes.
+const REPLY_INTRO = "New: long replies now tell you when they finish. You can turn this off in Settings.";
 
 describe("sw.js push", () => {
   it("restores the saved language after worker restart and keeps user text literal", async () => {
@@ -118,7 +120,7 @@ describe("sw.js push", () => {
     expect(Object.keys(bodies).sort()).toEqual(Object.keys(prefixes).sort());
     for (const [language, known] of Object.entries(bodies)) {
       const catalog = JSON.parse(readFileSync(resolve(__dirname, `lib/i18n/${language}.json`), "utf8")) as Record<string, string>;
-      expect(Object.keys(known).sort(), language).toEqual([...causes, CHAT_STOPPED].sort());
+      expect(Object.keys(known).sort(), language).toEqual([...causes, CHAT_STOPPED, REPLY_INTRO].sort());
       for (const cause of causes) expect(known[cause], `${language}: ${cause}`).toBe(catalog[cause]);
     }
     const [title, options] = await push(
@@ -161,6 +163,20 @@ describe("sw.js push", () => {
     }
   });
 
+  it("translates a finished reply's title, named or not, and its introduction", async () => {
+    const whole = "✓ A reply you asked for has finished";
+    const go = readFileSync(resolve(__dirname, "../../../internal/webpush/webpush.go"), "utf8");
+    for (const sent of ["✓ Reply finished: ", whole, REPLY_INTRO]) expect(go).toContain(`"${sent}"`);
+    const [title, options] = await push({ json: () => ({ title: "✓ Reply finished: Dell pacing", body: REPLY_INTRO }) }, loadWorker("es"));
+    expect(title).toBe("✓ Respuesta terminada: Dell pacing");
+    expect(options.body).toBe("Novedad: las respuestas largas ahora te avisan cuando terminan. Puedes desactivarlo en Configuración.");
+    const { prefixes } = loadWorker();
+    for (const [language, known] of Object.entries(prefixes)) {
+      expect(known["✓ Reply finished: "], language).toBeTruthy();
+      expect(known[whole], language).toBeTruthy();
+    }
+  });
+
   // The Portuguese prefixes are Brazilian Portuguese, as pt.json is (#2463).
   // "⏸ A aguardar a sua resposta" and "✗ Tarefa falhada" outlived that move
   // (FU-86), and tools/check-localizations.cjs reads catalogs, not this
@@ -178,6 +194,8 @@ describe("sw.js push", () => {
     ["✗ Not applied: ", "✗ Não aplicado: "],
     ["⚠ May have been applied, please check: ", "⚠ Pode ter sido aplicado, verifique: "],
     ["✓ Done: ", "✓ Concluído: "],
+    ["✓ Reply finished: ", "✓ Resposta concluída: "],
+    ["✓ A reply you asked for has finished", "✓ Uma resposta que você pediu foi concluída"],
     ["✗ Patrol failed: ", "✗ Falha na patrulha: "],
     ["⚠ Patrol needs attention: ", "⚠ A patrulha precisa de atenção: "],
     ["⏸ Patrol paused after repeated failures: ", "⏸ Patrulha pausada após falhas repetidas: "],
@@ -192,7 +210,7 @@ describe("sw.js push", () => {
   });
 
   it.each(PT_PREFIXES)("shows %j in Brazilian Portuguese", async (english, portuguese) => {
-    // A prefix is followed by a name; the last is a whole title.
+    // A prefix is followed by a name; the others are whole titles.
     const name = english.endsWith(": ") ? "report" : "";
     const [title] = await push({ json: () => ({ title: english + name }) }, loadWorker("pt-BR", undefined, true));
     expect(title).toBe(portuguese + name);

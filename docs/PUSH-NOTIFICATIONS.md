@@ -179,6 +179,20 @@ none, in the most recently used fleet tab; see the click note below).
 | An approved call of a tool in `agent_policy.critical_tool_progress` finished ([APPROVAL-PROGRESS.md](APPROVAL-PROGRESS.md)) | `FLEET_PUSH_ON_APPROVAL_REQUEST` | `✓ Done: <chat>` / `✗ Not applied: …` / `⚠ May have been applied, please check: …`, with the action as the body (normal urgency) |
 | The automatic continue after approvals was skipped over its hourly cap or a full queue ([RESUME-AFTER-APPROVAL.md](RESUME-AFTER-APPROVAL.md)) | `FLEET_PUSH_ON_APPROVAL_REQUEST` | `⏸ Waiting for you: <chat>`, with the reason as the body (high urgency) |
 | A patrol's or timer's run failed, or finished without a connector that needs signing in ([PATROL-ALERTS.md](PATROL-ALERTS.md)) | none: the person's **Patrol alerts** switch | `✗ Patrol failed: <name>` / `⚠ Patrol needs attention: <name>` / `⏸ Patrol paused after repeated failures: <name>` (`✗ Timer failed: …`, `⚠ Timer needs attention: …`), with the reason as the body: one of fleet's own sentences, never what a provider answered |
+| A reply finished after more than two minutes, and its person has not looked at it 20 seconds later | none: the person's **Long replies** switch | `✓ Reply finished: <chat>` |
+
+**Long replies.** The person is the one the reply is for, as for the Ready mark
+([READY-REPLIES.md](READY-REPLIES.md)): who sent the message, or whose approval
+the assistant carried on from; never a patrol, timer or webhook run. Whether
+they looked is the mark itself: a visible tab that shows the reply clears it as
+the reply ends, on any of their devices, so 20 seconds later
+(`internal/httpapi/reply_alerts.go`) a mark still there means nobody saw it. A
+card of theirs waiting in the chat sent its own notification, so there is no
+second one. On by default for people who turned browser notifications on; until
+2027-03-01 the body says it is new and where to turn it off (**Settings →
+General → Long replies**, `reply_alerts_muted`, `GET`/`PUT /reply-alert-prefs`).
+A restart inside the 20 seconds loses the notification, not the mark; a stopped
+or failed reply sends none.
 
 **Chat pushes name the chat.** `<chat>` is the conversation's title, on one
 line and cut to 120 characters, because a person with several chats running

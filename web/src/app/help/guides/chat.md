@@ -743,7 +743,9 @@ but not change anything.
 **Settings → General → Browser notifications** turns on alerts in the browser
 you are using, even while the tab is in the background. By default you get one
 when a task you created finishes, when an action in one of your chats needs your
-approval, and, if your account has a usage budget, when new work of yours
+approval, when a reply that took more than two minutes finishes and you are not
+looking at that chat (**✓ Reply finished** and the chat's name; turn it off
+under **Long replies**, just below), and, if your account has a usage budget, when new work of yours
 starts while your spending is past its soft limit (**⚠ Budget alert**: creating
 a task, and with a budget that stops everything also a message, patrol or
 scheduled run; it is checked then, not the moment spending crosses the limit),

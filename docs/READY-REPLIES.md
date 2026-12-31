@@ -57,7 +57,9 @@ clear on every device at once.
 - The mark says a reply finished, not that it was read to the end.
 - A failed reply is not marked; the chat shows the failure when it is opened.
 - A folded **Chats** or **Pinned** section does not carry a mark of its own.
-- No notification: that is a separate change ([PUSH-NOTIFICATIONS.md](PUSH-NOTIFICATIONS.md)).
+- A reply that ran for more than two minutes and is still Ready 20 seconds
+  later also sends a browser notification, to people who turned those on
+  ([PUSH-NOTIFICATIONS.md](PUSH-NOTIFICATIONS.md)).
 
 ## Tests
 

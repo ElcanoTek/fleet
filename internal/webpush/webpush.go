@@ -767,6 +767,35 @@ func (s *Service) NotifyResumeSkipped(ctx context.Context, userEmail, conversati
 	return s.sendToUser(ctx, userEmail, title, body, s.ConversationLink(conversationID), UrgencyHigh)
 }
 
+// replyAlertsNewUntil ends the introduction: until then a "reply finished"
+// notification also says where to turn it off, because people who had turned
+// notifications on for something else start getting it.
+var replyAlertsNewUntil = time.Date(2027, time.March, 1, 0, 0, 0, 0, time.UTC)
+
+// NotifyReplyFinished tells someone that a long reply they went away from is
+// there (docs/PUSH-NOTIFICATIONS.md): the chat's name and no word of the reply.
+// Normal urgency: nothing is blocked. The person's own mute is the caller's to
+// apply. Without a chat name the title is a whole sentence, which sw.js
+// translates as one.
+func (s *Service) NotifyReplyFinished(ctx context.Context, userEmail, conversationID, chatTitle string) error {
+	if !s.Enabled() {
+		return nil
+	}
+	title, body := replyFinishedText(chatTitle, time.Now())
+	return s.sendToUser(ctx, userEmail, title, body, s.ConversationLink(conversationID), UrgencyNormal)
+}
+
+func replyFinishedText(chatTitle string, now time.Time) (title, body string) {
+	title = "✓ Reply finished: " + chatTitle
+	if chatTitle == "" {
+		title = "✓ A reply you asked for has finished"
+	}
+	if now.Before(replyAlertsNewUntil) {
+		body = "New: long replies now tell you when they finish. You can turn this off in Settings."
+	}
+	return title, body
+}
+
 // NotifyPatrolAlert tells a patrol's or timer's person that its runs are going
 // wrong (docs/PATROL-ALERTS.md). label is its title; reason is one of fleet's
 // own short sentences, never text from a provider or a connector. High

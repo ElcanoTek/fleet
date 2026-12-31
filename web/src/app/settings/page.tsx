@@ -9,6 +9,7 @@
 
 import { useState } from "react";
 import { ApprovalAlertsRow } from "./ApprovalAlertsRow";
+import { LongRepliesRow } from "./LongRepliesRow";
 import { PatrolAlertsRow } from "./PatrolAlertsRow";
 import { ApprovalMessengersRow } from "./ApprovalMessengersRow";
 import { BrowserNotificationsRow } from "./BrowserNotificationsRow";
@@ -98,6 +99,7 @@ export default function GeneralSettingsPage() {
         <SendOnEnterRow />
         <OpenFilesBesideRow />
         <BrowserNotificationsRow />
+        <LongRepliesRow />
         <ApprovalAlertsRow />
         <PatrolAlertsRow />
         <ApprovalMessengersRow />

@@ -360,6 +360,8 @@ func chatRoutes() []chatRoute {
 		{"PUT /api/approval-alert-prefs", fixed("/approval-alert-prefs"), jsonBodyIfAny, passthroughJSON},
 		{"GET /api/patrol-alert-prefs", fixed("/patrol-alert-prefs"), noBody, passthroughJSON},
 		{"PUT /api/patrol-alert-prefs", fixed("/patrol-alert-prefs"), jsonBodyIfAny, passthroughJSON},
+		{"GET /api/reply-alert-prefs", fixed("/reply-alert-prefs"), noBody, passthroughJSON},
+		{"PUT /api/reply-alert-prefs", fixed("/reply-alert-prefs"), jsonBodyIfAny, passthroughJSON},
 		// Linking a chat app that approval cards are answered from
 		// (docs/SLACK-APPROVALS.md).
 		{"GET /api/approval-messengers", fixed("/approval-messengers"), noBody, passthroughJSON},
