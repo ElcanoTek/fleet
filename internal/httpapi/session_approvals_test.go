@@ -150,9 +150,9 @@ func claimed(s *Server, convID, user string, req approvalRequest) approvalReques
 func TestMaybeRegisterSessionPolicy_RequiresAClaim(t *testing.T) {
 	t.Parallel()
 
-	s, c1 := sessionPolicyFixture(t, "u@e.com")
-	s.maybeRegisterSessionPolicy(context.Background(), c1, "u@e.com", "mcp_t", approvalRequest{Approved: true, Scope: "session"})
-	if _, ok := s.sessionApprovals.MatchForUser(c1, "u@e.com", "mcp_t", `{}`); ok {
+	s, c1 := sessionPolicyFixture(t, "owner@e.com")
+	s.maybeRegisterSessionPolicy(context.Background(), c1, "owner@e.com", "mcp_t", approvalRequest{Approved: true, Scope: "session"})
+	if _, ok := s.sessionApprovals.MatchForUser(c1, "owner@e.com", "mcp_t", `{}`); ok {
 		t.Error("a decision with no claim was recorded")
 	}
 }
