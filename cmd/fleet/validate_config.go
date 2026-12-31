@@ -55,6 +55,7 @@ type validateOptions struct {
 	jsonOutput        bool
 	retiredOnly       bool
 	bootBundle        bool
+	inPlaceOf         string
 }
 
 // exitRetiredRefs is `validate-config --retired-only`'s exit code when the
@@ -109,7 +110,7 @@ func runValidateConfig(args []string) int {
 		return runRetiredOnly(os.Stdout, opts.bundlePath)
 	}
 	if opts.bootBundle {
-		return runBootBundle(os.Stdout, opts.bundlePath)
+		return runBootBundle(os.Stdout, opts.bundlePath, opts.inPlaceOf)
 	}
 	if strings.TrimSpace(opts.bundlePath) != "" {
 		_ = os.Setenv(clientconfig.EnvDir, opts.bundlePath)
@@ -141,6 +142,7 @@ func newValidateFlagSet(opts *validateOptions) *flag.FlagSet {
 	fs.BoolVar(&opts.jsonOutput, "json", false, "emit the report as JSON for CI parsing")
 	fs.BoolVar(&opts.retiredOnly, "retired-only", false, "only scan the bundle for removed variables (CHAT_/CUTLASS_ spellings, ADR-0106; the service token, ADR-0108), read-only; exit 7 when it uses any (fleet update's pre-install check)")
 	fs.BoolVar(&opts.bootBundle, "boot-bundle", false, "only check that this release starts with the bundle: read-only, no network, no database; exit 8 when it does not, 9 when only its LLM providers cannot be built, 10 when it depends on variables not known here (fleet update's check of a bundle commit, ADR-0140)")
+	fs.StringVar(&opts.inPlaceOf, "in-place-of", "", "with --boot-bundle: --bundle-path is a private copy (its symlinks are rewritten) of this folder; judge it as if it were there")
 	return fs
 }
 

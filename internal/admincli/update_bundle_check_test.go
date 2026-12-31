@@ -5,6 +5,7 @@ package admincli
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -13,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/ElcanoTek/fleet/internal/clientconfig"
 )
 
 // update.sh and the client bundle (ADR-0140), run for real against the box of
@@ -588,5 +591,157 @@ func TestUpdateThatMovesABareInstallToItsCopy(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// loadBundleStub is the new release's `validate-config --boot-bundle` where the
+// answer must come from the server's loader: args are the bundle and the folder
+// it stands in for (cmd/fleet has the real verb, which does more).
+func loadBundleStub(args []string) int {
+	data, err := os.MkdirTemp("", "admincli-load-")
+	if err != nil {
+		return 1
+	}
+	defer func() { _ = os.RemoveAll(data) }()
+	_ = os.Setenv("FLEET_DATA_DIR", data)
+	var doubts []string
+	if place := args[1]; place == "" {
+		_, err = clientconfig.Load(args[0])
+	} else {
+		placed, perr := clientconfig.PlaceCopy(args[0], place)
+		if perr != nil {
+			fmt.Println(perr)
+			return 1
+		}
+		_, doubts, err = placed.Load()
+	}
+	if len(doubts) > 0 {
+		fmt.Println(strings.Join(doubts, "\n"))
+		return 10
+	}
+	if err != nil {
+		fmt.Println(err)
+		return 8
+	}
+	return 0
+}
+
+// A commit is checked in a copy at another path, and must be judged as in the
+// checkout: a path that leads into the checkout means the new commit's file, not
+// the one that is there now, and one that leaves it is found from there. Each
+// good case starts in place and would be held, or each bad one taken, by a check
+// that follows such a path from the copy.
+func TestUpdateJudgesPathsAsInTheCheckout(t *testing.T) {
+	t.Parallel()
+	const (
+		logo = goodManifest + "branding:\n  logo: logo.svg\n"
+		svg  = "<svg/>"
+	)
+	link := func(to string) string { return "->" + to }
+	for name, tc := range map[string]struct {
+		was, local, next map[string]string // the commit before, files made by hand in the checkout, the commit
+		alias            bool              // the configured path is a symlink
+		submodule        bool              // the link and its target come with the submodule mcp
+		rc               int
+		says             string
+	}{
+		"absolute link":                       {next: map[string]string{"manifest.yaml": logo, "logo.svg": link("@/a/x.svg"), "a/x.svg": svg}},
+		"absolute link, its new target bad":   {was: map[string]string{"a": svg}, next: map[string]string{"manifest.yaml": logo, "logo.svg": link("@/a"), "a": "", "a/x.svg": svg}, rc: 3, says: "not a regular file"},
+		"absolute link, its target taken out": {was: map[string]string{"a": svg, "b": "b"}, next: map[string]string{"manifest.yaml": logo, "logo.svg": link("@/a"), "a": ""}, rc: 3, says: "no such file"},
+		"the configured path is a symlink":    {alias: true, next: map[string]string{"manifest.yaml": logo, "logo.svg": link("@/x.svg"), "x.svg": svg}},
+		"link to a directory":                 {next: map[string]string{"manifest.yaml": logo, "logo.svg": link("d/x.svg"), "d": link("@/a/b"), "a/b/x.svg": svg}},
+		"untracked link":                      {local: map[string]string{"logo.svg": link("@/x.svg")}, next: map[string]string{"manifest.yaml": logo, "x.svg": svg}},
+		"untracked link, its target bad":      {was: map[string]string{"x": "brand: 1\n"}, local: map[string]string{"logo.svg": link("@/x")}, next: map[string]string{"manifest.yaml": logo, "x": "", "x/y": "y"}, rc: 3, says: "not a regular file"},
+		"locally edited link":                 {was: map[string]string{"logo.svg": svg}, local: map[string]string{"logo.svg": link("@/x.svg")}, next: map[string]string{"manifest.yaml": logo, "x.svg": svg}},
+		"link in a submodule":                 {submodule: true, was: map[string]string{"manifest.yaml": goodManifest + "branding:\n  logo: mcp/logo.svg\n"}},
+		"the manifest is a link":              {was: map[string]string{"m.yaml": goodManifest, "manifest.yaml": link("@/m.yaml")}, next: map[string]string{"m.yaml": "brandng: {}\n"}, rc: 3, says: `unknown field "brandng"`},
+		"relative link out of the checkout":   {next: map[string]string{"manifest.yaml": "sandbox:\n  containerfile: s/C\n", "s": link("../shared")}},
+		"path out of the checkout":            {next: map[string]string{"manifest.yaml": "sandbox:\n  containerfile: ../shared/C\n"}},
+		"a directory outside that leads back": {next: map[string]string{"manifest.yaml": "sandbox:\n  containerfile: s/back/C\n", "s": link("../round"), "C": "FROM x\n"}, says: "could not check whether"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := newUpdateBox(t)
+			configured := b.client
+			put := func(dir string, files map[string]string) {
+				t.Helper()
+				for file, body := range files {
+					if body == "" {
+						if err := os.RemoveAll(filepath.Join(dir, file)); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				for file, body := range files {
+					if body == "" {
+						continue
+					}
+					path := filepath.Join(dir, file)
+					if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+						t.Fatal(err)
+					}
+					_ = os.Remove(path)
+					var err error
+					if to, ok := strings.CutPrefix(body, "->"); ok {
+						err = os.Symlink(strings.Replace(to, "@", configured, 1), path)
+					} else {
+						err = os.WriteFile(path, []byte(body), 0o600)
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			commit := func(files map[string]string) string {
+				t.Helper()
+				put(b.clientOrigin, files)
+				b.git(t, b.clientOrigin, "add", "-A")
+				b.git(t, b.clientOrigin, "commit", "-q", "--allow-empty", "-m", "next")
+				return b.git(t, b.clientOrigin, "rev-parse", "HEAD")
+			}
+			put(filepath.Dir(b.client), map[string]string{"shared/C": "FROM x\n", "round/back": link(b.client)})
+			if tc.alias {
+				configured = filepath.Join(b.install, "alias")
+				if err := os.Symlink(b.client, configured); err != nil {
+					t.Fatal(err)
+				}
+				put(filepath.Dir(b.install), map[string]string{"fleet.env": "FLEET_CLIENT_CONFIG_DIR=" + configured + "\n"})
+				put(b.src, map[string]string{".fleet-state/client-config.dir": configured + "\n"})
+			}
+			var publishMCP func(string) string
+			if tc.submodule {
+				publishMCP, _ = b.addSubmodule(t, "submodule.recurse")
+			}
+			before := commit(tc.was)
+			b.git(t, b.client, "pull", "-q")
+			put(b.client, tc.local)
+			var next string
+			if tc.submodule {
+				mcp := filepath.Join(filepath.Dir(b.clientOrigin), "mcp-origin")
+				put(mcp, map[string]string{"logo.svg": link("@/mcp/x.svg"), "x.svg": svg})
+				publishMCP("# 2\n")
+				next = b.git(t, b.clientOrigin, "rev-parse", "HEAD")
+			} else {
+				next = commit(tc.next)
+			}
+			out, rc := b.update(t, []string{"STUB_LOADER=1"})
+			if rc != tc.rc || !strings.Contains(out, tc.says) || tc.says == "" && strings.Contains(out, "could not check") {
+				t.Errorf("exit %d, want %d with %q\n%s", rc, tc.rc, tc.says, out)
+			}
+			if tc.rc != 0 {
+				next = before
+				if strings.Contains(b.calls(t), "merge --ff-only") {
+					t.Errorf("the refused commit was in the live folder for a while\n%s", out)
+				}
+			}
+			b.assertAfter(t, out, next, true)
+			for file, body := range tc.local {
+				if to, ok := strings.CutPrefix(body, "->"); ok {
+					if got, _ := os.Readlink(filepath.Join(b.client, file)); got != strings.Replace(to, "@", configured, 1) {
+						t.Errorf("the checkout's %s now leads to %q", file, got)
+					}
+				}
+			}
+		})
 	}
 }

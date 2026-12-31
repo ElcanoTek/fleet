@@ -26,13 +26,16 @@ until someone moved the checkout by hand.
    start and serving that a bundle can make fail, with the service's own
    environment, and nothing else: no database, image or API key check, which
    no other bundle commit would repair. It is read-only, runs nothing from the
-   bundle and prints no value.
+   bundle and prints no value. The copy is judged as if it were in the
+   checkout's place: symlinks and manifest paths that lead into the checkout
+   read the copy, and those that leave it start from there.
 2. **A refused commit is not taken, and only a certain no refuses.** What can
    depend on something the check does not know is a warning, and the update goes
    on: a problem another environment variable could repair on a box where
    systemd does not run fleet from a unit that says where its variables come
    from, LLM providers that cannot be built from the files (the admin UI may
-   have one), a check that did not run. On a certain no the update names the commit and the
+   have one), a directory outside the bundle that leads back into the checkout,
+   a check that did not run. On a certain no the update names the commit and the
    reason, keeps the bundle the box runs, installs the release and exits 3, as
    for a failed pull or a pin that cannot be checked out.
 3. **The bundle in place is asked about too**, however it got there. When the
@@ -99,6 +102,11 @@ until someone moved the checkout by hand.
 - **`git worktree add` or `git archive`.** The first writes into the checkout's
   `.git`; both leave out local edits and untracked files, which the service
   loads.
+- **The copy at the checkout's own path, in a private mount namespace.** It needs
+  no path rewritten, but an unprivileged container refuses it, so the rewriting
+  would be needed as the fallback anyway. And the check runs rootless Podman to
+  ask about a runtime: started in there first, Podman's own long-lived process
+  could keep the copy mounted for the service's later sandboxes.
 - **Plain `validate-config`.** Its blocking list holds faults of the box.
 - **Hold every commit the check does not approve.** A box whose variables come
   from its supervisor, or whose providers are in the admin UI, would stop

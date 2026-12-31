@@ -344,8 +344,19 @@ network, no database, nothing from the bundle runs, and no value is printed.
 Exit 0 yes, 8 no (with the reasons), 9 only the LLM providers cannot be built
 from the files (one configured in the admin UI may stand in), 10 not known: a
 variable seems to be missing, and fleet is not started by a systemd unit that
-says where all its variables come from, 1 the check could not run. It does not test connectors,
-the sandbox image or keys; that is `fleet validate-config` and `fleet mcp test`.
+says where all its variables come from (or the case below), 1 the check could
+not run. It does not test connectors, the sandbox image or keys; that is
+`fleet validate-config` and `fleet mcp test`.
+
+The copy is judged as if it were in the checkout's place (`--in-place-of
+<checkout>`). A symlink, a `plugin_roots` entry or a `sandbox.containerfile` that
+leads into the checkout, by an absolute path or through a variable, means the
+new commit's file, and one that leaves it (`../shared`) starts from there. The
+symlinks of the copy are rewritten for this, never those of the checkout. One
+thing cannot be judged that way: a directory outside the bundle that the bundle
+leads to and that leads back into the checkout (or has more than 20000 files to
+look through). Then the answer is 10, not known, unless the manifest itself does
+not parse.
 
 - **The new commit fails** (or uses a removed variable): it is not taken. The
   update prints the commit and the reason, installs the release with the bundle

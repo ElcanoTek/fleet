@@ -19,7 +19,7 @@ func TestBootBundleProcess(t *testing.T) {
 		t.Skip("helper process of the --boot-bundle tests")
 	}
 	_ = os.Setenv("FLEET_ENV_FILE", os.Getenv("BOOT_BUNDLE_ENV")) // TestMain cleared it
-	os.Exit(runValidateConfig([]string{"--boot-bundle", "--bundle-path", os.Getenv("BOOT_BUNDLE_DIR")}))
+	os.Exit(runValidateConfig([]string{"--boot-bundle", "--bundle-path", os.Getenv("BOOT_BUNDLE_DIR"), "--in-place-of", os.Getenv("BOOT_BUNDLE_PLACE")}))
 }
 
 // noUnit is a systemctl for a box where systemd does not run fleet.
@@ -44,10 +44,17 @@ func inUnit(setting string) string {
 // systemctl is that program's script.
 func runBootBundleProcess(t *testing.T, manifest, envFile, systemctl string, shell ...string) (int, string, string) {
 	t.Helper()
-	bundle, dataDir := t.TempDir(), t.TempDir()
+	bundle := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bundle, "manifest.yaml"), []byte(manifest), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return runBootBundleIn(t, bundle, envFile, systemctl, shell...)
+}
+
+// runBootBundleIn is runBootBundleProcess for the bundle in a folder.
+func runBootBundleIn(t *testing.T, bundle, envFile, systemctl string, shell ...string) (int, string, string) {
+	t.Helper()
+	dataDir := t.TempDir()
 	env := filepath.Join(t.TempDir(), "fleet.env")
 	if err := os.WriteFile(env, []byte("FLEET_DATA_DIR="+dataDir+"\n"+envFile), 0o600); err != nil {
 		t.Fatal(err)
@@ -164,13 +171,68 @@ func TestBootBundleAsksAboutTheBundlesRuntime(t *testing.T) {
 		asked = runtime
 		return errors.New("no /dev/kvm")
 	}
-	v, err := bootBundleProblems(bundle, probe, true)
+	v, err := bootBundleProblems(bootBundle{dir: bundle}, probe, true)
 	if err != nil || len(v.refused) != 1 || asked != "kata" {
 		t.Fatalf("asked %q, verdict %+v, err %v", asked, v, err)
 	}
 	asked = ""
 	t.Setenv("FLEET_SANDBOX_RUNTIME", "crun")
-	if v, err = bootBundleProblems(bundle, probe, true); err != nil || len(v.refused) != 0 || asked != "" {
+	if v, err = bootBundleProblems(bootBundle{dir: bundle}, probe, true); err != nil || len(v.refused) != 0 || asked != "" {
 		t.Fatalf("asked %q, verdict %+v, err %v", asked, v, err)
+	}
+}
+
+// A private copy is judged in the place of the folder it stands for, where the
+// service's variables lead as well. Not all of it can be: then only a fault of
+// the manifest's text is a certain no.
+func TestBootBundleInPlaceOf(t *testing.T) {
+	t.Parallel()
+	const logo = "branding:\n  logo: logo.svg\n"
+	for name, tc := range map[string]struct {
+		manifest string
+		doubt    bool
+		want     int
+		says     string
+	}{
+		"good":                             {logo, false, 0, "ok: this release starts"},
+		"cannot be told":                   {logo, true, 10, "leads back into it"},
+		"cannot be told, and a fault":      {"sandbox:\n  containerfile: none\n", true, 10, "it may be that: "},
+		"cannot be told, but the manifest": {"brandng: {}\n", true, 8, `unknown field "brandng"`},
+		"not a copy":                       {logo, false, 1, "is not a private copy of"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			box, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			live, bundle, outside := filepath.Join(box, "live"), filepath.Join(box, "copy"), filepath.Join(box, "outside")
+			for _, dir := range []string{live, bundle, outside} {
+				if err := os.Mkdir(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for file, body := range map[string]string{"manifest.yaml": tc.manifest, "a.svg": "<svg/>"} {
+				if err := os.WriteFile(filepath.Join(bundle, file), []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			links := map[string]string{filepath.Join(bundle, "logo.svg"): filepath.Join(live, "a.svg"), filepath.Join(outside, "back"): live}
+			if tc.doubt {
+				links[filepath.Join(bundle, "out")] = outside
+			}
+			if name == "not a copy" {
+				links[filepath.Join(bundle, ".git")] = "elsewhere"
+			}
+			for at, to := range links {
+				if err := os.Symlink(to, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rc, out, _ := runBootBundleIn(t, bundle, bootBundleKey, unitSystemctl, "BOOT_BUNDLE_PLACE="+live)
+			if rc != tc.want || !strings.Contains(out, tc.says) {
+				t.Errorf("exit %d, want %d with %q; output:\n%s", rc, tc.want, tc.says, out)
+			}
+		})
 	}
 }

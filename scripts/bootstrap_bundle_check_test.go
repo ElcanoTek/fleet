@@ -45,6 +45,22 @@ func TestBootstrapHoldsACommitTheReleaseDoesNotStartWith(t *testing.T) {
 	commit("now", manifest)
 	commit("good", manifest+"# a comment\n")
 	commit("bad", manifest+"brandng: {}\n")
+	// Checked in a copy, a link into the checkout means the commit's own file.
+	put := func(file, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(dir, "linked.yaml"), filepath.Join(dir, "sandbox", "linked")); err != nil {
+		t.Fatal(err)
+	}
+	put("linked.yaml", "FROM x\n")
+	commit("link", "sandbox:\n  containerfile: sandbox/linked\n")
+	if err := os.Remove(filepath.Join(dir, "linked.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	commit("badlink", "sandbox:\n  containerfile: sandbox/linked\n")
 	git("reset", "-q", "--hard", "now")
 	env := filepath.Join(t.TempDir(), "fleet.env")
 	if err := os.WriteFile(env, []byte("OPENROUTER_API_KEY=sk-or-placeholder-value\n"), 0o600); err != nil {
@@ -61,10 +77,13 @@ fleet_bootstrap_may_take "$DIR" "$REF"`)
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
-	for _, ref := range []string{"now", "good", "no-such-ref"} {
+	for _, ref := range []string{"now", "good", "link", "no-such-ref"} {
 		if out, err := take(ref); err != nil {
 			t.Errorf("%s was refused: %v\n%s", ref, err, out)
 		}
+	}
+	if out, err := take("badlink"); err == nil || !strings.Contains(out, "linked: ") {
+		t.Errorf("a link whose file the commit takes out: err=%v\n%s", err, out)
 	}
 	out, err := take("bad")
 	if err == nil || !strings.Contains(out, "was NOT taken") || !strings.Contains(out, "brandng") {

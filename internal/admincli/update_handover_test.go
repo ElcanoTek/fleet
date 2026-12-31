@@ -59,6 +59,7 @@ case "$1" in
     # A manifest says what is wrong with it: REFUSED, UNKNOWN, PROVIDERS or
     # RETIRED; SUBREFUSED does in a file of the submodule mcp.
     [[ -n "${STUB_NO_BUNDLE_VERBS:-}" && "$2" == --boot-bundle ]] && { echo "flag provided but not defined: -boot-bundle" >&2; exit 2; }
+    [[ -n "${STUB_LOADER:-}" && "$2" == --boot-bundle ]] && { ADMINCLI_LOAD_BUNDLE=1 "@TESTBIN" "$4" "$6"; exit; }
     m="$(cat "$4/manifest.yaml")"
     [[ "$4" == "@CLIENT" || "$4" == */home/bundle ]] && loaded=1 # what the service loads, not a private copy
     echo "checked $2 $4 live=$(grep -hos 'REFUSED' "@CLIENT/manifest.yaml" "@CLIENT/mcp/server.py")" >> "@LOG"

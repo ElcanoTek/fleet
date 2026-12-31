@@ -15,18 +15,20 @@
 # The caller sets FLEET_BUNDLE_CHECK_BIN (the release asked), and may set
 # FLEET_BUNDLE_CHECK_ENV (the service's env file) and FLEET_BUNDLE_CHECK_SERVICE.
 
-# fleet_bundle_starts DIR [SHOWN] — would the service start with the bundle in
-# DIR? Returns 0 yes (or the binary predates the check); 1 no, for certain; 2 not
-# known; 3 only its LLM providers cannot be built, which one configured in the
-# admin UI may make up for. FLEET_BUNDLE_WHY holds the reasons, with DIR shown as
-# SHOWN.
+# fleet_bundle_starts DIR [PLACE] — would the service start with the bundle in
+# DIR? With PLACE, DIR is a private copy, asked about as if it were there: its
+# symlinks, and paths that lead into or out of the bundle, count as they would in
+# PLACE (the links of the copy are rewritten). Returns 0 yes (or the binary
+# predates the check); 1 no, for certain; 2 not known; 3 only its LLM providers
+# cannot be built, which one configured in the admin UI may make up for.
+# FLEET_BUNDLE_WHY holds the reasons, with DIR shown as PLACE.
 fleet_bundle_starts() {
-  local dir="$1" shown="${2:-$1}" out rc=0
+  local dir="$1" place="${2:-}" out rc=0
   FLEET_BUNDLE_WHY=""
   out="$(env ${FLEET_BUNDLE_CHECK_ENV:+FLEET_ENV_FILE="$FLEET_BUNDLE_CHECK_ENV"} \
     FLEET_SERVICE_NAME="${FLEET_BUNDLE_CHECK_SERVICE:-fleet}" \
-    "$FLEET_BUNDLE_CHECK_BIN" validate-config --boot-bundle --bundle-path "$dir" 2>&1)" || rc=$?
-  FLEET_BUNDLE_WHY="${out//"$dir"/"$shown"}"
+    "$FLEET_BUNDLE_CHECK_BIN" validate-config --boot-bundle --bundle-path "$dir" ${place:+--in-place-of "$place"} 2>&1)" || rc=$?
+  FLEET_BUNDLE_WHY="${out//"$dir"/"${place:-$dir}"}"
   case "$rc" in
     0) return 0 ;;
     8) return 1 ;;
@@ -125,10 +127,11 @@ fleet_bundle_stage() {
 # FLEET_BUNDLE_NEW_GAP is 1 when COMMIT is the one that takes its LLM providers
 # out of the files.
 fleet_bundle_vet() {
-  local src="$1" commit="$2" stage="$3/bundle" rc=0 recurse=0 retired why
+  local src="$1" commit="$2" stage rc=0 scan=0 recurse=0 retired why
   FLEET_BUNDLE_WHY=""
   # shellcheck disable=SC2034 # read by update.sh
   FLEET_BUNDLE_NEW_GAP=0
+  stage="$(cd "$3" && pwd -P)/bundle" # as the check names it
   if fleet_bundle_recurses "$src"; then recurse=1; fi
   fleet_bundle_stage "$src" "$commit" "$stage" "$recurse" || rc=$?
   case "$rc" in
@@ -141,16 +144,15 @@ fleet_bundle_vet() {
       return 2 ;;
   esac
   rc=0
-  # A scan that fails says nothing for certain; the load below does.
-  retired="$(fleet_retired_bundles_check "$FLEET_BUNDLE_CHECK_BIN" "$stage" 2>&1)" || rc=$?
-  if [[ "$rc" == 1 ]]; then
-    rm -rf "$stage"
+  fleet_bundle_starts "$stage" "$src" || rc=$?
+  # After it: the manifest may be a symlink, which leads to the right file now. A
+  # scan that fails says nothing for certain; the load above did.
+  retired="$(fleet_retired_bundles_check "$FLEET_BUNDLE_CHECK_BIN" "$stage" 2>&1)" || scan=$?
+  rm -rf "$stage"
+  if [[ "$scan" == 1 ]]; then
     FLEET_BUNDLE_WHY="${retired//"$stage"/"$src"}"
     return 1
   fi
-  rc=0
-  fleet_bundle_starts "$stage" "$src" || rc=$?
-  rm -rf "$stage"
   if [[ "$rc" == 3 ]]; then
     why="$FLEET_BUNDLE_WHY"
     rc=0
