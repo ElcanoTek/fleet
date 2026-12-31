@@ -21,15 +21,21 @@ import (
 // once the deletion has begun.
 
 // heldCallServer is an MCP server that holds every call until fleet stops or
-// cancels it.
+// cancels it. With finish set it instead holds the call until finish is
+// closed, whatever fleet asks: a server finishing the item it is on.
 type heldCallServer struct {
 	mcpbroker.Backend
 	once    sync.Once
 	entered chan struct{}
+	finish  chan struct{}
 }
 
 func (c *heldCallServer) CallMCP(ctx context.Context, _, _ string, _ map[string]any) (string, bool, error) {
 	c.once.Do(func() { close(c.entered) })
+	if c.finish != nil {
+		<-c.finish
+		return `{"success":true}`, false, nil
+	}
 	select {
 	case <-mcp.StopSignal(ctx):
 		return `{"success":true,"stopped_reason":"stopped_by_user"}`, false, nil

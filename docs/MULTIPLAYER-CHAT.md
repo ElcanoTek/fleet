@@ -328,10 +328,16 @@ Operators can enable **Multiplayer team chats by default** via
   any individual chat. Either one, like archiving the chat, forgets the
   approve/deny-for-this-chat decisions of everyone who loses access. A
   decision clicked on an action that is still running is recorded only when
-  the action ends, and only if its approver can still use the chat then, so
-  a revocation during the action is never undone by it; the same holds when
-  an administrator moves the chat to the recycle bin
-  (`registerSessionPolicyChecked`,
+  the action ends, and only if its approver can still use the chat then and
+  no revocation has covered them since the click, so a revocation during
+  the action is never undone by it, even when access is given back before
+  the action ends. The same holds when an administrator moves the chat to the
+  recycle bin (and restores it), and when Central Auth revokes the
+  approver's Fleet access or makes them a viewer, which forgets all their
+  decisions. The click claims its decision before its access check, and
+  every forget revokes the claims it covers as well as the decisions
+  already recorded (`SessionApprovalRegistry.Claim`,
+  `registerSessionPolicyChecked`,
   `internal/httpapi/session_approval_revocation_test.go`).
 
 ### Web UI & API surface

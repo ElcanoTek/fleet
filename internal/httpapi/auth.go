@@ -677,7 +677,12 @@ func (s *Server) handleExternalAccess(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "external access update failed", http.StatusInternalServerError)
 		return
 	}
-	if !applied.Allowed {
+	// An account that may no longer use Fleet, or may only read it (a viewer
+	// decides no approval), keeps no approve/deny-for-this-chat decision:
+	// they go now, with any still being recorded by a call that runs on
+	// (SessionApprovalRegistry.ForgetUser), so none acts again if access
+	// is given back.
+	if !applied.Allowed || applied.ChatRole == store.RoleViewer {
 		s.sessionApprovals.ForgetUser(applied.Email)
 	}
 	s.reconcileAllMultiplayerAccess(r.Context(), affectedConvIDs...)

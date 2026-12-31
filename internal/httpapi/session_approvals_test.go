@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -47,7 +49,7 @@ func TestMaybeRegisterSessionPolicy(t *testing.T) {
 	s, c1 := sessionPolicyFixture(t, "u@e.com")
 
 	// session approve → policy present, mode approve.
-	s.maybeRegisterSessionPolicy(context.Background(), c1, "u@e.com", "mcp_t", approvalRequest{Approved: true, Scope: "session"})
+	s.maybeRegisterSessionPolicy(context.Background(), c1, "u@e.com", "mcp_t", claimed(s, c1, "u@e.com", approvalRequest{Approved: true, Scope: "session"}))
 	if p, ok := s.sessionApprovals.MatchForUser(c1, "u@e.com", "mcp_t", `{}`); !ok || p.Mode != "approve" {
 		t.Errorf("session approve should register an approve policy: ok=%v mode=%q", ok, p.Mode)
 	}
@@ -56,7 +58,7 @@ func TestMaybeRegisterSessionPolicy(t *testing.T) {
 	}
 
 	// session deny → mode deny.
-	s.maybeRegisterSessionPolicy(context.Background(), c1, "u@e.com", "mcp_d", approvalRequest{Approved: false, Scope: "session"})
+	s.maybeRegisterSessionPolicy(context.Background(), c1, "u@e.com", "mcp_d", claimed(s, c1, "u@e.com", approvalRequest{Approved: false, Scope: "session"}))
 	if p, ok := s.sessionApprovals.MatchForUser(c1, "u@e.com", "mcp_d", `{}`); !ok || p.Mode != "deny" {
 		t.Errorf("session deny should register a deny policy: ok=%v mode=%q", ok, p.Mode)
 	}
@@ -65,13 +67,13 @@ func TestMaybeRegisterSessionPolicy(t *testing.T) {
 	}
 
 	// "once" (and empty) → nothing registered.
-	s.maybeRegisterSessionPolicy(context.Background(), c1, "u@e.com", "mcp_o", approvalRequest{Approved: true, Scope: "once"})
+	s.maybeRegisterSessionPolicy(context.Background(), c1, "u@e.com", "mcp_o", claimed(s, c1, "u@e.com", approvalRequest{Approved: true, Scope: "once"}))
 	if _, ok := s.sessionApprovals.MatchForUser(c1, "u@e.com", "mcp_o", `{}`); ok {
 		t.Error(`scope "once" must not register a session policy`)
 	}
 
 	// pattern scope carries the glob.
-	s.maybeRegisterSessionPolicy(context.Background(), c1, "u@e.com", "mcp_p", approvalRequest{Approved: true, Scope: "pattern", Pattern: "to=*@ok.com"})
+	s.maybeRegisterSessionPolicy(context.Background(), c1, "u@e.com", "mcp_p", claimed(s, c1, "u@e.com", approvalRequest{Approved: true, Scope: "pattern", Pattern: "to=*@ok.com"}))
 	if _, ok := s.sessionApprovals.MatchForUser(c1, "u@e.com", "mcp_p", `{"to":"x@ok.com"}`); !ok {
 		t.Error("pattern policy should match a conforming call")
 	}
@@ -126,12 +128,98 @@ func TestMaybeRegisterSessionPolicy_RequiresAccess(t *testing.T) {
 	t.Parallel()
 
 	s, c1 := sessionPolicyFixture(t, "u@e.com")
-	s.maybeRegisterSessionPolicy(context.Background(), c1, "stranger@e.com", "mcp_t", approvalRequest{Approved: true, Scope: "session"})
+	s.maybeRegisterSessionPolicy(context.Background(), c1, "stranger@e.com", "mcp_t", claimed(s, c1, "stranger@e.com", approvalRequest{Approved: true, Scope: "session"}))
 	if _, ok := s.sessionApprovals.MatchForUser(c1, "stranger@e.com", "mcp_t", `{}`); ok {
 		t.Error("a decision was recorded for someone with no access to the chat")
 	}
-	s.maybeRegisterSessionPolicy(context.Background(), "no-such-chat", "u@e.com", "mcp_t", approvalRequest{Approved: true, Scope: "session"})
+	s.maybeRegisterSessionPolicy(context.Background(), "no-such-chat", "u@e.com", "mcp_t", claimed(s, "no-such-chat", "u@e.com", approvalRequest{Approved: true, Scope: "session"}))
 	if _, ok := s.sessionApprovals.MatchForUser("no-such-chat", "u@e.com", "mcp_t", `{}`); ok {
 		t.Error("a decision was recorded for a chat that does not exist")
 	}
+}
+
+// claimed is req with the session claim the approval handler takes before
+// the click's access check (decideAdmittedApproval).
+func claimed(s *Server, convID, user string, req approvalRequest) approvalRequest {
+	req.sessionClaim = s.sessionApprovals.Claim(convID, user)
+	return req
+}
+
+// A decision with no claim is never recorded: only a click whose claim was
+// taken before its access check may record one.
+func TestMaybeRegisterSessionPolicy_RequiresAClaim(t *testing.T) {
+	t.Parallel()
+
+	s, c1 := sessionPolicyFixture(t, "u@e.com")
+	s.maybeRegisterSessionPolicy(context.Background(), c1, "u@e.com", "mcp_t", approvalRequest{Approved: true, Scope: "session"})
+	if _, ok := s.sessionApprovals.MatchForUser(c1, "u@e.com", "mcp_t", `{}`); ok {
+		t.Error("a decision with no claim was recorded")
+	}
+}
+
+// Every Forget* revokes the pending claims it covers, as it drops the
+// decisions it covers, and leaves the others to record.
+func TestSessionApprovalRegistry_ForgetRevokesPendingClaims(t *testing.T) {
+	t.Parallel()
+
+	p := SessionApprovalPolicy{Mode: "approve"}
+	for _, tc := range []struct {
+		name    string
+		forget  func(r *SessionApprovalRegistry)
+		revoked []string // "conv/user" claims the forget covers
+	}{
+		{"Forget", func(r *SessionApprovalRegistry) { r.Forget("conv-a") }, []string{"conv-a/owner@e.com", "conv-a/p@e.com"}},
+		{"ForgetUser", func(r *SessionApprovalRegistry) { r.ForgetUser("P@e.com") }, []string{"conv-a/p@e.com", "conv-b/p@e.com"}},
+		{"ForgetUnauthorizedUsers", func(r *SessionApprovalRegistry) {
+			r.ForgetUnauthorizedUsers("conv-a", "owner@e.com", map[string]bool{})
+		}, []string{"conv-a/p@e.com"}},
+		{"ForgetUsersExcept", func(r *SessionApprovalRegistry) {
+			r.ForgetUsersExcept(map[string]bool{"owner@e.com": true})
+		}, []string{"conv-a/p@e.com", "conv-b/p@e.com"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := NewSessionApprovalRegistry()
+			claims := map[string]*SessionDecisionClaim{}
+			for _, k := range []string{"conv-a/owner@e.com", "conv-a/p@e.com", "conv-b/p@e.com"} {
+				conv, user, _ := strings.Cut(k, "/")
+				claims[k] = r.Claim(conv, user)
+			}
+			tc.forget(r)
+			for k, c := range claims {
+				want := !slices.Contains(tc.revoked, k)
+				if got := r.RegisterClaimed(c, "mcp_t", p); got != want {
+					t.Errorf("claim %s recorded = %v, want %v", k, got, want)
+				}
+			}
+		})
+	}
+}
+
+// A claim is spent once: recorded, or released, it records nothing again,
+// and a revocation after it was spent leaves nothing pending.
+func TestSessionApprovalRegistry_ClaimIsSpentOnce(t *testing.T) {
+	t.Parallel()
+
+	r := NewSessionApprovalRegistry()
+	p := SessionApprovalPolicy{Mode: "approve"}
+	c := r.Claim("conv-a", "u@e.com")
+	if !r.RegisterClaimed(c, "mcp_t", p) {
+		t.Fatal("a fresh claim did not record")
+	}
+	if r.RegisterClaimed(c, "mcp_u", p) {
+		t.Error("a spent claim recorded a second decision")
+	}
+	released := r.Claim("conv-a", "u@e.com")
+	r.Release(released)
+	if r.RegisterClaimed(released, "mcp_v", p) {
+		t.Error("a released claim recorded")
+	}
+	if len(r.pending) != 0 {
+		t.Errorf("%d claims still pending after every one was spent", len(r.pending))
+	}
+	var nilReg *SessionApprovalRegistry
+	if nilReg.Claim("conv-a", "u@e.com") != nil || nilReg.RegisterClaimed(c, "mcp_t", p) {
+		t.Error("a nil registry claimed or recorded")
+	}
+	nilReg.Release(c)
 }

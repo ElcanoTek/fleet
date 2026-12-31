@@ -26,14 +26,92 @@ type SessionApprovalPolicy struct {
 // pre-approvals. Intentionally NOT persisted: pre-approvals are a UX convenience
 // for the current session, not a durable authorization grant — they are lost on
 // restart by design (a durable bypass belongs in the client-config allow-list).
+//
+// A decision is often recorded long after the click that made it: an approved
+// call records its "for this chat" choice only when the call ends. Every
+// Forget* drops the decisions recorded so far AND marks the decisions still
+// in flight (pending, see Claim) that it would have dropped, so a decision
+// the click made before a revocation is never recorded after it, whatever
+// access the person has regained by the time the call ends.
 type SessionApprovalRegistry struct {
 	mu      sync.Mutex
 	entries map[string][]SessionApprovalPolicy // convID + "\x00" + toolName → policies
+	pending map[*SessionDecisionClaim]struct{}
+}
+
+// SessionDecisionClaim is a "for this chat" decision on its way to being
+// recorded: taken (Claim) before the click's access check, recorded with
+// RegisterClaimed or dropped with Release. A Forget* that covers its chat and
+// person while it is pending revokes it, and a revoked claim records
+// nothing. Guarded by the registry's mu.
+type SessionDecisionClaim struct {
+	convID    string
+	userEmail string
+	userKey   string // pgtext.EmailKey(userEmail), what the Forget*s compare
+	revoked   bool
 }
 
 // NewSessionApprovalRegistry builds an empty registry.
 func NewSessionApprovalRegistry() *SessionApprovalRegistry {
-	return &SessionApprovalRegistry{entries: map[string][]SessionApprovalPolicy{}}
+	return &SessionApprovalRegistry{entries: map[string][]SessionApprovalPolicy{}, pending: map[*SessionDecisionClaim]struct{}{}}
+}
+
+// Claim starts a decision of userEmail in convID: take it before reading the
+// person's access for the click, so every revocation that click's read did
+// not see revokes it. Release it unless RegisterClaimed consumed it. Nil-safe
+// (a nil registry gives a nil claim, which records nothing).
+func (r *SessionApprovalRegistry) Claim(convID, userEmail string) *SessionDecisionClaim {
+	if r == nil {
+		return nil
+	}
+	c := &SessionDecisionClaim{convID: convID, userEmail: userEmail, userKey: pgtext.EmailKey(userEmail)}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.pending == nil {
+		r.pending = map[*SessionDecisionClaim]struct{}{}
+	}
+	r.pending[c] = struct{}{}
+	return c
+}
+
+// RegisterClaimed records p for the claim's chat and person, unless a
+// Forget* revoked the claim or it was already released, and reports whether
+// it did. Either way the claim is spent. Nil-safe.
+func (r *SessionApprovalRegistry) RegisterClaimed(c *SessionDecisionClaim, toolName string, p SessionApprovalPolicy) bool {
+	if r == nil || c == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.pending[c]; !ok || c.revoked {
+		delete(r.pending, c)
+		return false
+	}
+	delete(r.pending, c)
+	k := sessionKey(c.convID, c.userEmail, toolName)
+	r.entries[k] = append(r.entries[k], p)
+	return true
+}
+
+// Release drops a claim that will record nothing. Releasing a spent claim
+// does nothing. Nil-safe.
+func (r *SessionApprovalRegistry) Release(c *SessionDecisionClaim) {
+	if r == nil || c == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.pending, c)
+}
+
+// revokePendingLocked revokes every pending claim drop says a Forget* covers.
+// r.mu must be held.
+func (r *SessionApprovalRegistry) revokePendingLocked(drop func(c *SessionDecisionClaim) bool) {
+	for c := range r.pending {
+		if drop(c) {
+			c.revoked = true
+		}
+	}
 }
 
 func sessionKey(convID, userEmail, toolName string) string {
@@ -74,6 +152,7 @@ func (r *SessionApprovalRegistry) Forget(convID string) {
 			delete(r.entries, k)
 		}
 	}
+	r.revokePendingLocked(func(c *SessionDecisionClaim) bool { return c.convID == convID })
 }
 
 // ForgetUnauthorizedUsers drops every pre-decision recorded for convID whose
@@ -86,6 +165,9 @@ func (r *SessionApprovalRegistry) ForgetUnauthorizedUsers(convID, ownerEmail str
 	ownerKey := pgtext.EmailKey(ownerEmail)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.revokePendingLocked(func(c *SessionDecisionClaim) bool {
+		return c.convID == convID && c.userKey != "" && c.userKey != ownerKey && !allowed[c.userKey]
+	})
 	for k := range r.entries {
 		if !strings.HasPrefix(k, prefix) {
 			continue
@@ -113,6 +195,9 @@ func (r *SessionApprovalRegistry) ForgetUsersExcept(accounts map[string]bool) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.revokePendingLocked(func(c *SessionDecisionClaim) bool {
+		return c.userKey != "" && !accounts[identity.NormalizeEmail(c.userKey)]
+	})
 	for k := range r.entries {
 		parts := strings.SplitN(k, "\x00", 3)
 		if len(parts) == 3 && parts[1] != "" && !accounts[identity.NormalizeEmail(parts[1])] {
@@ -134,6 +219,7 @@ func (r *SessionApprovalRegistry) ForgetUser(userEmail string) {
 	needle := "\x00" + userKey + "\x00"
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.revokePendingLocked(func(c *SessionDecisionClaim) bool { return c.userKey == userKey })
 	for k := range r.entries {
 		if strings.Contains(k, needle) {
 			delete(r.entries, k)
