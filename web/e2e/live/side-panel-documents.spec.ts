@@ -80,3 +80,24 @@ test("live: a PDF opens in the browser's own viewer", async ({ page, login }) =>
   expect(res.headers()["x-frame-options"]).toBeUndefined();
   await expect(panel.getByTestId("side-panel-pdf")).toBeVisible();
 });
+
+test("live: Made here lists the files a reply linked to, and opens one", async ({ page, login }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await login();
+  const composer = page.getByPlaceholder(/message .* ai/i);
+  await composer.fill("write the report [[scenario:hostile-page]]");
+  await composer.press("Enter");
+  await expect(page.getByRole("link", { name: "report.pdf" })).toBeVisible({ timeout: 90_000 });
+  await page.getByTestId("chat-header-made").click();
+  const made = page.getByTestId("side-panel-made");
+  await expect(made.getByText("report.pdf")).toBeVisible();
+  // Saved just now, so its row gives a time of today and no date.
+  const row = made.getByRole("button", { name: /report\.html/ });
+  await expect(row).toContainText(/KB · \d{1,2}:\d{2}/);
+  await row.click();
+  const panel = page.getByTestId("side-panel");
+  await expect(panel.frameLocator('[data-testid="side-panel-page"]').getByRole("heading", { name: "Quarterly report" })).toBeVisible();
+  await panel.getByTestId("side-panel-list").click();
+  await expect(made).toBeVisible();
+});
