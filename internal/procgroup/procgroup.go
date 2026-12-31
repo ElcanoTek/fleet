@@ -26,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // Run starts cmd as its own process-group leader, waits for it, and SIGKILLs
@@ -77,6 +78,21 @@ func run(ctx context.Context, cmd *exec.Cmd, killSurvivors bool) error {
 	close(stop)
 	<-watcherDone
 	return err
+}
+
+// Detach gives a command built with exec.CommandContext a process group of its
+// own, before it starts, so a signal for fleet's group (Ctrl-C at a terminal)
+// does not reach it; the end of its context kills the group while the leader
+// runs. For work that must be finished although fleet itself is being stopped.
+func Detach(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		Kill(cmd.Process.Pid)
+		return nil
+	}
+	if cmd.WaitDelay == 0 {
+		cmd.WaitDelay = 5 * time.Second
+	}
 }
 
 // Kill SIGKILLs every process in the group pgid. Errors are ignored: the group

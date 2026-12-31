@@ -26,6 +26,12 @@ import (
 	"github.com/ElcanoTek/fleet/internal/version"
 )
 
+// updateStopWait is how long an update that was told to stop may take to end:
+// past it the whole group is killed. It covers what a stop can still have to
+// do, a rollback inside `release install` (its budget with the default health
+// timeout) or the bundle's way back in update.sh.
+const updateStopWait = 20 * time.Minute
+
 // cmdUpdate wraps scripts/update.sh. It forwards every flag verbatim
 // (--tag / --allow-downgrade / --no-pull / --dry-run / --client-config /
 // --service / --yes / --sandbox-max-age / ...) to the shell script, which owns
@@ -63,6 +69,12 @@ func cmdUpdate(argv []string) int {
 	// down instead of orphaning a half-finished build.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	// The terminal closed: the script ends, or finishes the install it is in, and
+	// is waited for either way. Under nohup neither hears of it.
+	hangup := make(chan os.Signal, 1)
+	if !signal.Ignored(syscall.SIGHUP) {
+		signal.Notify(hangup, syscall.SIGHUP)
+	}
 	ownerID := strings.TrimSpace(strings.TrimPrefix(drainOwnerToken, "draining "))
 	newCmd := func(attr *syscall.SysProcAttr) *exec.Cmd {
 		//nolint:gosec // G204: fixed "bash" binary; args are the repo-local script path + operator-supplied flags passed as separate argv (no shell string interpolation).
@@ -72,12 +84,13 @@ func cmdUpdate(argv []string) int {
 			if c.Process == nil {
 				return nil
 			}
+			fmt.Fprintf(os.Stderr, "fleet update: stopping — waiting for it to put back what it changed: the client bundle, and the previous release if the new one was being started (at most %d minutes)\n", int(updateStopWait.Minutes()))
 			if err := syscall.Kill(-c.Process.Pid, syscall.SIGTERM); err == nil {
 				return nil
 			}
 			return c.Process.Signal(syscall.SIGTERM)
 		}
-		c.WaitDelay = 5 * time.Second
+		c.WaitDelay = updateStopWait
 		c.Env = append(os.Environ(), "FLEET_DRAIN_OWNER_TOKEN="+ownerID)
 		c.Stdout = os.Stdout
 		c.Stderr = os.Stderr
@@ -119,6 +132,9 @@ func cmdUpdate(argv []string) int {
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		}
 	}()
+	finished := make(chan struct{})
+	defer close(finished)
+	go passHangup(hangup, finished, cmd.Process.Pid)
 	wait := cmd.Wait
 	if ttyFD >= 0 {
 		wait = func() error { return waitForeground(cmd, ttyFD) }
@@ -131,6 +147,20 @@ func cmdUpdate(argv []string) int {
 		return errf(5, "update: %v", err)
 	}
 	return 0
+}
+
+// passHangup passes a closed terminal on to the script's process group: the
+// kernel tells the session's leader, and sudo the program it started, not the
+// group the script has of its own.
+func passHangup(hangup <-chan os.Signal, finished <-chan struct{}, pgid int) {
+	for {
+		select {
+		case <-hangup:
+			_ = syscall.Kill(-pgid, syscall.SIGHUP)
+		case <-finished:
+			return
+		}
+	}
 }
 
 // updateCheck answers "is there anything to update?" read-only: the running
@@ -298,7 +328,7 @@ const (
 
 func stagedBundleSource(dir string) (string, markerState) {
 	path := filepath.Join(dir, ".fleet-staged-from")
-	if _, err := os.Lstat(path); err != nil {
+	if _, err := os.Lstat(path); err != nil { //nolint:gosec // G703: a fixed basename under the operator's bundle dir.
 		if errors.Is(err, fs.ErrPermission) {
 			return "", markerUnreadable
 		}

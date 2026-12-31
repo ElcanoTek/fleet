@@ -51,6 +51,10 @@ func cmdRelease(argv []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	switch argv[0] {
+	case "install", "rollback", "bundle":
+		outliveTheTerminal()
+	}
+	switch argv[0] {
 	case "latest":
 		return releaseLatest(ctx, argv[1:])
 	case "fetch":
@@ -61,6 +65,8 @@ func cmdRelease(argv []string) int {
 		return releaseInstall(ctx, argv[1:])
 	case "rollback":
 		return releaseRollback(ctx, argv[1:])
+	case "bundle":
+		return releaseBundle(argv[1:])
 	case "-h", "--help", "help":
 		fmt.Print(releaseUsage)
 		return 0
@@ -82,6 +88,7 @@ const releaseUsage = `fleet release — signed release artifacts (docs/RELEASE-A
       verify the release's sandbox image signature; prints its digest reference
   fleet release install --tag <tag> --dir <dir> [--install-dir /opt/fleet] [--service fleet]
                         [--health-url <url> | --server-addr <host:port>] [--health-timeout 90s] [--no-rollback] [--no-restart]
+                        [--bundle-record <file>]
       atomically swap the verified binary in (the old one is kept as fleet.prev),
       restart the service (it migrates on start), wait for /readyz, and roll back
       automatically when it does not become ready — first undoing, with this
@@ -90,7 +97,9 @@ const releaseUsage = `fleet release — signed release artifacts (docs/RELEASE-A
       verified) binary, as fleet update does: an older binary does not ship
       the new migrations' down migrations, and its rollback then keeps the new
       binary. Reinstalling the live binary swaps nothing. --no-restart swaps
-      only (fleet not run by systemd).
+      only (fleet not run by systemd). --bundle-record names what
+      fleet release bundle save wrote before the update moved the client
+      bundle: a rollback then puts the bundle back too, with its sandbox image
   fleet release rollback [--install-dir /opt/fleet] [--service fleet] [--health-url <url> | --server-addr <addr>] [--no-restart]
                          [--migrate-down | --without-schema-check]
       put fleet.prev back as the live binary, restart and wait for /readyz.
@@ -100,7 +109,18 @@ const releaseUsage = `fleet release — signed release artifacts (docs/RELEASE-A
       they added: take a backup with fleet backup --db=all before). With no
       record (fleet.prev.schema), or a database it cannot read, it refuses
       unless --without-schema-check: swap the binaries only, asserting the
-      schema is compatible (or that you took it down with fleet migrate down)
+      schema is compatible (or that you took it down with fleet migrate down).
+      The client bundle goes back to the commit recorded with fleet.prev
+      (fleet.prev.bundle), unless the checkout has local edits or was moved
+      since; running the rollback twice returns to where you were, and one that
+      was cut off is finished by running it again
+  fleet release bundle save    --file <record> --bundle-dir <dir> --state-dir <dir> [--service fleet] [--install-dir /opt/fleet]
+  fleet release bundle moving  --file <record> --commit <hash>
+  fleet release bundle moved   --file <record>
+  fleet release bundle restore --file <record> [--install-dir /opt/fleet]
+      fleet update's record of the client bundle: taken before it is moved
+      (or kept from a run that was killed), told where the update takes and
+      left it, and put back when the update stops before the install takes over
 
 Exit codes of install and rollback: 0 done; 2 usage; 4 install rolled back
 (the previous binary is live again); 5 failed (read the message); 6 another
@@ -108,7 +128,9 @@ install or rollback is running; 7 install NOT rolled back, the new binary was
 restarted and is ready; 8 refused before changing the live binary, fleet.prev,
 the database or the service (an earlier fleet.failed may be gone); 9 rollback needs
 --migrate-down (with --no-restart: a manual fleet migrate down); 10 install NOT
-rolled back, the new binary was restarted but is not ready.
+rolled back, the new binary was restarted but is not ready; 11 reinstall of the
+live binary: not ready with the new client bundle, which was put back, and
+ready again.
 
 Shared: --cache-dir <dir> (the pinned cosign; default /var/cache/fleet as root),
 FLEET_RELEASE_BASE_URL (asset mirror), FLEET_SIGSTORE_TRUSTED_ROOT (offline trust root).
@@ -355,6 +377,8 @@ func (i *installFlags) options(w io.Writer) (release.InstallOptions, error) {
 		// A rollback undoes the migrations the newer binary applied before
 		// fleet.prev starts, which refuses a database it does not know.
 		Schema: installSchema(),
+		// And it takes the client bundle back, which the update moved first.
+		Bundle: installBundle(filepath.Join(i.installDir, "fleet"), w),
 	}
 	if i.noRestart {
 		return o, nil // nothing is probed
@@ -378,6 +402,7 @@ var (
 		return release.HTTPProber{TLS: cfg, Log: log}
 	}
 	installSchema = func() release.Schema { return releaseSchema{} }
+	installBundle = func(live string, log io.Writer) release.Bundle { return bundleKeeper{live: live, log: log} }
 )
 
 // releaseSchema is release.Schema over the one database and THIS binary's
@@ -462,6 +487,7 @@ const (
 	releaseExitNothingChanged  = 8  // refused before changing anything
 	releaseExitMigrateDown     = 9  // rollback: needs --migrate-down (or, with --no-restart, a manual down)
 	releaseExitKeptNewNotReady = 10 // install: not rolled back; the new binary was restarted but is not ready
+	releaseExitBundleBack      = 11 // install of the live binary: the client bundle went back, and the service is ready on it
 )
 
 func releaseInstall(ctx context.Context, argv []string) int {
@@ -469,10 +495,22 @@ func releaseInstall(ctx context.Context, argv []string) int {
 	var inf installFlags
 	inf.register(f.fs)
 	f.fs.BoolVar(&inf.noRollback, "no-rollback", false, "leave a failed binary in place")
+	bundleRecord := f.fs.String("bundle-record", "", "the client bundle as it was before this update (fleet release bundle save): a rollback puts it back")
 	tag, rc := f.parse(argv)
 	if rc != 0 {
 		return rc
 	}
+	// A refusal before release.Install takes the record over leaves the old
+	// process running, so the bundle goes back under it here.
+	handedOver := false
+	defer func() {
+		if *bundleRecord != "" && !handedOver {
+			// Also when ctx ended (Ctrl-C while the files are verified), and
+			// that is when it matters.
+			fmt.Fprintf(os.Stderr, "putting the client bundle back, with its sandbox image and connector packages — up to %d minutes, please wait\n", int(release.BundleRestoreLimit.Minutes()))
+			_ = releaseBundle([]string{"restore", "--file", *bundleRecord, "--install-dir", inf.installDir})
+		}
+	}()
 	v, err := newVerifier(ctx, releaseCacheDir(f.cacheDir))
 	if err != nil {
 		return errf(releaseExitNothingChanged, "verifier: %v — nothing was changed", err)
@@ -488,10 +526,22 @@ func releaseInstall(ctx context.Context, argv []string) int {
 		return errf(releaseExitNothingChanged, "install %s: %v — nothing was changed", tag, err)
 	}
 	defer got.BinaryFile.Close()
+	if *bundleRecord != "" {
+		if o.BundleBefore, err = os.ReadFile(*bundleRecord); err != nil {
+			return errf(releaseExitNothingChanged, "install %s: %v — nothing was changed", tag, err)
+		}
+	}
 	o.Binary = got.Binary
 	o.Source = got.BinaryFile
 	o.SHA256 = got.BinarySHA256
+	handedOver = true
 	res, err := release.Install(ctx, o)
+	// The record is with fleet.prev now, or done with. When the bundle should
+	// have gone back and could not, and nothing came up on it since, it still
+	// says what the live binary ran on: the next update goes on with it.
+	if *bundleRecord != "" && !res.BundleLeft {
+		_ = os.Remove(*bundleRecord)
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, release.ErrRolledBack):
@@ -506,6 +556,8 @@ func releaseInstall(ctx context.Context, argv []string) int {
 				code = releaseExitKeptNewReady
 			}
 			return errf(code, "install %s: %v — %s is still the new binary; journalctl -u %s -n 100, and see docs/RELEASE-ARTIFACTS.md (Roll back)", tag, err, res.Live, inf.service)
+		case errors.Is(err, release.ErrBundleRolledBack):
+			return errf(releaseExitBundleBack, "install %s: %v — %s is running on the bundle it had before", tag, err, inf.service)
 		case errors.Is(err, release.ErrBusy):
 			return errf(releaseExitBusy, "install %s: %v", tag, err)
 		case errors.Is(err, release.ErrNothingChanged):
@@ -562,6 +614,14 @@ func releaseRollback(ctx context.Context, argv []string) int {
 	fmt.Fprintf(os.Stderr, "rolled back: %s is the previous binary again and ready (%s); the one it replaced is now fleet.prev\n", filepath.Join(inf.installDir, "fleet"), o.HealthURL)
 	refreshDeployTree(ctx, filepath.Join(inf.installDir, "fleet"))
 	return 0
+}
+
+// outliveTheTerminal: an SSH session that closes does not stop a swap, a
+// restart or a move half-way. The programs run from here on inherit the ignored
+// SIGHUP; a write to the closed output fails instead of ending the process.
+func outliveTheTerminal() {
+	signal.Ignore(syscall.SIGHUP)
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 }
 
 func joinIntsCSV(vs []int) string {

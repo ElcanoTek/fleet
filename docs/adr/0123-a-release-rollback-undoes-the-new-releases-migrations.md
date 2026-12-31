@@ -1,6 +1,6 @@
 # ADR-0123: A release rollback undoes the new release's migrations
 
-- **Status:** Accepted
+- **Status:** Accepted; amended by [ADR-0140](0140-an-update-checks-the-client-bundle-first.md) (the client bundle goes back too)
 - **Date:** 2026-11-25
 - **Deciders:** fleet maintainers
 - **Amends:** [ADR-0100](0100-signed-release-artifacts.md) (decision 6: the

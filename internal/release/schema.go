@@ -116,13 +116,8 @@ func (o *InstallOptions) saveSchemaRecord(vs []int, known bool) {
 	for i, v := range vs {
 		parts[i] = strconv.Itoa(v)
 	}
-	tmp := path + ".tmp"
-	err := os.WriteFile(tmp, []byte(strings.Join(parts, " ")+"\n"), 0o644) //nolint:gosec // G306: version numbers, read by the operator's tools.
-	if err == nil {
-		err = os.Rename(tmp, path)
-	}
-	if err != nil {
-		_ = os.Remove(tmp)
+	// 0644: version numbers, read by the operator's tools.
+	if err := replaceDurably(path, []byte(strings.Join(parts, " ")+"\n"), 0o644); err != nil {
 		_ = os.Remove(path)
 		o.logf("warning: could not record the database versions %s runs on in %s: %v", prevName, path, err)
 	}
@@ -146,12 +141,18 @@ func (o *InstallOptions) schemaBefore(ctx context.Context, keepsPrevious bool) (
 		defer cancel()
 	}
 	vs, err := o.Schema.Applied(ctx)
+	known := err == nil
+	if j, cutOff := liveIsTarget(o.InstallDir); cutOff && j.MigrateDown {
+		// `fleet release rollback --migrate-down` was cut off: the database may
+		// still hold what it was undoing, which the live binary refuses.
+		vs, known = j.TargetSchema, true
+	}
 	switch {
-	case err == nil:
-		return vs, true, nil
-	case required:
+	case err != nil && required:
 		return nil, false, fmt.Errorf("%w: read the database's migration versions: %w. An automatic rollback needs them to take the database back "+
 			"to the schema the previous binary runs on; fix the database connection (DATABASE_URL), or install with --no-rollback", ErrNothingChanged, err)
+	case known:
+		return vs, true, nil
 	case !o.NoRestart:
 		o.logf("warning: could not read the database's migration versions (%v); `fleet release rollback` will not know which schema %s runs on", err, prevName)
 	}

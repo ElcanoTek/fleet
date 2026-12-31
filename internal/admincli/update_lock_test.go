@@ -41,10 +41,10 @@ func TestUpdateRunsOneAtATime(t *testing.T) {
 }
 
 // TestUpdateLockNotHeldByGitChildren — a background process git leaves behind
-// must not keep the update lock. The bundle's `git pull` starts `git maintenance run
+// must not keep the update lock. The bundle's `git fetch` starts `git maintenance run
 // --auto`, which detaches and outlives the update; when it inherited fd 9 it
 // kept the lock, and the next run on such a box (2026-12-18) refused with "another fleet update is running". A shimmed git
-// leaves a sleeper behind on pull the same way (stdio closed, every other fd
+// leaves a sleeper behind on fetch the same way (stdio closed, every other fd
 // kept), and once update.sh exits the lock must be free while it still runs.
 func TestUpdateLockNotHeldByGitChildren(t *testing.T) {
 	if _, err := exec.LookPath("flock"); err != nil {
@@ -58,7 +58,7 @@ func TestUpdateLockNotHeldByGitChildren(t *testing.T) {
 	shim := t.TempDir()
 	pidFile := filepath.Join(shim, "sleeper.pid")
 	script := "#!/bin/sh\n" +
-		"case \" $* \" in *\" pull \"*)\n" +
+		"case \" $* \" in *\" fetch \"*)\n" +
 		"  sleep 30 </dev/null >/dev/null 2>&1 &\n" +
 		"  echo $! >> '" + pidFile + "' ;;\n" +
 		"esac\n" +
@@ -80,7 +80,7 @@ func TestUpdateLockNotHeldByGitChildren(t *testing.T) {
 		t.Fatalf("update: %v\n%s", err, out)
 	}
 	if pids, _ := os.ReadFile(pidFile); len(strings.TrimSpace(string(pids))) == 0 {
-		t.Fatalf("fixture: update.sh never ran git pull through the shim\n%s", out)
+		t.Fatalf("fixture: update.sh never ran git fetch through the shim\n%s", out)
 	}
 	f, err := os.OpenFile(filepath.Join(b.state, "update.lock"), os.O_RDWR, 0o600)
 	if err != nil {
