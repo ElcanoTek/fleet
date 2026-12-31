@@ -333,7 +333,7 @@ func TestInstallRollbackKeepsACommitMadeMeanwhile(t *testing.T) {
 func TestRollbackCutOffAtAnyStepIsFinishedByTheNext(t *testing.T) {
 	type powerLoss struct{}
 	for _, migrated := range []bool{false, true} {
-		steps := []string{"journal", "staged", "linked", "schema recorded", "recorded", "swapped", "bundle back"}
+		steps := []string{"journal", "staged", "linked", "schema recorded", "recorded", "swapped", "bundle back", "starting", "known"}
 		if migrated {
 			steps = append(steps, "migrated down")
 		}
@@ -414,18 +414,119 @@ func TestInterruptedRollbackBundle(t *testing.T) {
 		_ = Rollback(context.Background(), o)
 	}
 	stopAt("recorded") // the binary did not go back yet
-	if got := InterruptedRollbackBundle(w.dir); got != nil {
+	if got, _ := InterruptedRollbackBundle(w.dir); got != nil {
 		t.Fatalf("record %q while the newer binary is live, want none", got)
 	}
 	stopAt("swapped")
-	if got := string(InterruptedRollbackBundle(w.dir)); got != "b1>b2" {
-		t.Fatalf("record %q, want b1>b2", got)
+	if got, at := InterruptedRollbackBundle(w.dir); string(got) != "b1>b2" || time.Since(at).Abs() > time.Minute {
+		t.Fatalf("record %q of %v, want b1>b2 of now", got, at)
+	}
+	stopAt("starting") // the bundle is back: there is nothing to go on with
+	if got, _ := InterruptedRollbackBundle(w.dir); got != nil {
+		t.Fatalf("record %q with the bundle back, want none", got)
 	}
 	o.atStep = nil
 	if _, err := Install(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
-	if got := InterruptedRollbackBundle(w.dir); got != nil {
+	if got, _ := InterruptedRollbackBundle(w.dir); got != nil {
 		t.Fatalf("record %q after an install, want none", got)
+	}
+}
+
+// cutOff runs a rollback that loses power at step.
+func (w *bundleWorld) cutOff(o InstallOptions, step string) {
+	w.t.Helper()
+	defer func() {
+		if r := recover(); r != step {
+			w.t.Fatalf("the rollback never got to %q (%v)", step, r)
+		}
+	}()
+	o.atStep = func(at string) {
+		if at == step {
+			panic(step)
+		}
+	}
+	_ = Rollback(context.Background(), o)
+}
+
+// A rollback that ended, badly, is over: the next one returns to the release it
+// left.
+func TestRollbackThatDidNotComeUpIsReversedByTheNext(t *testing.T) {
+	w, bin := newBundleWorld(t)
+	w.ready["NEW"], w.ships["NEW"] = true, w.ships["OLD"]
+	o := w.options(bin)
+	if _, err := Install(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	w.ready["OLD"] = false
+	if err := Rollback(context.Background(), o); err == nil {
+		t.Fatal("the previous binary is not ready, and the rollback says nothing")
+	}
+	if err := Rollback(context.Background(), o); err != nil || w.started[len(w.started)-1] != "NEW@b2" {
+		t.Fatalf("second rollback: %v, started %v", err, w.started)
+	}
+}
+
+// Power fails after `rollback --migrate-down` swapped the binaries and before
+// it undid the migrations. An update that follows keeps the previous binary,
+// and has to know the versions that one runs on, not those it found.
+func TestUpdateAfterAMigrateDownThatWasCutOff(t *testing.T) {
+	for _, newerReady := range []bool{true, false} {
+		t.Run(fmt.Sprintf("ready=%v", newerReady), func(t *testing.T) {
+			w, bin := newBundleWorld(t)
+			w.ready["NEW"] = true
+			o := w.options(bin)
+			o.MigrateDown = true
+			if _, err := Install(context.Background(), o); err != nil {
+				t.Fatal(err)
+			}
+			w.cutOff(o, "swapped")
+			_ = w.Restart(context.Background(), "")
+			if !w.refused {
+				t.Fatal("fixture: the previous binary should refuse the database")
+			}
+			newer := filepath.Join(t.TempDir(), "fleet")
+			if err := os.WriteFile(newer, []byte("NEWER"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			w.ships["NEWER"], w.ready["NEWER"], w.downShips = 217, newerReady, 217
+			o.Binary, o.BundleBefore = newer, []byte("b1>b2")
+			_, err := Install(context.Background(), o)
+			if newerReady {
+				if err != nil || w.record() != "214" {
+					t.Fatalf("Install: %v; fleet.prev.schema %s, want 214", err, w.record())
+				}
+				err = Rollback(context.Background(), o)
+			} else if errors.Is(err, ErrRolledBack) {
+				err = nil
+			}
+			if err != nil || w.live() != "OLD" || w.refused || w.db != 214 {
+				t.Fatalf("back on %s (refused %v, database %d): %v", w.live(), w.refused, w.db, err)
+			}
+		})
+	}
+}
+
+// Power fails between the two renames of a rollback, and the release that is
+// still live is installed again: the previous one is not lost.
+func TestReinstallAfterARollbackCutOffBetweenTheRenames(t *testing.T) {
+	w, bin := newBundleWorld(t)
+	w.ready["NEW"] = true
+	o := w.options(bin)
+	o.MigrateDown = true
+	if _, err := Install(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	w.cutOff(o, "recorded")
+	o.BundleBefore = []byte("b2>b2")
+	if res, err := Install(context.Background(), o); err != nil || !res.Unchanged {
+		t.Fatalf("Install = %+v, %v", res, err)
+	}
+	if prev, _ := os.ReadFile(filepath.Join(w.dir, prevName)); string(prev) != "OLD" || w.record() != "214" || w.prevBundle() != "b1>b2" {
+		t.Fatalf("fleet.prev is %s on schema %s with bundle %q, want OLD, 214 and b1>b2", prev, w.record(), w.prevBundle())
+	}
+	if err := Rollback(context.Background(), o); err != nil || w.started[len(w.started)-1] != "OLD@b1" {
+		t.Fatalf("Rollback: %v, started %v", err, w.started)
 	}
 }

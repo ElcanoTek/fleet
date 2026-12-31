@@ -34,7 +34,7 @@ until someone moved the checkout by hand.
    from, LLM providers that cannot be built from the files (the admin UI may
    have one), a check that did not run. On a certain no the update names the commit and the
    reason, keeps the bundle the box runs, installs the release and exits 3, as
-   for a failed pull.
+   for a failed pull or a pin that cannot be checked out.
 3. **The bundle in place is asked about too**, however it got there. When the
    new release does not start with it, the update stops before installing.
 4. **A rollback puts the bundle back before the previous binary starts.**
@@ -48,19 +48,27 @@ until someone moved the checkout by hand.
    puts the bundle back as well, and so does a reinstall of the live release
    that does not come up with a new commit (exit 11).
    An interrupt (Ctrl-C, SIGTERM) does not stop it: it runs in process groups
-   of its own, and `fleet update` waits for it.
+   of its own, and `fleet update` waits for it. A terminal that closes does not
+   stop an install or a rollback either.
 5. **Each step can be the last.** The record is in the update's state directory
    until the install has taken it over, so after a kill or a power loss the next
-   update goes on with it: its rollback goes to the bundle from before both. A
-   rollback writes what it is about to swap to `fleet.rollback.pending`, and
-   running it again finishes it from there. A record names, by digest, the
+   update goes on with it: its rollback goes to the bundle from before both.
+   That holds only while the box cannot have run on the newer commit: fleet moved
+   the checkout (git's reflog names it), and systemd says that the service has
+   not become ready since. Otherwise, and in doubt, the bundle in place is the
+   one to go back to. A rollback writes what it is about to swap to
+   `fleet.rollback.pending` and keeps it until the service is ready or has
+   failed to be: until then running it again finishes it, afterwards it goes the
+   other way. An update that comes in between takes the previous binary, its
+   database versions and its bundle from there. A record names, by digest, the
    binary it belongs to, and is not used for another one.
 6. **What a person did is left alone.** The checkout stays as it is, with the
-   reason and the command to do it by hand, when a tracked file is edited in it
+   reason and the way to do it by hand, when a tracked file is edited in it
    or in a submodule that would move, when the move would overwrite a file git
    does not track (ignored ones too), when it is at a commit the update did not
    put there, or when the service no longer loads it. The rollback of the binary
-   goes on. On the way forward git refuses a commit for the same files
+   goes on. The command it prints stops at such a file or edit too, so running
+   it unread loses nothing. On the way forward git refuses a commit for the same files
    (`--no-overwrite-ignore`), which `git pull` does not do for ignored ones.
 
 ## Consequences
@@ -72,6 +80,8 @@ until someone moved the checkout by hand.
   without a systemd unit has no such gate.
 - LLM providers left to the admin UI are a warning on the commit that does it
   and not on later ones.
+- Without a systemd unit nothing says when the service became ready, so the
+  update after a killed one takes the bundle in place as the one to go back to.
 - Between a kill or power loss and the next update the previous release can be
   started on the new bundle.
 - A rollback run by a release from before this ADR does not move the bundle.

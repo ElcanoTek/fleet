@@ -51,6 +51,10 @@ func cmdRelease(argv []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	switch argv[0] {
+	case "install", "rollback", "bundle":
+		outliveTheTerminal()
+	}
+	switch argv[0] {
 	case "latest":
 		return releaseLatest(ctx, argv[1:])
 	case "fetch":
@@ -62,7 +66,6 @@ func cmdRelease(argv []string) int {
 	case "rollback":
 		return releaseRollback(ctx, argv[1:])
 	case "bundle":
-		signal.Ignore(syscall.SIGHUP) // the operator's terminal closed: see releaseBundle
 		return releaseBundle(argv[1:])
 	case "-h", "--help", "help":
 		fmt.Print(releaseUsage)
@@ -611,6 +614,14 @@ func releaseRollback(ctx context.Context, argv []string) int {
 	fmt.Fprintf(os.Stderr, "rolled back: %s is the previous binary again and ready (%s); the one it replaced is now fleet.prev\n", filepath.Join(inf.installDir, "fleet"), o.HealthURL)
 	refreshDeployTree(ctx, filepath.Join(inf.installDir, "fleet"))
 	return 0
+}
+
+// outliveTheTerminal: an SSH session that closes does not stop a swap, a
+// restart or a move half-way. The programs run from here on inherit the ignored
+// SIGHUP; a write to the closed output fails instead of ending the process.
+func outliveTheTerminal() {
+	signal.Ignore(syscall.SIGHUP)
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 }
 
 func joinIntsCSV(vs []int) string {

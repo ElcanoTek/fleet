@@ -29,10 +29,15 @@ const noUnit = "exit 1\n"
 // env file, as the shipped one does. Lines added to it come first.
 const unitSystemctl = `case "$*" in
   "show -p ExecStart "*) echo "{ path=/opt/fleet/fleet ; argv[]=/opt/fleet/fleet serve ; ignore_errors=no }" ;;
-  "show -p EnvironmentFiles "*) echo "$BOOT_BUNDLE_ENV (ignore_errors=no)" ;;
+  "show -p LoadState -p Environment "*) echo "LoadState=loaded"; echo "EnvironmentFiles=$BOOT_BUNDLE_ENV (ignore_errors=no)" ;;
 esac
 exit 0
 `
+
+// inUnit is a line for unitSystemctl: one more setting `systemctl show` lists.
+func inUnit(setting string) string {
+	return `[ "$1 $5" = "show Environment" ] && echo "` + setting + `"`
+}
 
 // runBootBundleProcess checks a bundle with this manifest on a box whose
 // server env file holds envFile, called from a shell that also has shell.
@@ -84,8 +89,11 @@ func TestBootBundleVerdicts(t *testing.T) {
 		{name: "variable set in the env file", manifest: "sandbox:\n  image: \"${SANDBOX_REF}\"\n", env: bootBundleKey + "SANDBOX_REF=localhost/x:1\n", want: 0},
 		{name: "variable set nowhere", manifest: "sandbox:\n  image: \"${SANDBOX_REF}\"\n", env: bootBundleKey, want: 8, says: "SANDBOX_REF"},
 		{name: "variable set only in the caller's shell", manifest: "sandbox:\n  image: \"${SANDBOX_REF}\"\n", env: bootBundleKey, shell: []string{"SANDBOX_REF=localhost/x:1"}, want: 8, says: "SANDBOX_REF"},
-		{name: "variable set in the unit", manifest: "sandbox:\n  image: \"${SANDBOX_REF}\"\n", env: bootBundleKey, systemctl: `[ "$3" = Environment ] && echo SANDBOX_REF=localhost/x:1` + "\n" + unitSystemctl, want: 0},
+		{name: "variable set in the unit", manifest: "sandbox:\n  image: \"${SANDBOX_REF}\"\n", env: bootBundleKey, systemctl: inUnit("Environment=SANDBOX_REF=localhost/x:1") + "\n" + unitSystemctl, want: 0},
 		{name: "variable set in the service manager", manifest: "sandbox:\n  image: \"${SANDBOX_REF}\"\n", env: bootBundleKey, systemctl: `[ "$1" = show-environment ] && echo SANDBOX_REF=localhost/x:1` + "\n" + unitSystemctl, want: 0},
+		{name: "variable the unit unsets", manifest: "sandbox:\n  image: \"${SANDBOX_REF}\"\n", env: bootBundleKey + "SANDBOX_REF=localhost/x:1\n", systemctl: inUnit("UnsetEnvironment=SANDBOX_REF") + "\n" + unitSystemctl, want: 8, says: "SANDBOX_REF"},
+		{name: "value the unit unsets", manifest: "sandbox:\n  image: \"${SANDBOX_REF}\"\n", env: bootBundleKey + "SANDBOX_REF=localhost/x:1\n", systemctl: inUnit("UnsetEnvironment=SANDBOX_REF=localhost/x:1") + "\n" + unitSystemctl, want: 8, says: "SANDBOX_REF"},
+		{name: "another value the unit unsets", manifest: "sandbox:\n  image: \"${SANDBOX_REF}\"\n", env: bootBundleKey + "SANDBOX_REF=localhost/x:1\n", systemctl: inUnit("UnsetEnvironment=SANDBOX_REF=localhost/x:2") + "\n" + unitSystemctl, want: 0},
 		// Where the server's variables are not known, only what no variable can
 		// repair is a refusal.
 		{name: "no unit: variable set nowhere", manifest: "sandbox:\n  image: \"${SANDBOX_REF}\"\n", env: bootBundleKey, systemctl: noUnit, want: 10, says: "SANDBOX_REF"},

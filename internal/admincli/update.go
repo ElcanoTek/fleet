@@ -69,6 +69,12 @@ func cmdUpdate(argv []string) int {
 	// down instead of orphaning a half-finished build.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	// The terminal closed: the script ends, or finishes the install it is in, and
+	// is waited for either way. Under nohup neither hears of it.
+	hangup := make(chan os.Signal, 1)
+	if !signal.Ignored(syscall.SIGHUP) {
+		signal.Notify(hangup, syscall.SIGHUP)
+	}
 	ownerID := strings.TrimSpace(strings.TrimPrefix(drainOwnerToken, "draining "))
 	newCmd := func(attr *syscall.SysProcAttr) *exec.Cmd {
 		//nolint:gosec // G204: fixed "bash" binary; args are the repo-local script path + operator-supplied flags passed as separate argv (no shell string interpolation).
@@ -126,6 +132,9 @@ func cmdUpdate(argv []string) int {
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		}
 	}()
+	finished := make(chan struct{})
+	defer close(finished)
+	go passHangup(hangup, finished, cmd.Process.Pid)
 	wait := cmd.Wait
 	if ttyFD >= 0 {
 		wait = func() error { return waitForeground(cmd, ttyFD) }
@@ -138,6 +147,20 @@ func cmdUpdate(argv []string) int {
 		return errf(5, "update: %v", err)
 	}
 	return 0
+}
+
+// passHangup passes a closed terminal on to the script's process group: the
+// kernel tells the session's leader, and sudo the program it started, not the
+// group the script has of its own.
+func passHangup(hangup <-chan os.Signal, finished <-chan struct{}, pgid int) {
+	for {
+		select {
+		case <-hangup:
+			_ = syscall.Kill(-pgid, syscall.SIGHUP)
+		case <-finished:
+			return
+		}
+	}
 }
 
 // updateCheck answers "is there anything to update?" read-only: the running

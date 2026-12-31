@@ -70,9 +70,10 @@ fleet_bundle_fetched() {
 # submodule.recurse asks for them. Unlike git pull it never replaces an ignored
 # file with one the commit brings, and never stashes a local edit that is in the
 # way (merge.autoStash, rebase.autoStash): git refuses instead, and says so.
+# The reflog names fleet: that tells the move from a person's pull.
 # Returns 1 when nothing moved, 2 when the submodules did not follow.
 fleet_bundle_advance() {
-  git -C "$1" merge --ff-only --no-autostash --no-overwrite-ignore "$2" || return 1
+  GIT_REFLOG_ACTION="fleet update" git -C "$1" merge --ff-only --no-autostash --no-overwrite-ignore "$2" || return 1
   fleet_bundle_recurses "$1" || return 0
   git -C "$1" submodule update --recursive --checkout || return 2
 }

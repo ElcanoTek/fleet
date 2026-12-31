@@ -16,6 +16,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv("ADMINCLI_RELEASE_BUNDLE") == "1" {
 		os.Exit(cmdRelease(append([]string{"bundle"}, os.Args[1:]...)))
 	}
+	if os.Getenv("ADMINCLI_RELEASE") == "1" { // TestReleaseRollbackOutlivesTheTerminal
+		os.Exit(cmdRelease(os.Args[1:]))
+	}
 	if os.Getenv("ADMINCLI_UPDATE") == "1" { // TestStoppedUpdateMayFinishItsCleanup
 		os.Exit(cmdUpdate(nil))
 	}

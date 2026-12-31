@@ -8,6 +8,28 @@ import (
 	"testing"
 )
 
+// What systemctl prints is quoted for a shell, and UnsetEnvironment= comes last:
+// after the files, and over the service manager's own environment.
+func TestUnitEnvUnsetAndInherited(t *testing.T) {
+	show := `LoadState=loaded
+Environment=HOME=/var/lib/fleet "GREETING=hello there \"you\"" $'TABBED=a\tb' EMPTY= KEPT=1
+EnvironmentFiles=/etc/fleet/extra env (ignore_errors=yes)
+UnsetEnvironment=PLAIN PAIR=gone KEPT=2 LANG "SPACED=a b"
+`
+	u := UnitEnvFromSystemctl("fleet.service", show, func(p string) ([]byte, error) {
+		return map[string][]byte{"/etc/fleet/extra env": []byte("PLAIN=x\nPAIR=gone\nSPACED=a b\nFILE=y\n")}[p], nil
+	})
+	u.Inherit("LANG=C.UTF-8\nPAIR=other\nEMPTY=no\nMANAGER=$'c\\td'\nQUOTED=\"e f\"\n")
+	want := map[string]string{"HOME": "/var/lib/fleet", "GREETING": `hello there "you"`, "TABBED": "a\tb", "EMPTY": "", "KEPT": "1", "FILE": "y",
+		"MANAGER": "c\td", "QUOTED": "e f"}
+	if !reflect.DeepEqual(u.Env, want) {
+		t.Fatalf("got %q, want %q", u.Env, want)
+	}
+	if !u.Unset["PLAIN"] || u.Unset["PAIR"] || u.Origin["MANAGER"] != SourceManager {
+		t.Fatalf("unset %v, origin %v", u.Unset, u.Origin)
+	}
+}
+
 // TestEnvironmentFilesMembers — every EnvironmentFiles member is kept, whether
 // systemctl prints one line per file or several members on one line.
 func TestEnvironmentFilesMembers(t *testing.T) {

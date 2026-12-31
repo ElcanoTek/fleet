@@ -57,8 +57,8 @@ const (
 	// `fleet update` compares it with the bundle the box already runs.
 	exitBundleProviders = 9
 	// exitBundleUnknown is its exit code when what is wrong may be right in the
-	// server's environment, which this process does not know (admincli.
-	// ServiceEnv.Known).
+	// server's environment, which this process does not know
+	// (admincli.ServiceEnvironment).
 	exitBundleUnknown = 10
 )
 
@@ -77,11 +77,11 @@ func runBootBundle(w io.Writer, bundlePath string) int {
 	if dir == "" {
 		dir = clientconfig.DirFromEnvFile(envFile)
 	}
-	service := admincli.ServiceEnvironment()
+	unit, known := admincli.ServiceEnvironment()
 	// The runtime probe runs podman as the service user, as validate-config's
 	// sandbox check does; asked before the environment is replaced.
 	svcUser, svcHome := admincli.ServiceUserAndHome()
-	redactor, err := adoptServiceEnv(service, envFile, svcHome)
+	redactor, err := adoptServiceEnv(unit, known, envFile, svcHome)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "validate-config: read the server's environment: %v\n", err)
 		return 1
@@ -94,7 +94,7 @@ func runBootBundle(w io.Writer, bundlePath string) int {
 		podman.Binary = "podman"
 		return bundleRuntimeProblem(ctx, podman, runtime)
 	}
-	v, err := bootBundleProblems(dir, probe, service.Known)
+	v, err := bootBundleProblems(dir, probe, known)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "validate-config: %s\n", redactor.Redact(err.Error()))
 		return 1
@@ -128,15 +128,22 @@ func runBootBundle(w io.Writer, bundlePath string) int {
 }
 
 // adoptServiceEnv replaces this process's environment with the one the server
-// gets: the unit's Environment= and EnvironmentFile=s, then envFile for what
-// they leave unset (a development box without a unit has only that). A manifest
+// gets: the unit's (nil without one), then envFile for what that leaves out (a
+// development box without a unit has only the file). A manifest
 // reads ${VAR}s, so an operator's shell must neither add one nor hide one. The
 // returned redactor knows every value taken from there, except plain paths: a
 // problem report names variables, never what they hold. Where the server's
 // environment is not known, whoever calls may be what starts it, so its
 // variables count for what nothing else sets.
-func adoptServiceEnv(service admincli.ServiceEnv, envFile, home string) (*redact.Redactor, error) {
-	next := map[string]string{"PATH": envreg.Get("PATH"), "HOME": envreg.Get("HOME")}
+func adoptServiceEnv(unit *config.UnitEnv, known bool, envFile, home string) (*redact.Redactor, error) {
+	if unit == nil {
+		unit = &config.UnitEnv{}
+	}
+	if len(unit.Unreadable) > 0 {
+		return nil, fmt.Errorf("cannot read %s", strings.Join(unit.Unreadable, ", "))
+	}
+	caller := processEnv()
+	next := map[string]string{"PATH": caller["PATH"], "HOME": caller["HOME"]}
 	if home != "" {
 		next["HOME"] = home
 	}
@@ -148,39 +155,31 @@ func adoptServiceEnv(service admincli.ServiceEnv, envFile, home string) (*redact
 			}
 		}
 	}
-	if !service.Known {
-		secret(processEnv())
-		maps.Copy(next, processEnv())
+	if !known {
+		secret(caller)
+		maps.Copy(next, caller)
 	}
-	maps.Copy(next, service.Env)
-	secret(service.Env)
-	seen := map[string]bool{}
-	for _, f := range service.Files {
-		values, err := creds.ReadEnvValues(f)
-		if err != nil {
-			return nil, err
-		}
-		seen[f] = true
-		for k, v := range values {
-			next[k] = v
-		}
-		secret(values)
-	}
-	if envFile != "" && !seen[envFile] {
+	maps.Copy(next, unit.Env)
+	secret(unit.Env)
+	if envFile != "" && !slices.Contains(unit.Files, envFile) {
 		values, err := creds.ReadEnvValues(envFile)
 		if err != nil {
 			return nil, err
 		}
 		for k, v := range values {
-			if _, set := next[k]; !set || !service.Known {
+			if _, set := next[k]; !unit.Unset[k] && (!set || !known) {
 				next[k] = v
 			}
 		}
 		secret(values)
 	}
 	// Everything is in the process environment already, as systemd does it, so
-	// the loader has no file left to apply (and would admit fewer keys of it).
-	delete(next, "FLEET_ENV_FILE")
+	// the loader has no file left to apply (and would admit fewer keys of it) —
+	// unless the unit names one: then the server's loader reads it, and may set
+	// again what the unit unsets.
+	if _, set := unit.Env["FLEET_ENV_FILE"]; !set {
+		delete(next, "FLEET_ENV_FILE")
+	}
 	os.Clearenv()
 	for k, v := range next {
 		if err := os.Setenv(k, v); err != nil {
@@ -232,7 +231,7 @@ func bootBundleProblems(dir string, probeRuntime func(context.Context, string) e
 		problem(err, true) // compares names
 	}
 	config.RegisterAllowedEnvVars(bundle.EnvVarNames()...)
-	cfg, err := config.Load("")
+	cfg, err := config.Load(envreg.Get("FLEET_ENV_FILE"))
 	if err != nil {
 		// The box's own settings, not the bundle: every bundle fails alike, and
 		// refusing a commit for it would point the operator at the wrong file.

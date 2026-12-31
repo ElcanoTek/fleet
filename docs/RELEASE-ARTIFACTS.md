@@ -338,7 +338,8 @@ fleet validate-config --boot-bundle --bundle-path <dir>   # you can ask too
 ```
 
 This answers one question: would the server start with this bundle, given the
-environment of the fleet unit (its env file included)? It reads files only: no
+environment of the fleet unit (its env files included, minus what
+`UnsetEnvironment=` removes)? It reads files only: no
 network, no database, nothing from the bundle runs, and no value is printed.
 Exit 0 yes, 8 no (with the reasons), 9 only the LLM providers cannot be built
 from the files (one configured in the admin UI may stand in), 10 not known: a
@@ -361,7 +362,10 @@ brings a file git ignores in the checkout is refused by git, by name, instead of
 replacing the file (exit 3). And a local edit in the way of the commit is a
 refusal also where git is set to stash it (`merge.autoStash`, `rebase.autoStash`).
 
-This holds for pins (`--pin`), `--no-pull`, a bundle that is not a git checkout
+A pin (`--pin`) that cannot be checked out for one of these reasons, or because
+the ref does not exist, exits 3 too.
+
+The check holds for pins, `--no-pull`, a bundle that is not a git checkout
 and the generic bundle: whatever the service would load is checked.
 `bootstrap.sh`, re-run on a box that has a checkout, asks before moving it too.
 
@@ -378,12 +382,26 @@ the live release that does not come up with a new bundle commit (exit 11).
 
 **Stopping it.** After Ctrl-C (or `SIGTERM`), `fleet update` says that it is
 putting the bundle back and waits for it, 20 minutes at most; pressing it again
-does not cut that short. After a kill or a power loss nothing goes back by
-itself: the new bundle commit may already be in place under the previous
-release. Run `fleet update` again: it goes on from the record of the first run,
-so its own rollback goes to the bundle from before both. A `fleet release
-rollback` that was cut off is finished by running it again
-(`/opt/fleet/fleet.rollback.pending` says what it was doing).
+does not cut that short. When the SSH session closes, the same happens before
+the install. From the install on, the update goes on to its end instead and
+writes the rest of its output to `update.log` in its state directory
+(`/etc/fleet/state`). `fleet release install` and `fleet release rollback`
+finish as well.
+
+After a kill or a power loss nothing goes back by itself: the new bundle commit
+may already be in place under the previous release. Run `fleet update` again.
+Its own rollback then goes to the bundle from before both runs, as long as it
+was fleet that moved the checkout and the service has not become ready since. If
+a person moved it, or the service may have come up on the new commit (without a
+systemd unit nobody can say), the bundle the box runs now is the one to go back
+to.
+
+A `fleet release rollback` that was cut off, while it waits for the service
+included, is finished by running it again (`/opt/fleet/fleet.rollback.pending`
+says what it was doing). One that ended, well or not, is over: the next one
+returns to the release it left. An update after a cut-off rollback keeps what
+belongs to the previous binary, the database versions of a
+`rollback --migrate-down` included.
 
 **What a person changed is left alone.** The checkout stays where it is when
 
@@ -392,8 +410,9 @@ rollback` that was cut off is finished by running it again
 - it, or a submodule, is at a commit the update did not put there, or
 - the service no longer loads it.
 
-The rollback of the binary goes on, and the output says what stayed, why, and the
-command to move it by hand. What an update does write over is its own stamp files
+The rollback of the binary goes on, and the output says what stayed, why, and how
+to move it by hand: what to put aside or keep first, and a command that stops
+instead of replacing a file. What an update does write over is its own stamp files
 and a staged or built-in copy of the generic bundle, which come from the release.
 
 Limits: the previous sandbox image stays on disk until the next update (tag

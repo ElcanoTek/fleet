@@ -128,7 +128,7 @@
 #
 # Exit status: 0 = updated (a bundle held back on purpose — --no-pull, --pin, a
 # chosen branch — is a warning, not a failure); 3 = fleet was installed but the
-# client-config bundle pull failed, left it behind its upstream, or brought a
+# client-config bundle pull failed (or the pin could not be checked out), left it behind its upstream, or brought a
 # commit this release does not start with, which was not taken (the warning
 # above the exit says why); any other non-zero = the update stopped, including
 # a new release that did not become ready and was rolled back (message above).
@@ -469,6 +469,7 @@ BUNDLE_FETCHED=0 # git wrote to the checkout as root, and it was not given back 
 CHECK_TMP=""
 on_exit() {
   trap '' INT TERM HUP
+  set +e # a line that cannot be printed (the terminal is gone) must not end this
   fleet_clear_drain "${backend_env_file:-/etc/fleet/fleet.env}"
   if [[ -n "$BUNDLE_RECORD" && -f "$BUNDLE_RECORD" && "$BUNDLE_HANDED" != "1" ]]; then
     [[ "$BUNDLE_MOVING" != "1" ]] || "$NEW_FLEET" release bundle moved --file "$BUNDLE_RECORD" || true
@@ -897,7 +898,7 @@ bundle_pull() {
   if [[ -z "$target" ]]; then
     # git has the message. Should it move after all, the bundle in place is
     # checked below like every other.
-    git -C "$CLIENT_DIR" pull --ff-only >"$1" 2>&1 || return 1
+    GIT_REFLOG_ACTION="fleet update" git -C "$CLIENT_DIR" pull --ff-only >"$1" 2>&1 || return 1
     bundle_moving "$(git -C "$CLIENT_DIR" rev-parse HEAD)"
     return 0
   fi
@@ -974,7 +975,7 @@ elif [[ -n "$CLIENT_CONFIG_PIN" ]]; then
   _target="$(git -C "$CLIENT_DIR" rev-parse --verify --quiet "${CLIENT_CONFIG_PIN}^{commit}" || true)"
   if [[ -n "$_target" ]] && ! bundle_may_move "$_target"; then
     : # said why; the checkout stays
-  elif git -C "$CLIENT_DIR" checkout --quiet --no-overwrite-ignore "$CLIENT_CONFIG_PIN"; then
+  elif GIT_REFLOG_ACTION="fleet update" git -C "$CLIENT_DIR" checkout --quiet --no-overwrite-ignore "$CLIENT_CONFIG_PIN"; then
     ok "client config pinned to ${CLIENT_CONFIG_PIN} (${CLIENT_DIR})"
     # A pin is a deliberate hold, but it is ALSO the most common reason a
     # bundle never picks up a change the operator just merged, so say when the
@@ -989,6 +990,7 @@ elif [[ -n "$CLIENT_CONFIG_PIN" ]]; then
   else
     warn "could not check out pinned ref ${CLIENT_CONFIG_PIN} in ${CLIENT_DIR} — leaving the existing checkout"
     BUNDLE_STALE=1
+    BUNDLE_PULL_FAILED=1
     BUNDLE_STALE_WHY="pinned ref ${CLIENT_CONFIG_PIN} could not be checked out"
   fi
 else
@@ -2028,6 +2030,10 @@ install_operator_tree() {
     warn "could not install ${RELEASE_TAG}'s operator scripts at ${FLEET_DEPLOY_ROOT} (above) — fix that, then run: sudo ${INSTALL_DIR}/fleet extract-deploy ${FLEET_DEPLOY_ROOT}"
   fi
 }
+# before_install — from here on a terminal that closes does not stop the update:
+# `release install` finishes, and so does what belongs to it. The rest of the
+# output goes to a file then.
+before_install() { trap 'exec >>"$STATE_DIR/update.log" 2>&1' HUP; }
 # bundle_handed RC — `release install` ended with RC. Killed, it left the record:
 # on_exit then puts the bundle back, unless the new binary is live already.
 bundle_handed() { [[ "$1" -ge 128 ]] || BUNDLE_HANDED=1; }
@@ -2036,6 +2042,7 @@ bundle_handed() { [[ "$1" -ge 128 ]] || BUNDLE_HANDED=1; }
 # the operator's, so is the restart. Never reported as a finished update.
 artifact_swap_only() {
   local record=(${BUNDLE_RECORD:+--bundle-record "$BUNDLE_RECORD"}) rc=0
+  before_install
   "$NEW_FLEET" release install --tag "$RELEASE_TAG" --dir "$RELEASE_DIR" \
     --install-dir "$INSTALL_DIR" --service "$SERVICE_NAME" --no-restart "${record[@]}" || rc=$?
   bundle_handed "$rc"
@@ -2109,6 +2116,7 @@ else
   # process, removes the marker, and only then starts the new binary — and
   # does the same for the previous binary if it has to roll back.
   _record=(${BUNDLE_RECORD:+--bundle-record "$BUNDLE_RECORD"})
+  before_install
   FLEET_UPDATE_DRAIN_FILE="$(fleet_drain_file "$backend_env_file")" \
   FLEET_DRAIN_OWNER_TOKEN="$FLEET_DRAIN_OWNER_TOKEN" \
   "$NEW_FLEET" release install --tag "$RELEASE_TAG" --dir "$RELEASE_DIR" \

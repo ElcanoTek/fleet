@@ -152,6 +152,11 @@ func owned(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+// ReflogAction is how fleet signs its moves of the client bundle in the
+// checkout's reflog (scripts/lib/bundle-check.sh does the same): it tells them
+// from a person's pull of the same commit.
+const ReflogAction = "fleet update"
+
 // Move takes the checkout at dir to commit: the one write fleet makes there, a
 // rollback returning the client bundle, or a submodule of it, to where an
 // update found it (ADR-0139). With branch it checks that branch out; with
@@ -183,14 +188,17 @@ func Move(ctx context.Context, dir, commit, branch string, keepBranch bool) erro
 	// the same content) counts as edited until the index is refreshed. It exits
 	// non-zero when a file really is; the move decides.
 	_ = owned(ctx, dir, "update-index", "-q", "--refresh").Run()
-	if out, err := owned(ctx, dir, args...).CombinedOutput(); err != nil {
+	move := owned(ctx, dir, args...)
+	move.Env = append(move.Env, "GIT_REFLOG_ACTION="+ReflogAction)
+	if out, err := move.CombinedOutput(); err != nil {
 		return fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
 
 // PopulateSubmodule checks the submodule at path out again, at the commit its
-// superproject names, from the objects the checkout already has.
+// superproject names, from the objects the checkout already has. git forces that
+// checkout over whatever files are at path: ask Untracked first.
 func PopulateSubmodule(ctx context.Context, dir, path string) error {
 	ctx, cancel := context.WithTimeout(ctx, MaxDuration)
 	defer cancel()
@@ -204,17 +212,13 @@ func PopulateSubmodule(ctx context.Context, dir, path string) error {
 // git tracking it, ignored or not: what a move to commit would destroy. ""
 // means none.
 func InTheWay(ctx context.Context, dir, commit string) (string, error) {
-	index, err := OutputOwned(ctx, dir, "ls-files", "-z")
+	tracked, err := trackedIn(ctx, dir)
 	if err != nil {
-		return "", fmt.Errorf("git ls-files in %s: %w", dir, err)
+		return "", err
 	}
 	tree, err := OutputOwned(ctx, dir, "ls-tree", "-r", "-z", "--full-tree", commit)
 	if err != nil {
 		return "", fmt.Errorf("git ls-tree %s in %s: %w", commit, dir, err)
-	}
-	tracked := map[string]bool{}
-	for _, p := range strings.Split(string(index), "\x00") {
-		tracked[p] = true
 	}
 	for _, entry := range strings.Split(string(tree), "\x00") {
 		meta, p, ok := strings.Cut(entry, "\t")
@@ -227,6 +231,29 @@ func InTheWay(ctx context.Context, dir, commit string) (string, error) {
 		}
 	}
 	return "", nil
+}
+
+// Untracked names a file at or under path in dir that git does not track, ""
+// for none.
+func Untracked(ctx context.Context, dir, path string) (string, error) {
+	tracked, err := trackedIn(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	return untrackedAt(dir, path, tracked), nil
+}
+
+// trackedIn is the set of paths in the index of the checkout at dir.
+func trackedIn(ctx context.Context, dir string) (map[string]bool, error) {
+	index, err := OutputOwned(ctx, dir, "ls-files", "-z")
+	if err != nil {
+		return nil, fmt.Errorf("git ls-files in %s: %w", dir, err)
+	}
+	tracked := map[string]bool{}
+	for _, p := range strings.Split(string(index), "\x00") {
+		tracked[p] = true
+	}
+	return tracked, nil
 }
 
 // untrackedAt is the untracked file a checkout of p under dir would replace:

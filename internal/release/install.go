@@ -391,6 +391,9 @@ func (o *InstallOptions) keepNew(ctx context.Context, res InstallResult, gateErr
 // reinstall is Install when the live binary already is the one to install:
 // nothing to swap, a restart on what else the update changed.
 func (o InstallOptions) reinstall(ctx context.Context, res InstallResult, prev string) (InstallResult, error) {
+	if err := o.undoHalfSwap(); err != nil {
+		return res, fmt.Errorf("%w: %w", ErrNothingChanged, err)
+	}
 	res.Unchanged, res.swapped = true, true
 	defer dropRollbackJournal(o.InstallDir)
 	if _, err := os.Stat(prev); err == nil {
@@ -494,7 +497,7 @@ func Rollback(ctx context.Context, o InstallOptions) error {
 		return unchanged(err)
 	}
 	if resumed {
-		o.logf("an earlier rollback was cut off: %s already is the previous binary, finishing it", liveName)
+		o.logf("an earlier rollback was cut off: %s already is the previous binary, finishing it (run it once more to return to the release it left)", liveName)
 		rec, hasRec, bundleThen = j.TargetSchema, j.TargetKnown, j.TargetBundle
 	}
 	var cur []int
@@ -555,7 +558,7 @@ func Rollback(ctx context.Context, o InstallOptions) error {
 	if !resumed {
 		o.startRollbackJournal(rollbackJournal{
 			TargetSchema: rec, TargetKnown: hasRec, TargetBundle: bundleThen,
-			LeavingSchema: cur, LeavingKnown: curKnown, LeavingBundle: bundleNow,
+			LeavingSchema: cur, LeavingKnown: curKnown, LeavingBundle: bundleNow, MigrateDown: needDown,
 		})
 		o.reached("journal")
 		if err := o.swapPrev(prevRecord{cur, curKnown, bundleNow}, prevRecord{rec, hasRec, bundleThen}); err != nil {
@@ -582,13 +585,20 @@ func Rollback(ctx context.Context, o InstallOptions) error {
 		o.logf("undid %s %s: the database is at version %d", plural.Word(len(undone), "migration", "migrations"), joinVersions(undone), downTo)
 		o.reached("migrated down")
 	}
-	o.swapBundle(rbCtx, bundleThen, bundleNow)
-	dropRollbackJournal(o.InstallDir)
-	o.reached("done")
-	if o.NoRestart {
-		return nil
+	if !j.Starting {
+		o.swapBundle(rbCtx, bundleThen, bundleNow)
+		o.noteRollbackStarting()
 	}
-	return restartAndProbe(rbCtx, o)
+	// Until the outcome is known: a rollback cut off while the service starts is
+	// finished by the next one, not reversed by it.
+	o.reached("starting")
+	var startErr error
+	if !o.NoRestart {
+		startErr = restartAndProbe(rbCtx, o)
+	}
+	o.reached("known")
+	dropRollbackJournal(o.InstallDir)
+	return startErr
 }
 
 // swapBundle is the bundle's part of a manual rollback: then goes back in

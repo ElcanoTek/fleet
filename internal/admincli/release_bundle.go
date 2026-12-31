@@ -4,6 +4,7 @@
 package admincli
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -24,6 +25,7 @@ import (
 	"time"
 
 	"github.com/goccy/go-yaml"
+	"golang.org/x/sys/unix"
 
 	"github.com/ElcanoTek/fleet/internal/clientconfig"
 	"github.com/ElcanoTek/fleet/internal/config"
@@ -465,14 +467,48 @@ func (m checkoutMove) name() string {
 	return "its submodule " + m.path
 }
 
-// byHand is the command that would do m.
-func (m checkoutMove) byHand(root string) string {
-	verb := "checkout"
-	if m.keepsBranch() && m.path == "" {
-		verb = "reset --keep"
+// byHand is the command that would do m. Whatever is in the way, and more than
+// the refusal it is printed with may be, git stops instead of replacing it:
+// `git reset --keep` would write over an ignored file without a word.
+func (r bundleRecord) byHand(m checkoutMove) string {
+	dir := filepath.Join(r.Dir, m.path)
+	cmd := gitCommand(dir, "-c", "submodule.recurse=false", "checkout", "--no-overwrite-ignore")
+	if m.keepsBranch() && m.branch != "" {
+		cmd += " -B " + shellWord(m.branch)
 	}
-	return fmt.Sprintf("git -C %s %s %s", filepath.Join(root, m.path), verb, m.commit)
+	cmd += " " + m.commit
+	if m.missing {
+		parent := r.superproject(m.path)
+		name := strings.TrimPrefix(strings.TrimPrefix(m.path, parent), "/")
+		// Without files of its own, dir is still the superproject's to git.
+		return gitCommand(filepath.Join(r.Dir, parent), "submodule", "update", "--init", "--checkout", "--", name) + " && " + cmd
+	}
+	return cmd
 }
+
+func gitCommand(dir string, args ...string) string {
+	words := append([]string{"git", "-C", dir}, args...)
+	for i, w := range words {
+		words[i] = shellWord(w)
+	}
+	return strings.Join(words, " ")
+}
+
+// shellWord quotes s where a shell would not take it as one plain word.
+func shellWord(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@%+=:,./_-") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// refusal is why a move back is not made, and what a person has to do before
+// they make it by hand.
+type refusal struct {
+	why, first string
+}
+
+func (e refusal) Error() string { return e.why }
 
 // movesBack lists what differs from the record: the checkout, then submodules.
 func (r bundleRecord) movesBack(ctx context.Context) ([]checkoutMove, error) {
@@ -505,29 +541,41 @@ func (r bundleRecord) movesBack(ctx context.Context) ([]checkoutMove, error) {
 // file git does not track, or a commit the update did not bring.
 func (r bundleRecord) refuses(ctx context.Context, m checkoutMove) error {
 	if m.missing {
-		return nil
+		parent := r.superproject(m.path)
+		dir := filepath.Join(r.Dir, parent)
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
+			return nil //nolint:nilerr // missing too, so there is nothing in it
+		}
+		file, err := hostgit.Untracked(ctx, dir, strings.TrimPrefix(strings.TrimPrefix(m.path, parent), "/"))
+		return r.inTheWay(m, parent, file, err)
 	}
 	known := []string{r.LeftAt, r.Moving, r.Commit}
 	if m.path != "" {
 		known = r.submoduleCommits(ctx, m.path)
 	}
-	if !slices.Contains(known, m.from) {
-		return fmt.Errorf("%s is no longer where the update left it", m.name())
-	}
 	dir := filepath.Join(r.Dir, m.path)
+	if !slices.Contains(known, m.from) {
+		return refusal{m.name() + " is no longer where the update left it",
+			"keep the commit it is at first, then move it: " + gitCommand(dir, "branch", "kept-"+short(m.from), m.from) + " && "}
+	}
 	switch edits, err := localEdit(ctx, dir); {
 	case err != nil:
 		return err
 	case edits != "":
-		return fmt.Errorf("%s has local edits (%s)", m.name(), edits)
+		return refusal{fmt.Sprintf("%s has local edits (%s)", m.name(), edits),
+			fmt.Sprintf("run this; where it stops at an edit, put that aside first (%s, and %s afterwards): ", gitCommand(dir, "stash"), gitCommand(dir, "stash", "pop"))}
 	}
-	switch file, err := hostgit.InTheWay(ctx, dir, m.commit); {
-	case err != nil:
+	file, err := hostgit.InTheWay(ctx, dir, m.commit)
+	return r.inTheWay(m, m.path, file, err)
+}
+
+// inTheWay refuses m for the untracked file in the repository at repo, if any.
+func (r bundleRecord) inTheWay(m checkoutMove, repo, file string, err error) error {
+	if err != nil || file == "" {
 		return err
-	case file != "":
-		return fmt.Errorf("%s holds %s, which git does not track there and the move back would overwrite", m.name(), file)
 	}
-	return nil
+	return refusal{fmt.Sprintf("%s holds %s, which git does not track there and the move back would overwrite", m.name(), file),
+		fmt.Sprintf("move %s somewhere else first, then run: ", shellWord(filepath.Join(r.Dir, repo, file)))}
 }
 
 // superproject is the submodule the one at path is nested in, "" for none.
@@ -605,11 +653,13 @@ func (k bundleKeeper) restoreCheckout(ctx context.Context, r bundleRecord) (bool
 	}
 	byHand := make([]string, len(moves))
 	for i, m := range moves {
-		byHand[i] = m.byHand(r.Dir)
+		byHand[i] = r.byHand(m)
 	}
 	leave := func(err error) error {
 		at, _, _ := headOf(ctx, r.Dir)
-		return fmt.Errorf("%w — %s stays at %s; to go back by hand: %s", err, r.Dir, short(at), strings.Join(byHand, " && "))
+		var no refusal
+		_ = errors.As(err, &no)
+		return fmt.Errorf("%w — %s stays at %s; to go back by hand, %s%s", err, r.Dir, short(at), cmp.Or(no.first, "run: "), strings.Join(byHand, " && "))
 	}
 	for _, m := range moves {
 		if err := r.refuses(ctx, m); err != nil {
@@ -924,7 +974,7 @@ func saveBundle(file, dir, stateDir, service, installDir string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	live := liveDigest(installDir)
-	r, ok := unfinishedRecord(ctx, file, dir, installDir, live)
+	r, ok := unfinishedRecord(ctx, file, dir, service, installDir, live)
 	if ok {
 		fmt.Fprintf(os.Stderr, "the last update or rollback did not finish: a rollback of this one goes to the client bundle from before it (%s)\n", short(r.Commit))
 	} else {
@@ -943,11 +993,16 @@ func saveBundle(file, dir, stateDir, service, installDir string) int {
 
 // unfinishedRecord is the record a run that was killed left for the binary that
 // is still live: of an update at file, of a rollback in installDir. It holds
-// while the checkout is where that run can have left it.
-func unfinishedRecord(ctx context.Context, file, dir, installDir, live string) (bundleRecord, bool) {
-	raw := release.InterruptedRollbackBundle(installDir)
+// while the checkout is where that run left it and the service has not come up
+// on that since. In doubt it does not: what the box runs now is what a rollback
+// returns to.
+func unfinishedRecord(ctx context.Context, file, dir, service, installDir, live string) (bundleRecord, bool) {
+	raw, at := release.InterruptedRollbackBundle(installDir)
 	if raw == nil {
-		raw, _ = os.ReadFile(file) //nolint:gosec // G304: the record file update.sh names.
+		raw, _ = os.ReadFile(file)                  //nolint:gosec // G304: the record file update.sh names.
+		if info, err := os.Stat(file); err == nil { //nolint:gosec // G703: the record file update.sh names.
+			at = info.ModTime()
+		}
 	}
 	r, err := parseBundleRecord(raw)
 	if err != nil || live == "" || (r.Live != "" && r.Live != live) {
@@ -958,11 +1013,43 @@ func unfinishedRecord(ctx context.Context, file, dir, installDir, live string) (
 	}
 	if r.Kind == bundleGit {
 		head, _, err := headOf(ctx, r.Dir)
-		if err != nil || !slices.Contains([]string{r.Commit, r.LeftAt, r.Moving}, head) {
+		if err != nil || !slices.Contains([]string{r.Commit, r.LeftAt, r.Moving}, head) || (head != r.Commit && !movedByFleet(ctx, r.Dir)) {
 			return r, false
 		}
 	}
-	return r, true
+	return r, !mayBeReadySince(service, at)
+}
+
+// movedByFleet: the last move of the checkout is one of fleet's, not a person's
+// pull of the same commit. Read from the file: `git rev-list` does not print
+// what an entry says, and hostgit runs no `git log`.
+func movedByFleet(ctx context.Context, dir string) bool {
+	path, err := gitIn(ctx, dir, "rev-parse", "--git-path", "logs/HEAD")
+	if err != nil {
+		return false
+	}
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(dir, path)
+	}
+	raw, err := os.ReadFile(path) //nolint:gosec // G304: the reflog of the checkout the service loads.
+	entries := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	_, action, _ := strings.Cut(entries[len(entries)-1], "\t")
+	return err == nil && strings.HasPrefix(action, hostgit.ReflogAction)
+}
+
+// mayBeReadySince: the service became ready (Type=notify) after at, on the
+// bundle as it is, or nobody can say: there is no systemd unit.
+func mayBeReadySince(service string, at time.Time) bool {
+	entered, err := strconv.ParseInt(unitProperty(service, "ActiveEnterTimestampMonotonic"), 10, 64)
+	var now unix.Timespec
+	if err != nil || unix.ClockGettime(unix.CLOCK_MONOTONIC, &now) != nil {
+		return true
+	}
+	if entered == 0 {
+		return false // not once since the machine started
+	}
+	up := time.Duration(now.Nano()) - time.Duration(entered)*time.Microsecond
+	return !time.Now().Add(-up).Before(at)
 }
 
 // liveDigest is the digest of the live binary, "" when there is none.

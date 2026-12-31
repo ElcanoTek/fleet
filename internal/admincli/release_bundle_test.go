@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
+	"github.com/ElcanoTek/fleet/internal/hostgit"
 	"github.com/ElcanoTek/fleet/internal/release"
 )
 
@@ -87,6 +92,47 @@ func (b *bundleBox) restore() (bool, error) {
 		b.t.Fatal(err)
 	}
 	return b.keeper.Restore(context.Background(), raw)
+}
+
+// byHand runs the command a refusal ends with and says whether it succeeded.
+func (b *bundleBox) byHand(refused error) bool {
+	b.t.Helper()
+	_, advice, ok := strings.Cut(refused.Error(), "to go back by hand, ")
+	at := strings.Index(advice, ": git ")
+	if !ok || at < 0 {
+		b.t.Fatalf("no command to run by hand: %v", refused)
+	}
+	out, err := exec.Command("bash", "-c", advice[at+2:]).CombinedOutput()
+	b.t.Logf("%s\n%s", advice, out)
+	return err == nil
+}
+
+// asFleet runs git as fleet's own move of the checkout.
+func (b *bundleBox) asFleet(args ...string) {
+	b.t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", b.dir}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_REFLOG_ACTION="+hostgit.ReflogAction)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		b.t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+// serviceReadyFor makes the fleet unit one that became ready that long ago, or
+// with 0 not since the machine started.
+func serviceReadyFor(t *testing.T, systemctl string, up time.Duration) {
+	t.Helper()
+	var now unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &now); err != nil {
+		t.Fatal(err)
+	}
+	entered := int64(0)
+	if up > 0 {
+		entered = (now.Nano() - up.Nanoseconds()) / 1000
+	}
+	body := fmt.Sprintf("#!/bin/sh\ncase \"$*\" in cat*) exit 0 ;; *ActiveEnterTimestampMonotonic*) echo %d; exit 0 ;; esac\nexit 1\n", entered)
+	if err := os.WriteFile(systemctl, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // newBundleBox records the box at the first commit, then moves it as an
@@ -249,6 +295,23 @@ func TestBundleRestoreLeavesWhatItDidNotDo(t *testing.T) {
 			if got := b.stateFile("sandbox-containerfile.sha256"); got != "context-2" {
 				t.Fatalf("the sandbox went back without its bundle (%s)", got)
 			}
+			switch tc.name {
+			case "local edits":
+				if b.byHand(err) || b.git("rev-parse", "HEAD") != b.new {
+					t.Fatal("the command by hand went over the edit")
+				}
+				b.git("stash")
+				if !b.byHand(err) || b.git("rev-parse", "HEAD") != b.old || b.git("stash", "list") == "" {
+					t.Fatalf("by hand, with the edit put aside: HEAD %s", b.git("rev-parse", "HEAD"))
+				}
+			case "a commit made since":
+				if !b.byHand(err) || b.git("rev-parse", "HEAD") != b.old || b.git("symbolic-ref", "--short", "HEAD") != "main" {
+					t.Fatalf("by hand: HEAD %s", b.git("rev-parse", "HEAD"))
+				}
+				if b.git("for-each-ref", "--contains", b.new, "refs/heads") == "" {
+					t.Fatal("no branch has the commit made by hand")
+				}
+			}
 		})
 	}
 }
@@ -397,7 +460,8 @@ func TestBundleRestoreKeepsEditsInASubmodule(t *testing.T) {
 			b.release("moved", "--file", b.record)
 			tc.change(b, inMCP)
 			at := inMCP("rev-parse", "HEAD")
-			if _, err := b.restore(); err == nil || !strings.Contains(err.Error(), tc.says) {
+			_, err := b.restore()
+			if err == nil || !strings.Contains(err.Error(), tc.says) {
 				t.Fatalf("err = %v, want %q", err, tc.says)
 			}
 			if head := b.git("rev-parse", "HEAD"); head != b.new || inMCP("rev-parse", "HEAD") != at {
@@ -406,12 +470,25 @@ func TestBundleRestoreKeepsEditsInASubmodule(t *testing.T) {
 			if raw, _ := os.ReadFile(filepath.Join(b.dir, "mcp", "server.py")); name != "a commit in a nested one" && string(raw) != "mine\n" {
 				t.Fatalf("the submodule's file now holds %q", raw)
 			}
+			if name != "a commit" {
+				return
+			}
+			if !b.byHand(err) || b.git("rev-parse", "HEAD") != b.old || inMCP("for-each-ref", "--contains", at, "refs/heads") == "" {
+				t.Fatalf("by hand: HEAD %s, mcp %s", b.git("rev-parse", "HEAD"), inMCP("branch", "-v"))
+			}
 		})
 	}
 }
 
 // The new commit took mcp out of the bundle: it is checked out again.
 func TestBundleRestoreBringsBackARemovedSubmodule(t *testing.T) {
+	for _, mine := range []bool{false, true} {
+		t.Run(fmt.Sprintf("a file of the operator's in its place: %v", mine), func(t *testing.T) { bringsBackARemovedSubmodule(t, mine) })
+	}
+}
+
+func bringsBackARemovedSubmodule(t *testing.T, mine bool) {
+	t.Helper()
 	b, inMCP, mcpOld, _ := newSubmoduleBox(t)
 	b.git("rm", "-q", "mcp")
 	b.git("commit", "-q", "-m", "no mcp")
@@ -423,7 +500,26 @@ func TestBundleRestoreBringsBackARemovedSubmodule(t *testing.T) {
 	b.git("rm", "-q", "mcp") // as a checkout with submodule.recurse removes it
 	b.git("reset", "-q", "--hard", b.new)
 	b.release("moved", "--file", b.record)
-	if _, err := b.restore(); err != nil {
+	if mine { // git checks a submodule out over whatever is there
+		file := filepath.Join(b.dir, "mcp", "server.py")
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		b.write(file, "mine\n")
+		_, refused := b.restore()
+		if refused == nil || !strings.Contains(refused.Error(), "holds mcp/server.py, which git does not track there") || !strings.Contains(refused.Error(), "move "+file+" somewhere else first") {
+			t.Fatalf("err = %v, want a refusal that names the file", refused)
+		}
+		if raw, _ := os.ReadFile(file); string(raw) != "mine\n" || b.git("rev-parse", "HEAD") != b.new {
+			t.Fatalf("the file now holds %q", raw)
+		}
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+		if !b.byHand(refused) {
+			t.Fatal("the command by hand failed")
+		}
+	} else if _, err := b.restore(); err != nil {
 		t.Fatal(err)
 	}
 	if head, mcp := b.git("rev-parse", "HEAD"), inMCP("rev-parse", "HEAD"); head != b.old || mcp != mcpOld {
@@ -448,11 +544,19 @@ func TestBundleRestoreKeepsAnIgnoredFile(t *testing.T) {
 	if s := b.git("status", "--porcelain"); s != "" {
 		t.Fatalf("fixture: git shows %q", s)
 	}
-	if _, err := b.restore(); err == nil || !strings.Contains(err.Error(), "holds local.yaml, which git does not track there") {
+	_, err := b.restore()
+	if err == nil || !strings.Contains(err.Error(), "holds local.yaml, which git does not track there") || !strings.Contains(err.Error(), "move "+mine+" somewhere else first") {
 		t.Fatalf("err = %v, want a refusal that names local.yaml", err)
 	}
-	if raw, _ := os.ReadFile(mine); string(raw) != "mine\n" || b.git("rev-parse", "HEAD") != b.new {
+	ran := b.byHand(err) // without moving it
+	if raw, _ := os.ReadFile(mine); ran || string(raw) != "mine\n" || b.git("rev-parse", "HEAD") != b.new {
 		t.Fatalf("the file now holds %q, HEAD %s", raw, b.git("rev-parse", "HEAD"))
+	}
+	if err := os.Remove(mine); err != nil {
+		t.Fatal(err)
+	}
+	if !b.byHand(err) || b.git("rev-parse", "HEAD") != b.old || b.git("symbolic-ref", "--short", "HEAD") != "main" {
+		t.Fatalf("by hand, with the file out of the way: HEAD %s", b.git("rev-parse", "HEAD"))
 	}
 }
 
@@ -476,17 +580,47 @@ func TestBundleSaveGoesOnWithAnUnfinishedRun(t *testing.T) {
 		}
 		return r
 	}
+	systemctl, err := exec.LookPath("systemctl")
+	if err != nil {
+		t.Fatal(err)
+	}
 	start := func() {
 		t.Helper()
+		serviceReadyFor(t, systemctl, time.Minute)
 		_ = os.Remove(b.record)
 		b.git("reset", "-q", "--hard", b.old)
 		save()
 		b.release("moving", "--file", b.record, "--commit", b.new)
 	}
 	start()
-	b.git("reset", "-q", "--hard", b.new) // killed right after the pull
+	b.asFleet("reset", "-q", "--hard", b.new) // killed right after the pull
 	if r := save(); r.Commit != b.old {
 		t.Fatalf("before = %s, want %s from before the killed run", r.Commit, b.old)
+	}
+	serviceReadyFor(t, systemctl, 0) // a power loss, and the previous release does not start on it
+	if r := save(); r.Commit != b.old {
+		t.Fatalf("before = %s, want %s: the box does not run on the other", r.Commit, b.old)
+	}
+	// Whatever says that the box runs on the commit since, or may, wins.
+	start()
+	b.asFleet("reset", "-q", "--hard", b.new)
+	time.Sleep(50 * time.Millisecond)
+	serviceReadyFor(t, systemctl, time.Millisecond)
+	if r := save(); r.Commit != b.new {
+		t.Fatalf("before = %s, want %s, which the service came up on since", r.Commit, b.new)
+	}
+	start()
+	b.asFleet("reset", "-q", "--hard", b.new)
+	if err := os.WriteFile(systemctl, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil { // no unit to ask
+		t.Fatal(err)
+	}
+	if r := save(); r.Commit != b.new {
+		t.Fatalf("before = %s, want %s: nobody knows what the service came up on", r.Commit, b.new)
+	}
+	start()
+	b.git("reset", "-q", "--hard", b.new) // killed before git moved, and a person pulled that commit
+	if r := save(); r.Commit != b.new {
+		t.Fatalf("before = %s, want %s, which a person pulled", r.Commit, b.new)
 	}
 	start() // killed right before it
 	if r := save(); r.Commit != b.old {
@@ -573,5 +707,66 @@ func TestBundleRestoreIsNotInterrupted(t *testing.T) {
 	}
 	if head := b.git("rev-parse", "HEAD"); head != b.old || b.stateFile("sandbox-containerfile.sha256") != "context-1" {
 		t.Fatalf("the restore stopped half-way: HEAD %s\n%s", head, out.String())
+	}
+}
+
+// The SSH session closes while a rollback starts the previous binary: the
+// terminal hangs up on the whole group, and nobody reads the output any more.
+func TestReleaseRollbackOutlivesTheTerminal(t *testing.T) {
+	root := t.TempDir()
+	put := func(name, body string) string {
+		t.Helper()
+		p := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	live := put("opt/fleet", "NEW")
+	put("opt/fleet.prev", "OLD")
+	starting, up := filepath.Join(root, "starting"), filepath.Join(root, "up")
+	put("bin/systemctl", "#!/bin/sh\ncase \"$1\" in start|restart) touch '"+starting+"'; sleep 1; touch '"+up+"' ;; cat|stop) ;; *) exit 1 ;; esac\n")
+	ready := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, err := os.Stat(up); err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}))
+	t.Cleanup(ready.Close)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0], "rollback", "--install-dir", filepath.Dir(live), "--without-schema-check", "--health-url", ready.URL+"/readyz", "--health-timeout", "20s")
+	cmd.Env = append(os.Environ(), "ADMINCLI_RELEASE=1", "PATH="+filepath.Join(root, "bin")+":"+os.Getenv("PATH"),
+		"DATABASE_URL=postgres://127.0.0.1:1/none?sslmode=disable", "FLEET_ENV_FILE="+filepath.Join(root, "none"), "FLEET_UPDATE_DRAIN_FILE="+filepath.Join(root, "drain"),
+		"FLEET_DEPLOY_DIR="+filepath.Join(root, "deploy"))
+	cmd.Stdout, cmd.Stderr = w, w
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+	for range 300 {
+		if _, err := os.Stat(starting); err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	_ = r.Close()
+	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("the rollback did not finish: %v", err)
+	}
+	raw, _ := os.ReadFile(live)
+	if _, err := os.Stat(up); err != nil || string(raw) != "OLD" {
+		t.Fatalf("live is %q, started: %v", raw, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(live), "*.pending")); len(left) != 0 {
+		t.Fatalf("left behind: %v", left)
 	}
 }

@@ -48,6 +48,7 @@ case "$1" in
         while [[ $# -gt 0 ]]; do [[ "$1" == --bundle-record ]] && rec="$2"; shift; done
         [[ -n "${STUB_INSTALL_ROLLS_BACK:-}" ]] && { "$0" release bundle restore --file "$rec" --install-dir "@INSTALL"; exit 4; }
         [[ -n "${STUB_INSTALL_KILLED:-}" ]] && kill -9 $$
+        [[ -n "${STUB_INSTALL_HANGUP:-}" ]] && kill -HUP "$(cat "@LOG.pid")"
         rm -f "$rec"
         cp "$0" "@INSTALL/fleet.new" && mv "@INSTALL/fleet.new" "@INSTALL/fleet" ;;
       bundle)
@@ -64,6 +65,7 @@ case "$1" in
       [[ "$4" == "@CLIENT" && -n "${STUB_LATE_FAILURE:-}" ]] && { echo "cannot read" >&2; exit 1; }
       [[ "$4" == "@CLIENT" && -n "${STUB_LATE_COMMIT:-}" ]] && git -C "$4" commit -q --allow-empty -m "by hand"
       [[ "$4" == "@CLIENT" && -n "${STUB_LATE_KILL:-}" ]] && kill -9 "$(cat "@LOG.pid")"
+      [[ "$4" == "@CLIENT" && -n "${STUB_LATE_HANGUP:-}" ]] && kill -HUP "$(cat "@LOG.pid")"
       [[ "$m" == *RETIRED* ]] && { echo "$4/manifest.yaml uses CHAT_X"; exit 7; }
     else
       [[ "$m" == *REFUSED* ]] && { echo "this release does not start with the client bundle $4:"; echo '  - unknown field "brandng"'; exit 8; }

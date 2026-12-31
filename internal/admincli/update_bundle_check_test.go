@@ -7,9 +7,12 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // update.sh and the client bundle (ADR-0139), run for real against the box of
@@ -303,7 +306,7 @@ func TestUpdateKeepsAnIgnoredFile(t *testing.T) {
 			args = []string{"--pin", next}
 		}
 		out, rc := b.update(t, nil, args...)
-		if !strings.Contains(out, "local.yaml") || !strings.Contains(out, "would be overwritten") || (!pin && rc != 3) {
+		if !strings.Contains(out, "local.yaml") || !strings.Contains(out, "would be overwritten") || rc != 3 {
 			t.Errorf("pin=%v: exit %d\n%s", pin, rc, out)
 		}
 		if raw, _ := os.ReadFile(mine); string(raw) != "mine\n" {
@@ -311,6 +314,67 @@ func TestUpdateKeepsAnIgnoredFile(t *testing.T) {
 		}
 		b.assertAfter(t, out, before, true)
 	}
+}
+
+// A pin that cannot be checked out is a bundle that did not advance, like a
+// refused pull.
+func TestUpdateToAPinThatALocalEditBlocks(t *testing.T) {
+	t.Parallel()
+	b := newUpdateBox(t)
+	before := b.git(t, b.client, "rev-parse", "HEAD")
+	pin := b.publish(t, goodManifest+"# 2\n")
+	manifest := filepath.Join(b.client, "manifest.yaml")
+	if err := os.WriteFile(manifest, []byte(goodManifest+"# mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, rc := b.update(t, nil, "--pin", pin)
+	if raw, _ := os.ReadFile(manifest); rc != 3 || !strings.Contains(string(raw), "# mine") {
+		t.Errorf("exit %d, manifest %q\n%s", rc, raw, out)
+	}
+	b.assertAfter(t, out, before, true)
+}
+
+// updateWithPID is an update.sh that a stub can signal: its process ID is in
+// <log>.pid.
+func (b *updateBox) updateWithPID(t *testing.T, extra ...string) (string, error) {
+	t.Helper()
+	script := filepath.Join(filepath.Dir(b.install), "run.sh")
+	if err := os.WriteFile(script, []byte("echo $$ > '"+b.log+".pid'\nexec bash '"+filepath.Join(b.src, "scripts", "update.sh")+"' --yes\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return b.run(t, script, extra)
+}
+
+// The SSH session closes. During the install the update goes on to its end,
+// operator files included; before it, it stops and puts the bundle back.
+func TestUpdateWhoseTerminalCloses(t *testing.T) {
+	t.Parallel()
+	// Run where SIGHUP is ignored (nohup), the script would ignore it too: a
+	// signal this process handles is back at its default in a child.
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	t.Cleanup(func() { signal.Stop(hup) })
+	b := newUpdateBox(t)
+	next := b.git(t, b.clientOrigin, "rev-parse", "HEAD")
+	out, err := b.updateWithPID(t, "STUB_INSTALL_HANGUP=1")
+	if err != nil {
+		t.Errorf("%v\n%s", err, out)
+	}
+	b.assertAfter(t, out, next, true)
+	if m, _ := os.ReadFile(filepath.Join(b.deploy, ".fleet-deploy")); strings.TrimSpace(string(m)) != strings.TrimPrefix(fixtureTag, "v") {
+		t.Errorf("the operator files are %q, want the new release's\n%s", m, out)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(b.state, "update.log")); !strings.Contains(string(raw), fixtureTag) {
+		t.Errorf("update.log holds %q, want the rest of the output", raw)
+	}
+
+	b = newUpdateBox(t)
+	before := b.git(t, b.client, "rev-parse", "HEAD")
+	out, err = b.updateWithPID(t, "STUB_LATE_HANGUP=1")
+	if err == nil || !strings.Contains(out, "is back at "+before[:12]) {
+		t.Errorf("%v\n%s", err, out)
+	}
+	b.assertAfter(t, out, before, false)
 }
 
 // A commit made by hand while the update waits for the box to go idle is not
@@ -369,11 +433,8 @@ func TestUpdateAfterAKilledUpdate(t *testing.T) {
 	b := newUpdateBox(t)
 	before := b.git(t, b.client, "rev-parse", "HEAD")
 	next := b.git(t, b.clientOrigin, "rev-parse", "HEAD")
-	script := filepath.Join(filepath.Dir(b.install), "run.sh")
-	if err := os.WriteFile(script, []byte("echo $$ > '"+b.log+".pid'\nexec bash '"+filepath.Join(b.src, "scripts", "update.sh")+"' --yes\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	out, err := b.run(t, script, []string{"STUB_LATE_KILL=1"})
+	serviceReadyFor(t, filepath.Join(filepath.Dir(b.install), "shim", "systemctl"), time.Minute)
+	out, err := b.updateWithPID(t, "STUB_LATE_KILL=1")
 	if err == nil || b.git(t, b.client, "rev-parse", "HEAD") != next {
 		t.Fatalf("fixture: want a killed run with the bundle pulled (err %v)\n%s", err, out)
 	}
@@ -417,7 +478,7 @@ func TestUpdateKeepsLocalBundleEdits(t *testing.T) {
 	}
 	next := b.git(t, b.clientOrigin, "rev-parse", "HEAD")
 	out, rc := b.update(t, []string{"STUB_INSTALL_ROLLS_BACK=1"})
-	if rc == 0 || !strings.Contains(out, "has local edits (M manifest.yaml)") || !strings.Contains(out, "to go back by hand: git -C "+b.client) {
+	if rc == 0 || !strings.Contains(out, "has local edits (M manifest.yaml)") || !strings.Contains(out, "to go back by hand, ") {
 		t.Errorf("exit %d\n%s", rc, out)
 	}
 	if raw, _ := os.ReadFile(manifest); string(raw) != edited {
