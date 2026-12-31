@@ -1776,6 +1776,11 @@ export function ChatExperience({
   // like the viewer; opening any conversation dismisses it.
   const [teamLinkNotice, setTeamLinkNotice] =
     useState<TeamLinkNoticeState | null>(null);
+  // This page was opened by a team link the server has not answered yet: the
+  // chat drawn meanwhile is not the one the person came for.
+  const [teamLinkPending, setTeamLinkPending] = useState(
+    () => typeof window !== "undefined" && new URLSearchParams(window.location.search).has("team"),
+  );
   // branch_origin from GET /conversations/{id}, per conversation: present
   // only on a teammate's branch, it drives the B20 banner and which files
   // the branch transcript renders as locked names.
@@ -6057,11 +6062,13 @@ export function ChatExperience({
   const activeSharedProjectId = activeConversation?.project_id ?? "";
   const shareDialogOpen = shareDialog !== null;
   const projectHomeOpen = projectHome !== null;
-  // The chat on screen is looked at, so it is never "Ready" (docs/READY-REPLIES.md).
+  // The chat on screen is looked at, so it is never "Ready" (docs/READY-REPLIES.md): not
+  // under a project, a teammate's chat or a team link's notice, which cover the transcript,
+  // nor while a team link is still being looked up.
   // On a phone, dashboard view shows either the board or the transcript.
   const onePane = useOnePaneScreen();
   const boardCoversChat = dashboardActive && dashboardPane === "board" && onePane;
-  useSeeOpenReply(projectHomeOpen || teamChatView || boardCoversChat ? null : activeConversationId);
+  useSeeOpenReply(fullPageOverlay || teamLinkPending || boardCoversChat ? null : activeConversationId);
   const outputShares = useOutputShareStates({
     conversationId: activeConversationId,
     enabled: activeTeamShared,
@@ -8501,6 +8508,7 @@ export function ChatExperience({
     // A failed lookup falls back to the viewer, which reports its own error.
     let teamLinkId: string | null = null;
     let teamLink: Promise<TeamLinkStatus | null> | null = null;
+    let teamLinkAnswered: Promise<unknown> = Promise.resolve();
     {
       const params = new URLSearchParams(window.location.search);
       const t = params.get("team");
@@ -8517,6 +8525,7 @@ export function ChatExperience({
         const id = t;
         teamLinkId = id;
         teamLink = fetchTeamLinkStatus(id).catch(() => null);
+        teamLinkAnswered = teamLink;
         void teamLink.then((status) => {
           const route = teamLinkRoute(status);
           if (cancelled || route === "boot" || route === "live") return;
@@ -8538,6 +8547,10 @@ export function ChatExperience({
           );
         });
       }
+      // After the handler above, so what it opened is drawn in the same step.
+      void teamLinkAnswered.then(() => {
+        if (!cancelled) setTeamLinkPending(false);
+      });
     }
 
     // Project link (?project=<id>): a sidebar project shortcut followed from

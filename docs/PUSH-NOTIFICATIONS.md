@@ -212,6 +212,24 @@ The prefix comes first and the name after a colon, rather than "Approval needed
 in <chat>", so that `sw.js` can translate the prefix and leave the name alone in
 every language.
 
+**Chat pushes name the chat.** `<chat>` is the conversation's title, on one
+line and cut to 120 characters, because a person with several chats running
+first needs to know which one to open. The action is the approval card's
+plain-words title when the bundle declared a describer, else the tool as the web
+card words it: `Update deal · PubMatic` (`approvalPushLabel`,
+`internal/httpapi/approval_push.go`). It is sent in English. The title is not
+shown (`chatPushTitle`), and the action takes its place after the prefix, or the
+"Waiting for you" push is one sentence, when:
+
+- the chat is Lockdown, or `FLEET_LOCKDOWN_ONLY` is on: its title is not put on
+  a lock screen;
+- the chat still has its placeholder title;
+- the person can no longer open the chat, or its row cannot be read.
+
+The prefix comes first and the name after a colon, rather than "Approval needed
+in <chat>", so that `sw.js` can translate the prefix and leave the name alone in
+every language.
+
 Notes on honest scope:
 
 - Task events push to the task **owner** (`created_by` → the account email).

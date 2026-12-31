@@ -4,6 +4,7 @@ import { ChatExperience, type ConversationSummary } from "./chat-experience";
 import { clearChatSession } from "./chatSessionStore";
 import type { BranchOrigin } from "./teamSharing";
 import { withoutHistoryWindow } from "./historyWindow.testing";
+import { _resetReadyRepliesForTests } from "@/app/shared/lib/readyReplies";
 
 // One chat, one door (docs/TEAM-SHARING.md): a teammate's Multiplayer chat
 // opens LIVE for someone who may take part in it, whichever way they reach
@@ -274,4 +275,51 @@ describe("Branch to continue", () => {
     await waitFor(() => expect(screen.queryByText("Loading conversation...")).toBeNull());
     expect(screen.queryByTestId("composer-share-multiplayer-dot")).toBeNull();
   });
+});
+
+// Ready (docs/READY-REPLIES.md) stays until its reply is on screen: a team
+// link that did not open covers the chat underneath.
+it("a team link's notice does not count as looking at the chat it covers", async () => {
+  _resetReadyRepliesForTests();
+  const history = [
+    { id: 1, role: "user", type: "text", content: { text: "Pull the numbers" } },
+    { id: 2, role: "assistant", type: "text", content: { text: "Here they are." } },
+  ];
+  const seen: string[] = [];
+  let ready = {};
+  let reads = 0;
+  const backend = mockBackend({ teamLink: { status: "not_shared" } });
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = withoutHistoryWindow(String(input));
+    if (url === "/api/ready-replies") return new Response(JSON.stringify({ ready }));
+    if (url === "/api/ready-replies/seen") {
+      seen.push(String(init?.body));
+      return new Response("{}");
+    }
+    if (url === "/api/conversations/conv-own") {
+      reads++;
+      return new Response(JSON.stringify({ conversation: OWN, branch_origin: null, history, history_mark: { last_id: 2, rows: 2, id_sum: 3 } }));
+    }
+    return backend(input, init);
+  }));
+  // The chat is open, its person goes to another page, and a reply finishes.
+  window.history.replaceState(null, "", "/chat");
+  const visit = render(<ChatExperience initialUserEmail="kartik@example.com" />);
+  // jsdom gives the transcript no height, so its rows are not drawn; the
+  // chat being loaded is what counts here.
+  await waitFor(() => expect(reads).toBe(1));
+  await act(async () => void (await new Promise((r) => setTimeout(r, 100))));
+  visit.unmount();
+  ready = { "conv-own": { finished_at: 1000, last_message_id: 2 } };
+  // They come back by the link: Chat has the open chat, under the notice.
+  window.history.replaceState(null, "", "/chat?team=conv-live");
+  const covered = render(<ChatExperience initialUserEmail="kartik@example.com" />);
+  expect(await screen.findByTestId("team-link-notice")).toBeInTheDocument();
+  await act(async () => void (await new Promise((r) => setTimeout(r, 300))));
+  expect(seen).toEqual([]);
+  // Without the notice over it, the same chat is looked at.
+  covered.unmount();
+  window.history.replaceState(null, "", "/chat");
+  render(<ChatExperience initialUserEmail="kartik@example.com" />);
+  await waitFor(() => expect(seen).toHaveLength(1));
 });

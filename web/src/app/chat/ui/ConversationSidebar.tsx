@@ -2005,6 +2005,18 @@ export function ConversationSidebar({
     />
   ) : null;
 
+  const readyNotice =
+    readyReplies.size > 0 && showStatus && canCustomize ? (
+      <ChangeNotice
+        key="ready-notice"
+        id="ready-mark"
+        text={tr("New: Ready marks a chat whose reply finished while you were elsewhere.")}
+        account={userEmail}
+        now={nowSeconds}
+        onUndo={() => updateSidebarLayout((l) => ({ ...l, ready_off: true }))}
+      />
+    ) : null;
+
   return (
     <SidebarTargetsContext.Provider value={sidebarTargets}>
       <NavRail
@@ -2051,18 +2063,9 @@ export function ConversationSidebar({
               </>
             )
           ) : (
-            <>
-              {readyReplies.size > 0 && showStatus && canCustomize ? (
-                <ChangeNotice
-                  id="ready-mark"
-                  text={tr("New: Ready marks a chat whose reply finished while you were elsewhere.")}
-                  account={userEmail}
-                  now={nowSeconds}
-                  onUndo={() => updateSidebarLayout((l) => ({ ...l, ready_off: true }))}
-                />
-              ) : null}
-              {railLayout.sections.map((s) => sectionNodes[s.id])}
-            </>
+            // One flat keyed list, the notice in it: the Chats section keeps
+            // its place, and its open menu, when a label filter starts.
+            [readyNotice, ...railLayout.sections.map((s) => sectionNodes[s.id])]
           )}
         </div>
       </NavRail>
