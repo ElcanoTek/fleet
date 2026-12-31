@@ -179,9 +179,13 @@ func (c *turnCommits) commitTerminal(entries []agent.HistoryEntry, _ bool) error
 			return nil
 		}
 		if errors.Is(err, store.ErrTurnHistoryCommitted) {
-			// A retry after an ambiguous commit outcome: the projection landed;
-			// only the row ids are unknown (dbId backfill for this turn arrives
-			// on reload instead of live — benign).
+			// A retry after an ambiguous commit outcome: the projection landed,
+			// and the store names its rows.
+			if len(ids) == len(entries) {
+				c.mu.Lock()
+				c.ids, c.entries = ids, entries
+				c.mu.Unlock()
+			}
 			c.terminalCommitted()
 			// The injected queue rows still need settling — SettleTurnInputs
 			// skips them (history IS committed), so without this they stay
@@ -214,7 +218,7 @@ func (c *turnCommits) persisted() (int64, []int64) {
 }
 
 // lastID is the newest row the turn stored: the reply's last, or the prompt's
-// when a retried commit no longer knows the reply's.
+// when a retried commit could not read the reply's back.
 func (c *turnCommits) lastID() int64 {
 	userID, ids := c.persisted()
 	last := userID

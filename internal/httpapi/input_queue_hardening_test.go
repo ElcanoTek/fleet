@@ -227,7 +227,8 @@ func TestQueue_ReplayCommitCompletesInjectedRows(t *testing.T) {
 	// Project the history directly — the "ambiguous outcome" where the commit
 	// landed but the driver never saw the success (crash/timeout between the
 	// DB commit and the response).
-	if _, err := s.store.CommitTurnHistory(ctx, conv.ID, turnID, entries); err != nil {
+	stored, err := s.store.CommitTurnHistory(ctx, conv.ID, turnID, entries)
+	if err != nil {
 		t.Fatalf("direct CommitTurnHistory: %v", err)
 	}
 	// The driver's retry now hits ErrTurnHistoryCommitted — the replay branch.
@@ -235,6 +236,11 @@ func TestQueue_ReplayCommitCompletesInjectedRows(t *testing.T) {
 		journal: newTurnJournalWriter(s.store, turnID)}
 	if err := commits.commitTerminal(entries, false); err != nil {
 		t.Fatalf("replay commitTerminal: %v", err)
+	}
+	// The replay knows the reply's rows: the Ready mark waits for them, not for
+	// the prompt (docs/READY-REPLIES.md).
+	if len(stored) != 1 || commits.lastID() != stored[0] {
+		t.Fatalf("after the replay the last row is %d, want the reply's %v", commits.lastID(), stored)
 	}
 	items, err := s.store.ListQueuedInputs(ctx, user, conv.ID)
 	if err != nil {
