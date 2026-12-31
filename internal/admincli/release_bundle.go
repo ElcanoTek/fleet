@@ -36,7 +36,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/sandbox"
 )
 
-// What a rollback takes back besides the binary and the database (ADR-0139):
+// What a rollback takes back besides the binary and the database (ADR-0140):
 // the client bundle, and what the update derived from it.
 
 // bundleKind says how a bundle directory is put back.

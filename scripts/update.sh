@@ -16,7 +16,7 @@
 #      in a private copy, by the release being installed: a commit that release
 #      does not start with is not taken (the update goes on with the bundle the
 #      box runs, and exits 3). When the bundle the box runs would not start
-#      either, the update stops with nothing installed (ADR-0139);
+#      either, the update stops with nothing installed (ADR-0140);
 #   3. sandbox image: a bundle that ships no Containerfile, or the generic one,
 #      gets the release's signed image (`fleet release sandbox`, then a podman
 #      pull BY DIGEST and a retag to the bundle's sandbox.tag); a bundle with its
@@ -702,7 +702,7 @@ bundle_save() {
   [[ ! -s "$CHECK_TMP/save.log" ]] || info "$(cat "$CHECK_TMP/save.log")"
 }
 # Record the bundle before anything below changes it: what a rollback puts back
-# (ADR-0139). A release from before that does without.
+# (ADR-0140). A release from before that does without.
 if [[ "$DRY_RUN" != "1" ]]; then
   rm -rf "$CACHE_ROOT"/bundle-check.* # of a run that was killed; update.lock is held
   CHECK_TMP="$(mktemp -d "$CACHE_ROOT/bundle-check.XXXXXX")" || die "cannot create a temporary directory in ${CACHE_ROOT} — nothing was changed"

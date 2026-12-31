@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # scripts/lib/bundle-check.sh — ask a release binary whether it starts with a
 # client bundle, for the bundle as it is on disk and for a commit that is not
-# there yet (ADR-0139).
+# there yet (ADR-0140).
 #
 # Sourced by update.sh and bootstrap.sh, after retired-bundle.sh. The checks
 # are read-only: no network, no database, nothing from the bundle runs. The

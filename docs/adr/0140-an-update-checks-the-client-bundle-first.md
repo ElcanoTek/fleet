@@ -1,4 +1,4 @@
-# ADR-0139: An update checks the client bundle first, and a rollback puts it back
+# ADR-0140: An update checks the client bundle first, and a rollback puts it back
 
 - **Status:** Accepted
 - **Date:** 2026-12-30

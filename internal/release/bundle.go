@@ -18,7 +18,7 @@ import (
 // `fleet update` moves the bundle before it installs the binary, so a rollback
 // that swaps only the binary starts the previous release on a bundle nobody
 // checked it with, and that may be the very reason the new one failed
-// (ADR-0139). A record is opaque here: this package decides WHEN the bundle is
+// (ADR-0140). A record is opaque here: this package decides WHEN the bundle is
 // recorded and restored, the implementation (internal/admincli) knows how.
 type Bundle interface {
 	// Capture records the state now, on the same directories as the record

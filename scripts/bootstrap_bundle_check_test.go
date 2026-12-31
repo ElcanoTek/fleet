@@ -12,7 +12,7 @@ import (
 )
 
 // Re-running bootstrap on a box that has a client checkout must not move it to
-// a commit the release does not start with (ADR-0139). It runs bootstrap.sh's
+// a commit the release does not start with (ADR-0140). It runs bootstrap.sh's
 // own fleet_bootstrap_may_take with the real binary, and pins that both ways
 // the checkout moves ask it first.
 func TestBootstrapHoldsACommitTheReleaseDoesNotStartWith(t *testing.T) {

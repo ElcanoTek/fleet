@@ -192,7 +192,7 @@ func (o *InstallOptions) logf(format string, a ...any) {
 //     restarted instead, and the error wraps ErrKeptNew.
 //
 // With BundleBefore set, every outcome that leaves the previous binary live
-// also puts the client bundle back (ADR-0139): in step 6 after the migrations
+// also puts the client bundle back (ADR-0140): in step 6 after the migrations
 // and before fleet.prev starts, and at once when the install stops before step
 // 4. A reinstall (step 1) that is not ready gets the old bundle back too, and
 // is restarted on it (ErrBundleRolledBack).

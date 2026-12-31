@@ -899,7 +899,7 @@ fleet_bootstrap_scan_bundle() {
 }
 # fleet_bootstrap_may_take CHECKOUT REF — may the client bundle checkout of a box
 # that already runs move to REF? Its service re-reads that folder, so a commit
-# this release does not start with is not taken, as in update.sh (ADR-0139).
+# this release does not start with is not taken, as in update.sh (ADR-0140).
 fleet_bootstrap_may_take() {
   local commit tmp rc=0
   commit="$(git -C "$1" rev-parse --verify --quiet "$2^{commit}")" || return 0 # git gives the reason when it is asked to move

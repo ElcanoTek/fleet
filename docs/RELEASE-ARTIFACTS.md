@@ -327,7 +327,7 @@ install dir must be writable by root alone.
 ## The client bundle
 
 An update brings two things, a release and a client bundle commit, and the
-service needs both to fit ([ADR-0139](adr/0139-an-update-checks-the-client-bundle-first.md)).
+service needs both to fit ([ADR-0140](adr/0140-an-update-checks-the-client-bundle-first.md)).
 
 **Before the commit is live**, `fleet update` fetches it, lays it out in a
 private copy under the release cache, local edits included, and asks the release
@@ -420,7 +420,7 @@ and a staged or built-in copy of the generic bundle, which come from the release
 
 Limits: the previous sandbox image stays on disk until the next update (tag
 `localhost/fleet-sandbox-held`). A rollback run by a release from before
-ADR-0139 and a downgrade to a release from before ADR-0132 do not put the bundle
+ADR-0140 and a downgrade to a release from before ADR-0132 do not put the bundle
 back. A box that was moved off the generic bundle of an old source checkout gets
 that one back only while the checkout is there, when its previous release is from
 before ADR-0132. The files of a submodule the bundle gained stay behind, untracked. Kubernetes has no `fleet update`, so

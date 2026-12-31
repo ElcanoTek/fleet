@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// update.sh and the client bundle (ADR-0139), run for real against the box of
+// update.sh and the client bundle (ADR-0140), run for real against the box of
 // update_handover_test.go: the new release's stub answers `validate-config
 // --boot-bundle` from words in the manifest, `release bundle` is the real verb.
 

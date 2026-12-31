@@ -159,7 +159,7 @@ const ReflogAction = "fleet update"
 
 // Move takes the checkout at dir to commit: the one write fleet makes there, a
 // rollback returning the client bundle, or a submodule of it, to where an
-// update found it (ADR-0139). With branch it checks that branch out; with
+// update found it (ADR-0140). With branch it checks that branch out; with
 // keepBranch it moves the branch (or detached HEAD) that is checked out; else
 // it detaches at commit. None of them overwrites a local edit (git refuses) or
 // a file git does not track (InTheWay, asked first: git itself replaces an

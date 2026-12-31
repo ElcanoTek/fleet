@@ -3,7 +3,7 @@ package main
 // `fleet validate-config --boot-bundle` answers one question: would `fleet
 // serve` of THIS binary start with the client bundle in --bundle-path, on this
 // box? `fleet update` asks it with the new release before a bundle commit goes
-// live and before anything is installed (ADR-0139).
+// live and before anything is installed (ADR-0140).
 //
 // It covers every step between process start and serving that a bundle can make
 // fail: the loader (the MCP broker child runs the same one), the sandbox block,
