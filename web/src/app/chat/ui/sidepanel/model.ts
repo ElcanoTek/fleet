@@ -17,7 +17,9 @@ export type SidePanelTarget =
   // A card's place on the dashboard's board model: the newest version of it.
   | { kind: "chart"; slot: string }
   // The workspace path, and the URL that serves it.
-  | { kind: "file"; path: string; url: string };
+  | { kind: "file"; path: string; url: string }
+  // Everything made in the chat, to open one of them from.
+  | { kind: "list" };
 
 export type SidePanelFileType = "image" | "table" | "page" | "pdf";
 
@@ -57,15 +59,15 @@ export function loadsOutsideParts(html: string): boolean {
   return OUTSIDE_PART.test(html);
 }
 
-/** Every email card in the chat, oldest first. */
-export function emailCards(messages: Message[]): Approval[] {
-  const out: Approval[] = [];
-  for (const m of messages) {
-    for (const a of m.approvals ?? []) {
-      if (approvalCardKind(a.tool) === "email") out.push(a);
-    }
-  }
-  return out;
+/**
+ * Every email card in the chat, oldest first. `earlier` are the settled cards
+ * older than the loaded messages (HistoryWindow.deferredApprovals); one may be
+ * on screen as well, and counts once.
+ */
+export function emailCards(messages: Message[], earlier: Approval[] = []): Approval[] {
+  const loaded = messages.flatMap((m) => m.approvals ?? []);
+  const ids = new Set(loaded.map((a) => a.id));
+  return [...earlier.filter((a) => !ids.has(a.id)), ...loaded].filter((a) => approvalCardKind(a.tool) === "email");
 }
 
 /** The email a target shows, and the newer one it is not showing. */

@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { deriveBoard, EMPTY_BOARD_PREFS } from "../dashboard/board";
 import { deriveGenUiState } from "../genui/transcript";
-import type { Message } from "../history";
+import type { Approval, Message } from "../history";
 import { workspacePathFromHref } from "../OutputShareMarkers";
 import { isPendingKey, realConvId } from "../workspaceHref";
 import { readFilesOpenBeside } from "@/app/shared/lib/storage";
@@ -39,6 +39,7 @@ export function useSidePanel({
   currentConvKey,
   messages,
   cardMessages,
+  earlierApprovals,
   isStreaming,
   focusComposer,
 }: {
@@ -46,6 +47,8 @@ export function useSidePanel({
   currentConvKey: string | null;
   messages: Message[];
   cardMessages: Message[];
+  /** Settled cards older than the loaded messages. */
+  earlierApprovals: Approval[] | undefined;
   isStreaming: boolean;
   /** Where the focus goes when what opened the panel is gone. */
   focusComposer: () => void;
@@ -76,7 +79,7 @@ export function useSidePanel({
     const keys = new Set(viewPanels.map((p) => p.key));
     return new Map([...board.cardSlots].filter(([, slot]) => keys.has(slot)));
   }, [board, viewPanels]);
-  const emails = useMemo(() => (available ? emailCards(cardMessages) : []), [available, cardMessages]);
+  const emails = useMemo(() => (available ? emailCards(cardMessages, earlierApprovals) : []), [available, cardMessages, earlierApprovals]);
 
   const open = useCallback((next: SidePanelTarget) => {
     const from = document.activeElement;
@@ -108,6 +111,10 @@ export function useSidePanel({
     },
     [openablePath, open],
   );
+  const showList = useCallback(() => open({ kind: "list" }), [open]);
+  // Not "once something was made": files linked before the loaded messages are
+  // known only to the server, and the list says when it is empty.
+  const openList = available && convId && messages.some((m) => m.role === "assistant") ? showList : null;
   const close = useCallback(() => {
     setTarget(null);
     const opener = openerRef.current;
@@ -121,7 +128,7 @@ export function useSidePanel({
   }, [focusComposer]);
   const email = target?.kind === "email" ? resolveEmail(target, emails) : null;
   const chart = target?.kind === "chart" ? resolveChart(target.slot, viewPanels) : null;
-  const shown = available && (target?.kind === "file" || email !== null || chart !== null);
+  const shown = available && (target?.kind === "file" || target?.kind === "list" || email !== null || chart !== null);
   const shownTarget = shown ? target : null;
   const shownEmailId = shown ? (email?.email.id ?? null) : null;
   const shownChartSlot = shown ? (chart?.key ?? null) : null;
@@ -129,15 +136,15 @@ export function useSidePanel({
   const controls = useMemo<SidePanelControls | null>(
     () =>
       available
-        ? { target: shownTarget, shownEmailId, shownChartSlot, chartSlots, openEmail, openChart, canOpenFile, openFile, close }
+        ? { target: shownTarget, shownEmailId, shownChartSlot, chartSlots, openEmail, openChart, canOpenFile, openFile, openList, close }
         : null,
-    [available, shownTarget, shownEmailId, shownChartSlot, chartSlots, openEmail, openChart, canOpenFile, openFile, close],
+    [available, shownTarget, shownEmailId, shownChartSlot, chartSlots, openEmail, openChart, canOpenFile, openFile, openList, close],
   );
 
   // A finished tool call may have rewritten the open file; so may the turn's end.
   const last = messages[messages.length - 1];
   const fileRevision =
-    target?.kind === "file"
+    target?.kind === "file" || target?.kind === "list"
       ? `${last?.id ?? ""}:${(last?.toolCalls ?? []).filter((tc) => tc.state !== "pending").length}:${isStreaming}`
       : "";
 
@@ -156,6 +163,9 @@ export function useSidePanel({
     target: shownTarget,
     email,
     chart,
+    emails,
+    charts: viewPanels,
+    convId,
     fileRevision,
     openItem,
   };

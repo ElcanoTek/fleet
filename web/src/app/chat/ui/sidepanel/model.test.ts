@@ -52,6 +52,11 @@ describe("emails", () => {
     expect(emails.map((a) => a.id)).toEqual(["a", "b"]);
   });
 
+  it("puts the ones older than the loaded messages first, each once", () => {
+    const earlier = [approval("old"), approval("y", "bash"), approval("a")];
+    expect(emailCards(messages, earlier).map((a) => a.id)).toEqual(["old", "a", "b"]);
+  });
+
   it("follows the newest when that is what was opened", () => {
     const next = [...emails, approval("c")];
     expect(resolveEmail({ kind: "email", id: "b", follow: true }, next)).toEqual({ email: next[2], newer: null });

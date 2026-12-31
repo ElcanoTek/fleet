@@ -17,6 +17,8 @@ export type SidePanelControls = {
   canOpenFile: (url: string) => boolean;
   /** False when the file cannot be shown, so its link downloads it. */
   openFile: (url: string) => boolean;
+  /** Null while the chat has no reply. */
+  openList: (() => void) | null;
   close: () => void;
 };
 

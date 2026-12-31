@@ -419,3 +419,54 @@ describe("dashboard view of a conversation held in part", () => {
     expect(screen.getByTestId("dashboard-panel-count")).toHaveTextContent("1");
   });
 });
+
+describe("the side panel's list in a conversation held in part", () => {
+  const json = (body: unknown) => new Response(JSON.stringify(body));
+  const wide = () =>
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(min-width: 64rem)",
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+    }));
+
+  it("lists the files and emails made before the loaded messages", async () => {
+    wide();
+    mockBackend();
+    overrides.set(FIRST, () =>
+      json({
+        conversation: CONVS[0],
+        ...windowFrom(5),
+        history_page: { has_more: true, next_before: 50, earlier: {} },
+        resolved_approvals: [
+          { approval_id: "ap-old", tool: "mcp_sendgrid_send_email", tool_call_id: "send-old", status: "approved", summary: { to: "ann@client.example", subject: "Week one", content: "All went well." } },
+        ],
+      }),
+    );
+    overrides.set("/api/conversations/conv-a/outputs", () =>
+      json({ outputs: [{ path: "out/old.csv", name: "old.csv", size: 2048, modified_at: 1767225600, shared: false }], total: 1, shared_count: 0, team_visible: false, truncated: false }),
+    );
+    await openAlpha();
+    fireEvent.click(await screen.findByTestId("chat-header-made"));
+    const made = await screen.findByTestId("side-panel-made");
+    expect(await within(made).findByText("old.csv")).toBeInTheDocument();
+    fireEvent.click(within(made).getByText("Week one"));
+    const panel = screen.getByTestId("side-panel");
+    await waitFor(() => expect(panel).toHaveTextContent("ann@client.example"));
+    // Its card is not in the transcript yet, so there is nowhere to go.
+    expect(within(panel).queryByTestId("side-panel-go-to-card")).toBeNull();
+  });
+
+  it("opens in a chat with nothing made, and says so", async () => {
+    wide();
+    mockBackend();
+    overrides.set(FIRST, () => json({ conversation: CONVS[0], ...windowFrom(5), history_page: undefined }));
+    overrides.set("/api/conversations/conv-a/outputs", () =>
+      json({ outputs: [], total: 0, shared_count: 0, team_visible: false, truncated: false }),
+    );
+    await openAlpha();
+    fireEvent.click(await screen.findByTestId("chat-header-made"));
+    expect(await screen.findByText(/^Nothing here yet/)).toBeInTheDocument();
+  });
+});

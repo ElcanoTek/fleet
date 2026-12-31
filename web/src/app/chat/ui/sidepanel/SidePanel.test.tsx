@@ -23,6 +23,11 @@ const props = (over: Partial<SidePanelProps>): SidePanelProps => ({
   chart: null,
   fileRevision: "1",
   storageScope: "c1",
+  made: { convId: "c1", emails: [], charts: [] },
+  canOpenFile: () => true,
+  onOpenFile: vi.fn(() => true),
+  onOpenChart: vi.fn(),
+  onOpenList: vi.fn(),
   onOpenEmail: vi.fn(),
   onGoToCard: vi.fn(),
   onClose: vi.fn(),
@@ -175,6 +180,73 @@ describe("SidePanel: a page and a PDF", () => {
     vi.stubGlobal("navigator", { ...window.navigator, pdfViewerEnabled: false });
     render(<SidePanel {...page("%PDF-1.4", "out/report.pdf")} />);
     expect(await screen.findByRole("alert")).toBeTruthy();
+  });
+});
+
+describe("SidePanel: everything made in the chat", () => {
+  const outputs = (...names: string[]) => ({
+    outputs: names.map((name, i) => ({ path: `out/${name}`, name, size: 2048, modified_at: 1000 + i, shared: true })),
+    total: names.length,
+    shared_count: 0,
+    team_visible: false,
+    truncated: false,
+  });
+  const list = (over: Partial<SidePanelProps> = {}) => props({ target: { kind: "list" }, ...over });
+  const answer = (...bodies: (object | number)[]) => {
+    const fetched = vi.fn(async (_url: string) => {
+      const next = bodies.length > 1 ? bodies.shift()! : bodies[0];
+      return typeof next === "number" ? new Response("", { status: next }) : new Response(JSON.stringify(next));
+    });
+    vi.stubGlobal("fetch", fetched);
+    return fetched;
+  };
+
+  it("lists emails and files newest first, and opens the one clicked", async () => {
+    const fetched = answer(outputs("old.csv", "new.html"));
+    const p = list({ made: { convId: "c1", emails: [email("a", "x"), email("b", "y")], charts: [] } });
+    render(<SidePanel {...p} />);
+    await screen.findByText("new.html");
+    expect(fetched.mock.calls[0][0]).toBe("/api/conversations/c1/outputs");
+    const rows = screen.getByTestId("side-panel-made").querySelectorAll("button");
+    expect([...rows].map((r) => r.textContent!.match(/Subject \w|new\.html|old\.csv/)![0])).toEqual(["Subject b", "Subject a", "new.html", "old.csv"]);
+    fireEvent.click(rows[1]);
+    expect(p.onOpenEmail).toHaveBeenCalledWith("a");
+    fireEvent.click(rows[2]);
+    expect(p.onOpenFile).toHaveBeenCalledWith("/api/conversations/c1/workspace/out/new.html");
+  });
+
+  it("downloads a file the panel cannot show", async () => {
+    answer(outputs("deck.pptx"));
+    render(<SidePanel {...list({ canOpenFile: () => false })} />);
+    const link = (await screen.findByText("deck.pptx")).closest("a")!;
+    expect(link.getAttribute("download")).toBe("deck.pptx");
+    expect(link.getAttribute("href")).toBe("/api/conversations/c1/workspace/out/deck.pptx");
+  });
+
+  it("follows the chat, keeps what it shows when it cannot, and says when it never could", async () => {
+    const fetched = answer(outputs("a.csv"), outputs("a.csv", "b.csv"), 500);
+    const { rerender, unmount } = render(<SidePanel {...list()} />);
+    await screen.findByText("a.csv");
+    rerender(<SidePanel {...list({ fileRevision: "2" })} />);
+    await screen.findByText("b.csv");
+    rerender(<SidePanel {...list({ fileRevision: "3" })} />);
+    await waitFor(() => expect(fetched).toHaveBeenCalledTimes(3));
+    expect(screen.getByText("b.csv")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    unmount();
+    render(<SidePanel {...list()} />);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+  });
+
+  it("is one button away from an open item, and not from itself", () => {
+    const p = props({ email: { email: email("a", "First"), newer: null } });
+    const { unmount } = render(<SidePanel {...p} />);
+    fireEvent.click(screen.getByTestId("side-panel-list"));
+    expect(p.onOpenList).toHaveBeenCalled();
+    unmount();
+    answer(outputs());
+    render(<SidePanel {...list()} />);
+    expect(screen.queryByTestId("side-panel-list")).toBeNull();
   });
 });
 

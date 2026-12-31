@@ -988,6 +988,9 @@ HTML report or deck.
   side panel**; click a picture or a file's name to open it. The chat shows
   a short line in its place, with **Show here** to put it back. Opening
   something else replaces what is in the panel.
+- **Find anything again.** **Made here**, beside the chat's name, lists every
+  email, chart and file from the chat, newest first. Click one to open it, or to
+  download it if it cannot be shown.
 - **Ask for changes.** The assistant is told what you have open, so "make the
   subject shorter" is enough. When it makes a new version, the panel shows it
   and says **Updated**. If you opened an older email, it stays, with a link to

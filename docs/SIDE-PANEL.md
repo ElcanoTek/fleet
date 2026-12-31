@@ -28,6 +28,17 @@ its buttons: sending and approving stay on the card. An email being edited in
 its card ([APPROVAL-EMAIL-EDIT.md](APPROVAL-EMAIL-EDIT.md)) shows in the panel
 as it is typed, from the same draft store.
 
+**Everything made in the chat.** **Made here**, in the chat's title row, opens a
+list in the panel; an open item has a button back to it. Emails and charts come
+from the transcript, files from `GET /conversations/{id}/outputs`
+([TEAM-SHARING.md](TEAM-SHARING.md)): what a reply linked to and is still there.
+It is read again as an open file is. The button is there once the chat has a
+reply, whatever was made: files linked before the loaded messages are known only
+to the server. Emails older than those messages are listed too, from
+`deferredApprovals` ([CHAT-HISTORY-WINDOW.md](CHAT-HISTORY-WINDOW.md)); one of
+them has no **Go to card** until its message is loaded. The list is not an item,
+so messages sent while it is open say nothing of it.
+
 **What the assistant is told.** Each message sent with the panel open carries
 `open_item: {kind, title, ref}`, a queued one included (`view_context`), and
 one that steers a running turn (`agentcore.SteerMessage.Injected`).
