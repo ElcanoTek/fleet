@@ -183,9 +183,11 @@ function Header({
   return (
     <div className="side-panel-head">
       <Icon name={icon} className="size-4 shrink-0 text-[var(--color-text-muted)]" />
-      <h2 className="min-w-0 flex-1 text-[0.875rem] font-medium leading-snug text-[var(--color-text-primary)] [overflow-wrap:anywhere]" dir="auto">
-        {title}
-      </h2>
+      <div className="flex-[1_1_10rem]">
+        <h2 className="text-[0.875rem] font-medium leading-snug text-[var(--color-text-primary)] [overflow-wrap:anywhere]" dir="auto">
+          {title}
+        </h2>
+      </div>
       <span role="status" className="shrink-0">
         {updated ? (
           <span
