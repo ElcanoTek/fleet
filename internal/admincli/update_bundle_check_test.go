@@ -501,3 +501,92 @@ func TestUpdateToAReleaseWithoutTheBundleCheck(t *testing.T) {
 		t.Error("a release that does not know --bundle-record was given it")
 	}
 }
+
+// bareBox is a box on the generic bundle whose service loads it from dir, as
+// before #1655: the next update moves the service to a copy in its state
+// directory. loaded is the first line of the manifest the service loads.
+func bareBox(t *testing.T, dirOf func(*updateBox) string) (b *updateBox, loaded func() string) {
+	t.Helper()
+	b = newUpdateBox(t)
+	base, dir := filepath.Dir(b.install), dirOf(b)
+	manifest := filepath.Join(dir, "manifest.yaml")
+	if _, err := os.Stat(manifest); err != nil { // the operator tree, or a copy
+		copyTree(t, filepath.Join(b.src, "config", "default"), dir)
+	}
+	raw, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(path, body string, mode os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(manifest, "# the previous release's\n"+string(raw), 0o600)
+	env := filepath.Join(base, "fleet.env")
+	put(env, "FLEET_CLIENT_CONFIG_DIR="+dir+"\nFLEET_SANDBOX_IMAGE=localhost/x:1\n", 0o600)
+	if err := os.RemoveAll(b.client); err != nil {
+		t.Fatal(err)
+	}
+	put(filepath.Join(b.src, ".fleet-state", "client-config.dir"), dir+"\n", 0o600)
+	// The copy is /var/lib/<StateDirectory>/bundle.
+	put(filepath.Join(base, "shim", "systemctl"), "#!/bin/sh\ncase \"$*\" in cat*) ;; *' StateDirectory '*) echo '../..'"+base+"/home ;; *' User '*) id -un ;;\n"+
+		"*ActiveEnterTimestampMonotonic*) echo 0 ;; *) exit 1 ;; esac\n", 0o700)
+	b.env = append(b.env, "FLEET_SANDBOX_IMAGE=localhost/x:1")
+	return b, func() string {
+		t.Helper()
+		body, err := os.ReadFile(env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, rest, _ := strings.Cut(string(body), "FLEET_CLIENT_CONFIG_DIR=")
+		at, _, _ := strings.Cut(rest, "\n")
+		if raw, err = os.ReadFile(filepath.Join(strings.Trim(at, `"'`), "manifest.yaml")); err != nil {
+			t.Fatal(err)
+		}
+		first, _, _ := strings.Cut(string(raw), "\n")
+		return first
+	}
+}
+
+// The update of a bare box changes which directory the service loads. Wherever
+// it ends, that directory holds what the binary that is live then ran on.
+func TestUpdateThatMovesABareInstallToItsCopy(t *testing.T) {
+	t.Parallel()
+	const previous = "# the previous release's"
+	for name, dirOf := range map[string]func(*updateBox) string{
+		"from a source checkout": func(b *updateBox) string { return filepath.Join(b.src, "config", "default") },
+		"from the operator tree": func(b *updateBox) string { return filepath.Join(b.deploy, "config", "default") },
+		"from a copy elsewhere": func(b *updateBox) string {
+			dir := filepath.Join(filepath.Dir(b.install), "elsewhere")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, ".fleet-staged-from"), []byte(filepath.Join(b.src, "config", "default")+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		},
+	} {
+		for outcome, env := range map[string]string{"good": "", "stopped before the install": "STUB_LATE_FAILURE=1", "rolled back": "STUB_INSTALL_ROLLS_BACK=1", "killed, then rolled back": "STUB_LATE_KILL=1"} {
+			t.Run(name+", "+outcome, func(t *testing.T) {
+				t.Parallel()
+				b, loaded := bareBox(t, dirOf)
+				if outcome == "killed, then rolled back" {
+					if out, err := b.updateWithPID(t, env); err == nil || loaded() == previous {
+						t.Fatalf("fixture: want a killed run with the new copy in place (err %v)\n%s", err, out)
+					}
+					env = "STUB_INSTALL_ROLLS_BACK=1"
+				}
+				out, rc := b.update(t, strings.Fields(env))
+				if !strings.Contains(out, "default bundle staged") && !strings.Contains(out, "default bundle refreshed") {
+					t.Fatalf("fixture: the service was not moved\n%s", out)
+				}
+				if good := outcome == "good"; good != (rc == 0) || good == (loaded() == previous) {
+					t.Errorf("exit %d, and the service loads a bundle that begins %q\n%s", rc, loaded(), out)
+				}
+			})
+		}
+	}
+}

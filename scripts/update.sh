@@ -709,9 +709,27 @@ if [[ "$DRY_RUN" != "1" ]]; then
   # shellcheck disable=SC2034 # read by lib/bundle-check.sh
   FLEET_BUNDLE_CHECK_BIN="$NEW_FLEET" FLEET_BUNDLE_CHECK_ENV="$backend_env_file" FLEET_BUNDLE_CHECK_SERVICE="$SERVICE_NAME"
   _record_dir="$CLIENT_DIR"
-  bundle_is_generic "$CLIENT_DIR" "${GENERIC_TREES[@]}" && _record_dir="$LIVE_TREE/config/default"
+  if bundle_is_generic "$CLIENT_DIR" "${GENERIC_TREES[@]}"; then
+    # The one the service loads: this run may have started from another copy, and
+    # the operator tree is not there yet on a box that runs from a checkout.
+    _record_dir="$LIVE_TREE/config/default"
+    for _tree in "$FLEET_DEPLOY_ROOT" "$STARTED_FROM" "$INSTALL_DIR/src"; do
+      [[ -d "$_record_dir" ]] || _record_dir="$_tree/config/default"
+    done
+    if [[ "$svc_client_dir" == /* && -d "$svc_client_dir" ]] && bundle_is_generic "$svc_client_dir" "${GENERIC_TREES[@]}"; then
+      _record_dir="$svc_client_dir"
+    fi
+  fi
   bundle_save || warn "the client bundle at ${_record_dir} could not be recorded, so a rollback of this update will not put it back: $(head -n 1 "$CHECK_TMP/save.log")"
 fi
+
+# bundle_staging — the service is about to load $_stage: noted first, so that a
+# rollback puts the previous bundle there, wherever this run ends.
+bundle_staging() {
+  BUNDLE_TOUCHED=1
+  [[ -z "$BUNDLE_RECORD" ]] || "$NEW_FLEET" release bundle staging --file "$BUNDLE_RECORD" --bundle-dir "$_stage" \
+    || warn "could not note that ${SERVICE_NAME} moves to ${_stage}, so a rollback of this update will not put the previous generic bundle there"
+}
 
 # A bare install runs on a staged, service-owned copy of the generic bundle
 # (scripts/lib/bundle.sh, #1655). Refresh it from the release step 1 verified;
@@ -756,7 +774,7 @@ if [[ -n "$svc_client_dir" && "$CLIENT_DIR_EXPLICIT" != "1" ]]; then
       # it names the package rather than installing it.
       warn "rsync is not installed, so the default bundle cannot be staged — ${SERVICE_NAME} keeps loading ${svc_client_dir}, where the sandbox's SELinux relabel fails on an enforcing host."
       warn "  fix it:  sudo dnf install rsync   (or: sudo apt-get install rsync), then re-run: sudo fleet update"
-    elif stage_default_bundle "$GENERIC_BUNDLE" "$_stage" "$_stage_owner" "$LIVE_TREE/config/default"; then
+    elif bundle_staging; stage_default_bundle "$GENERIC_BUNDLE" "$_stage" "$_stage_owner" "$LIVE_TREE/config/default"; then
       if [[ "$(norm_dir "$svc_client_dir")" != "$(norm_dir "$_stage")" ]]; then
         upsert_env_file "$backend_env_file" FLEET_CLIENT_CONFIG_DIR "$_stage"
         ok "default bundle staged: ${LIVE_TREE}/config/default → ${_stage}; ${SERVICE_NAME} now loads it (was ${svc_client_dir}, where the sandbox's SELinux relabel fails)"

@@ -85,8 +85,10 @@ until someone moved the checkout by hand.
 - Between a kill or power loss and the next update the previous release can be
   started on the new bundle.
 - A rollback run by a release from before this ADR does not move the bundle.
-- An env file the update repointed at the staged generic copy (#1655) is not
-  repointed back.
+- An update that points the service at the staged generic copy instead of the
+  directory it loaded (#1655) notes that copy before it does. The env file is
+  not pointed back; a rollback puts the previous generic bundle into the copy,
+  from the old directory while that is unchanged, else from the previous binary.
 - A Kubernetes install has no `update.sh` and is not covered: the bundle is
   part of an image there, and `helm rollback` returns to the earlier one.
 

@@ -60,11 +60,12 @@ case "$1" in
     # RETIRED; SUBREFUSED does in a file of the submodule mcp.
     [[ -n "${STUB_NO_BUNDLE_VERBS:-}" && "$2" == --boot-bundle ]] && { echo "flag provided but not defined: -boot-bundle" >&2; exit 2; }
     m="$(cat "$4/manifest.yaml")"
+    [[ "$4" == "@CLIENT" || "$4" == */home/bundle ]] && loaded=1 # what the service loads, not a private copy
     echo "checked $2 $4 live=$(grep -hos 'REFUSED' "@CLIENT/manifest.yaml" "@CLIENT/mcp/server.py")" >> "@LOG"
     if [[ "$2" == --retired-only ]]; then
-      [[ "$4" == "@CLIENT" && -n "${STUB_LATE_FAILURE:-}" ]] && { echo "cannot read" >&2; exit 1; }
+      [[ -n "$loaded" && -n "${STUB_LATE_FAILURE:-}" ]] && { echo "cannot read" >&2; exit 1; }
       [[ "$4" == "@CLIENT" && -n "${STUB_LATE_COMMIT:-}" ]] && git -C "$4" commit -q --allow-empty -m "by hand"
-      [[ "$4" == "@CLIENT" && -n "${STUB_LATE_KILL:-}" ]] && kill -9 "$(cat "@LOG.pid")"
+      [[ -n "$loaded" && -n "${STUB_LATE_KILL:-}" ]] && kill -9 "$(cat "@LOG.pid")"
       [[ "$4" == "@CLIENT" && -n "${STUB_LATE_HANGUP:-}" ]] && kill -HUP "$(cat "@LOG.pid")"
       [[ "$m" == *RETIRED* ]] && { echo "$4/manifest.yaml uses CHAT_X"; exit 7; }
     else

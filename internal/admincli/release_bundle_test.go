@@ -770,3 +770,77 @@ func TestReleaseRollbackOutlivesTheTerminal(t *testing.T) {
 		t.Fatalf("left behind: %v", left)
 	}
 }
+
+// The service moved from the operator tree to a copy, and by the time of the
+// rollback that tree has the newer release's files: the previous binary brings
+// its own. Rolled forward again, the newer one does.
+func TestBundleRestoreAfterTheServiceMovedToACopy(t *testing.T) {
+	b := newBundleBox(t)
+	root := filepath.Dir(b.dir)
+	tree, stage, env := filepath.Join(root, "tree"), filepath.Join(root, "bundle"), filepath.Join(root, "fleet.env")
+	put := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	binary := func(content string) {
+		t.Helper()
+		put(b.keeper.live, `#!/bin/sh
+[ "$1" = extract-deploy ] || exit 2
+mkdir -p "$2/scripts/lib" "$2/config/default"
+echo `+content+` > "$2/config/default/manifest.yaml"
+echo 'stage_default_bundle() { cp "$1/manifest.yaml" "$2/manifest.yaml"; }' > "$2/scripts/lib/bundle.sh"
+`)
+	}
+	put(filepath.Join(root, "bin", "systemctl"), "#!/bin/sh\n[ \"$1\" = cat ] && exit 0\n[ \"$3\" = User ] && id -un\nexit 0\n")
+	put(filepath.Join(tree, "manifest.yaml"), "old\n")
+	put(env, "FLEET_CLIENT_CONFIG_DIR="+tree+"\n")
+	b.release("save", "--file", b.record, "--bundle-dir", tree, "--state-dir", b.state)
+	b.release("staging", "--file", b.record, "--bundle-dir", stage)
+	put(filepath.Join(stage, "manifest.yaml"), "new\n")
+	put(filepath.Join(stage, ".fleet-staged-from"), "/usr/local/lib/fleet/config/default\n")
+	put(env, "FLEET_CLIENT_CONFIG_DIR="+stage+"\n")
+	b.release("moved", "--file", b.record)
+	put(filepath.Join(tree, "manifest.yaml"), "new\n") // `release install` came through
+
+	raw, err := os.ReadFile(b.record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer, err := b.keeper.Capture(context.Background(), raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		content string
+		record  []byte
+	}{{"old", raw}, {"new", newer}} {
+		binary(step.content)
+		if changed, err := b.keeper.Restore(context.Background(), step.record); err != nil || !changed {
+			t.Fatalf("back to %s: %v, %v\n%s", step.content, changed, err, b.log.String())
+		}
+		if got, _ := os.ReadFile(filepath.Join(stage, "manifest.yaml")); string(got) != step.content+"\n" {
+			t.Fatalf("the service loads %q, want %s", got, step.content)
+		}
+	}
+
+	// A copy that was lost before the update, which stages it anew.
+	if err := os.RemoveAll(stage); err != nil {
+		t.Fatal(err)
+	}
+	b.release("save", "--file", b.record, "--bundle-dir", stage, "--state-dir", b.state)
+	b.release("staging", "--file", b.record, "--bundle-dir", stage)
+	put(filepath.Join(stage, "manifest.yaml"), "new\n")
+	put(filepath.Join(stage, ".fleet-staged-from"), "/usr/local/lib/fleet/config/default\n")
+	binary("old")
+	if changed, err := b.restore(); err != nil || !changed {
+		t.Fatalf("after a lost copy: %v, %v", changed, err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(stage, "manifest.yaml")); string(got) != "old\n" {
+		t.Fatalf("after a lost copy the service loads %q", got)
+	}
+}

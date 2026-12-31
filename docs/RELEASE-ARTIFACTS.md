@@ -373,7 +373,10 @@ and the generic bundle: whatever the service would load is checked.
 binary, before the previous one starts: the checkout to its earlier commit and
 branch, its submodules to theirs, the sandbox image and what `update` recorded about it, the connectors'
 Python packages when `mcp/requirements.txt` had changed (best effort, three
-minutes), and the generic bundle to the previous release's. The same happens
+minutes), and the generic bundle to the previous release's. That one goes to the
+directory the service loads then: an update that moves an old bare install onto
+the copy in its state directory leaves the service there after a rollback too,
+with the previous release's files in it. The same happens
 when the update stops between the pull and the install, and in a reinstall of
 the live release that does not come up with a new bundle commit (exit 11).
 
@@ -418,7 +421,9 @@ and a staged or built-in copy of the generic bundle, which come from the release
 Limits: the previous sandbox image stays on disk until the next update (tag
 `localhost/fleet-sandbox-held`). A rollback run by a release from before
 ADR-0139 and a downgrade to a release from before ADR-0132 do not put the bundle
-back. The files of a submodule the bundle gained stay behind, untracked. Kubernetes has no `fleet update`, so
+back. A box that was moved off the generic bundle of an old source checkout gets
+that one back only while the checkout is there, when its previous release is from
+before ADR-0132. The files of a submodule the bundle gained stay behind, untracked. Kubernetes has no `fleet update`, so
 none of this applies there.
 
 ## Roll back

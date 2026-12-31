@@ -74,8 +74,13 @@ type bundleRecord struct {
 	// Live is the digest of the live binary when the record was made. A record
 	// left by a run that was killed holds only while that binary is still live.
 	Live string `json:"live,omitempty"`
-	// Digest is the content of a generic bundle (staged, tree).
+	// Digest is the content of a generic bundle (staged, tree), and of any Dir
+	// the service is moved away from.
 	Digest string `json:"digest,omitempty"`
+	// StageDir is the staged copy the update is about to point the service at
+	// instead of Dir (#1655). It is noted before that happens; whether it did is
+	// what the service's env file says.
+	StageDir string `json:"stage_dir,omitempty"`
 
 	// The sandbox image the service ran: the tag it is resolved by, its ID, and
 	// the extra tag that keeps it while this record can ask for it back.
@@ -216,6 +221,44 @@ func (r bundleRecord) readState(name string) (string, bool) {
 // serviceBundleDir is the bundle the service's env file names.
 func serviceBundleDir() string { return clientconfig.EnvFileDir(config.ResolveEnvFile("")) }
 
+// onStage: the service loads StageDir now, not Dir.
+func (r bundleRecord) onStage() bool {
+	return r.StageDir != "" && filepath.Clean(serviceBundleDir()) == r.StageDir
+}
+
+// loaded is the directory r is about as the service loads it now.
+func (r bundleRecord) loaded() string {
+	if r.onStage() {
+		return r.StageDir
+	}
+	return r.Dir
+}
+
+// noteStage notes that the update is about to make dir a copy of the new
+// release's generic bundle, and to have the service load that.
+func (r *bundleRecord) noteStage(dir string) error {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	if dir == r.Dir {
+		if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) { //nolint:gosec // G703: the staging path update.sh names.
+			r.Kind = bundleStaged // it was lost: what goes back is what the previous binary brings
+		}
+		return nil
+	}
+	if r.StageDir == dir {
+		return nil // noted by the run this one goes on for
+	}
+	r.StageDir = dir
+	if r.Digest == "" {
+		if r.Digest, err = treeDigest(r.Dir); errors.Is(err, fs.ErrNotExist) {
+			err = nil // the same
+		}
+	}
+	return err
+}
+
 // captureBundle records the state of dir. Reading it changes nothing except
 // one more tag on the sandbox image, without which the update would remove it.
 func captureBundle(ctx context.Context, dir, stateDir, service string) (bundleRecord, error) {
@@ -346,7 +389,7 @@ func (k bundleKeeper) Capture(ctx context.Context, like []byte) ([]byte, error) 
 	if err != nil {
 		return nil, err
 	}
-	r, err := captureBundle(ctx, l.Dir, l.StateDir, l.Service)
+	r, err := captureBundle(ctx, l.loaded(), l.StateDir, l.Service)
 	if err != nil {
 		return nil, err
 	}
@@ -364,6 +407,7 @@ func (k bundleKeeper) Follow(record, update []byte) []byte {
 		return record
 	}
 	r.LeftAt, r.ServiceDir = u.LeftAt, u.ServiceDir
+	r.StageDir = cmp.Or(u.StageDir, r.StageDir)
 	for i, s := range r.Submodules {
 		for _, us := range u.Submodules {
 			if us.Path == s.Path && us.Commit == s.LeftAt {
@@ -432,16 +476,15 @@ func (k bundleKeeper) Restore(ctx context.Context, record []byte) (bool, error) 
 	if err != nil {
 		return false, err
 	}
-	if now := serviceBundleDir(); now != r.ServiceDir {
+	if now := serviceBundleDir(); now != r.ServiceDir && !r.onStage() {
 		return false, fmt.Errorf("the service loads %s now, not %s as when the update ran — %s is left as it is", orNone(now), orNone(r.ServiceDir), r.Dir)
 	}
 	changed := false
-	switch r.Kind {
-	case bundleGit:
-		changed, err = k.restoreCheckout(ctx, r)
-	case bundleStaged, bundleTree:
+	switch {
+	case r.onStage(), r.Kind == bundleStaged, r.Kind == bundleTree:
 		changed, err = k.restoreGeneric(ctx, r)
-	case bundleOther:
+	case r.Kind == bundleGit:
+		changed, err = k.restoreCheckout(ctx, r)
 	}
 	if err != nil {
 		return false, err // and the sandbox image stays the one this bundle asks for
@@ -715,41 +758,50 @@ func (r bundleRecord) own(ctx context.Context) {
 // restoreGeneric puts the generic bundle of the live binary (the previous one
 // by now) back where the service reads it.
 func (k bundleKeeper) restoreGeneric(ctx context.Context, r bundleRecord) (bool, error) {
-	was, err := treeDigest(r.Dir)
+	dir := r.loaded()
+	was, err := treeDigest(dir)
 	if err != nil || was == r.Digest {
 		return false, err
 	}
-	if r.Kind == bundleTree {
+	if r.Kind == bundleTree && dir == r.Dir {
 		if err := k.extract(ctx, deployfiles.Dir()); err != nil {
 			return false, fmt.Errorf("extract the previous release's operator files: %w", err)
 		}
 	} else if err := k.restage(ctx, r); err != nil {
 		return false, err
 	}
-	now, err := treeDigest(r.Dir)
+	now, err := treeDigest(dir)
 	if err != nil || now == was {
 		return false, err
 	}
-	k.logf("generic client bundle %s is the previous release's again", r.Dir)
+	k.logf("generic client bundle %s is the previous release's again", dir)
 	return true, nil
 }
 
-// restage refreshes the service's copy from the live binary's embedded bundle
-// with that release's own staging script.
+// restage refreshes the service's copy: from the directory the update moved the
+// service away from while that is as it was, else from the live binary's
+// embedded bundle with that release's own staging script.
 func (k bundleKeeper) restage(ctx context.Context, r bundleRecord) error {
-	source, state := stagedBundleSource(r.Dir)
+	dir := r.loaded()
+	source, state := stagedBundleSource(dir)
 	user, _ := serviceUserAndHome(r.Service)
 	if state != markerOK || user == "" {
-		return fmt.Errorf("%s is no longer a staged copy of the generic bundle, or %s has no User=", r.Dir, r.Service)
+		return fmt.Errorf("%s is no longer a staged copy of the generic bundle, or %s has no User=", dir, r.Service)
 	}
 	tree := filepath.Join(filepath.Dir(k.live), ".bundle-restore")
 	_ = os.RemoveAll(tree)
 	defer func() { _ = os.RemoveAll(tree) }()
-	if err := k.extract(ctx, tree); err != nil {
-		return fmt.Errorf("the previous release cannot write its generic bundle, so the newer one stays in %s: %w", r.Dir, err)
+	from := filepath.Join(tree, "config", "default")
+	if at, err := treeDigest(r.Dir); err == nil && dir != r.Dir && at == r.Digest {
+		from = r.Dir
+		if _, err := deployfiles.Extract(tree); err != nil {
+			return err
+		}
+	} else if err := k.extract(ctx, tree); err != nil {
+		return fmt.Errorf("the previous release cannot write its generic bundle, so the newer one stays in %s: %w", dir, err)
 	}
-	const stage = `. "$1/scripts/lib/bundle.sh" && stage_default_bundle "$1/config/default" "$2" "$3" "$4"`
-	return quiet(exec.CommandContext(ctx, "bash", "-c", stage, "stage", tree, r.Dir, user, source)) //nolint:gosec // G204: a constant script; the paths are its arguments.
+	const stage = `. "$1/scripts/lib/bundle.sh" && stage_default_bundle "$5" "$2" "$3" "$4"`
+	return quiet(exec.CommandContext(ctx, "bash", "-c", stage, "stage", tree, dir, user, source, from)) //nolint:gosec // G204: a constant script; the paths are its arguments.
 }
 
 // extract has the live binary write its embedded operator files to dir.
@@ -812,7 +864,7 @@ func (k bundleKeeper) restorePackages(ctx context.Context, r bundleRecord) bool 
 	if !recorded || strings.TrimSpace(now) == strings.TrimSpace(then) {
 		return false
 	}
-	reqs := filepath.Join(r.Dir, "mcp", "requirements.txt")
+	reqs := filepath.Join(r.loaded(), "mcp", "requirements.txt")
 	if _, err := os.Stat(reqs); err != nil {
 		return false
 	}
@@ -892,18 +944,18 @@ func short(commit string) string {
 	return orNone(commit)
 }
 
-// releaseBundle is `fleet release bundle save|moving|moved|restore`: update.sh's
+// releaseBundle is `fleet release bundle save|staging|moving|moved|restore`: update.sh's
 // handle on the record, from before it touches the bundle until `release
 // install` takes it over. The record outlives a run that is killed, and the
 // next save goes on with it.
 func releaseBundle(argv []string) int {
-	const usage = "usage: fleet release bundle save|moving|moved|restore --file <record> [--bundle-dir <dir> --state-dir <dir>] [--service fleet] [--install-dir /opt/fleet] [--commit <hash>]"
+	const usage = "usage: fleet release bundle save|staging|moving|moved|restore --file <record> [--bundle-dir <dir> --state-dir <dir>] [--service fleet] [--install-dir /opt/fleet] [--commit <hash>]"
 	if len(argv) == 0 {
 		return errf(2, usage)
 	}
 	fl := flag.NewFlagSet("release bundle "+argv[0], flag.ContinueOnError)
 	file := fl.String("file", "", "the record")
-	dir := fl.String("bundle-dir", "", "save: the client bundle this update may change")
+	dir := fl.String("bundle-dir", "", "save: the client bundle this update may change; staging: the copy the service is about to load instead")
 	stateDir := fl.String("state-dir", "", "save: fleet update's state directory")
 	service := fl.String("service", "fleet", "save: systemd unit")
 	installDir := fl.String("install-dir", "/opt/fleet", "directory holding the live fleet binary")
@@ -935,6 +987,13 @@ func releaseBundle(argv []string) int {
 		return errf(5, "%v", err)
 	}
 	switch argv[0] {
+	case "staging":
+		if *dir == "" {
+			return errf(2, "release bundle staging: --bundle-dir is required")
+		}
+		if err := r.noteStage(*dir); err != nil {
+			return errf(5, "note where the client bundle goes: %v", err)
+		}
 	case "moving":
 		r.Moving = *commit
 	case "moved":
@@ -1008,7 +1067,7 @@ func unfinishedRecord(ctx context.Context, file, dir, service, installDir, live 
 	if err != nil || live == "" || (r.Live != "" && r.Live != live) {
 		return r, false
 	}
-	if abs, err := filepath.Abs(dir); err != nil || abs != r.Dir {
+	if abs, err := filepath.Abs(dir); err != nil || abs != r.loaded() {
 		return r, false
 	}
 	if r.Kind == bundleGit {
