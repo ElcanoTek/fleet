@@ -174,7 +174,9 @@ function readSheet(part: { text: string; complete: boolean }, strings: string[],
     for (const c of children(row, "c")) {
       const ref = c.getAttribute("r");
       column = ref ? columnIndex(ref) : column + 1;
-      const style = styles[Number(c.getAttribute("s"))];
+      // No s is style 0, the schema's default: a row's or column's own style is
+      // for the cells the file does not have. Whoever writes a cell copies it.
+      const style = styles[Number(c.getAttribute("s") ?? 0)];
       const type = c.getAttribute("t") ?? "n";
       const value = child(c, "v")?.textContent ?? "";
       const formula = child(c, "f");

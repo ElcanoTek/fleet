@@ -33,6 +33,13 @@ describe("openWorkbook", () => {
     ]);
   });
 
+  it("gives a cell without a style the default one, not its row's or column's", async () => {
+    const sheet = await first(`<row r="1" s="1" customFormat="1"><c r="A1"><v>46387</v></c><c r="B1" s="1"><v>46387</v></c></row>`, { cols: `<cols><col min="1" max="1" style="1"/></cols>` }, {
+      styles: `<cellXfs><xf numFmtId="0"/><xf numFmtId="4"/></cellXfs>`,
+    });
+    expect(texts(sheet)).toEqual([["46387", "46,387.00"]]);
+  });
+
   it("keeps Excel's own row numbers and column letters across gaps", async () => {
     const sheet = await first(`<row r="3"><c r="B3"><v>1</v></c></row><row r="7"><c r="B7" s="4"/></row><row r="9"><c r="AB9"><v>2</v></c></row>`);
     expect(sheet.rows.map((r) => r.number)).toEqual([3, 9]);
