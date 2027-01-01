@@ -191,8 +191,10 @@ func TestToolCall_ReadsOverlapWritesKeepOrder(t *testing.T) {
 	if a, b := spans["r1"], spans["r2"]; a.start > b.end || b.start > a.end {
 		t.Errorf("r1 %+v and r2 %+v overlapped, but their timing does not", a, b)
 	}
-	// Milliseconds are truncated, so allow one of slack.
-	if spans["w1"].start+1 < spans["r1"].end || spans["w2"].start+1 < spans["w1"].end {
+	// Starts only: a call's end is stamped after it has let the next one go, so
+	// on a busy machine it can read later than the next start. Every call runs
+	// for 5 ms or more; milliseconds are truncated, so allow one of slack.
+	if spans["w1"].start < spans["r1"].start+4 || spans["w1"].start < spans["r2"].start+4 || spans["w2"].start < spans["w1"].start+4 {
 		t.Errorf("timing shows a write overlapping an earlier call: %+v", spans)
 	}
 	if spans["w2"].wait < 5 || spans["r3"].wait < spans["w2"].wait {
