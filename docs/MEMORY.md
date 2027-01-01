@@ -88,7 +88,7 @@ A turn never uses anyone's memories but the sender's, and of those:
 | Private | all |
 | Shared, only its owner has written in it, and it is in no project or in the owner's own unshared one | all |
 | Shared, and everyone who can open it is in the sender's team | those with `team_chats` |
-| Any other shared chat: someone invited from outside the team, open to the whole instance, or with a public link | none |
+| Any other shared chat: someone invited from outside the team, open to the whole instance, or with a public link that has not expired | none |
 
 The project's Team learnings are given in every case. When the audience cannot be
 read, the turn gets no personal memories.

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"time"
 )
 
 // Which of a person's memories a shared chat may use (ADR-0129): the memories
@@ -107,7 +108,8 @@ func (s *Store) SetMemoriesTeamChats(ctx context.Context, userEmail string, ids 
 
 // ChatAudience is what decides which of a sender's memories a turn may use.
 type ChatAudience struct {
-	// Shared: people other than the owner can open the chat.
+	// Shared: people other than the owner can open the chat, in Fleet or
+	// through a public link that has not expired.
 	Shared bool
 	// OutsideInput: text that is not its owner's has entered the chat.
 	OutsideInput bool
@@ -124,23 +126,28 @@ func (s *Store) ChatAudienceFor(ctx context.Context, convID, sender string) (Cha
 		a            ChatAudience
 		participants string
 	)
-	// The team counts only while the share's stamp names it by id and name, as
-	// every read gate requires; both the owner and the sender are in it; and
-	// the chat is not filed with another team.
+	// A public link is an audience while GetConversationByShareToken would
+	// serve it: set and not yet expired. The team counts only while no such
+	// link is live; the share's stamp names it by id and name, as every read
+	// gate requires; both the owner and the sender are in it; and the chat is
+	// not filed with another team.
 	err := s.db.QueryRowContext(ctx,
-		`SELECT c.multiplayer OR c.team_visible, c.outside_input,
+		`SELECT c.multiplayer OR c.team_visible OR l.live, c.outside_input,
 		        COALESCE(c.multiplayer_participants, '[]'),
 		        COALESCE((
 			SELECT t.id::text FROM chat.teams t
 			 WHERE t.id = c.team_shared_with_id AND t.name = c.team_shared_with
-			   AND c.team_visible AND COALESCE(c.share_token, '') = ''
+			   AND c.team_visible AND NOT l.live
 			   AND EXISTS (SELECT 1 FROM core.users u WHERE u.email = $2 AND u.team_id = t.name)
 			   AND EXISTS (SELECT 1 FROM core.users u WHERE u.email = c.user_email AND u.team_id = t.name)
 			   AND NOT EXISTS (SELECT 1 FROM chat.projects p
 			                    WHERE p.id = c.project_id AND COALESCE(p.team_id, '') NOT IN ('', t.name))
 		        ), '')
-		   FROM chat.conversations c WHERE c.id = $1 AND c.deleted_at IS NULL`,
-		convID, normalizeEmail(sender),
+		   FROM chat.conversations c
+		  CROSS JOIN LATERAL (SELECT COALESCE(c.share_token, '') <> ''
+		          AND (c.share_expires_at IS NULL OR c.share_expires_at > $3) AS live) l
+		  WHERE c.id = $1 AND c.deleted_at IS NULL`,
+		convID, normalizeEmail(sender), time.Now().Unix(),
 	).Scan(&a.Shared, &a.OutsideInput, &participants, &a.TeamID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ChatAudience{}, ErrConversationNotFound

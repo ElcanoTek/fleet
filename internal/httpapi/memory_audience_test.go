@@ -86,6 +86,7 @@ func TestTurnMemoriesByAudience(t *testing.T) {
 		return func(c *store.Conversation) { c.MultiplayerParticipants = []string{email} }
 	}
 	instanceWide := func(c *store.Conversation) { c.Multiplayer = true }
+	publicLink := func(c *store.Conversation) { c.ShareToken = "tok" }
 
 	for name, tc := range map[string]struct {
 		chat         func(*store.Conversation)
@@ -105,19 +106,23 @@ func TestTurnMemoriesByAudience(t *testing.T) {
 		"solo, guest invited but silent": {chat: with(team, invite(audEve)), sender: audAlice, want: all},
 		"solo, open to the instance":     {chat: instanceWide, sender: audAlice, want: all},
 
-		"teammate's text in my chat": {chat: team, outside: true, sender: audAlice, want: cleared},
-		"I write in a teammate's":    {chat: team, sender: audBob, want: cleared},
-		"team project, even my own":  {chat: with(team, in("teams")), outsideAfter: true, sender: audAlice, want: cleared, learning: true},
-		"attacker's project":         {chat: with(team, in("bobs")), outsideAfter: true, sender: audAlice, want: cleared, learning: true},
-		"my project does not load":   {chat: with(team, in("gone")), outsideAfter: true, sender: audAlice, want: cleared},
-		"teammate invited by name":   {chat: with(team, invite(audBob)), outside: true, sender: audAlice, want: cleared},
-		"guest from another team":    {chat: with(team, invite(audEve)), outside: true, sender: audAlice, want: none},
-		"the guest writes":           {chat: with(team, invite(audEve)), sender: audEve, want: none},
-		"open to the instance":       {chat: instanceWide, outside: true, sender: audAlice, want: none},
-		"I left the team":            {chat: team, sender: audBob, want: none, setup: func(s *audienceStore) { s.users[audBob].TeamID = ""; s.users[audAlice].TeamID = "" }},
-		"someone's old learning":     {chat: with(team, in("alices")), outsideAfter: true, sender: audAlice, want: cleared, learning: true, setup: func(s *audienceStore) { s.learnings[0].UserEmail = audBob }},
-		"audience unknown":           {chat: team, sender: audAlice, want: none, setup: func(s *audienceStore) { s.audienceErr = errors.New("down") }},
-		"audience unknown, private":  {chat: with(), sender: audAlice, want: none, setup: func(s *audienceStore) { s.audienceErr = errors.New("down") }},
+		"teammate's text in my chat":          {chat: team, outside: true, sender: audAlice, want: cleared},
+		"I write in a teammate's":             {chat: team, sender: audBob, want: cleared},
+		"team project, even my own":           {chat: with(team, in("teams")), outsideAfter: true, sender: audAlice, want: cleared, learning: true},
+		"attacker's project":                  {chat: with(team, in("bobs")), outsideAfter: true, sender: audAlice, want: cleared, learning: true},
+		"my project does not load":            {chat: with(team, in("gone")), outsideAfter: true, sender: audAlice, want: cleared},
+		"teammate invited by name":            {chat: with(team, invite(audBob)), outside: true, sender: audAlice, want: cleared},
+		"guest from another team":             {chat: with(team, invite(audEve)), outside: true, sender: audAlice, want: none},
+		"the guest writes":                    {chat: with(team, invite(audEve)), sender: audEve, want: none},
+		"open to the instance":                {chat: instanceWide, outside: true, sender: audAlice, want: none},
+		"I left the team":                     {chat: team, sender: audBob, want: none, setup: func(s *audienceStore) { s.users[audBob].TeamID = ""; s.users[audAlice].TeamID = "" }},
+		"someone's old learning":              {chat: with(team, in("alices")), outsideAfter: true, sender: audAlice, want: cleared, learning: true, setup: func(s *audienceStore) { s.learnings[0].UserEmail = audBob }},
+		"solo, public link":                   {chat: publicLink, sender: audAlice, want: all},
+		"public link, old outside text":       {chat: publicLink, outside: true, sender: audAlice, want: none},
+		"public link, someone else's project": {chat: with(publicLink, in("bobs")), outsideAfter: true, sender: audAlice, want: none, learning: true},
+		"team chat with a public link":        {chat: with(team, publicLink), outside: true, sender: audAlice, want: none},
+		"audience unknown":                    {chat: team, sender: audAlice, want: none, setup: func(s *audienceStore) { s.audienceErr = errors.New("down") }},
+		"audience unknown, private":           {chat: with(), sender: audAlice, want: none, setup: func(s *audienceStore) { s.audienceErr = errors.New("down") }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -302,6 +307,47 @@ func TestMemoryTeamChatsAPI(t *testing.T) {
 	// A chat the caller cannot open is not described.
 	if got := list("u@x.com", conv.ID); got.Chat != nil || got.Team != "" {
 		t.Errorf("an outsider's list = %+v", got)
+	}
+}
+
+// On the real store, a private chat with a live public link is shared: the
+// Memory Manager says so, and once outside text is in it the owner's memories
+// stay out; an expired link no longer counts.
+func TestMemoryManagerPublicLink(t *testing.T) {
+	t.Parallel()
+	s, _ := audienceFixture(t)
+	h, st, ctx := s.Routes(), s.concreteStore(t), context.Background()
+	chat := func(user, convID string) *chatMemoryView {
+		t.Helper()
+		return answer[struct {
+			Chat *chatMemoryView `json:"chat"`
+		}](t, do(t, h, http.MethodGet, "/memories?conversation_id="+convID, nil, user), http.StatusOK).Chat
+	}
+	private, err := st.CreateConversation(ctx, audAlice, "private", "victoria", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := chat(audAlice, private.ID); got == nil || *got != (chatMemoryView{Memories: memoryUseAll}) {
+		t.Fatalf("private chat = %+v", got)
+	}
+	if err := st.SetShareToken(ctx, audAlice, private.ID, "live-token", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := chat(audAlice, private.ID); got == nil || *got != (chatMemoryView{Shared: true, Memories: memoryUseAll}) {
+		t.Errorf("with a public link = %+v", got)
+	}
+	if err := st.MarkOutsideInput(ctx, private.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := chat(audAlice, private.ID); got == nil || *got != (chatMemoryView{Shared: true, Memories: memoryUseNone}) {
+		t.Errorf("with a public link and outside text = %+v", got)
+	}
+	past := time.Now().Add(-time.Minute).Unix()
+	if err := st.SetShareToken(ctx, audAlice, private.ID, "old-token", &past); err != nil {
+		t.Fatal(err)
+	}
+	if got := chat(audAlice, private.ID); got == nil || *got != (chatMemoryView{Memories: memoryUseAll}) {
+		t.Errorf("with an expired link = %+v", got)
 	}
 }
 
