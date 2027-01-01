@@ -157,7 +157,9 @@ func (s *Server) autoIndexMemories(ctx context.Context, sink agent.EventSink, co
 	settled := newFactIndex(st.allSavedContents, st.undecided, declined)
 	proposer := &memoryProposer{ctx: ctx, store: s.store, conversationID: conv.ID, userEmail: user, sink: sink, origin: "auto",
 		// A Lockdown chat is outside the setting that shares chats by default.
-		teamChatsByDefault: !conv.Lockdown && s.teamChatsByDefault(ctx, user)}
+		// Lockdown as the turn ran it: FLEET_LOCKDOWN_ONLY covers a chat made
+		// before the switch, whose stored flag is still false.
+		teamChatsByDefault: !s.lockdownApplies(conv.Lockdown) && s.teamChatsByDefault(ctx, user)}
 	for _, f := range facts {
 		if room <= 0 {
 			return

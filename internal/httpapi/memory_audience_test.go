@@ -410,6 +410,14 @@ func TestMemoriesDefaultToTeamChats(t *testing.T) {
 			}
 		}
 	}
+	// A chat made before the operator turned FLEET_LOCKDOWN_ONLY on keeps its
+	// stored flag false, yet its turns run as Lockdown: an automatic save
+	// there is a Lockdown chat's, outside the default too.
+	s.cfg.SetTeamChatsSharedByDefault(true)
+	s.cfg.LockdownOnly = true
+	if autoSaved(private, "numbers its steps") {
+		t.Error("auto-save in a pre-switch chat under FLEET_LOCKDOWN_ONLY allowed in team chats, want not")
+	}
 }
 
 // A webhook's chat is its owner's, and may be shared the moment it is made: its
