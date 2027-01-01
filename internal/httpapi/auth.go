@@ -677,9 +677,18 @@ func (s *Server) handleExternalAccess(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "external access update failed", http.StatusInternalServerError)
 		return
 	}
-	if !applied.Allowed {
-		s.sessionApprovals.ForgetUser(applied.Email)
+	// An account that may no longer use Fleet, or may only read it (a viewer
+	// decides no approval), keeps no approve/deny-for-this-chat decision:
+	// they go now, with any still being recorded by a call that runs on
+	// (revokeChatWideDecisions), so none acts again if access is given back.
+	// The event's own state counts too: a revoke that arrives after the
+	// grant that followed it is stale and changes nothing stored, but the
+	// account did lose access in between, so what it decided before goes.
+	change := chatAccessChange{Accounts: []string{applied.Email}}
+	if !allowed || chatRole == store.RoleViewer || !applied.Allowed || applied.ChatRole == store.RoleViewer {
+		change.Lost = map[string][]string{"": {applied.Email}}
 	}
+	s.revokeChatWideDecisions(r.Context(), change)
 	s.reconcileAllMultiplayerAccess(r.Context(), affectedConvIDs...)
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -326,13 +326,38 @@ Operators can enable **Multiplayer team chats by default** via
   Memories saved before stay as they are.
 - Owners can still turn Multiplayer mode off or remove specific participants on
   any individual chat. Either one, like archiving the chat, forgets the
-  approve/deny-for-this-chat decisions of everyone who loses access. A
-  decision clicked on an action that is still running is recorded only when
-  the action ends, and only if its approver can still use the chat then, so
-  a revocation during the action is never undone by it; the same holds when
-  an administrator moves the chat to the recycle bin
-  (`registerSessionPolicyChecked`,
-  `internal/httpapi/session_approval_revocation_test.go`).
+  approve/deny-for-this-chat decisions of everyone who loses access. Every
+  change to who may act in a chat goes through one function,
+  `revokeChatWideDecisions` (`internal/httpapi/chat_wide_decisions.go`):
+  the roster and the Multiplayer switch, sharing a chat with the team or
+  taking it back, archiving, the owner's delete and bulk delete, an
+  administrator's move to the recycle bin or purge, the retention sweep,
+  project and team changes, and an account's Fleet access revoked (Central
+  Auth), its role made viewer (an administrator, Central Auth or
+  `fleet chat user role`), or the account disabled or deleted. It checks
+  each person holding a decision in the chat against the stored state (the
+  chat's owner, or an active participant, whose account is enabled and not a
+  viewer) and forgets the rest; a caller that knows who lost access also
+  names them, so a restore that lands first does not keep their decisions.
+  Sharing a whole-fleet chat with the owner's team keeps Multiplayer on, so
+  only participants from other teams lose access. A role change made by the
+  CLI in another process is seen when a decision is next used (it is checked
+  then, and forgotten if its holder may no longer decide) and by the
+  maintenance pass, which checks every chat holding a decision.
+  `FLEET_LOCKDOWN_ONLY` is read at start, and decisions are in memory only,
+  so turning it on starts with none.
+- A decision clicked on an action that is still running is recorded only
+  when the action ends, and only if its approver can still decide in the
+  chat then and no revocation has covered them since the click, so a
+  revocation during the action is never undone by it, even when access is
+  given back before the action ends. The click claims its decision before
+  its access check, and every revocation revokes the claims it covers as
+  well as the decisions already recorded (`SessionApprovalRegistry.Claim`,
+  `registerSessionPolicyChecked`, `chat_wide_decisions_test.go` and
+  `session_approval_revocation_test.go` in `internal/httpapi`). A
+  `fleet chat user role` demotion and promotion back, both while one action
+  runs and before a maintenance pass, is not seen: that process never tells
+  this one.
 
 ### Web UI & API surface
 

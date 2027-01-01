@@ -1925,6 +1925,9 @@ func (s *Server) newTurnStager(ctx context.Context, conv *store.Conversation, us
 		mcpBroker:       s.agent.MCPBroker(),
 		mcpCatalog:      s.agent.MCPCatalog(),
 		sessionRegistry: s.sessionApprovals,
+		mayUseChatWideApproval: func(c context.Context) bool {
+			return s.mayUseChatWideApproval(c, user, conv.ID)
+		},
 		// Live (admin Features panel > env, #225): read per turn at stager
 		// construction so an edit governs the next staged card, no restart.
 		globalTimeoutSeconds: s.cfg.LiveApprovalTimeoutSeconds(),

@@ -264,6 +264,7 @@ func (s *Server) listOrCreateConversations(w http.ResponseWriter, r *http.Reques
 			cleanupCtx := context.WithoutCancel(r.Context())
 			s.reconcileAllMultiplayerAccess(cleanupCtx, priorIDs...)
 			s.sweepOrphanPrivateWorkspaceStashes(cleanupCtx, false)
+			s.revokeChatWideDecisions(cleanupCtx, chatAccessChange{Gone: deleted})
 			writeJSON(w, r, map[string]any{"deleted": len(deleted)})
 		case len(req.ConversationIDs) > 0:
 			// Targeted bulk delete by explicit ID list.
@@ -300,11 +301,11 @@ func (s *Server) listOrCreateConversations(w http.ResponseWriter, r *http.Reques
 			// (#213). The filter-based bulk paths (DeleteAllMatching /
 			// DeleteAllUnpinned) leave theirs to the pool's idle reaper.
 			cleanupCtx := context.WithoutCancel(r.Context())
+			s.revokeChatWideDecisions(cleanupCtx, chatAccessChange{Gone: req.ConversationIDs})
 			for _, cid := range req.ConversationIDs {
 				s.enforceMultiplayerRevocation(cleanupCtx, cid, &store.Conversation{UserEmail: user}, nil)
 				s.removeConversationPrivateStash(cid)
 				s.releasePersistentSandbox(cid)
-				s.sessionApprovals.Forget(cid)
 			}
 			writeJSON(w, r, map[string]any{"deleted": n})
 		default:
@@ -325,6 +326,7 @@ func (s *Server) listOrCreateConversations(w http.ResponseWriter, r *http.Reques
 			cleanupCtx := context.WithoutCancel(r.Context())
 			s.reconcileAllMultiplayerAccess(cleanupCtx, priorIDs...)
 			s.sweepOrphanPrivateWorkspaceStashes(cleanupCtx, false)
+			s.revokeChatWideDecisions(cleanupCtx, chatAccessChange{Gone: deleted})
 			writeJSON(w, r, map[string]any{"deleted": len(deleted)})
 		}
 	case http.MethodPost:

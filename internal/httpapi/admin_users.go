@@ -201,7 +201,7 @@ func (s *Server) handleAdminUserDelete(w http.ResponseWriter, r *http.Request, e
 	// work is stopped and the account still holds the address, and again
 	// after the commit, whatever holds the address by then: they are keyed
 	// by address, and forgetting one only means approving again.
-	s.sessionApprovals.ForgetUser(email)
+	s.revokeChatWideDecisions(ctx, chatAccessChange{Lost: map[string][]string{"": {email}}})
 	opts := accountdelete.Options{
 		Keys: s.apiKeys,
 		// Before the rows go: move the account's private workspace trees
@@ -211,7 +211,7 @@ func (s *Server) handleAdminUserDelete(w http.ResponseWriter, r *http.Request, e
 		// live multiplayer chats, and remove any private workspace tree still
 		// there (each only while no account has its digest).
 		ServerCleanup: func(email string, live func(digest string) (bool, error)) error {
-			s.sessionApprovals.ForgetUser(email)
+			s.revokeChatWideDecisions(ctx, chatAccessChange{Lost: map[string][]string{"": {email}}})
 			s.reconcileAllMultiplayerAccess(ctx, affectedConvIDs...)
 			return s.purgeParticipantPrivateStashes(email, live)
 		},

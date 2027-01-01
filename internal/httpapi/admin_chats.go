@@ -488,7 +488,7 @@ func (s *Server) adminMoveToBin(ctx context.Context, st adminChatStore, r store.
 	// The chat is in the bin: stop whatever was running in it.
 	removal.stopWork(ctx)
 	s.releasePersistentSandbox(r.ConversationID)
-	s.sessionApprovals.Forget(r.ConversationID)
+	s.revokeChatWideDecisions(ctx, chatAccessChange{Gone: []string{r.ConversationID}})
 	return paused, nil
 }
 
@@ -509,7 +509,7 @@ func (s *Server) adminPurge(ctx context.Context, st adminChatStore, r store.Admi
 	s.enforceMultiplayerRevocation(ctx, r.ConversationID, &store.Conversation{UserEmail: owner}, nil)
 	s.removeConversationPrivateStash(r.ConversationID)
 	s.releasePersistentSandbox(r.ConversationID)
-	s.sessionApprovals.Forget(r.ConversationID)
+	s.revokeChatWideDecisions(ctx, chatAccessChange{Gone: []string{r.ConversationID}})
 	s.finishAdminRequest(ctx, st, r, store.AdminRequestDone, adminResult("deleted permanently; its files are reclaimed by the workspace sweep"), "")
 	s.background.Go("httpapi.admin_purge_sweep", func() {
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)

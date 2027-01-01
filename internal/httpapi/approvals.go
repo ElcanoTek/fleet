@@ -85,6 +85,12 @@ type approvalStager struct {
 	// sessionRegistry holds per-conversation pre-approvals (#300). nil disables
 	// batch approval (every call stages a card, the prior behavior).
 	sessionRegistry *SessionApprovalRegistry
+	// mayUseChatWideApproval reports whether the person may still decide in
+	// the chat (Server.mayUseChatWideApproval) before one of their "approve
+	// for this chat" decisions approves a call: an account another process
+	// demoted or disabled keeps its decisions in memory until the maintenance
+	// pass. nil checks nothing (tests, promote_task's stager).
+	mayUseChatWideApproval func(context.Context) bool
 	// globalTimeoutSeconds is the server-wide approval default-deny window
 	// (config.ApprovalTimeoutSeconds / FLEET_APPROVAL_TIMEOUT_SECONDS). It is
 	// the lowest-priority layer of the resolution chain (#225).
@@ -1158,7 +1164,8 @@ func (a *approvalStager) tryPreResolveSession(toolName, rawInput string) (string
 	// The owner's "approve for the rest of the chat" covers their own
 	// turns, not an administrator's message or its resumes (denies above
 	// still apply).
-	if !a.adminTurn() && sessionApprovalAllowedForCall(toolName, rawInput, a.isAutonomous()) {
+	if !a.adminTurn() && sessionApprovalAllowedForCall(toolName, rawInput, a.isAutonomous()) &&
+		(a.mayUseChatWideApproval == nil || a.mayUseChatWideApproval(a.ctx)) {
 		a.emitUserScoped("tool.auto_resolved", map[string]any{
 			"tool":    toolName,
 			"mode":    p.Mode,
@@ -2198,6 +2205,11 @@ type approvalRequest struct {
 	// emails in this chat may go to without a card (email_grants.go). Refused
 	// unless clickedInWeb.
 	EmailGrant emailGrantField `json:"email_grant"`
+	// sessionClaim is the "for this chat" decision this click is making
+	// (SessionDecisionClaim), taken before the click's access check
+	// (decideAdmittedApproval) and spent when the decision is recorded or
+	// refused. Nil for scope once. Never read from the request.
+	sessionClaim *SessionDecisionClaim
 	// clickedInWeb: a person's request from the web UI, not another client's.
 	// Set only by handleApproval, never decoded.
 	clickedInWeb bool
@@ -2323,6 +2335,8 @@ type scheduleTaskEdits struct {
 // person removed, Multiplayer turned off, the chat archived, transferred or
 // deleted) has already forgotten every decision of the people it removed.
 func (s *Server) maybeRegisterSessionPolicy(ctx context.Context, convID, user, toolName string, req approvalRequest) {
+	// Spent by the record below, or released on any way out before it.
+	defer s.sessionApprovals.Release(req.sessionClaim)
 	scope := strings.TrimSpace(req.Scope)
 	if scope == "" || scope == "once" || s.sessionApprovals == nil {
 		return
@@ -2343,7 +2357,7 @@ func (s *Server) maybeRegisterSessionPolicy(ctx context.Context, convID, user, t
 	case scope == "pattern":
 		pattern = strings.TrimSpace(req.Pattern)
 	}
-	granted, err := s.registerSessionPolicyChecked(ctx, convID, user, toolName, SessionApprovalPolicy{Mode: mode, Pattern: pattern, CreatedAt: time.Now()})
+	granted, err := s.registerSessionPolicyChecked(ctx, req.sessionClaim, convID, user, toolName, SessionApprovalPolicy{Mode: mode, Pattern: pattern, CreatedAt: time.Now()})
 	if err != nil {
 		logging.From(ctx).Error("session approval not recorded: access re-check failed", "user", safe.LogSafe(user), "tool", safe.LogSafe(toolName), "conv_id", safe.LogSafe(convID), "err", safe.LogSafe(err.Error()))
 		return
@@ -2355,10 +2369,64 @@ func (s *Server) maybeRegisterSessionPolicy(ctx context.Context, convID, user, t
 	logging.From(ctx).Info("audit: session approval pre-granted", "user", safe.LogSafe(user), "mode", safe.LogSafe(mode), "tool", safe.LogSafe(toolName), "conv_id", safe.LogSafe(convID), "scope", safe.LogSafe(scope), "pattern", safe.LogSafe(pattern))
 }
 
-// registerSessionPolicyChecked records p for user in convID if user is, at
-// this moment, the chat's owner or one of its active Multiplayer
-// participants (getOwnedOrMultiplayerConversation: not deleted, and for a
-// participant not archived and not locked down), and reports whether it did.
+// claimSessionDecision claims user's "for this chat" decision in convID
+// (SessionApprovalRegistry.Claim) when scope asks for one, and is nil for a
+// decision about this call only. The account is checked once the request
+// is known to be valid (keepSessionClaimIfAccountMayDecide).
+func (s *Server) claimSessionDecision(convID, user, scope string) *SessionDecisionClaim {
+	if scope = strings.TrimSpace(scope); scope == "" || scope == "once" {
+		return nil
+	}
+	return s.sessionApprovals.Claim(convID, user)
+}
+
+// keepSessionClaimIfAccountMayDecide releases req's session claim, and drops
+// it from req, unless user's account may decide (accountMayDecide): the
+// request's sign-in checks ran before the claim was taken, and a Fleet
+// access revoke or viewer demotion between them and the claim forgot the
+// account's decisions without revoking a claim that did not exist yet. Read
+// after the claim, that change is seen here; a later one revokes the claim.
+// A failed read drops it too: the person is asked again next time.
+func (s *Server) keepSessionClaimIfAccountMayDecide(ctx context.Context, user string, req *approvalRequest) {
+	if req.sessionClaim == nil {
+		return
+	}
+	if ok, err := s.accountMayDecide(ctx, user); err != nil || !ok {
+		s.sessionApprovals.Release(req.sessionClaim)
+		req.sessionClaim = nil
+	}
+}
+
+// accountMayDecide reports whether user's Fleet account may decide
+// approvals now: enabled, and not a read-only viewer. The chat checks
+// (getOwnedOrMultiplayerConversation) hold a participant to the same, but
+// not the owner, whose account the sign-in middleware alone checks.
+func (s *Server) accountMayDecide(ctx context.Context, user string) (bool, error) {
+	u, err := s.store.GetUser(ctx, user)
+	if errors.Is(err, store.ErrUserNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return u.Role != store.RoleViewer, nil
+}
+
+// registerSessionPolicyChecked records p for user in convID through claim if
+// user may decide in the chat at this moment (mayDecideInChat: its owner or
+// an active Multiplayer participant, whose account is enabled and not a
+// viewer), and no revocation has covered them since the click, and reports
+// whether it did.
+//
+// The current state alone cannot say the second part: access taken away
+// and given back while the call ran (a participant removed and re-added,
+// Multiplayer off and on, the chat binned and restored, the person's Fleet
+// access revoked and granted again) reads as unchanged by the time the call
+// ends. The claim, taken before the click's own access check, can: every
+// revocation forgets the decisions of the people it removes
+// (revokeChatWideDecisions), and that forget revokes their pending
+// claims too, so RegisterClaimed refuses a decision some revocation since
+// the click covered. A missing claim records nothing.
 //
 // Re-reading the chat is not enough on its own: a revocation commits its
 // change and then forgets the removed people's decisions
@@ -2371,19 +2439,16 @@ func (s *Server) maybeRegisterSessionPolicy(ctx context.Context, convID, user, t
 // revocation has advanced them and the decision is refused. That is the
 // same fence registerTurnChecked puts round a turn admitted before a
 // revocation.
-func (s *Server) registerSessionPolicyChecked(ctx context.Context, convID, user, toolName string, p SessionApprovalPolicy) (bool, error) {
-	if s.store == nil {
+func (s *Server) registerSessionPolicyChecked(ctx context.Context, claim *SessionDecisionClaim, convID, user, toolName string, p SessionApprovalPolicy) (bool, error) {
+	if s.store == nil || claim == nil {
 		return false, nil
 	}
 	s.inflightMu.Lock()
 	mpEpoch, ownerEpoch, removalSeen := s.multiplayerEpochs[convID], s.ownershipEpochs[convID], s.removalSeq
 	s.inflightMu.Unlock()
-	conv, err := s.getOwnedOrMultiplayerConversation(ctx, user, convID)
-	if err != nil {
+	conv, err := s.chatUserMayDecideIn(ctx, user, convID)
+	if err != nil || conv == nil {
 		return false, err
-	}
-	if conv == nil {
-		return false, nil
 	}
 	if s.beforeSessionPolicyRegister != nil {
 		s.beforeSessionPolicyRegister()
@@ -2395,8 +2460,7 @@ func (s *Server) registerSessionPolicyChecked(ctx context.Context, convID, user,
 		s.turnAccountClosed(user, conv.UserEmail) {
 		return false, nil
 	}
-	s.sessionApprovals.RegisterForUser(convID, user, toolName, p)
-	return true, nil
+	return s.sessionApprovals.RegisterClaimed(claim, toolName, p), nil
 }
 
 // approvalHandler runs the staged tool when the user approves, or marks it
@@ -2559,6 +2623,18 @@ func (s *Server) decidableApproval(ctx context.Context, user, convID, approvalID
 }
 
 func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{}, user, convID, approvalID string, req approvalRequest) approvalDecision {
+	// A "for this chat" choice is claimed before the access check below
+	// reads the chat, so a revocation that check does not see revokes the
+	// claim and the choice is never recorded, however late the call that
+	// records it ends (registerSessionPolicyChecked). Released on every way
+	// out but the hand-off to the execution goroutine, which releases it.
+	req.sessionClaim = s.claimSessionDecision(convID, user, req.Scope)
+	claimHandedOff := false
+	defer func() {
+		if !claimHandedOff {
+			s.sessionApprovals.Release(req.sessionClaim)
+		}
+	}()
 	approval, refused := s.decidableApproval(ctx, user, convID, approvalID)
 	if refused != nil {
 		return *refused
@@ -2576,6 +2652,7 @@ func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{
 	if err != nil {
 		return approvalError(http.StatusBadRequest, err.Error())
 	}
+	s.keepSessionClaimIfAccountMayDecide(ctx, user, &req)
 
 	// A click that lands after the default-deny deadline but before the sweep's
 	// next tick resolves the row as timed out RIGHT NOW instead of losing the
@@ -2725,9 +2802,11 @@ func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{
 	// the request (and the web proxy in front of it) open for its whole
 	// budget.
 	reply := make(chan map[string]any, 1)
-	admitted = false // the goroutine leaves the gate
+	admitted = false      // the goroutine leaves the gate
+	claimHandedOff = true // and spends or releases the session claim
 	go func() {
 		defer s.approvalRuns.leave()
+		defer s.sessionApprovals.Release(req.sessionClaim)
 		defer s.disarmApprovalStop(approvalID)
 		defer s.executingApprovals.unregister(approvalID)
 		defer safe.RecoverContext(ctx, "httpapi.approval_execute", func(any) {
