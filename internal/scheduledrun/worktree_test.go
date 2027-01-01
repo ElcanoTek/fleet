@@ -26,6 +26,10 @@ func initGitRepo(t *testing.T) string {
 		{"init", "-q"},
 		{"config", "user.email", "t@t.t"},
 		{"config", "user.name", "t"},
+		// The commit would start `git maintenance run --auto` in the
+		// background, whose `git worktree prune` removes a record that
+		// CreateWorktree has made but not locked yet.
+		{"config", "maintenance.auto", "false"},
 		{"commit", "--allow-empty", "-q", "-m", "init"},
 	}
 	for _, args := range runs {
