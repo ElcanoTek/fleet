@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
 )
@@ -287,6 +288,60 @@ func TestChatAudience(t *testing.T) {
 	}
 	if _, err := f.s.ChatAudienceFor(f.ctx, "missing", tcBob); !errors.Is(err, ErrConversationNotFound) {
 		t.Errorf("missing chat: %v", err)
+	}
+}
+
+// A public link is an audience while it can be opened, and none once it has
+// expired: the same test GetConversationByShareToken applies to the reader.
+func TestChatAudiencePublicLink(t *testing.T) {
+	t.Parallel()
+	f := newTeamFixture(t)
+	now := time.Now().Unix()
+	past, future := now-60, now+3600
+	share := func(convID string, expiresAt *int64) {
+		t.Helper()
+		if err := f.s.SetShareToken(f.ctx, tcBob, convID, "tok-"+convID, expiresAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for name, tc := range map[string]struct {
+		expiresAt *int64
+		shared    bool
+	}{
+		"never expires":   {nil, true},
+		"not yet expired": {&future, true},
+		"expired":         {&past, false},
+	} {
+		c, err := f.s.CreateConversation(f.ctx, tcBob, name, "", "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		share(c.ID, tc.expiresAt)
+		if got := f.audience(t, c.ID, tcBob); got.Shared != tc.shared || got.TeamID != "" {
+			t.Errorf("private chat, link %s: %+v, want shared %t with no team", name, got, tc.shared)
+		}
+	}
+
+	// On a team chat, a live link widens the audience past the team; an
+	// expired one no longer does.
+	team := f.audience(t, f.unfiledChat(t, "team").ID, tcBob).TeamID
+	if team == "" {
+		t.Fatal("team chat has no team")
+	}
+	for name, tc := range map[string]struct {
+		expiresAt *int64
+		team      string
+	}{
+		"never expires":   {nil, ""},
+		"not yet expired": {&future, ""},
+		"expired":         {&past, team},
+	} {
+		c := f.unfiledChat(t, "team "+name)
+		share(c.ID, tc.expiresAt)
+		if got := f.audience(t, c.ID, tcBob); !got.Shared || got.TeamID != tc.team {
+			t.Errorf("team chat, link %s: %+v, want team %q", name, got, tc.team)
+		}
 	}
 }
 

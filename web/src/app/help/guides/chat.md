@@ -2114,7 +2114,7 @@ which of your memories it uses depends on who is there:
 | Only you can open it | All of them |
 | It is shared, but only you have written in it | All of them |
 | Others have written in it, and only your team can open it | Those you marked **Use in team chats** |
-| People outside your team can open it | None |
+| People outside your team can open it, including through a public link | None |
 
 A shared chat inside a project your team shares, or inside someone else's
 project, counts as one others have written in. So does a chat that was handed to

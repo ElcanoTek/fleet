@@ -517,7 +517,8 @@ func (s *fakeChatStore) ListMemories(context.Context, string) ([]store.Memory, e
 }
 
 // ChatAudienceFor mirrors the store's rule from the fake's conversations and
-// users; a team's id is its name with an "id-" prefix.
+// users; a team's id is its name with an "id-" prefix. A ShareToken stands for
+// a live public link (the store also drops an expired one).
 func (s *fakeChatStore) ChatAudienceFor(_ context.Context, convID, sender string) (store.ChatAudience, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -528,9 +529,9 @@ func (s *fakeChatStore) ChatAudienceFor(_ context.Context, convID, sender string
 	if c == nil {
 		return store.ChatAudience{}, store.ErrConversationNotFound
 	}
-	a := store.ChatAudience{Shared: c.Multiplayer || c.TeamVisible, OutsideInput: s.outsideInput[convID]}
+	a := store.ChatAudience{Shared: c.Multiplayer || c.TeamVisible || c.ShareToken != "", OutsideInput: s.outsideInput[convID]}
 	team := ""
-	if u := s.users[strings.ToLower(sender)]; u != nil && c.TeamVisible {
+	if u := s.users[strings.ToLower(sender)]; u != nil && c.TeamVisible && c.ShareToken == "" {
 		team = u.TeamID
 	}
 	for _, email := range append([]string{c.UserEmail}, c.MultiplayerParticipants...) {
