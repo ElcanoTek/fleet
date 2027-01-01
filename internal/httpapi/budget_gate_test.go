@@ -403,6 +403,29 @@ func TestBudget_SendNowRunsItsMessageFirst(t *testing.T) {
 	}
 }
 
+// pauseDrain waits for the chat's drain to end and takes its place, so nothing
+// claims from the chat's queue until resume is called.
+func pauseDrain(t *testing.T, s *Server, convID string) (resume func()) {
+	t.Helper()
+	waitFor(t, "the drain to end", func() bool {
+		s.inflightMu.Lock()
+		defer s.inflightMu.Unlock()
+		if s.queueDrains[convID] != nil {
+			return false
+		}
+		if s.queueDrains == nil {
+			s.queueDrains = make(map[string]*queueDrain)
+		}
+		s.queueDrains[convID] = &queueDrain{}
+		return true
+	})
+	return func() {
+		s.inflightMu.Lock()
+		defer s.inflightMu.Unlock()
+		delete(s.queueDrains, convID)
+	}
+}
+
 // A chat released by a process that stopped before it started the queue is
 // started by the next pass, also after a restart put the rows back. An
 // ordinary queued message is not: a restart leaves those for the person
@@ -418,6 +441,9 @@ func TestBudget_AReleaseThatWasNeverStartedGoesOn(t *testing.T) {
 		ClientInputID: "plain", Message: "ordinary", Attachments: "[]", Mode: store.InputModeQueued}); err != nil {
 		t.Fatal(err)
 	}
+	// Holding the message re-kicks the chat's drain. One that comes after the
+	// release below would run the message before this test can lose its claim.
+	resume := pauseDrain(t, s, conv)
 	g.open(budgetAlice)
 	if n, err := st.ReleaseBudgetHold(t.Context(), budgetAlice, conv); err != nil || n != 1 {
 		t.Fatalf("release = %d, %v", n, err)
@@ -428,6 +454,7 @@ func TestBudget_AReleaseThatWasNeverStartedGoesOn(t *testing.T) {
 	if _, _, _, err := st.RecoverInputQueue(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	resume()
 	eng.release <- struct{}{}
 	s.KickQueuedChatScheduleTurns(context.Background())
 	waitFor(t, "the released message to run", func() bool {
