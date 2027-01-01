@@ -131,6 +131,9 @@ func TestFromHTML_AnotherMailCanBeRecognised(t *testing.T) {
 func TestFromHTML_LargeMailsAreRead(t *testing.T) {
 	t.Parallel()
 	const n = 200_000
+	// Each takes well under a second, but several under -race on a busy runner.
+	// Work that grows with the square of these sizes takes minutes.
+	const limit = 30 * time.Second
 	for name, body := range map[string]string{
 		"open tags":        strings.Repeat("<b>", n),
 		"open lists":       strings.Repeat("<ul><li>x", n/4),
@@ -142,7 +145,7 @@ func TestFromHTML_LargeMailsAreRead(t *testing.T) {
 	} {
 		start := time.Now()
 		text, _ := FromHTML(body)
-		if took := time.Since(start); took > 5*time.Second || len(text) > 4*len(body) {
+		if took := time.Since(start); took > limit || len(text) > 4*len(body) {
 			t.Errorf("%s: %v for %d bytes, text of %d", name, took, len(body), len(text))
 		}
 	}
