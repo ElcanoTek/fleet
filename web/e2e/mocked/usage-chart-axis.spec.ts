@@ -120,7 +120,9 @@ async function chartGeometry(chart: Locator) {
         text: t.textContent ?? "",
         box: box(t),
       })),
-      columns: [...svg.querySelectorAll<SVGRectElement>("rect.usage-bar-fill")].map((r) => box(r).x),
+      // The attribute, not getBBox: Chromium 161 reports x = 0 for the box of a
+      // column with no height (a value of 0).
+      columns: [...svg.querySelectorAll<SVGRectElement>("rect.usage-bar-fill")].map((r) => r.x.baseVal.value),
     };
   });
 }

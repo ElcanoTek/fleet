@@ -131,6 +131,12 @@ describe("AccountMenu", () => {
   });
 
   it("System clears the stored preference and follows the OS", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(prefers-color-scheme: dark)",
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
     render(<AccountMenu email="sam@elcanotek.com" appName="Fleet" onSignOut={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: /account menu/i }));
     fireEvent.click(screen.getByRole("button", { name: "Dark" }));
@@ -139,8 +145,7 @@ describe("AccountMenu", () => {
     fireEvent.click(systemButton);
     expect(window.localStorage.getItem("chat-theme-preference")).toBeNull();
     expect(systemButton).toHaveAttribute("aria-pressed", "true");
-    // jsdom has no matchMedia by default → the hook's documented fallback is
-    // dark; the load-bearing assertions are the cleared key + active segment.
+    // The OS asks for dark (stubbed above).
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
   });
 
