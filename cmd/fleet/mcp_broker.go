@@ -775,11 +775,12 @@ func describeTools(client *mcp.Client) []mcpbroker.ToolDescriptor {
 	out := make([]mcpbroker.ToolDescriptor, 0, len(tools))
 	for _, st := range tools {
 		out = append(out, mcpbroker.ToolDescriptor{
-			Server:      st.ServerName,
-			Tool:        st.Tool.Name,
-			Description: st.Tool.Description,
-			InputSchema: st.Tool.InputSchema,
-			Critical:    st.Tool.Critical,
+			Server:        st.ServerName,
+			CatalogServer: st.CatalogServer,
+			Tool:          st.Tool.Name,
+			Description:   st.Tool.Description,
+			InputSchema:   st.Tool.InputSchema,
+			Critical:      st.Tool.Critical,
 		})
 	}
 	return out
