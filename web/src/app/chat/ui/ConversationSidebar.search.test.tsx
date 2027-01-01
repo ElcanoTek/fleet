@@ -694,6 +694,10 @@ describe("ConversationSidebar — one list for all chats", () => {
     it("counts them under the heading, and the count leads to the first", async () => {
       // jsdom has no layout: the jump scrolls the row into view, then focuses it.
       Element.prototype.scrollIntoView = vi.fn();
+      // jsdom runs all animation frames off one setTimeout. An earlier case's
+      // fake timers can take that one with them when they go, and no frame
+      // comes after that.
+      vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => window.setTimeout(() => cb(0), 0));
       await renderRail(unifiedLayout(), withRetention());
       const notice = screen.getByTestId("expiring-chats-notice");
       expect(notice.textContent).toContain("2 chats will be deleted soon.");
