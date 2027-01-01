@@ -210,10 +210,15 @@ func (s *Server) handleConversationShareWithTeam(w http.ResponseWriter, r *http.
 		writeInternalError(w, r, err)
 		return
 	}
-	// Sharing can take access away too: an unfiled chat shared with the
-	// owner's team stops admitting participants from other teams.
-	s.enforceMultiplayerRevocation(r.Context(), convID, &store.Conversation{UserEmail: user}, nil)
-	if !body.Visible {
+	if body.Visible {
+		// Sharing can take access away too: an unfiled Multiplayer chat shared
+		// with the owner's team stops admitting participants from other
+		// teams. Sharing keeps Multiplayer, so only they lose access: the
+		// chat is reconciled against its stored roster, not treated as
+		// unshared.
+		s.reconcileMultiplayerAccess(r.Context(), convID)
+	} else {
+		s.enforceMultiplayerRevocation(r.Context(), convID, &store.Conversation{UserEmail: user}, nil)
 		countCtx, cancel := context.WithTimeout(r.Context(), unshareCountTimeout)
 		var cerr error
 		outs, _, cerr = s.ownerOutputs(countCtx, convID)
@@ -488,7 +493,6 @@ func (s *Server) enforceMultiplayerRevocation(ctx context.Context, convID string
 	s.multiplayerEpochs[convID]++
 	entry, ok := s.inflight[convID]
 	s.inflightMu.Unlock()
-	s.sessionApprovals.ForgetUnauthorizedUsers(convID, ownerEmail, allowed)
 	for _, sender := range s.executingApprovals.cancelUnauthorized(convID, ownerEmail, allowed, &s.approvalStops) {
 		revokedCandidates[sender] = true
 	}
@@ -504,10 +508,15 @@ func (s *Server) enforceMultiplayerRevocation(ctx context.Context, convID string
 			}
 		}
 	}
-	if s.store == nil {
-		return
+	if s.store != nil {
+		s.revokeMultiplayerStoreItems(qctx, convID, ownerKey, allowed, revokedCandidates)
 	}
-	s.revokeMultiplayerStoreItems(qctx, convID, ownerKey, allowed, revokedCandidates)
+	// Chat-wide decisions: reconciled against the stored state, and those
+	// of the people this found without access forgotten whatever it reads.
+	s.revokeChatWideDecisions(ctx, chatAccessChange{
+		Chats: []string{convID},
+		Lost:  map[string][]string{convID: lostAccess(revokedCandidates, allowed)},
+	})
 }
 
 func (s *Server) buildMultiplayerAllowedSet(qctx context.Context, convID string, conv *store.Conversation, roster []string) (ownerEmail, ownerKey string, allowed, revokedCandidates map[string]bool) {
@@ -657,42 +666,63 @@ func (s *Server) reconcileAllMultiplayerAccess(ctx context.Context, extraConvIDs
 	for _, id := range s.executingApprovals.convIDs() {
 		add(id)
 	}
+	// A chat-wide decision outlives the turn and card that made it.
+	for _, id := range s.sessionApprovals.ConvIDs() {
+		add(id)
+	}
 	for _, id := range s.activeMultiplayerAndPendingConvIDsBestEffort(ctx) {
 		add(id)
 	}
 	if len(convIDs) == 0 || s.store == nil {
 		return
 	}
+	for _, convID := range convIDs {
+		s.reconcileMultiplayerAccess(ctx, convID)
+	}
+}
+
+// reconcileMultiplayerAccess takes from convID's running work, cards,
+// queued inputs, schedules, streams and chat-wide decisions whatever belongs
+// to someone its stored owner, Multiplayer state and roster no longer admit
+// (enforceMultiplayerRevocation).
+func (s *Server) reconcileMultiplayerAccess(ctx context.Context, convID string) {
+	if s.store == nil {
+		return
+	}
 	getter, _ := s.store.(interface {
 		GetConversationOwnerAndMultiplayer(context.Context, string) (*store.Conversation, error)
 	})
-	for _, convID := range convIDs {
-		// Only a chat the lookup finds gone (nil, nil) is treated as gone:
-		// enforceMultiplayerRevocation then cancels everything in it. A failed
-		// lookup (a database error, or the caller's request ended and took ctx
-		// with it) leaves the chat as it is, or a failure would cancel every
-		// patrol, approval, queued input and turn in someone else's chat.
-		var conv *store.Conversation
-		if getter != nil {
-			var err error
-			if conv, err = getter.GetConversationOwnerAndMultiplayer(ctx, convID); err != nil {
-				logging.From(ctx).Warn("multiplayer reconcile: owner lookup failed; chat left as it is", "conv_id", safe.LogSafe(convID), "err", safe.LogSafe(err.Error()))
-				continue
-			}
+	// Only a chat the lookup finds gone (nil, nil) is treated as gone:
+	// enforceMultiplayerRevocation then cancels everything in it. A failed
+	// lookup (a database error, or the caller's request ended and took ctx
+	// with it) leaves the chat as it is, or a failure would cancel every
+	// patrol, approval, queued input and turn in someone else's chat.
+	var conv *store.Conversation
+	if getter != nil {
+		var err error
+		if conv, err = getter.GetConversationOwnerAndMultiplayer(ctx, convID); err != nil {
+			logging.From(ctx).Warn("multiplayer reconcile: owner lookup failed; chat left as it is", "conv_id", safe.LogSafe(convID), "err", safe.LogSafe(err.Error()))
+			// Chat-wide decisions are still checked: forgetting one
+			// costs only a card.
+			s.revokeChatWideDecisions(ctx, chatAccessChange{Chats: []string{convID}})
+			return
 		}
-		var roster []string
-		if conv != nil && conv.Multiplayer {
-			var err error
-			// Any error here, even "not found" (the chat went, or changed
-			// owner, between the two lookups), leaves the chat as it is: a
-			// chat that is gone is found gone by the owner lookup next time.
-			if roster, err = s.store.ListMultiplayerRoster(ctx, conv.UserEmail, convID); err != nil {
-				logging.From(ctx).Warn("multiplayer reconcile: roster lookup failed; chat left as it is", "conv_id", safe.LogSafe(convID), "err", safe.LogSafe(err.Error()))
-				continue
-			}
-		}
-		s.enforceMultiplayerRevocation(ctx, convID, conv, roster)
 	}
+	var roster []string
+	if conv != nil && conv.Multiplayer {
+		var err error
+		// Any error here, even "not found" (the chat went, or changed
+		// owner, between the two lookups), leaves the chat as it is: a
+		// chat that is gone is found gone by the owner lookup next time.
+		if roster, err = s.store.ListMultiplayerRoster(ctx, conv.UserEmail, convID); err != nil {
+			logging.From(ctx).Warn("multiplayer reconcile: roster lookup failed; chat left as it is", "conv_id", safe.LogSafe(convID), "err", safe.LogSafe(err.Error()))
+			// Chat-wide decisions are still checked: forgetting one
+			// costs only a card.
+			s.revokeChatWideDecisions(ctx, chatAccessChange{Chats: []string{convID}})
+			return
+		}
+	}
+	s.enforceMultiplayerRevocation(ctx, convID, conv, roster)
 }
 
 // unshareCountTimeout bounds the best-effort count an unshare reports after

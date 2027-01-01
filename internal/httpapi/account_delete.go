@@ -287,16 +287,9 @@ func (s *Server) sweepDeletedAccounts(ctx context.Context) {
 		}
 	}
 	s.removeOrphanParticipantStashes(ctx, stashes, liveDigests, live)
-	emails, err = s.accountEmails(ctx)
-	if err != nil {
-		logging.From(ctx).Error("maintenance: listing accounts failed", "err", err)
-		return
-	}
-	liveEmails := make(map[string]bool, len(emails))
-	for _, e := range emails {
-		liveEmails[e] = true
-	}
-	s.sessionApprovals.ForgetUsersExcept(liveEmails)
+	// The in-memory approve/deny-for-this-chat decisions of accounts deleted
+	// outside this process: checked against the accounts there are now.
+	s.reconcileEveryChatWideDecision(ctx)
 }
 
 // heldTreesPerPass bounds how many trees held by account deletions one

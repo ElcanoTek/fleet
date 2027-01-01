@@ -284,6 +284,11 @@ func (s *Server) sweepRetention(ctx context.Context) {
 		logging.From(ctx).Info("post-turn sweep: done", "expired", expired, "evicted", evicted)
 		s.sweepOrphanPrivateWorkspaceStashes(ctx, false)
 	}
+	// Chat-wide decisions in a chat the sweep just moved to the recycle bin
+	// or deleted, or of an account another process (the CLI) demoted,
+	// disabled or deleted, go: every chat holding one is checked against the
+	// stored state (revokeChatWideDecisions).
+	s.reconcileEveryChatWideDecision(ctx)
 	if purged, err := s.store.PurgeTerminalInputs(ctx,
 		time.Duration(s.cfg.InputQueueRetentionDays)*24*time.Hour); err != nil {
 		logging.From(ctx).Error("post-turn input-queue purge error", "err", err)

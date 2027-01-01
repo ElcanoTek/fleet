@@ -85,6 +85,12 @@ type approvalStager struct {
 	// sessionRegistry holds per-conversation pre-approvals (#300). nil disables
 	// batch approval (every call stages a card, the prior behavior).
 	sessionRegistry *SessionApprovalRegistry
+	// mayUseChatWideApproval reports whether the person may still decide in
+	// the chat (Server.mayUseChatWideApproval) before one of their "approve
+	// for this chat" decisions approves a call: an account another process
+	// demoted or disabled keeps its decisions in memory until the maintenance
+	// pass. nil checks nothing (tests, promote_task's stager).
+	mayUseChatWideApproval func(context.Context) bool
 	// globalTimeoutSeconds is the server-wide approval default-deny window
 	// (config.ApprovalTimeoutSeconds / FLEET_APPROVAL_TIMEOUT_SECONDS). It is
 	// the lowest-priority layer of the resolution chain (#225).
@@ -1158,7 +1164,8 @@ func (a *approvalStager) tryPreResolveSession(toolName, rawInput string) (string
 	// The owner's "approve for the rest of the chat" covers their own
 	// turns, not an administrator's message or its resumes (denies above
 	// still apply).
-	if !a.adminTurn() && sessionApprovalAllowedForCall(toolName, rawInput, a.isAutonomous()) {
+	if !a.adminTurn() && sessionApprovalAllowedForCall(toolName, rawInput, a.isAutonomous()) &&
+		(a.mayUseChatWideApproval == nil || a.mayUseChatWideApproval(a.ctx)) {
 		a.emitUserScoped("tool.auto_resolved", map[string]any{
 			"tool":    toolName,
 			"mode":    p.Mode,
@@ -2406,11 +2413,10 @@ func (s *Server) accountMayDecide(ctx context.Context, user string) (bool, error
 }
 
 // registerSessionPolicyChecked records p for user in convID through claim if
-// user is, at this moment, the chat's owner or one of its active Multiplayer
-// participants (getOwnedOrMultiplayerConversation: not deleted, and for a
-// participant not archived and not locked down) whose account may decide
-// (accountMayDecide: enabled, not a viewer), and no revocation has covered
-// them since the click, and reports whether it did.
+// user may decide in the chat at this moment (mayDecideInChat: its owner or
+// an active Multiplayer participant, whose account is enabled and not a
+// viewer), and no revocation has covered them since the click, and reports
+// whether it did.
 //
 // The current state alone cannot say the second part: access taken away
 // and given back while the call ran (a participant removed and re-added,
@@ -2418,7 +2424,7 @@ func (s *Server) accountMayDecide(ctx context.Context, user string) (bool, error
 // access revoked and granted again) reads as unchanged by the time the call
 // ends. The claim, taken before the click's own access check, can: every
 // revocation forgets the decisions of the people it removes
-// (SessionApprovalRegistry.Forget*), and that forget revokes their pending
+// (revokeChatWideDecisions), and that forget revokes their pending
 // claims too, so RegisterClaimed refuses a decision some revocation since
 // the click covered. A missing claim records nothing.
 //
@@ -2440,14 +2446,8 @@ func (s *Server) registerSessionPolicyChecked(ctx context.Context, claim *Sessio
 	s.inflightMu.Lock()
 	mpEpoch, ownerEpoch, removalSeen := s.multiplayerEpochs[convID], s.ownershipEpochs[convID], s.removalSeq
 	s.inflightMu.Unlock()
-	conv, err := s.getOwnedOrMultiplayerConversation(ctx, user, convID)
-	if err != nil {
-		return false, err
-	}
-	if conv == nil {
-		return false, nil
-	}
-	if ok, err := s.accountMayDecide(ctx, user); err != nil || !ok {
+	conv, err := s.chatUserMayDecideIn(ctx, user, convID)
+	if err != nil || conv == nil {
 		return false, err
 	}
 	if s.beforeSessionPolicyRegister != nil {

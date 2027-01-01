@@ -2,13 +2,13 @@ package httpapi
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 
 	"github.com/ElcanoTek/fleet/internal/approvalglob"
-	"github.com/ElcanoTek/fleet/internal/identity"
 	"github.com/ElcanoTek/fleet/internal/pgtext"
 	"github.com/ElcanoTek/fleet/internal/tools"
 )
@@ -29,7 +29,8 @@ type SessionApprovalPolicy struct {
 //
 // A decision is often recorded long after the click that made it: an approved
 // call records its "for this chat" choice only when the call ends. Every
-// Forget* drops the decisions recorded so far AND marks the decisions still
+// Forget* (which revokeChatWideDecisions, the one place access changes
+// revoke decisions, calls) drops the decisions recorded so far AND marks the decisions still
 // in flight (pending, see Claim) that it would have dropped, so a decision
 // the click made before a revocation is never recorded after it, whatever
 // access the person has regained by the time the call ends.
@@ -155,57 +156,6 @@ func (r *SessionApprovalRegistry) Forget(convID string) {
 	r.revokePendingLocked(func(c *SessionDecisionClaim) bool { return c.convID == convID })
 }
 
-// ForgetUnauthorizedUsers drops every pre-decision recorded for convID whose
-// userEmail is neither the conversation owner nor in allowed. Nil-safe.
-func (r *SessionApprovalRegistry) ForgetUnauthorizedUsers(convID, ownerEmail string, allowed map[string]bool) {
-	if r == nil || convID == "" {
-		return
-	}
-	prefix := convID + "\x00"
-	ownerKey := pgtext.EmailKey(ownerEmail)
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.revokePendingLocked(func(c *SessionDecisionClaim) bool {
-		return c.convID == convID && c.userKey != "" && c.userKey != ownerKey && !allowed[c.userKey]
-	})
-	for k := range r.entries {
-		if !strings.HasPrefix(k, prefix) {
-			continue
-		}
-		rest := strings.TrimPrefix(k, prefix)
-		idx := strings.IndexByte(rest, '\x00')
-		if idx < 0 {
-			continue
-		}
-		userKey := rest[:idx]
-		if userKey == "" || userKey == ownerKey || allowed[userKey] {
-			continue
-		}
-		delete(r.entries, k)
-	}
-}
-
-// ForgetUsersExcept drops every pre-decision recorded for an email that is
-// not in accounts (each identity.NormalizeEmail'd; a key's email is compared
-// through the same function): what the accounts deleted outside this process
-// left in it. Nil-safe.
-func (r *SessionApprovalRegistry) ForgetUsersExcept(accounts map[string]bool) {
-	if r == nil {
-		return
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.revokePendingLocked(func(c *SessionDecisionClaim) bool {
-		return c.userKey != "" && !accounts[identity.NormalizeEmail(c.userKey)]
-	})
-	for k := range r.entries {
-		parts := strings.SplitN(k, "\x00", 3)
-		if len(parts) == 3 && parts[1] != "" && !accounts[identity.NormalizeEmail(parts[1])] {
-			delete(r.entries, k)
-		}
-	}
-}
-
 // ForgetUser drops every pre-decision recorded for userEmail across all
 // conversations. Nil-safe.
 func (r *SessionApprovalRegistry) ForgetUser(userEmail string) {
@@ -225,6 +175,96 @@ func (r *SessionApprovalRegistry) ForgetUser(userEmail string) {
 			delete(r.entries, k)
 		}
 	}
+}
+
+// ForgetUserIn drops userEmail's pre-decisions in convID, recorded or in
+// flight. Nil-safe.
+func (r *SessionApprovalRegistry) ForgetUserIn(convID, userEmail string) {
+	if r == nil || convID == "" {
+		return
+	}
+	userKey := pgtext.EmailKey(userEmail)
+	if userKey == "" {
+		return
+	}
+	prefix := convID + "\x00" + userKey + "\x00"
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.revokePendingLocked(func(c *SessionDecisionClaim) bool { return c.convID == convID && c.userKey == userKey })
+	for k := range r.entries {
+		if strings.HasPrefix(k, prefix) {
+			delete(r.entries, k)
+		}
+	}
+}
+
+// Holders lists the people (pgtext.EmailKey) holding a pre-decision in
+// convID, recorded or in flight (a pending claim not yet revoked), sorted.
+// User-agnostic entries (no person) are not listed. Nil-safe.
+func (r *SessionApprovalRegistry) Holders(convID string) []string {
+	if r == nil || convID == "" {
+		return nil
+	}
+	prefix := convID + "\x00"
+	seen := map[string]bool{}
+	r.mu.Lock()
+	for k := range r.entries {
+		if rest, ok := strings.CutPrefix(k, prefix); ok {
+			if user, _, ok := strings.Cut(rest, "\x00"); ok && user != "" {
+				seen[user] = true
+			}
+		}
+	}
+	for c := range r.pending {
+		if c.convID == convID && c.userKey != "" && !c.revoked {
+			seen[c.userKey] = true
+		}
+	}
+	r.mu.Unlock()
+	return sortedKeys(seen)
+}
+
+// ConvIDs lists the chats holding a pre-decision of anyone, recorded or in
+// flight, sorted; with users given, only the chats where one of them holds
+// one. Nil-safe.
+func (r *SessionApprovalRegistry) ConvIDs(users ...string) []string {
+	if r == nil {
+		return nil
+	}
+	only := map[string]bool{}
+	for _, u := range users {
+		if k := pgtext.EmailKey(u); k != "" {
+			only[k] = true
+		}
+	}
+	if len(users) > 0 && len(only) == 0 {
+		return nil
+	}
+	want := func(userKey string) bool { return len(only) == 0 || only[userKey] }
+	seen := map[string]bool{}
+	r.mu.Lock()
+	for k := range r.entries {
+		parts := strings.SplitN(k, "\x00", 3)
+		if len(parts) == 3 && parts[0] != "" && want(parts[1]) {
+			seen[parts[0]] = true
+		}
+	}
+	for c := range r.pending {
+		if c.convID != "" && !c.revoked && want(c.userKey) {
+			seen[c.convID] = true
+		}
+	}
+	r.mu.Unlock()
+	return sortedKeys(seen)
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // Match returns the first policy covering (convID, toolName, rawInput), or

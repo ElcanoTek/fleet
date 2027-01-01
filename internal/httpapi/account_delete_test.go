@@ -416,6 +416,12 @@ func TestMaintenanceSweepsDeletedAccounts(t *testing.T) {
 	att := t.TempDir()
 	s.cfg.EmailAttachmentDir = att
 	ctx := context.Background()
+	// The live account's chat: a decision is kept only where its holder may
+	// still decide (revokeChatWideDecisions).
+	chat, err := s.concreteStore(t).CreateConversation(ctx, "live@x.com", "t", "victoria", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var dirs []string
 	for _, e := range []string{"live@x.com", "gone@x.com"} {
 		for _, d := range []string{
@@ -427,7 +433,7 @@ func TestMaintenanceSweepsDeletedAccounts(t *testing.T) {
 			}
 			dirs = append(dirs, d)
 		}
-		s.sessionApprovals.RegisterForUser("conv-1", e, "run_python", SessionApprovalPolicy{Mode: "approve"})
+		s.sessionApprovals.RegisterForUser(chat.ID, e, "run_python", SessionApprovalPolicy{Mode: "approve"})
 	}
 	// A row an account deleted before deletion reached its table left behind
 	// (no account writes one for an address without an account any more).
@@ -447,10 +453,10 @@ func TestMaintenanceSweepsDeletedAccounts(t *testing.T) {
 			t.Errorf("%s of an address with no account survived (err %v)", d, err)
 		}
 	}
-	if _, ok := s.sessionApprovals.MatchForUser("conv-1", "live@x.com", "run_python", "{}"); !ok {
+	if _, ok := s.sessionApprovals.MatchForUser(chat.ID, "live@x.com", "run_python", "{}"); !ok {
 		t.Error("the live account's approval was dropped")
 	}
-	if _, ok := s.sessionApprovals.MatchForUser("conv-1", "gone@x.com", "run_python", "{}"); ok {
+	if _, ok := s.sessionApprovals.MatchForUser(chat.ID, "gone@x.com", "run_python", "{}"); ok {
 		t.Error("the approval of an address with no account survived")
 	}
 	if subs, _ := s.concreteStore(t).ListPushSubscriptions(ctx, "gone@x.com"); len(subs) != 0 {
@@ -477,15 +483,22 @@ func TestMaintenanceKeepsAnAccountCreatedDuringTheSweep(t *testing.T) {
 	}
 	freshUpload := filepath.Join(uploads, "fresh-tok")
 	freshStash := filepath.Join(stash, "notes.txt")
+	var chatID string
 	s.afterAccountSnapshot = func() {
 		seedUser(t, s.concreteStore(t), "back@x.com")
+		chat, err := s.concreteStore(t).CreateConversation(ctx, "back@x.com", "t", "victoria", "", false)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		chatID = chat.ID
 		if err := os.MkdirAll(freshUpload, 0o700); err != nil {
 			t.Error(err)
 		}
 		if err := os.WriteFile(freshStash, []byte("x"), 0o600); err != nil {
 			t.Error(err)
 		}
-		s.sessionApprovals.RegisterForUser("conv-1", "back@x.com", "run_python", SessionApprovalPolicy{Mode: "approve"})
+		s.sessionApprovals.RegisterForUser(chatID, "back@x.com", "run_python", SessionApprovalPolicy{Mode: "approve"})
 	}
 	s.sweepDeletedAccounts(ctx)
 	for _, f := range []string{freshUpload, freshStash} {
@@ -493,7 +506,7 @@ func TestMaintenanceKeepsAnAccountCreatedDuringTheSweep(t *testing.T) {
 			t.Errorf("%s of the account created during the sweep was removed: %v", f, err)
 		}
 	}
-	if _, ok := s.sessionApprovals.MatchForUser("conv-1", "back@x.com", "run_python", "{}"); !ok {
+	if _, ok := s.sessionApprovals.MatchForUser(chatID, "back@x.com", "run_python", "{}"); !ok {
 		t.Error("the approval of the account created during the sweep was dropped")
 	}
 }

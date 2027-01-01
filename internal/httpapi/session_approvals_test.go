@@ -170,12 +170,7 @@ func TestSessionApprovalRegistry_ForgetRevokesPendingClaims(t *testing.T) {
 	}{
 		{"Forget", func(r *SessionApprovalRegistry) { r.Forget("conv-a") }, []string{"conv-a/owner@e.com", "conv-a/p@e.com"}},
 		{"ForgetUser", func(r *SessionApprovalRegistry) { r.ForgetUser("P@e.com") }, []string{"conv-a/p@e.com", "conv-b/p@e.com"}},
-		{"ForgetUnauthorizedUsers", func(r *SessionApprovalRegistry) {
-			r.ForgetUnauthorizedUsers("conv-a", "owner@e.com", map[string]bool{})
-		}, []string{"conv-a/p@e.com"}},
-		{"ForgetUsersExcept", func(r *SessionApprovalRegistry) {
-			r.ForgetUsersExcept(map[string]bool{"owner@e.com": true})
-		}, []string{"conv-a/p@e.com", "conv-b/p@e.com"}},
+		{"ForgetUserIn", func(r *SessionApprovalRegistry) { r.ForgetUserIn("conv-a", "P@e.com") }, []string{"conv-a/p@e.com"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := NewSessionApprovalRegistry()
@@ -192,6 +187,34 @@ func TestSessionApprovalRegistry_ForgetRevokesPendingClaims(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Holders and ConvIDs list who holds a decision where, recorded or in
+// flight; a revoked claim holds nothing.
+func TestSessionApprovalRegistry_ListsHolders(t *testing.T) {
+	t.Parallel()
+
+	r := NewSessionApprovalRegistry()
+	r.RegisterForUser("conv-a", "Owner@e.com", "mcp_t", SessionApprovalPolicy{Mode: "approve"})
+	_ = r.Claim("conv-a", "p@e.com")
+	_ = r.Claim("conv-b", "p@e.com")
+	_ = r.Claim("conv-c", "q@e.com")
+	r.ForgetUserIn("conv-c", "q@e.com")
+	if got, want := r.Holders("conv-a"), []string{"owner@e.com", "p@e.com"}; !slices.Equal(got, want) {
+		t.Errorf("Holders(conv-a) = %v, want %v", got, want)
+	}
+	if got := r.Holders("conv-c"); len(got) != 0 {
+		t.Errorf("Holders(conv-c) = %v, want none: its only claim was revoked", got)
+	}
+	if got, want := r.ConvIDs(), []string{"conv-a", "conv-b"}; !slices.Equal(got, want) {
+		t.Errorf("ConvIDs() = %v, want %v", got, want)
+	}
+	if got, want := r.ConvIDs("P@e.com"), []string{"conv-a", "conv-b"}; !slices.Equal(got, want) {
+		t.Errorf("ConvIDs(p) = %v, want %v", got, want)
+	}
+	if got := r.ConvIDs("nobody@e.com"); len(got) != 0 {
+		t.Errorf("ConvIDs(nobody) = %v, want none", got)
 	}
 }
 

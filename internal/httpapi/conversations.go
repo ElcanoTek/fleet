@@ -264,7 +264,7 @@ func (s *Server) listOrCreateConversations(w http.ResponseWriter, r *http.Reques
 			cleanupCtx := context.WithoutCancel(r.Context())
 			s.reconcileAllMultiplayerAccess(cleanupCtx, priorIDs...)
 			s.sweepOrphanPrivateWorkspaceStashes(cleanupCtx, false)
-			s.forgetSessionApprovals(deleted)
+			s.revokeChatWideDecisions(cleanupCtx, chatAccessChange{Gone: deleted})
 			writeJSON(w, r, map[string]any{"deleted": len(deleted)})
 		case len(req.ConversationIDs) > 0:
 			// Targeted bulk delete by explicit ID list.
@@ -301,11 +301,11 @@ func (s *Server) listOrCreateConversations(w http.ResponseWriter, r *http.Reques
 			// (#213). The filter-based bulk paths (DeleteAllMatching /
 			// DeleteAllUnpinned) leave theirs to the pool's idle reaper.
 			cleanupCtx := context.WithoutCancel(r.Context())
+			s.revokeChatWideDecisions(cleanupCtx, chatAccessChange{Gone: req.ConversationIDs})
 			for _, cid := range req.ConversationIDs {
 				s.enforceMultiplayerRevocation(cleanupCtx, cid, &store.Conversation{UserEmail: user}, nil)
 				s.removeConversationPrivateStash(cid)
 				s.releasePersistentSandbox(cid)
-				s.sessionApprovals.Forget(cid)
 			}
 			writeJSON(w, r, map[string]any{"deleted": n})
 		default:
@@ -326,7 +326,7 @@ func (s *Server) listOrCreateConversations(w http.ResponseWriter, r *http.Reques
 			cleanupCtx := context.WithoutCancel(r.Context())
 			s.reconcileAllMultiplayerAccess(cleanupCtx, priorIDs...)
 			s.sweepOrphanPrivateWorkspaceStashes(cleanupCtx, false)
-			s.forgetSessionApprovals(deleted)
+			s.revokeChatWideDecisions(cleanupCtx, chatAccessChange{Gone: deleted})
 			writeJSON(w, r, map[string]any{"deleted": len(deleted)})
 		}
 	case http.MethodPost:
@@ -803,14 +803,4 @@ func (s *Server) conversationApprovalRoute(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.handleApproval(w, r, id, subArg)
-}
-
-// forgetSessionApprovals forgets the approve/deny-for-this-chat decisions of
-// every deleted chat, and those a running call would still record
-// (SessionApprovalRegistry.Forget), so a chat an administrator later
-// restores from the recycle bin brings none back.
-func (s *Server) forgetSessionApprovals(convIDs []string) {
-	for _, id := range convIDs {
-		s.sessionApprovals.Forget(id)
-	}
 }
