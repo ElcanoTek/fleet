@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup as cleanupRender, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import GenerativeCard, { resetPendingHolds } from "./GenerativeCard";
-import { parseCardSpec, type CardSpec } from "./model";
+import { noteRetryHold, parseCardSpec, RESEND_EVENT, type CardSpec, type ResendDetail } from "./model";
 
 // "Edit and resend" on a card answer with a password field, changing only the
 // password. The server stores every answer to this card with the password
@@ -480,10 +480,12 @@ describe("the input_id of a card answer", () => {
     expect(onSubmit.mock.calls[1][5]?.inputId).not.toBe(inputId);
   });
 
-  // Unlocked while nothing has said whether it ran: sending the very same
-  // answer again is that send's resend, under its id, so the server answers
-  // with it if it did arrive.
-  it("is reused for the very same answer sent again after Unlock", async () => {
+  // F-268 (agy on c9c2ee53, P1 GenerativeCard.tsx:670): Unlock stops the
+  // server watch, so nothing would ever say the send settled and the id
+  // stayed remembered. Once that send ran, the server answered the same
+  // answer sent again with it (state "completed") and ran nothing: the new
+  // send was dropped without a word. Unlock forgets the id.
+  it("is new for the very same answer sent again after Unlock", async () => {
     const user = userEvent.setup();
     const { inputId, onSubmit } = await resendNewPassword();
     await user.click(screen.getByRole("button", { name: "Unlock" }));
@@ -492,8 +494,117 @@ describe("the input_id of a card answer", () => {
     await user.type(box, "hunter3");
     await user.click(screen.getByRole("button", { name: "Connect" }));
     expect(onSubmit).toHaveBeenCalledTimes(2);
-    expect(onSubmit.mock.calls[1][5]?.inputId).toBe(inputId);
+    expect(onSubmit.mock.calls[1][5]?.inputId).toBeTruthy();
+    expect(onSubmit.mock.calls[1][5]?.inputId).not.toBe(inputId);
   });
+
+});
+
+// F-268 rework (agy on 523fda49): every other way a hold ends without its
+// send settling kept the id too. The card keeps no id past its send.
+describe("a card send's input_id after its hold ended unsettled", () => {
+  const named = spec({
+    title: "Name",
+    components: [{ type: "text_input", id: "name", label: "Name" }],
+    actions: [{ id: "go", label: "Save" }],
+  });
+  const nameAnswer = (name: string, messageId: number) => ({ cardId: "nm", actionId: "go", values: { name }, messageId });
+
+  // Edits the answer to "bob" and sends it while a turn is running: the chat
+  // queues it, and the card holds it.
+  async function sendBob(user: ReturnType<typeof userEvent.setup>) {
+    const onSubmit = vi.fn<OnSubmit>(async (_m, _u, onHeld, _s, _model, card) => {
+      onHeld?.("conv1", card?.inputId ?? "");
+      return true;
+    });
+    const view = render(<GenerativeCard cardId="nm" spec={named} submission={nameAnswer("ann", 1)} onSubmit={onSubmit} />);
+    await user.click(screen.getByRole("button", { name: "Edit and resend" }));
+    await user.clear(screen.getByLabelText(/Name/));
+    await user.type(screen.getByLabelText(/Name/), "bob");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByTestId("genui-awaiting")).toBeTruthy();
+    const [message, , , , , card] = onSubmit.mock.calls[0];
+    return { view, onSubmit, message, inputId: card?.inputId ?? "" };
+  }
+
+  // F-268: a Retry (or Switch & retry) of the answer's failed turn first
+  // deletes that turn on the server, then hands the answer back to the
+  // card. Under the failed send's id, which the watch had not settled yet,
+  // the server answered with the deleted turn and ran nothing: the turn was
+  // gone with no replacement. A Retry always sends under a new id.
+  it("is new for a Retry of the same answer while its send is still followed", async () => {
+    const { onSubmit, message, inputId } = await sendBob(userEvent.setup());
+    const detail: ResendDetail = { cardId: "nm", actionId: "go", message };
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(RESEND_EVENT, { detail }));
+      await detail.done;
+    });
+    expect(detail.handled).toBe(true);
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+    expect(onSubmit.mock.calls[1][0]).toBe(message);
+    expect(onSubmit.mock.calls[1][5]?.inputId).toBeTruthy();
+    expect(onSubmit.mock.calls[1][5]?.inputId).not.toBe(inputId);
+  });
+
+  // P2: a Retry sent while the card was scrolled off screen, taken over when
+  // it mounts again; once that retry ran, Edit and resend of the same answer
+  // must run too.
+  it("is new for an Edit and resend after an off-screen Retry ran", async () => {
+    const user = userEvent.setup();
+    const { message, inputId } = await sendBob(user);
+    cleanupRender();
+    noteRetryHold("nm", { conv: "conv1", sid: "retry-1", actionId: "go", message });
+    let landed: (() => void) | undefined;
+    const onResumeHeld = vi.fn<OnResumeHeld>((...args) => {
+      landed = args[4];
+    });
+    const onSubmit = vi.fn<OnSubmit>(async () => true);
+    const view = render(<GenerativeCard cardId="nm" spec={named} submission={nameAnswer("ann", 1)} onSubmit={onSubmit} onResumeHeld={onResumeHeld} />);
+    expect(screen.getByTestId("genui-awaiting")).toBeTruthy();
+    await act(async () => landed?.());
+    view.rerender(<GenerativeCard cardId="nm" spec={named} submission={nameAnswer("bob", 2)} onSubmit={onSubmit} onResumeHeld={onResumeHeld} />);
+    expect(screen.queryByTestId("genui-awaiting")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Edit and resend" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0][0]).toBe(message);
+    expect(onSubmit.mock.calls[0][5]?.inputId).toBeTruthy();
+    expect(onSubmit.mock.calls[0][5]?.inputId).not.toBe(inputId);
+  });
+
+  // P1: a queued answer drains into the transcript before the watch says it
+  // ran; the card unlocks, and the same answer sent again must run.
+  it("is new for the same answer resent once the transcript shows it", async () => {
+    const user = userEvent.setup();
+    const { view, onSubmit, message, inputId } = await sendBob(user);
+    view.rerender(<GenerativeCard cardId="nm" spec={named} submission={nameAnswer("bob", 2)} onSubmit={onSubmit} />);
+    expect(screen.queryByTestId("genui-awaiting")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Edit and resend" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+    expect(onSubmit.mock.calls[1][0]).toBe(message);
+    expect(onSubmit.mock.calls[1][5]?.inputId).toBeTruthy();
+    expect(onSubmit.mock.calls[1][5]?.inputId).not.toBe(inputId);
+  });
+
+  // P2: another tab pressed Unlock (its storage event clears the hold here).
+  it("is new for the same answer resent after another tab unlocked it", async () => {
+    const user = userEvent.setup();
+    const { inputId, onSubmit } = await resendNewPassword();
+    window.localStorage.removeItem("fleet.genui.pending.pw");
+    act(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key: "fleet.genui.pending.pw" }));
+    });
+    expect(screen.queryByTestId("genui-awaiting")).toBeNull();
+    const box = screen.getByLabelText(/Password/);
+    await user.clear(box);
+    await user.type(box, "hunter3");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+    expect(onSubmit.mock.calls[1][5]?.inputId).toBeTruthy();
+    expect(onSubmit.mock.calls[1][5]?.inputId).not.toBe(inputId);
+  });
+
 });
 
 // agy on f28b2499, P2 GenerativeCard.tsx:566: a hold stored by the previous
@@ -518,6 +629,47 @@ describe("a landed hold the previous frontend stored", () => {
     expect(screen.getByTestId("genui-awaiting")).toBeTruthy();
     expect(onResumeHeld.mock.calls[0][5]).toBe(true);
     await act(async () => landed?.());
+    expect(screen.queryByTestId("genui-awaiting")).toBeNull();
+    expect(window.localStorage.getItem("fleet.genui.pending.pw")).toBeNull();
+  });
+});
+
+// F-268 (agy on c9c2ee53, P2 GenerativeCard.tsx:570): a hold the previous
+// frontend stored (no heldAs) on a card with no answer on screen yet. The
+// chat reports its send landed before the transcript shows the answer: the
+// card must stay held, not open as a blank form over an answer that ran.
+describe("a landed hold the previous frontend stored on an unanswered card", () => {
+  it("holds until the card shows an answer", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn<OnSubmit>(async (_m, _u, onHeld, _s, _model, card) => {
+      onHeld?.("conv1", card?.inputId ?? "");
+      return true;
+    });
+    render(<GenerativeCard cardId="pw" spec={portal} onSubmit={onSubmit} />);
+    await user.type(screen.getByLabelText(/User/), "ann");
+    await user.type(screen.getByLabelText(/Password/), "hunter2");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    expect(await screen.findByTestId("genui-awaiting")).toBeTruthy();
+    const hold = JSON.parse(window.localStorage.getItem("fleet.genui.pending.pw") ?? "null") as Record<string, unknown>;
+    delete hold.heldAs;
+    window.localStorage.setItem(
+      "fleet.genui.pending.pw",
+      JSON.stringify({ ...hold, send: "earlier-1", watch: { conv: "conv1", sid: "sub-old" } }),
+    );
+    cleanupRender();
+    resetPendingHolds();
+    let landed: (() => void) | undefined;
+    const onResumeHeld = vi.fn<OnResumeHeld>((...args) => {
+      landed = args[4];
+    });
+    const view = render(<GenerativeCard cardId="pw" spec={portal} onSubmit={() => {}} onResumeHeld={onResumeHeld} />);
+    expect(screen.getByTestId("genui-awaiting")).toBeTruthy();
+    await act(async () => landed?.());
+    // No answer on screen yet: still held, the form not open to a duplicate.
+    expect(screen.getByTestId("genui-awaiting")).toBeTruthy();
+    expect(window.localStorage.getItem("fleet.genui.pending.pw")).not.toBeNull();
+    // The transcript shows the answer: the hold is spent.
+    view.rerender(<GenerativeCard cardId="pw" spec={portal} submission={answer(1)} onSubmit={() => {}} onResumeHeld={onResumeHeld} />);
     expect(screen.queryByTestId("genui-awaiting")).toBeNull();
     expect(window.localStorage.getItem("fleet.genui.pending.pw")).toBeNull();
   });

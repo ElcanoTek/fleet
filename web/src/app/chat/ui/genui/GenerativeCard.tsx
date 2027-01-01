@@ -193,8 +193,9 @@ export type GenerativeCardProps = {
   // model: send on this model rather than the selected one (a resend that is
   // part of a switch to the advanced model).
   // card.inputId: the send's input_id (#785), which the server dedupes on:
-  // a resend of an answer that did not land passes the id its first send
-  // had, so the server answers with that send if it arrived after all.
+  // the chat's own resend of this send (a lost response) passes it again,
+  // so the server answers with the send if it arrived after all. Each card
+  // send has its own (see deliver).
   // card.onInputId: the server had settled that id as never run, so the
   // send went out under this new one.
   // card.onLanded: the server says the send ran.
@@ -545,7 +546,6 @@ const pendingMemory = new Map<string, Hold>();
 export function resetPendingHolds() {
   pendingMemory.clear();
   sentMemory.clear();
-  inputMemory.clear();
 }
 
 // A hold that names its queue row (`watch`) ends when the server says the
@@ -562,12 +562,14 @@ function holdTTL(watch: unknown): number {
 // A landed hold whose answer the transcript now shows (currentStoredKey) is
 // spent; one whose answer it does not show yet still holds, or a card with no
 // answer on screen would open as a blank form over an answer that ran. A hold
-// the previous frontend stored names no answer (no heldAs): once landed, any
-// answer on screen ends it, since the card then opens as that answer, never
-// as a blank form.
+// that names no answer (no heldAs: stored by the previous frontend, or
+// re-saved after its in-memory copy was lost) ends, once landed, only when an
+// answer is on screen (a key other than ""), since the card then opens as
+// that answer, never as a blank form.
 function landedAndShown(v: { heldAs?: unknown; landed?: unknown }, currentStoredKey: string | undefined): boolean {
   if (v.landed !== true || currentStoredKey === undefined) return false;
-  return v.heldAs === undefined || v.heldAs === keyDigest(currentStoredKey);
+  if (v.heldAs === undefined) return currentStoredKey !== "";
+  return v.heldAs === keyDigest(currentStoredKey);
 }
 
 function loadPending(cardId: string, currentKey: string, currentStoredKey?: string): string | null {
@@ -655,31 +657,16 @@ function nextSendId(): string {
   return `${PAGE_LOAD}-${sendSeq}`;
 }
 
-// The input_id (#785) of a card's latest send whose outcome is not known yet,
-// with the exact message it carried. Only a resend of that very send (the
-// same message, on this page, while nothing has said whether it ran: Try
-// again after Unlock, a Retry) reuses it, so the server answers with that
-// send if it did arrive instead of running the answer twice. Every other
-// send takes a new id: a different answer, any send after a reload (the
-// page cannot tell a changed password from the same one once the message
-// is gone, and a password is never stored), and any send after the last one
-// settled, landed or not run. The id is forgotten as soon as its send
-// settles. Kept in memory only.
-const inputMemory = new Map<string, { input: string; message: string }>();
-
-function inputFor(storeId: string, message: string): string {
-  const mem = inputMemory.get(storeId);
-  return mem && mem.message === message ? mem.input : crypto.randomUUID();
-}
-
-function keepInput(storeId: string, input: string, message: string) {
-  inputMemory.set(storeId, { input, message });
-}
-
-/** The send with this input_id settled: its id is not reused. */
-function forgetInput(storeId: string, input: string) {
-  if (inputMemory.get(storeId)?.input === input) inputMemory.delete(storeId);
-}
+// Every card send carries an input_id (#785) of its own, minted when it is
+// sent; the chat keeps it across its own resends of that send (a lost
+// response), so the server answers with the send if it did arrive instead of
+// running the answer twice. The card never reuses one for a later send: a
+// user's Submit, Edit and resend or Retry is a new send, and an id reused
+// after its send ran makes the server answer with that send (state
+// "completed") and run nothing, dropping the user's answer without a word
+// (F-268). Nothing on the page can tell such an id is still unsettled once
+// its hold has ended (Unlock here or in another tab, the transcript catching
+// up, a Retry, expiry), so none is kept past its send.
 
 /** Adds the server watch to the hold `send` set, if that hold is current. */
 function notePendingWatch(cardId: string, send: string, watch: PendingWatch) {
@@ -771,8 +758,6 @@ const LANDED_EVENT = "genui:landed";
  */
 function landedHeld(storeId: string, send: string) {
   if (pendingSend(storeId) !== send) return;
-  const held = pendingWatch(storeId);
-  if (held && !held.bySubmission) forgetInput(storeId, held.id);
   const mem = pendingMemory.get(storeId);
   if (mem) pendingMemory.set(storeId, { ...mem, landed: true });
   try {
@@ -789,8 +774,6 @@ function releaseHeld(storeId: string, send: string) {
   // Only this send's own hold: one the user unlocked (and perhaps replaced
   // with a newer send) is not this verdict's to release.
   if (pendingSend(storeId) !== send) return;
-  const held = pendingWatch(storeId);
-  if (held && !held.bySubmission) forgetInput(storeId, held.id);
   // The instance that sent may have unmounted (virtualized transcript):
   // clear the stored hold, and tell whichever instance is mounted now.
   savePending(storeId, null);
@@ -1445,17 +1428,14 @@ function CardBody({
     const release = () => {
       if (!readOnly && pendingSend(storeId) === sendId) savePending(storeId, null);
     };
-    // The send's input_id: the one the same message's unsettled send had,
-    // or a new one (inputFor).
-    let inputId = readOnly ? crypto.randomUUID() : inputFor(storeId, message);
-    if (!readOnly) keepInput(storeId, inputId, message);
+    // The send's own input_id (see above): never one an earlier send had.
+    const inputId = crypto.randomUUID();
     try {
       // What the chat has said of the send so far: it ran, or it never ran.
       // Neither yet, once onSubmit resolves, is a send it still follows.
       let settled: "landed" | "unsent" | null = null;
       const onUnsent = () => {
         settled = "unsent";
-        forgetInput(storeId, inputId);
         if (!readOnly) releaseHeld(storeId, sendId);
       };
       const onHeld = (conv: string, sid: string) => {
@@ -1464,21 +1444,15 @@ function CardBody({
       const stillHeld = () => !readOnly && pendingSend(storeId) === sendId;
       const card = {
         inputId,
-        onInputId: (fresh: string) => {
-          inputId = fresh;
-          if (!readOnly) keepInput(storeId, fresh, message);
-        },
         onLanded: () => {
           settled = "landed";
           if (!readOnly) landedHeld(storeId, sendId);
-          forgetInput(storeId, inputId);
         },
       };
       // The model goes along only on a resend that switches models; a click
       // sends on the selected model, as it always has.
       const accepted = await onSubmit(message, onUnsent, onHeld, stillHeld, model, card);
       if (accepted === false) {
-        forgetInput(storeId, inputId);
         release();
         // A rollback before this may have shown the hold just released.
         setAwaitingState(readOnly ? null : loadPending(storeId, answerKeyRef.current, storedKeyRef.current));
@@ -1505,7 +1479,6 @@ function CardBody({
         setAwaiting(actionId, sendId);
       }
     } catch (err) {
-      forgetInput(storeId, inputId);
       release();
       throw err;
     }
